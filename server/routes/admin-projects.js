@@ -65,6 +65,7 @@ const {
   buildProjectCloseoutPreview,
   completeProjectBackedService,
   completionTechnicianNotes,
+  operationalError,
   resolveProjectPortalAttachment,
 } = require('../services/project-completion');
 const { buildWdoReportPDFBuffer } = require('../services/pdf/wdo-report-pdf');
@@ -117,13 +118,16 @@ const upload = multer({
   fileFilter: (_req, file, cb) => {
     const contentType = String(file.mimetype || '').split(';')[0].trim().toLowerCase();
     if (!ALLOWED_UPLOAD_IMAGE_TYPES.has(contentType)) {
-      const err = new Error('Only JPEG, PNG, GIF, or WebP images can be uploaded');
-      err.status = 400;
-      return cb(err);
+      return cb(operationalError('Only JPEG, PNG, GIF, or WebP images can be uploaded'));
     }
     return cb(null, true);
   },
 });
+// A photo over the limit gets its reason. Every other upload error goes on as it
+// is: middleware/errors.js knows a client that hung up by multer's own text.
+const receivePhoto = (field) => (req, res, next) => upload.single(field)(req, res, (err) => next(
+  err?.code === 'LIMIT_FILE_SIZE' ? operationalError('The photo is larger than 15 MB', { status: 413 }) : err,
+));
 const s3 = new S3Client({
   region: config.s3?.region,
   credentials: config.s3?.accessKeyId
@@ -418,14 +422,10 @@ function validateUploadedImage(file) {
   const declared = String(file?.mimetype || '').split(';')[0].trim().toLowerCase();
   const detected = detectedImageMime(file?.buffer);
   if (!detected || !ALLOWED_UPLOAD_IMAGE_TYPES.has(detected)) {
-    const err = new Error('Uploaded file is not a supported image');
-    err.status = 400;
-    throw err;
+    throw operationalError('Uploaded file is not a supported image');
   }
   if (declared !== detected) {
-    const err = new Error(`Image content does not match declared type (${declared || 'unknown'})`);
-    err.status = 400;
-    throw err;
+    throw operationalError(`Image content does not match declared type (${declared || 'unknown'})`);
   }
   return detected;
 }
@@ -709,9 +709,8 @@ async function analyzeWdoProjectIntelligence({ customer, propertyAddress, curren
   });
 
   if (!msg.ok || !msg.json) {
-    const err = new Error('AI returned an unreadable WDO prefill response');
-    err.status = 502;
-    throw err;
+    // 503, not 502: Cloudflare replaces a 502 with its own page, so staff would lose the reason.
+    throw operationalError('AI returned an unreadable WDO prefill response', { status: 503 });
   }
   const normalized = normalizeWdoIntelligenceResult(msg.json, propertyAddress, {
     hasPreviousTreatmentContext: Boolean(previousTreatmentPhoto)
@@ -795,9 +794,7 @@ async function extractWdoTreatmentPhoto({ photo, propertyAddress }) {
     maxTokens: 700,
   });
   if (!msg.ok || !msg.json) {
-    const err = new Error('AI returned an unreadable treatment-photo response');
-    err.status = 502;
-    throw err;
+    throw operationalError('AI returned an unreadable treatment-photo response', { status: 503 });
   }
   return normalizeWdoTreatmentPhotoResult(msg.json);
 }
@@ -1014,11 +1011,12 @@ function evaluateProjectSendReadiness({ project, customer, staffSend = false }) 
 }
 
 async function validateProjectCreateScope(req, { customer_id, service_record_id, scheduled_service_id }) {
+  const notAssigned = () => operationalError('Technician projects must be linked to an assigned visit', { status: 403 });
+  // The office learns what is wrong. A technician never learns that another customer or visit exists.
+  const refusal = (message, options) => (isAdmin(req) ? operationalError(message, options) : notAssigned());
   const customer = await db('customers').where({ id: customer_id }).whereNull('deleted_at').first('id');
   if (!customer) {
-    const err = new Error('Customer not found');
-    err.status = 404;
-    throw err;
+    throw refusal('Customer not found', { status: 404 });
   }
 
   let linkedAssignedToTech = false;
@@ -1028,14 +1026,10 @@ async function validateProjectCreateScope(req, { customer_id, service_record_id,
       .where({ id: service_record_id })
       .first('id', 'customer_id', 'technician_id');
     if (!service) {
-      const err = new Error('Service record not found');
-      err.status = 400;
-      throw err;
+      throw refusal('Service record not found');
     }
     if (String(service.customer_id) !== String(customer_id)) {
-      const err = new Error('Service record does not belong to the selected customer');
-      err.status = 400;
-      throw err;
+      throw refusal('Service record does not belong to the selected customer');
     }
     if (String(service.technician_id || '') === String(req.technicianId || '')) linkedAssignedToTech = true;
   }
@@ -1045,14 +1039,10 @@ async function validateProjectCreateScope(req, { customer_id, service_record_id,
       .where({ id: scheduled_service_id })
       .first('id', 'customer_id', 'technician_id', 'status', 'scheduled_date');
     if (!scheduled) {
-      const err = new Error('Scheduled service not found');
-      err.status = 400;
-      throw err;
+      throw refusal('Scheduled service not found');
     }
     if (String(scheduled.customer_id) !== String(customer_id)) {
-      const err = new Error('Scheduled service does not belong to the selected customer');
-      err.status = 400;
-      throw err;
+      throw refusal('Scheduled service does not belong to the selected customer');
     }
     // A cancelled, rescheduled or out-of-window visit no longer authorizes a
     // new project: creation stamps created_by_tech_id, which grants lasting
@@ -1062,9 +1052,7 @@ async function validateProjectCreateScope(req, { customer_id, service_record_id,
   }
 
   if (!isAdmin(req) && !linkedAssignedToTech) {
-    const err = new Error('Technician projects must be linked to an assigned visit');
-    err.status = 403;
-    throw err;
+    throw notAssigned();
   }
 
   return customer;
@@ -1083,9 +1071,7 @@ async function validateProjectCreateScope(req, { customer_id, service_record_id,
 async function assertTechnicianProjectLinkStillAssigned(trx, req, { service_record_id, scheduled_service_id }) {
   if (isAdmin(req)) return;
   const refuse = () => {
-    const err = new Error('Technician projects must be linked to an assigned visit');
-    err.status = 403;
-    throw err;
+    throw operationalError('Technician projects must be linked to an assigned visit', { status: 403 });
   };
   const actor = { techRole: 'technician', technicianId: req.technicianId };
   if (scheduled_service_id) {
@@ -1458,7 +1444,9 @@ async function draftProjectReport({ typeCfg, findings, rawRecommendations, custo
     jsonMode: false,
     maxTokens: 1200,
   });
-  if (!result.ok || !String(result.text || '').trim()) throw new Error('Project report AI providers unavailable');
+  if (!result.ok || !String(result.text || '').trim()) {
+    throw operationalError('AI could not write this report right now. Try again in a minute.', { status: 503 });
+  }
   return result.text;
 }
 
@@ -1962,6 +1950,8 @@ router.get('/:id/activity', async (req, res, next) => {
     const activity = await db('activity_log as a')
       .leftJoin('technicians as t', 'a.admin_user_id', 't.id')
       .whereRaw("a.metadata->>'project_id' = ?", [project.id])
+      // A storage clean-up note for services/photo-orphan-reclaim.js, not a step in the report's history.
+      .whereNot('a.action', 'project_photo_delete_orphaned')
       .select(
         'a.id',
         'a.action',
@@ -2156,7 +2146,7 @@ router.post('/', async (req, res, next) => {
         return res.status(409).json({
           error: 'This visit already has a report — open it to continue instead of starting a new one.',
           code: 'visit_already_reported',
-          project: existing,
+          project: savedProjectRow(existing),
         });
       }
     }
@@ -2220,7 +2210,7 @@ router.post('/', async (req, res, next) => {
           return res.status(409).json({
             error: 'This visit already has a report — open it to continue instead of starting a new one.',
             code: 'visit_already_reported',
-            project: winner,
+            project: savedProjectRow(winner),
           });
         }
       }
@@ -2288,7 +2278,7 @@ router.post('/ai-write-preview', requireAdmin, async (req, res, next) => {
 // POST /api/admin/projects/wdo-intelligence — prefill high-signal WDO fields
 // from the selected customer/property and an optional prior-treatment photo.
 // ---------------------------------------------------------------------------
-router.post('/wdo-intelligence', upload.single('previous_treatment_photo'), async (req, res, next) => {
+router.post('/wdo-intelligence', receivePhoto('previous_treatment_photo'), async (req, res, next) => {
   try {
     // Two-provider policy (visionAnalysis / contentDraft): either configured
     // provider can serve this request, so only bail when NEITHER key exists —
@@ -2377,7 +2367,7 @@ router.post('/wdo-intelligence', upload.single('previous_treatment_photo'), asyn
 // or visible evidence) into the WDO Previous Treatment fields. Photo-only
 // fast path: no property lookup, one vision call.
 // ---------------------------------------------------------------------------
-router.post('/wdo-treatment-photo', upload.single('previous_treatment_photo'), async (req, res, next) => {
+router.post('/wdo-treatment-photo', receivePhoto('previous_treatment_photo'), async (req, res, next) => {
   try {
     // visionAnalysis is two-provider: only bail when NEITHER key exists (same
     // posture as /wdo-intelligence).
@@ -2578,6 +2568,9 @@ function dropStaleCertTreatmentDate(project, updates) {
   updates.findings = rest;
 }
 
+// A save answers without the signature image (up to 2 MB) and the filing archive, as GET /:id does.
+const savedProjectRow = (project) => ({ ...project, wdo_signature: undefined, wdo_sent_filings: undefined });
+
 // ---------------------------------------------------------------------------
 // PUT /api/admin/projects/:id — update findings / recommendations / title
 // ---------------------------------------------------------------------------
@@ -2614,7 +2607,7 @@ router.put('/:id', async (req, res, next) => {
     if (updates.recommendations != null) updates.recommendations = redactProjectFreeTextForWrite(updates.recommendations, project.project_type, writeFeeValues);
     if (updates.title != null) updates.title = redactProjectTitleForWrite(updates.title, project.project_type, writeFeeValues);
     dropStaleCertTreatmentDate(project, updates);
-    if (Object.keys(updates).length === 0) return res.json({ project });
+    if (Object.keys(updates).length === 0) return res.json({ project: savedProjectRow(project) });
 
     // Serialized with in-flight deliveries the same way photo mutations are:
     // a findings/date edit landing while a send
@@ -2663,7 +2656,7 @@ router.put('/:id', async (req, res, next) => {
       `Project updated: ${getProjectType(updated.project_type)?.label || updated.project_type}`,
       { fields: Object.keys(updates) },
     );
-    res.json({ project: updated, ...(signatureStale !== null ? { signature_stale: signatureStale } : {}) });
+    res.json({ project: savedProjectRow(updated), ...(signatureStale !== null ? { signature_stale: signatureStale } : {}) });
   } catch (err) { next(err); }
 });
 
@@ -4082,7 +4075,7 @@ router.post('/:id/send', requireAdmin, async (req, res, next) => {
     if (built.error) {
       await revertSendClaim();
       logger.error(`[projects] WDO PDF build/archive failed for ${updatedProject.id}: ${built.logMessage}`);
-      return res.status(500).json({ error: built.error });
+      return res.status(500).json({ error: built.error, code: 'nothing_sent' });
     }
     const { wdoPdf, wdoFiling } = built;
 
@@ -6784,7 +6777,7 @@ router.post('/:id/send-with-invoice', requireAdmin, async (req, res, next) => {
       await takeBackHoldStamp({ hold, project, deliveryClaimToken });
       await revertDeliveryClaimOnAbort(project.id);
       logger.error(`[projects] send PDF build/archive failed for ${refreshed.id}: ${e.message}`);
-      return res.status(500).json({ error: `Could not generate the ${hold.active ? 'invoice PDF' : 'FDACS report'}; nothing was sent.` });
+      return res.status(500).json({ error: `Could not generate the ${hold.active ? 'invoice PDF' : 'FDACS report'}; nothing was sent.`, code: 'nothing_sent' });
     }
 
     // For a third-party-billed invoice the homeowner gets a report-ONLY email
@@ -7427,7 +7420,7 @@ router.post('/:id/ai-write', requireAdmin, async (req, res, next) => {
 // ---------------------------------------------------------------------------
 
 // POST /api/admin/projects/:id/photos — multipart upload
-router.post('/:id/photos', upload.single('photo'), async (req, res, next) => {
+router.post('/:id/photos', receivePhoto('photo'), async (req, res, next) => {
   try {
     const project = await db('projects').where({ id: req.params.id }).first();
     if (!(await requireProjectAccess(req, res, project))) return;

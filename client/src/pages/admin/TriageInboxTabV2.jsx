@@ -1,8 +1,10 @@
 import React, { useState, useEffect, useCallback, useRef } from "react";
+import { Link } from "react-router-dom";
 import { Inbox, PhoneCall, CheckCircle2, XCircle, AlertTriangle, ThumbsUp, ThumbsDown, Zap } from "lucide-react";
 import {
   Badge,
   Button,
+  buttonStyles,
   Card,
   CardBody,
   Dialog,
@@ -77,6 +79,7 @@ const REASON_LABELS = {
   call_prepay_choice: "Caller chose annual prepay — accept the estimate",
   call_phone_yes: "Call booked a visit on an open estimate",
   property_role_confirm: "Property roles",
+  unresolved_billing_party: "Third-party payer not linked",
   reschedule_link_promise: "Promised reschedule link",
   attached_booking_followup_unbooked: "Follow-up visit not booked — book by hand",
 };
@@ -615,9 +618,15 @@ const NO_VERDICT_REASONS = new Set([
   "property_role_confirm", "reschedule_link_promise", "attached_booking_followup_unbooked",
   "missing_first_name", "family_account_candidates", "on_file_house_number_conflict",
   "auto_booking_skipped_after_approval", "text_number_differs", "name_spelling_differs", "call_prepay_choice", "call_phone_yes",
+  "unresolved_billing_party",
 ]);
 // …of which these are an owed capture on the customer record or the office's link: Resolve is admin-only.
-const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_candidates", "name_spelling_differs", "call_prepay_choice", "call_phone_yes"]);
+const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_candidates", "name_spelling_differs", "call_prepay_choice", "call_phone_yes", "unresolved_billing_party"]);
+
+// A Resolve the server refused with an instruction (the first name is still missing, the visit is still held)
+// says what to do. Only a moved version means the card changed.
+const conflictText = (err) => (err.code && err.code !== "STALE_CARD_VERSION"
+  ? err.message : "This card changed since it loaded — review the refreshed card before marking it handled.");
 
 function reasonLabel(code) {
   if (!code) return "Needs review";
@@ -1320,7 +1329,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         if (err?.status === 409) {
           load(mode, status, autoOnly);
-          setError("This card changed since it loaded — review the refreshed card before marking it handled.");
+          setError(conflictText(err));
           return;
         }
         setError(isRateLimitError(err) ? "You're going too fast — try again in a few seconds." : "Action failed — try again.");
@@ -1708,7 +1717,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                 const isAdminResolveCard = isTriage && ADMIN_RESOLVE_REASONS.has(item.reason_code);
                 // The cards above (and the conflict / recovery tasks) are not call verdicts: no verdict badge.
                 const isNoVerdictCard = isTriage && NO_VERDICT_REASONS.has(item.reason_code);
-                const isRescheduleProposal = isTriage && !!parsePayload(item.payload)?.reschedule_proposal;
+                const isVisitProposal = isTriage && ["reschedule_proposal", "cancel_proposal"].some((kind) => parsePayload(item.payload)?.[kind]);
                 // A street-level address hold settles with its visit (confirm,
                 // correct or cancel it) — the server 409s Accept / Deny / Dismiss
                 // on it while the visit is unconfirmed, so no verdict buttons. Dismiss
@@ -1752,7 +1761,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                               on the call's ROUTING card would render here as if
                               it judged this still-pending property card — the
                               two resolve independently. */}
-                          {!isNoVerdictCard && !isRescheduleProposal && !isStreetLevelHoldCard && (
+                          {!isNoVerdictCard && !isVisitProposal && !isStreetLevelHoldCard && (
                             <VerdictBadge verdict={item.feedback_verdict} wrongFields={item.feedback_wrong_fields} />
                           )}
                         </div>
@@ -1773,12 +1782,12 @@ export default function TriageInboxTabV2({ isAdmin }) {
                               size="sm"
                               variant="secondary"
                               disabled={actioning === busyKey}
-                              onClick={() => isRescheduleProposal ? dismissRescheduleProposal(item) : setDismissFor(item)}
+                              onClick={() => isVisitProposal ? dismissRescheduleProposal(item) : setDismissFor(item)}
                             >
                               <XCircle size={13} strokeWidth={1.75} className="mr-1" aria-hidden /> Dismiss
                             </Button>
                           )}
-                          {isRescheduleProposal ? null : isStreetLevelHoldCard ? (
+                          {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ size: "sm" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
                             isAdmin ? (
                               <Button
                                 size="sm"

@@ -21,34 +21,25 @@ function formatSnapshotMonth(isoMonth) {
   return `${month} \u2019${yr}`;
 }
 
-function prepaidDraftsSub(prepaid, monthLabel, draftCount, draftTotal, hasDrafts) {
-  if (prepaid != null) {
-    const basis = monthLabel ? `${monthLabel} snapshot` : "monthly snapshot";
-    if (draftCount == null) return `${basis} · draft count unavailable`;
-    if (hasDrafts) {
-      return `${basis} · ${draftCount} live unsent draft${draftCount === 1 ? "" : "s"} (${fmtMoneyCompact(draftTotal)}) 3d+`;
-    }
-    return `${basis} · 0 live stale drafts`;
-  }
-  return draftCount != null
-    ? `${draftCount} unsent 3+ days · invisible to dunning`
-    : "unavailable";
-}
-
-function PrepaidAndDraftsTile({ staleDrafts, buyerView }) {
-  const prepaid = buyerView?.prepaidOwed?.value;
-  const monthLabel = formatSnapshotMonth(buyerView?.prepaidOwed?.month);
-  const draftCount = staleDrafts?.count ?? null;
-  const draftTotal = staleDrafts?.total ?? 0;
-  const hasDrafts = draftCount != null && draftCount > 0;
-  const value = prepaid != null
-    ? fmtMoneyCompact(prepaid)
-    : draftCount != null
-      ? fmtMoneyCompact(draftTotal)
-      : "—";
-  const label = prepaid != null ? "Prepaid Owed" : "Stale Draft Invoices";
-  const sub = prepaidDraftsSub(prepaid, monthLabel, draftCount, draftTotal, hasDrafts);
-  return <KpiTile label={label} value={value} sub={sub} alert={hasDrafts} />;
+// Two separate facts: work customers already paid for, and invoices nobody sent.
+function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
+  const owed = buyerView?.prepaidOwed?.value;
+  const month = formatSnapshotMonth(buyerView?.prepaidOwed?.month);
+  return (
+    <>
+      <KpiTile
+        label="Prepaid Owed"
+        value={owed != null ? fmtMoneyCompact(owed) : "—"}
+        sub={owed == null ? "unavailable" : month ? `${month} snapshot` : "monthly snapshot"}
+      />
+      <KpiTile
+        label="Unsent Drafts"
+        value={staleDrafts ? fmtMoneyCompact(staleDrafts.total) : "—"}
+        sub={staleDrafts ? `${staleDrafts.count} invoice${staleDrafts.count === 1 ? "" : "s"}, 3+ days old` : "unavailable"}
+        alert={staleDrafts?.count > 0}
+      />
+    </>
+  );
 }
 
 function CashRunwaySection({ cashForecast, forbidden, pending, onRetry }) {
@@ -142,7 +133,7 @@ export default function CashSection({
                 sub={autopaySub(kpis.billing)}
                 chart={{ kind: "gauge", value: kpis.billing?.autopayPct, max: 100 }}
               />
-              <PrepaidAndDraftsTile staleDrafts={kpis.billing?.staleDrafts} buyerView={buyerView} />
+              <PrepaidAndDraftTiles staleDrafts={kpis.billing?.staleDrafts} buyerView={buyerView} />
             </>
           )}
         </KpiStrip>

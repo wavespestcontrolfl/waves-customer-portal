@@ -50,10 +50,10 @@ describe("PricingLogicPanel mosquito misting row", () => {
     fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{"extraNozzlePrice":75,"plan":{"monthly":9999}}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText(`Save failed: ${message}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Save failed: Mosquito Misting System Pricing. ${message}`)).toBeInTheDocument();
     await waitFor(() => expect(fetchMock.mock.calls.filter(([, o]) => o?.method === "PUT")).toHaveLength(1));
     expect(JSON.parse(fetchMock.mock.calls.find(([, o]) => o?.method === "PUT")[1].body))
-      .toEqual({ data: { extraNozzlePrice: 75, plan: { monthly: 9999 } } });
+      .toEqual({ data: { extraNozzlePrice: 75, plan: { monthly: 9999 } }, expected: mistingRow.data });
     // The refused draft stays open for correction.
     expect(screen.getByLabelText("Configuration JSON")).toBeInTheDocument();
   });

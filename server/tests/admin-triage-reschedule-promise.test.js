@@ -73,8 +73,9 @@ function makeFakeDb(seed = {}) {
       whereRaw(sql) {
         // The street-level address-hold exclusion: none of these fixtures holds one.
         if (sql.includes('street_level_address')) return api;
-        if (sql !== "payload->'reschedule_proposal' IS NULL") throw new Error(`Unsupported test query: ${sql}`);
-        rawPredicates.push((row) => row.payload?.reschedule_proposal == null);
+        const staged = /^payload->'(reschedule_proposal|cancel_proposal)' IS NULL$/.exec(sql);
+        if (!staged) throw new Error(`Unsupported test query: ${sql}`);
+        rawPredicates.push((row) => row.payload?.[staged[1]] == null);
         return api;
       },
       whereNull(col) { eq[col] = null; return api; },
@@ -448,5 +449,42 @@ describe('POST /admin/triage/:id/verdict', () => {
     expect(tables.triage_items.find((c) => c.id === CARD_ID).status).toBe('open');
     expect(tables.call_commitments[0].status).toBe('open');
     expect(tables.outbox_messages[0].status).toBe('review');
+  });
+});
+
+describe('a customer cancellation request waiting in Promises', () => {
+  const cancelCard = { id: 'card-cancel', call_log_id: CALL_ID, reason_code: 'cancellation_request', status: 'open',
+    category: 'time_ambiguous', severity: 'advisory', updated_at: CARD_VERSION,
+    payload: { cancel_proposal: { quote: 'Please cancel my Thursday visit.', requested_date: '2030-01-10' } } };
+
+  test('a verdict on another card of the same call leaves the request open', async () => {
+    const { conn, tables } = fixture({
+      triage_items: [cancelCard, { id: 'card-address', call_log_id: CALL_ID, reason_code: 'address_unverified', status: 'open', category: 'address', severity: 'blocking' }],
+    });
+    wireDb(db, { conn });
+    await withServer(async (baseUrl) => {
+      expect((await post(baseUrl, '/card-address/verdict', { verdict: 'accept' })).status).toBe(200);
+    });
+    expect(tables.triage_items.map((c) => c.status)).toEqual(['open', 'resolved']);
+  });
+
+  test('a verdict on the request itself is refused and says what to do', async () => {
+    const { conn, tables } = fixture({ triage_items: [{ ...cancelCard }] });
+    wireDb(db, { conn });
+    await withServer(async (baseUrl) => {
+      const res = await post(baseUrl, '/card-cancel/verdict', { verdict: 'accept' });
+      expect(res.status).toBe(409);
+      expect((await res.json()).error).toBe('Review or dismiss the cancellation request instead of recording a call verdict.');
+    });
+    expect(tables.triage_items[0].status).toBe('open');
+  });
+
+  test('a stale screen cannot dismiss a request that changed since it loaded', async () => {
+    const { conn, tables } = fixture({ triage_items: [{ ...cancelCard, updated_at: NEW_CARD_VERSION }] });
+    wireDb(db, { conn });
+    await withServer(async (baseUrl) => {
+      expect((await put(baseUrl, '/card-cancel/dismiss', { expected_updated_at: CARD_VERSION })).status).toBe(409);
+    });
+    expect(tables.triage_items[0].status).toBe('open');
   });
 });

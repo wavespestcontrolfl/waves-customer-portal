@@ -4,7 +4,7 @@
 // preview's digest after a confirm step. Hidden while the gate is off (404).
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mockAdminFetch = vi.fn();
@@ -74,6 +74,26 @@ describe('RateReviewSendPanel', () => {
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(onBusyChange).toHaveBeenCalledWith(true);
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it('an older read that answers last never replaces the newer list', async () => {
+    const answers = [];
+    mockAdminFetch.mockImplementation(() => new Promise((resolve) => answers.push(resolve)));
+    const { rerender } = render(<RateReviewSendPanel batchKey="2026-12" refreshKey={0} />);
+    rerender(<RateReviewSendPanel batchKey="2026-12" refreshKey={1} />);
+    await act(async () => answers[1](preview({ unscheduled: 2 })));
+    await act(async () => answers[0](preview({ unscheduled: 5 })));
+    expect(screen.getByRole('button', { name: 'Prepare 2 notices' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Prepare 5 notices' })).not.toBeInTheDocument();
+  });
+
+  it('Prepare says how many lines were held and where the reason is', async () => {
+    mockAdminFetch.mockResolvedValue(preview({ unscheduled: 2 }));
+    render(<RateReviewSendPanel batchKey="2026-12" />);
+    const prepare = await screen.findByRole('button', { name: 'Prepare 2 notices' });
+    mockAdminFetch.mockResolvedValue({ ...preview(), created: 1, held: [{ rowId: 'r2', reason: 'rate_moved_since_ranking' }] });
+    fireEvent.click(prepare);
+    expect(await screen.findByText('1 notice ready to send; 1 line held, the table above says why.')).toBeInTheDocument();
   });
 
   it('refreshKey change reads the send preview again', async () => {

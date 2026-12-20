@@ -125,6 +125,18 @@ describe('admin kpi-targets route', () => {
     });
   });
 
+  test('the net plan revenue target saves under its stored key, net_mrr; its history key is no target', async () => {
+    await withServer(async (base) => {
+      const put = (metric) => fetch(`${base}/admin/kpi-targets`, {
+        method: 'PUT',
+        headers: { ...auth('admin'), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ targets: [{ metric, target: 500 }] }),
+      });
+      expect((await put('net_mrr')).status).toBe(200);
+      expect((await put('net_plan_revenue')).status).toBe(400);
+    });
+  });
+
   test('PUT rejects unknown metrics, bad targets, and out-of-range amber bands atomically', async () => {
     await withServer(async (base) => {
       const put = (targets) => fetch(`${base}/admin/kpi-targets`, {

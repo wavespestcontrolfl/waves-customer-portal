@@ -7,6 +7,7 @@ describe('communication-based dispatch warnings', () => {
   it.each(['tech_late', 'unassigned_overdue'])('shows missing evidence for %s without claiming a verified late arrival', (type) => {
     render(<AlertCard alert={{ id: 'alert', type, severity: 'warn', created_at: new Date().toISOString(),
       payload: { source: 'no_show_detector', stage: 1, message: 'No departure or arrival is recorded for this window yet.' } }} />);
+    expect(screen.getByText('Warning')).toBeTruthy();
     expect(screen.getByText('Missing tracking')).toBeTruthy();
     expect(screen.getByText('No departure or arrival is recorded for this window yet.')).toBeTruthy();
     expect(screen.queryByText(/behind schedule|past its window/)).toBeNull();
@@ -231,6 +232,14 @@ describe('visit not closed out card', () => {
     id: 'alert-1', type: 'visit_not_closed_out', severity: 'warn', job_id: 'visit-1', created_at: new Date().toISOString(),
     customer_first_name: 'Sample', customer_last_name: 'Customer',
     payload: { source: 'missed_appointment_check', log_id: 'log-1', scheduled_date: '2026-09-29', window_start: '09:00:00', window_end: '10:00:00', service_type: 'Pest Control', ...payload },
+  });
+
+  it('keeps the first closeout action reachable when all four buttons overflow a narrow pane', () => {
+    render(<AlertCard alert={{ ...card(), unbilled_arrived_amount: 15 }} onOpenJob={vi.fn()} onOpenCloseout={vi.fn()} onDecide={vi.fn()} />);
+    const strip = screen.getByRole('button', { name: 'Open closeout' }).parentElement;
+    expect(strip.children).toHaveLength(4);
+    expect(strip.classList.contains('overflow-x-auto')).toBe(true);
+    expect(strip.className).not.toContain('justify-end');
   });
 
   it('states the visit was still open, never that it was missed, and offers both decisions', () => {

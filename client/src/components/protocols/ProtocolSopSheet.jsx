@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import React from "react";
-import { Sheet, SheetBody, SheetFooter, SheetHeader } from "../ui";
+import { Button, Sheet, SheetBody, SheetFooter, SheetHeader } from "../ui";
 import TechMixSafetySection from "../tech/TechMixSafetySection";
 import { formatGenericTag } from "../../lib/approved-product-generics";
 import { EPA_REG_PATTERN, productLabelLink } from "../../lib/product-label";
@@ -56,14 +57,17 @@ export default function ProtocolSopSheet({
   primaryLines = [], secondaryLines = [], mainGoal = "",
   visitNotes = "", programNotes = [], labelProducts = [],
 }) {
+  const { sheetClass, closeDensity } = inField
+    ? { sheetClass: "protocol-sop-sheet tech-field-portal font-sans", closeDensity: "touch" }
+    : { sheetClass: "protocol-sop-sheet font-sans", closeDensity: "comfortable" };
   return (
-    <Sheet open={open} onClose={onClose} width="lg" ariaLabel={`${visitTitle || "Protocol"} Full SOP`} className={inField ? "protocol-sop-sheet tech-field-portal font-sans" : "protocol-sop-sheet font-sans"}>
+    <Sheet open={open} onClose={onClose} width="lg" ariaLabel={`${visitTitle || "Protocol"} Full SOP`} className={sheetClass}>
       <SheetHeader className="gap-3">
         <div className="min-w-0">
           <h2 className="m-0 text-[20px] font-bold leading-snug pg-heading">{visitTitle || "Full SOP"}</h2>
           {serviceName && <div className="text-[14px] pg-muted">{serviceName}</div>}
         </div>
-        <button type="button" onClick={onClose} className="pg-btn px-4 font-bold">Close</button>
+        <Button type="button" variant="ghost" density={closeDensity} onClick={onClose} className="shrink-0">Close</Button>
       </SheetHeader>
       <SheetBody className="space-y-5 text-[14px] leading-relaxed">
         {safetyRules.length > 0 && (
@@ -79,7 +83,7 @@ export default function ProtocolSopSheet({
         <section aria-label="Tank mix-safety checker" className="space-y-2"><h3 className="m-0 text-[16px] font-bold pg-heading">Tank mix-safety check</h3><TechMixSafetySection /></section>
       </SheetBody>
       <SheetFooter>
-        <button type="button" onClick={onClose} className="pg-btn pg-btn-active px-5">Close</button>
+        <Button type="button" variant="ghost" density={closeDensity} onClick={onClose} className="w-full">Close</Button>
       </SheetFooter>
     </Sheet>
   );

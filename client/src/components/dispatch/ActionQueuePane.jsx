@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useState } from 'react';
 import { useDispatchAlerts } from '../../hooks/useDispatchAlerts';
 import AlertCard from './AlertCard';
@@ -77,8 +78,8 @@ export default function ActionQueuePane({ onOpenJob, onOpenCloseout, feedbackRet
           <span className="text-14 text-ink-secondary tabular-nums">{isTruncated ? `${alerts.length} / ${openTotal}` : openTotal}</span>
         </div>
         <div className="flex items-center gap-1">
-          <a href="/admin/alerts?tab=dispatch" className={buttonStyles({ variant: 'ghost', density: 'comfortable', className: 'px-2' })}>All alerts</a>
-          <Button variant="ghost" onClick={handleClearAll} disabled={loading || clearing || alerts.length === 0} className="px-2">
+          <a href="/admin/alerts?tab=dispatch" className={buttonStyles({ variant: 'primary', density: 'comfortable', className: 'min-h-11 px-2' })}>All alerts</a>
+          <Button variant="primary" onClick={handleClearAll} disabled={loading || clearing || alerts.length === 0} className="min-h-11 px-2">
             {clearing ? 'Clearing...' : 'Clear'}
           </Button>
         </div>

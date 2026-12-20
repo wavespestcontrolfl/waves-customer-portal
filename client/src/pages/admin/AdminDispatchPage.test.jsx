@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -195,4 +195,11 @@ describe("AdminDispatchPage", () => {
     const scheduleTabs = screen.getByRole("navigation", { name: "Schedule section" });
     expect(bar.compareDocumentPosition(scheduleTabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
+});
+
+it("leaves pending visit actions behind on a tab change and retains the date and source", async () => {
+  renderSchedule("/admin/dispatch?tab=schedule&date=2026-09-30&source=desk&customer=a&book=1&chooseTime=1&windowStart=10&propertyId=p&techId=t&appointment=z&moveVisit=z&completeService=z&completeSheet=1");
+  fireEvent.click(await screen.findByRole("button", { name: "Board" }));
+  expect(await screen.findByText("Dispatch board workspace")).toBeInTheDocument();
+  expect(screen.getByTestId("location-search").textContent).toBe("/admin/dispatch?tab=board&date=2026-09-30&source=desk");
 });

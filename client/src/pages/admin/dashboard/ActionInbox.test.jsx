@@ -1,4 +1,7 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render as rtlRender, screen } from "@testing-library/react";
@@ -165,6 +168,19 @@ describe("ActionInbox", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText(/All clear/)).not.toBeInTheDocument();
     expect(screen.queryByText("Nothing needs you right now.")).not.toBeInTheDocument();
+  });
+
+  it("has a plain name for every check the server can report as failed", () => {
+    const services = resolve(dirname(fileURLToPath(import.meta.url)), "../../../../../server/services");
+    const source = ["dashboard-alerts.js", "specialty-quote-alerts.js"]
+      .map((file) => readFileSync(resolve(services, file), "utf8")).join("\n");
+    const ids = new Set([...source.matchAll(/(?:failures\.push\(\{ id: |\{ id: )'([a-z0-9_]+)'/g)].map((m) => m[1]));
+    expect(ids.size).toBeGreaterThan(15);
+    for (const id of ids) {
+      render(<ActionInbox alerts={[]} failures={[{ id }]} />);
+      expect(screen.getByText(/1 check couldn't run: .+\. Retrying/), id).toBeInTheDocument();
+      cleanup();
+    }
   });
 
   it("keeps open items and names the checks that failed, counting unnamed ones", () => {

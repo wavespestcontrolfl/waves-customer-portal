@@ -232,8 +232,9 @@ function ApplyMoveAction({ move, customerId, onDone }) {
         return;
       }
       await onDone(`Move applied. ${data.summary || ""}`.trim());
-    } catch (e) {
-      setNote(e?.message || "Apply move did not finish. Refresh the card before you try again.");
+    } catch {
+      // No answer from the server: nobody knows yet if the move was applied.
+      setNote("Apply move did not finish. Refresh the card before you try again.");
     } finally {
       setBusy("");
     }
@@ -269,7 +270,7 @@ function ApplyMoveAction({ move, customerId, onDone }) {
   );
 }
 
-export default function CustomerMovingCardV2({ customerId }) {
+export default function CustomerMovingCardV2({ customerId, onChanged }) {
   const [loaded, setLoaded] = useState(false);
   const [moves, setMoves] = useState([]);
   const [text, setText] = useState(null);
@@ -400,7 +401,8 @@ export default function CustomerMovingCardV2({ customerId }) {
             key={move.id}
             move={move}
             customerId={customerId}
-            onDone={async (message) => { setNote(message || ""); setManualUrl(""); await load(); }}
+            // The move also changed the address, homes and visits around this card.
+            onDone={async (message) => { setNote(message || ""); setManualUrl(""); await load(); Promise.resolve(onChanged?.()).catch(() => {}); }}
           />
         ))}
         {note && <div className="text-14 text-ink-secondary mt-1.5" role="status">{note}</div>}

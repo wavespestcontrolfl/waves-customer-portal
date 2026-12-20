@@ -1167,13 +1167,26 @@ describe('audit fixes', () => {
       await withServer(async (baseUrl) => {
         const res = await post(baseUrl, SEND_WITH_INVOICE(), holdBodyFor());
         expect(res.status).toBe(500);
-        expect((await res.json()).error).toMatch(/invoice PDF/);
+        // The marker lets the sign step offer the send again without the risk of a second copy.
+        expect(await res.json()).toEqual({ error: expect.stringMatching(/invoice PDF/), code: 'nothing_sent' });
       });
       expect(ProjectEmail.sendProjectInvoiceBeforeReport).not.toHaveBeenCalled();
       expect(sendCustomerMessage).not.toHaveBeenCalled();
       const projectUpdates = updates.projects || [];
       const stampIdx = projectUpdates.findIndex((u) => u.report_hold_status === 'held');
       expect(projectUpdates.findIndex((u, i) => i > stampIdx && u.report_hold_status === null)).toBeGreaterThan(stampIdx);
+    });
+
+    test('a failed report PDF stops a plain send before anything is sent, and says so', async () => {
+      buildWdoReportPDFBuffer.mockRejectedValueOnce(new Error('pdf down'));
+      mockTables();
+      await withServer(async (baseUrl) => {
+        const res = await post(baseUrl, '/admin/projects/project-1/send', { expected_sent: false });
+        expect(res.status).toBe(500);
+        expect(await res.json()).toEqual({ error: expect.stringMatching(/nothing was sent/), code: 'nothing_sent' });
+      });
+      expect(ProjectEmail.sendProjectReportReady).not.toHaveBeenCalled();
+      expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
   });
 

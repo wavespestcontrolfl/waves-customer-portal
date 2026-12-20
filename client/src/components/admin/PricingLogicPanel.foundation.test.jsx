@@ -85,11 +85,11 @@ describe("PricingLogicPanel foundation", () => {
     fireEvent.change(editor, { target: { value: '{"value":41,"enabled":true}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("Save failed: Synthetic save failure")).toBeInTheDocument();
+    expect(await screen.findByText("Save failed: Global adjustments. Synthetic save failure")).toBeInTheDocument();
     expect(screen.getByLabelText("Configuration JSON")).toHaveValue('{"value":41,"enabled":true}');
   });
 
-  it("preserves a second cell draft when an earlier array save finishes", async () => {
+  it("opens a second cell only after an earlier array save finishes, so its draft is never lost", async () => {
     let finishSave;
     vi.stubGlobal("fetch", vi.fn((url, options = {}) => {
       if (url === "/api/admin/pricing-config") return Promise.resolve(response({ configs: [pricingConfig] }));
@@ -108,9 +108,13 @@ describe("PricingLogicPanel foundation", () => {
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
 
     fireEvent.click(screen.getAllByTitle("Click to edit")[1]);
-    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
+    expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
     finishSave();
+    await waitFor(() => expect(screen.getByText("Level")).toBeEnabled());
 
-    await waitFor(() => expect(screen.getByRole("spinbutton")).toHaveValue(2));
+    fireEvent.click(screen.getAllByTitle("Click to edit")[1]);
+    fireEvent.change(screen.getByRole("spinbutton"), { target: { value: "2" } });
+    expect(screen.getByText("Level")).toBeInTheDocument();
+    expect(screen.getByRole("spinbutton")).toHaveValue(2);
   });
 });

@@ -2,13 +2,14 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import PricingHubPage from "./PricingHubPage";
 
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));
 
-const pricingConfig = [{
+let pricingConfig; // what the server holds
+const startingConfig = [{
   config_key: "global_labor_rate",
   name: "Loaded labor rate",
   category: "global",
@@ -29,6 +30,7 @@ function fixtureFor(url, options = {}) {
 }
 
 beforeEach(() => {
+  pricingConfig = startingConfig;
   vi.stubGlobal("localStorage", { getItem: (key) => key === "waves_admin_token" ? "synthetic-token" : key === "waves_admin_user" ? JSON.stringify({ role: "admin" }) : null });
   vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => response(fixtureFor(url, options))));
 });
@@ -38,7 +40,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const renderPricing = (search) => render(<MemoryRouter initialEntries={[`/admin/pricing-logic${search}`]}><PricingHubPage /></MemoryRouter>);
+function BrowserBack() {
+  const navigate = useNavigate();
+  return <button type="button" onClick={() => navigate(-1)}>Browser back</button>;
+}
+const renderPricing = (search) => render(<MemoryRouter initialEntries={[`/admin/pricing-logic${search}`]}><PricingHubPage /><BrowserBack /></MemoryRouter>);
 
 describe("Pricing admin new UI foundation", () => {
   it("renders the margin calculator on shared primitives and preserves margin payloads", async () => {
@@ -63,81 +69,98 @@ describe("Pricing admin new UI foundation", () => {
     fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
     await waitFor(() => {
       const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/pricing-config/global_labor_rate" && options?.method === "PUT");
-      expect(JSON.parse(call[1].body)).toEqual({ data: { value: 42, enabled: true } });
+      expect(JSON.parse(call[1].body)).toEqual({ data: { value: 42, enabled: true }, expected: { value: 35, enabled: true } });
     });
   });
 
-  // A price box saves when it loses focus, so the tap that leaves Prices also starts the save.
-  async function leavePricesWhileSaving() {
-    let land;
-    const saving = new Promise((resolve) => { land = resolve; });
-    const answer = fetch.getMockImplementation();
-    fetch.mockImplementation(async (url, options = {}) => (options.method === "PUT" ? saving : answer(url, options)));
-    renderPricing("");
-    fireEvent.click(await screen.findByText("Loaded labor rate"));
+  const tap = (name) => fireEvent.click(screen.getByRole("button", { name }));
+  const marginRequests = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"));
+  const marginTable = () => screen.findByRole("table", { name: "Service margins" });
+  const openSetting = async () => fireEvent.click(await screen.findByText("Loaded labor rate"));
+  function typePrice(value) {
     fireEvent.click(screen.getAllByTitle("Click to edit")[0]);
-    fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value: "42" } });
-    fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
-    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
-    await act(async () => {});
-    return land;
+    fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value } });
+  }
+  // Every save waits until the test answers it, in order.
+  function holdSaves() {
+    const held = [];
+    const answer = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, options = {}) => (options.method === "PUT" ? new Promise((resolve) => { held.push({ body: JSON.parse(options.body), land: (...reply) => act(async () => resolve(response(...reply))) }); }) : answer(url, options)));
+    return held;
   }
 
   it("Margins waits for a price that is still being saved, so it never shows the old price", async () => {
-    const land = await leavePricesWhileSaving();
-    expect(fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"))).toEqual([]);
-    land(response({ success: true }));
-    expect(await screen.findByRole("table", { name: "Service margins" })).toBeInTheDocument();
-  });
-
-  it("a price save that fails keeps Prices open and says why; the next tap leaves", async () => {
-    const land = await leavePricesWhileSaving();
-    land(response({ error: "Synthetic refusal" }, 500));
-    expect(await screen.findByText(/Save failed: .*Synthetic refusal/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Prices" })).toHaveAttribute("aria-current", "page");
-    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
-    expect(await screen.findByRole("table", { name: "Service margins" })).toBeInTheDocument();
-  });
-
-  const marginRequests = () => fetch.mock.calls.filter(([url]) => String(url).endsWith("/margin-check"));
-  function editPrice(value) {
-    fireEvent.click(screen.getAllByTitle("Click to edit")[0]);
-    fireEvent.change(screen.getByRole("spinbutton", { name: "" }), { target: { value } });
-    fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
-  }
-  // Opens Prices with every save held; the test lands them in the order it wants.
-  async function openPricesWithHeldSaves() {
-    const landings = [];
-    const answer = fetch.getMockImplementation();
-    fetch.mockImplementation(async (url, options = {}) => (options.method === "PUT" ? new Promise((resolve) => { landings.push(resolve); }) : answer(url, options)));
+    const held = holdSaves();
     renderPricing("");
-    fireEvent.click(await screen.findByText("Loaded labor rate"));
-    return landings;
-  }
-
-  it("Margins also waits for a price saved while the tab was already waiting", async () => {
-    const landings = await openPricesWithHeldSaves();
-    editPrice("42");
-    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
-    editPrice("43");
-    await waitFor(() => expect(landings).toHaveLength(2));
-    await act(async () => landings[0](response({ success: true })));
+    await openSetting();
+    typePrice("42"); // still in the box: the tap on the tab saves it
+    tap("Margins");
+    await waitFor(() => expect(held).toHaveLength(1));
+    expect(held[0].body.data).toEqual({ value: 42, enabled: true });
+    expect(screen.getByRole("button", { name: "Margins" })).toHaveAttribute("aria-current", "page");
     expect(marginRequests()).toEqual([]);
-    await act(async () => landings[1](response({ success: true })));
-    expect(await screen.findByRole("table", { name: "Service margins" })).toBeVisible();
+    await held[0].land({ success: true });
+    expect(await marginTable()).toBeVisible();
   });
 
-  it("a save that fails first does not hide that an earlier one is still on its way", async () => {
-    const landings = await openPricesWithHeldSaves();
-    editPrice("42");
-    editPrice("43");
-    await waitFor(() => expect(landings).toHaveLength(2));
-    await act(async () => landings[1](response({ error: "Synthetic refusal" }, 500)));
-    fireEvent.click(screen.getByRole("button", { name: "Margins" }));
+  it("Margins waits just the same when it opens with the browser's Back button", async () => {
+    const held = holdSaves();
+    renderPricing("?area=margins");
+    await marginTable();
+    tap("Prices");
+    await openSetting();
+    typePrice("42");
+    fireEvent.blur(screen.getByRole("spinbutton", { name: "" }));
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByText("Browser back"));
     await act(async () => {});
-    expect(marginRequests()).toEqual([]);
-    await act(async () => landings[0](response({ success: true })));
-    expect(screen.getByRole("button", { name: "Prices" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Margins" })).toHaveAttribute("aria-current", "page");
+    expect(marginRequests()).toHaveLength(1);
+    await held[0].land({ success: true });
+    expect(await marginTable()).toBeVisible();
+    expect(marginRequests()).toHaveLength(2);
+  });
+
+  it.each(["Margins", "Notices"])("a price save that fails shows on the %s tab too", async (tab) => {
+    const held = holdSaves();
+    renderPricing("");
+    await openSetting();
+    typePrice("42");
+    tap(tab);
+    await waitFor(() => expect(held).toHaveLength(1));
+    await held[0].land({ error: "Synthetic refusal" }, 500);
+    expect(await screen.findByText("Save failed: Loaded labor rate. Synthetic refusal")).toBeVisible();
+    expect(screen.getByRole("button", { name: tab })).toHaveAttribute("aria-current", "page");
+  });
+
+  it("reads the prices again each time the tab opens, so an edit builds on what is stored now", async () => {
+    const held = holdSaves();
+    renderPricing("");
+    await openSetting();
+    tap("Margins");
+    await marginTable();
+    pricingConfig = [{ ...startingConfig[0], data: { value: 39, enabled: true } }]; // approved elsewhere meanwhile
+    tap("Prices");
+    expect(await screen.findByText("39")).toBeVisible();
+    await waitFor(() => expect(screen.getByRole("switch")).toBeEnabled());
+    fireEvent.click(screen.getByRole("switch"));
+    await waitFor(() => expect(held).toHaveLength(1));
+    expect(held[0].body).toEqual({ data: { value: 39, enabled: false }, expected: { value: 39, enabled: true } });
+  });
+
+  it("closes a price box that the browser's Back button left open, and saves nothing", async () => {
+    const held = holdSaves();
+    renderPricing("?area=margins");
+    await marginTable();
+    tap("Prices");
+    await openSetting();
+    typePrice("42");
+    fireEvent.click(screen.getByText("Browser back"));
+    await marginTable();
+    tap("Prices");
+    await waitFor(() => expect(screen.getAllByTitle("Click to edit")[0]).toBeEnabled());
+    expect(screen.queryByRole("spinbutton", { name: "" })).not.toBeInTheDocument();
+    expect(held).toEqual([]);
   });
 
   it("an unsaved text edit is still there after a look at Margins", async () => {

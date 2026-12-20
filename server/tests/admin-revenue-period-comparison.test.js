@@ -26,6 +26,8 @@ async function revenueFor(period, date, records) {
         }
         return query;
       },
+      modify(fn, ...args) { fn(query, ...args); return query; },
+      whereNotExists() { return query; },
       leftJoin() { return query; },
       select() { return query; },
       whereNull() { return query; },

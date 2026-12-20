@@ -381,6 +381,20 @@ describe('reschedule proposal review', () => {
 });
 
 
+it('names a dismissed cancellation as a cancellation, and reports how many proposals are open', async () => {
+  const onOpenCount = vi.fn();
+  let open = [{ ...ROW, card_kind: 'cancel_proposal', one_tap_action: 'confirm_cancel', proposal: { quote: 'Please cancel it.' }, requested_window: null }];
+  adminFetch.mockImplementation(async (url) => {
+    if (url.endsWith('/dismiss')) { open = []; return { dismissed: true }; }
+    return { proposals: open, has_more: false, next_offset: 100 };
+  });
+  render(<RescheduleProposalCards ui={ui} onOpenCount={onOpenCount} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Dismiss proposal' }));
+  expect(await screen.findByRole('status')).toHaveTextContent('Dismissed the cancellation request. No appointment changed.');
+  expect(onOpenCount).toHaveBeenCalledWith(1);
+  expect(onOpenCount).toHaveBeenLastCalledWith(0);
+});
+
 it('requires an address to preview an appointment', async () => {
   adminFetch.mockResolvedValue({ ...FEED, proposals: [{ ...ROW, candidates: [{ ...FIRST, display_address: null }] }] });
   render(<RescheduleProposalCards ui={ui} />);

@@ -32,7 +32,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2026-09-05T15:00:00Z"));
   calls = [];
-  cards.summary = null;
+  Object.assign(cards, { summary: null, proposals: 0, refreshKey: null });
   localStorage.setItem("waves_admin_token", "t");
   vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
     calls.push({ url: String(url), method: options.method || "GET", body: options.body ? JSON.parse(options.body) : null });
@@ -52,10 +52,14 @@ afterEach(() => {
 // Follow-through has its own browser workflow; these tests isolate the legacy
 // ledger. The stub reports whatever summary a test hands it (null = the card
 // feed never loaded, which is also what a failed card request reports).
-const cards = vi.hoisted(() => ({ summary: null }));
+const cards = vi.hoisted(() => ({ summary: null, proposals: 0, refreshKey: null }));
 vi.mock("../../components/admin/AdminFollowThroughCards", async () => {
   const { useEffect } = await import("react");
-  return { default: ({ onSummary }) => { useEffect(() => { if (cards.summary) onSummary?.(cards.summary); }, [onSummary]); return null; } };
+  return { default: ({ onSummary, onProposalCount, refreshKey }) => {
+    cards.refreshKey = refreshKey;
+    useEffect(() => { if (cards.summary) onSummary?.(cards.summary); onProposalCount?.(cards.proposals); return () => onProposalCount?.(0); }, [onSummary, onProposalCount]);
+    return null;
+  } };
 });
 
 describe("OwedTabV2", () => {
@@ -300,6 +304,18 @@ describe("OwedTabV2", () => {
     expect(patch.body).toEqual({ action: "reopen", expected_at: "2026-09-04T15:00:00.123Z" });
     // The action reloads both lists.
     await waitFor(() => expect(calls.filter((c) => c.url.includes("/commitments/auto-closed"))).toHaveLength(2));
+    // The callback cards own a reopened callback: they read again at once, not at their next poll.
+    expect(cards.refreshKey).toBe(1);
+  });
+  it("does not say nothing is owed while a visit change waits above the list", async () => {
+    Object.assign(cards, { summary: { enabled: true, open: 0, overdue: 0, hasMore: false }, proposals: 1 });
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ commitments: [] }) })));
+    render(<OwedTabV2 />);
+    await screen.findByText("0 open");
+    expect(screen.queryByText(/Nothing owed/)).not.toBeInTheDocument();
+    // The customer's own promises have no visit changes above them.
+    fireEvent.change(screen.getByLabelText("Whose promises"), { target: { value: "customer" } });
+    expect(await screen.findByText(/Nothing owed/)).toBeInTheDocument();
   });
 
   it("describes a close a model judged from a person's text or call back, with the quote it rested on", async () => {

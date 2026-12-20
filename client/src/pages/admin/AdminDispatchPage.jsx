@@ -6,13 +6,7 @@
  *   - "Protocols"    — Service SOP library
  * Auto-Dispatch runs in the background; old diagnostic links still redirect.
  *
- * Per-tab URL state via ?tab=<key>. Default = board. Tabs that route into
- * DispatchPageV2 pass `activeTab` so its internal tab strip can stay
- * hidden (the top-level pill replaces it).
- *
- * Why a tab wrapper at /admin/dispatch (not sibling routes): one canonical
- * URL space for the dispatcher's primary surface — two top-level routes
- * would cause context-switch friction.
+ * The URL selects the workspace. Admins default to Board and technicians to Schedule.
  *
  * The legacy /admin/schedule route still works (App.jsx redirect) so
  * existing bookmarks land on the Schedule tab.
@@ -21,6 +15,7 @@
  */
 import React, {
   Suspense,
+  useRef,
   useState,
   useCallback,
 } from "react";
@@ -65,13 +60,7 @@ const SHELL_HEIGHT_CLASS = {
   [TABS.PROTOCOLS]: "min-h-full",
 };
 
-// Top-level tab → DispatchPageV2 internal activeTab. The schedule grid
-// inside DispatchPageV2 is keyed as 'board' (legacy), while every other
-// sub-tab key matches its top-level key 1:1.
-const innerActiveTabFor = (topTab) =>
-  topTab === TABS.SCHEDULE ? "board" : topTab;
-
-function DispatchTabContent({ tab, searchParams, protocolBarSlot, handleOpenCloseout, setOpenCreateHandler }) {
+function DispatchTabContent({ calendarRef, tab, searchParams, protocolBarSlot, handleOpenCloseout, setOpenCreateHandler }) {
   if (tab === TABS.BOARD) return <DispatchBoardPage onOpenCloseout={handleOpenCloseout} />;
   if (tab === TABS.PROTOCOLS) {
     return (
@@ -82,7 +71,8 @@ function DispatchTabContent({ tab, searchParams, protocolBarSlot, handleOpenClos
   }
   return (
     <DispatchPageV2
-      activeTab={innerActiveTabFor(tab)}
+      activeTab="board"
+      calendarRef={calendarRef}
       setOpenCreateHandler={setOpenCreateHandler}
     />
   );
@@ -109,14 +99,15 @@ export default function AdminDispatchPage() {
   const tabList = isAdmin ? TAB_LIST : TAB_LIST.filter((t) => !t.adminOnly);
   const navGridClassName = isAdmin ? "grid-cols-3" : "grid-cols-2";
 
-  const validTabKeys = tabList.map((t) => t.key);
-  // Fallback: Board for an admin, Schedule for a technician (Board is
-  // owner-only), for a tabless or not-allowed ?tab=.
-  const tab = validTabKeys.includes(searchParams.get(TAB_KEY))
-    ? searchParams.get(TAB_KEY)
-    : validTabKeys[0];
+  // The first allowed tab is Board for an admin or Schedule for a technician.
+  const tab = tabList.find((item) => item.key === searchParams.get(TAB_KEY))?.key ?? tabList[0].key;
+  const calendarRef = useRef(null);
   const setTab = (nextTab) => {
+    if (nextTab === tab) return;
     const next = new URLSearchParams(searchParams);
+    // Only the original Schedule link can launch a visit or booking action.
+    for (const key of ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId",
+      "appointment", "moveVisit", "completeService", "completeSheet"]) next.delete(key);
     next.set(TAB_KEY, nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -192,6 +183,7 @@ export default function AdminDispatchPage() {
           }
         >
           <DispatchTabContent
+            calendarRef={calendarRef}
             tab={tab}
             searchParams={searchParams}
             protocolBarSlot={protocolBarSlot}

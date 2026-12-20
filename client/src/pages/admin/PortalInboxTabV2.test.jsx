@@ -235,7 +235,7 @@ describe("Portal inbox tab", () => {
     mount();
     expect(await screen.findByText("Older than 14 days: 3 chat hand-offs and 2 requests")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close all older" }));
-    expect(screen.getByText("Close 5 items? Customers get no message.")).toBeInTheDocument();
+    expect(screen.getByText("Close all older items? Complaints and cancellations stay open. Customers get no message.")).toBeInTheDocument();
     expect(adminFetch).not.toHaveBeenCalledWith("/admin/portal-inbox/close-older", expect.anything());
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByText(/Customers get no message/)).not.toBeInTheDocument();
@@ -336,13 +336,27 @@ describe("Portal inbox tab", () => {
   it("Close all older clears the older rows too", async () => {
     mount();
     await screen.findByTestId("portal-older-list");
-    adminFetch.mockImplementation(async () => ({ closed: { chats: 3, requests: 2 } }));
+    adminFetch.mockImplementation(async (url) => (url === "/admin/portal-inbox"
+      ? listing({ olderItems: [], older: { chats: 0, requests: 0 } }) : { closed: { chats: 3, requests: 2 } }));
     fireEvent.click(screen.getByRole("button", { name: "Close all older" }));
     fireEvent.click(screen.getByRole("button", { name: "Close them" }));
     expect(await screen.findByText("Closed 5 items.")).toBeInTheDocument();
-    expect(screen.queryByTestId("portal-older-list")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("portal-older-list")).not.toBeInTheDocument());
     expect(screen.queryByText("Dana Backlog")).not.toBeInTheDocument();
     expect(screen.queryByText("Rey Archive")).not.toBeInTheDocument();
+  });
+
+  it("Close all older keeps the complaint the server left open on the list", async () => {
+    mount();
+    await screen.findByTestId("portal-older-list");
+    const complaint = { ...olderRequest, id: "req-complaint", category: "complaint", subject: "Ants came back" };
+    adminFetch.mockImplementation(async (url) => (url === "/admin/portal-inbox"
+      ? listing({ olderItems: [complaint], older: { chats: 0, requests: 1 } }) : { closed: { chats: 3, requests: 1 } }));
+    fireEvent.click(screen.getByRole("button", { name: "Close all older" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close them" }));
+    expect(await screen.findByText("Closed 4 items.")).toBeInTheDocument();
+    expect(await screen.findByText("Ants came back")).toBeInTheDocument();
+    expect(screen.getByText("Older than 14 days: 0 chat hand-offs and 1 request")).toBeInTheDocument();
   });
 
   it("treats a response with no olderItems as none (an older server)", async () => {
@@ -415,18 +429,21 @@ describe("Portal inbox tab", () => {
 
   it("counts older bookings in the Older line, lists them, and Close all older sums them", async () => {
     const olderBooking = { ...booking, id: "bell-old", createdAt: "2026-09-10T15:00:00.000Z", customer: { ...booking.customer, id: "cust-8", firstName: "Old", lastName: "Dropoff" } };
-    adminFetch.mockImplementation(async (url) => (url === "/admin/portal-inbox"
-      ? listing({ olderItems: [olderBooking], older: { chats: 0, requests: 0, bookings: 2 } })
-      : { closed: { chats: 0, requests: 0, bookings: 2 } }));
+    let left = { olderItems: [olderBooking], older: { chats: 0, requests: 0, bookings: 2 } };
+    adminFetch.mockImplementation(async (url) => {
+      if (url === "/admin/portal-inbox") return listing(left);
+      left = { olderItems: [], older: { chats: 0, requests: 0, bookings: 0 } };
+      return { closed: { chats: 0, requests: 0, bookings: 2 } };
+    });
     mount();
     expect(await screen.findByText("Older than 14 days: 0 chat hand-offs and 0 requests and 2 bookings not finished")).toBeInTheDocument();
     expect(screen.getByText("Showing 1 of 2 older items, newest first.")).toBeInTheDocument();
     expect(within(screen.getByTestId("portal-older-list")).getByText("Old Dropoff")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close all older" }));
-    expect(screen.getByText("Close 2 items? Customers get no message.")).toBeInTheDocument();
+    expect(screen.getByText("Close all older items? Complaints and cancellations stay open. Customers get no message.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close them" }));
     expect(await screen.findByText("Closed 2 items.")).toBeInTheDocument();
-    expect(screen.queryByTestId("portal-older-list")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByTestId("portal-older-list")).not.toBeInTheDocument());
   });
 
   it("marks an older booking handled: the row goes and the older bookings count drops", async () => {
@@ -680,7 +697,7 @@ describe("Portal inbox tab: answers in the portal", () => {
     mount();
     expect(await screen.findByText(/Older than 14 days: 1 chat hand-off and 0 requests and 2 portal messages/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close all older" }));
-    expect(screen.getByText("Close 3 items? Customers get no message.")).toBeInTheDocument();
+    expect(screen.getByText("Close all older items? Complaints and cancellations stay open. Customers get no message.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close them" }));
     expect(await screen.findByText("Closed 3 items.")).toBeInTheDocument();
   });

@@ -69,13 +69,15 @@ describe('computeDashboardAlertsUncached bounded concurrency & deterministic ord
       jest.doMock('../services/specialty-quote-alerts', () => ({
         appendSpecialtyQuoteAlerts: jest.fn(async () => {}),
       }));
+      jest.doMock('../services/intelligence-bar/dashboard-tools', () => ({
+        executeDashboardTool: jest.fn(() => delayResult(50, { over_60_count: 2, over_60_amount: 400 })),
+      }));
       jest.doMock('../models/db', () => {
         const makeChain = (table) => {
           const chain = new Proxy({}, {
             get(_target, prop) {
               if (prop === 'first') {
                 return () => {
-                  if (table === 'invoices') return delayResult(50, { count: '2', amount: '400' });
                   if (table === 'payments') return delayResult(10, { count: '1' });
                   return delayResult(5, null);
                 };
@@ -134,6 +136,9 @@ describe('computeDashboardAlertsUncached bounded concurrency & deterministic ord
       }));
       jest.doMock('../services/customer-dedupe', () => ({
         findDuplicateGroups: jest.fn(() => delayResult(10, [])),
+      }));
+      jest.doMock('../services/intelligence-bar/dashboard-tools', () => ({
+        executeDashboardTool: jest.fn(() => delayResult(10, { over_60_count: 0, over_60_amount: 0 })),
       }));
       jest.doMock('../models/db', () => {
         const makeChain = (table) => {

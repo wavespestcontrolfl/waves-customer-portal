@@ -102,7 +102,6 @@ import ScheduleBlockModal from "../../components/schedule/ScheduleBlockModal";
 import ScheduleListView from "../../components/schedule/ScheduleListView";
 import { getAdminUser } from "../../lib/adminAuth";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
-import HorizontalScroll from "../../components/HorizontalScroll";
 import useIsMobile from "../../hooks/useIsMobile";
 import { ActionFeedback, Button, cn } from "../../components/ui";
 import {
@@ -327,10 +326,7 @@ function slotDurationMinutes(start, end) {
 }
 
 
-const SCHEDULE_TABS = [
-  { id: "board", label: "Schedule" },
-  { id: "protocols", label: "Protocols" },
-];
+const NO_SCHEDULE_ACTIONS = new URLSearchParams();
 
 // The signed-in user scopes the Fast Complete attempts this device saves, as
 // Tech Home scopes them (staffIdForDevice), so either page finds them: the
@@ -478,15 +474,11 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
   return { visit, technicians, onProtocol, onEnRoute: isToday(date) ? null : onEnRoute, onRefresh };
 }
 
-function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, setActiveTab, viewMode,
+function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, viewMode,
   setViewMode, isMobile, shiftDate, onAppointment, children }) {
-  const changeView = (mode) => {
-    setViewMode(mode);
-    if (mode === "day") setActiveTab("board");
-  };
   if (phoneDay) return (
     <PhoneScheduleDay date={date} onSelect={setDate} onShiftDay={shiftDate}
-      onWeek={() => changeView("week")} onAppointment={onAppointment}>
+      onWeek={() => setViewMode("week")} onAppointment={onAppointment}>
       {children}
     </PhoneScheduleDay>
   );
@@ -509,14 +501,14 @@ function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, 
       )}
       {!isMobile && activeTab === "board" && (
         <div className="flex justify-center mb-4">
-          <ViewModeSelectorV2 viewMode={viewMode} onViewModeChange={changeView} />
+          <ViewModeSelectorV2 viewMode={viewMode} onViewModeChange={setViewMode} />
         </div>
       )}
       {isMobile && viewMode === "day" && <MobileDayStrip date={date} onSelect={setDate} />}
-      {activeTab === "board" && (
+      {isMobile && activeTab === "board" && (
         <div className="md:hidden mb-3 grid grid-cols-2 gap-1.5">
           {["day", "week"].map((mode) => (
-            <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => changeView(mode)}
+            <button type="button" key={mode} aria-pressed={viewMode === mode} onClick={() => setViewMode(mode)}
               className={cn(
                 "ui-btn-secondary inline-flex items-center justify-center text-14 font-medium px-2 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors",
                 viewMode === mode ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-ink-secondary border-zinc-300",
@@ -633,6 +625,29 @@ function PendingSchedule({ date, place, recent, outlet, day, onShiftDay, onToday
   );
 }
 
+// Remember the calendar while the parent renders Board or Protocols. An
+// incoming visit link still takes precedence, even for the same URL date.
+function useScheduleCalendar(activeTab, params, calendarRef, place) {
+  const linkedDate = params.get("date");
+  const validDate = /^\d{4}-\d{2}-\d{2}$/.test(linkedDate || "");
+  const [saved] = useState(() => {
+    const prior = calendarRef?.current;
+    if (prior?.linkedDate !== linkedDate || params.has("appointment") || params.has("completeService") || parseBookingLinkQuery(params)) return null;
+    return prior;
+  });
+  const [date, setDate] = useState(() => saved?.date ?? (validDate ? linkedDate : place?.options.date ?? formatDateISO(new Date())));
+  const [mode, setViewMode] = useState(() => {
+    if (saved) return saved.mode;
+    if (validDate) return "day";
+    if (place) return place.options.viewMode;
+    return typeof window !== "undefined" && window.matchMedia("(max-width: 767px)").matches ? "day" : "week";
+  });
+  useLayoutEffect(() => {
+    if (calendarRef) calendarRef.current = { date, mode, linkedDate };
+  }, [calendarRef, date, mode, linkedDate]);
+  return { date, setDate, viewMode: activeTab === "board" ? mode : "day", setViewMode };
+}
+
 function useScheduleCustomer(isAdminRole) {
   const navigate = useNavigate();
   const [sidebarService, setSelectedScheduleService] = useState(null);
@@ -649,7 +664,8 @@ function useScheduleCustomer(isAdminRole) {
 }
 
 export default function DispatchPageV2({
-  activeTab: controlledActiveTab,
+  activeTab: requestedTab = "board",
+  calendarRef,
   setOpenCreateHandler,
 } = {}) {
   const isMobile = useIsMobile();
@@ -657,61 +673,13 @@ export default function DispatchPageV2({
   const outlet = useOutletContext();
   const place = usePhoneListReturn(outlet, "schedule");
   const feedbackRetryEnabled = searchParams.get("feedback") === "1";
-  // Controlled mode: when AdminDispatchPage drives the active sub-tab via
-  // the top-level pill, the internal tab strip + mobile pills + More sheet
-  // are hidden and `setActiveTab` becomes a no-op.
-  const isControlled = controlledActiveTab !== undefined;
-  const [internalActiveTab, setInternalActiveTab] = useState("board");
-  const activeTab = isControlled ? controlledActiveTab : internalActiveTab;
-  const setActiveTab = isControlled ? () => {} : setInternalActiveTab;
-
-  // On mobile, desktopOnly tabs (Job Scores) are
-  // hidden from both the top row and the More sheet. If a returning user's
-  // persisted activeTab is one of those, snap back to 'board' so they don't
-  // land on a panel they can't navigate away from. Skip in controlled mode —
-  // the parent owns the active tab.
-  useEffect(() => {
-    if (isControlled || !isMobile) return;
-    const current = SCHEDULE_TABS.find((t) => t.id === activeTab);
-    if (current?.desktopOnly) setInternalActiveTab("board");
-  }, [isControlled, isMobile, activeTab]);
+  const activeTab = requestedTab === "schedule" ? "board" : requestedTab;
+  const scheduleParams = activeTab === "board" ? searchParams : NO_SCHEDULE_ACTIONS;
   // Day view layout: Grid (time grid) or Route (stop list per technician).
   const [dayLayout, setDayLayout] = useDayLayout();
   const [remindersState, setRemindersState] = useState({ reminders: [], active: [], busyId: null, onStatusChange: null });
   const [editingReminder, setEditingReminder] = useState(null);
-  // Default desktop to Week (multi-day grid); phones still open on Day,
-  // which is what techs and Virginia want when triaging in the field.
-  const [viewMode, setViewMode] = useState(() => {
-    // In controlled mode with a non-board sub-tab (Protocols / Job
-    // Scores), the panel only renders when
-    // viewMode === 'day'. Initialize to 'day' so deep-linking to those
-    // tabs (e.g. /admin/dispatch?tab=protocols) doesn't render the week
-    // calendar instead of the requested panel.
-    if (isControlled && controlledActiveTab !== "board") return "day";
-    // A ?date= deep link (e.g. the dashboard's Stale Visits card) targets one
-    // specific day — open Day view on it instead of the default week grid.
-    if (/^\d{4}-\d{2}-\d{2}$/.test(searchParams.get("date") || "")) return "day";
-    if (place) return place.options.viewMode;
-    if (typeof window === "undefined") return "week";
-    return window.matchMedia("(max-width: 767px)").matches ? "day" : "week";
-  });
-
-  // Same idea for *runtime* tab swaps from AdminDispatchPage's pill: if
-  // the parent flips activeTab to a non-board sub-tab while we're sitting
-  // on Week / 5-Day / Month, snap back to Day so the panel renders.
-  useEffect(() => {
-    if (!isControlled) return;
-    if (controlledActiveTab !== "board" && viewMode !== "day") {
-      setViewMode("day");
-    }
-  }, [isControlled, controlledActiveTab, viewMode]);
-  // Initial-load only (like ?customer=): a valid ?date= deep link opens the
-  // schedule on that day; navigating afterward doesn't rewrite the URL.
-  const [date, setDate] = useState(() => {
-    const linkedDate = searchParams.get("date");
-    if (/^\d{4}-\d{2}-\d{2}$/.test(linkedDate || "")) return linkedDate;
-    return place?.options.date ?? formatDateISO(new Date());
-  });
+  const { date, setDate, viewMode, setViewMode } = useScheduleCalendar(activeTab, searchParams, calendarRef, place);
   // Async refreshes may finish after the operator has moved to another day.
   // Keep the displayed date available to late modal callbacks and response
   // guards without tying fetchSchedule's identity to date changes.
@@ -760,7 +728,6 @@ export default function DispatchPageV2({
   );
   const openOnSiteMessages = useCallback((svc, contact) => { const next = buildOnSiteMessageTarget(isAdminRole, svc, contact); if (next) setMessageTarget(next); }, [isAdminRole]);
   const closeCustomerMessages = useCallback(() => setMessageTarget(null), []);
-  const scheduleTabs = SCHEDULE_TABS.filter((t) => !t.adminOnly || isAdminRole);
   const [closingVisitId, setClosingVisitId] = useState(null);
   const [projectService, setProjectService] = useState(null);
   // In-place project editor (owner ask 2026-07-13): a project-backed visit's
@@ -993,7 +960,16 @@ export default function DispatchPageV2({
   const [lastSavedVisit, setLastSavedVisit] = useState(null);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState("");
-  const [showMoreSheet, setShowMoreSheet] = useState(false);
+  const syncContext = useRef(0);
+  useLayoutEffect(() => {
+    syncContext.current += 1;
+    setSyncMsg("");
+  }, [date, activeTab]);
+  useEffect(() => {
+    if (!syncMsg) return undefined;
+    const timer = setTimeout(() => setSyncMsg(""), 5000);
+    return () => clearTimeout(timer);
+  }, [syncMsg]);
   // Aggregated stats from TimeGridDays for the currently-visible range
   // (Day / 5-Day / Week). null until the grid mounts and emits the first
   // batch — at which point we use these for the centered stats row so the
@@ -1135,9 +1111,9 @@ export default function DispatchPageV2({
   // Auto-Dispatch audit links open the existing appointment detail sheet.
   // Inspecting a move must never enter the completion or new-booking flows.
   useEffect(() => {
-    const id = searchParams.get("appointment");
+    const id = scheduleParams.get("appointment");
     if (!id) return;
-    const rawDate = searchParams.get("date");
+    const rawDate = scheduleParams.get("date");
     const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate || "") ? rawDate : null;
     if (targetDate && (date !== targetDate || viewMode !== "day")) {
       setViewMode("day");
@@ -1145,25 +1121,25 @@ export default function DispatchPageV2({
       return;
     }
     if (loading || !data || (targetDate && data.date && data.date !== targetDate)) return;
-    const next = new URLSearchParams(searchParams);
+    const next = new URLSearchParams(scheduleParams);
     next.delete("appointment");
     next.delete("moveVisit");
     setSearchParams(next, { replace: true });
     const visit = (data.services || []).find((service) => String(service.id) === id);
     if (canOpenMoveLink(visit, {
-      moveId: searchParams.get("moveVisit"), targetDate, dataDate: data.date, isAdminRole,
+      moveId: scheduleParams.get("moveVisit"), targetDate, dataDate: data.date, isAdminRole,
       offlineSnapshotAt, hasScheduleError, online: navigator.onLine,
     })) setRescheduleService(visit);
     else if (visit) setDetailService(visit);
     else setError(new Error("That appointment is no longer on this date. Find its current placement on the schedule."));
-  }, [searchParams, setSearchParams, loading, data, date, viewMode, isAdminRole, hasScheduleError, offlineSnapshotAt]);
+  }, [scheduleParams, setSearchParams, loading, data, date, viewMode, isAdminRole, hasScheduleError, offlineSnapshotAt]);
 
   useEffect(() => {
-    const link = parseBookingLinkQuery(searchParams);
+    const link = parseBookingLinkQuery(scheduleParams);
     if (!link) return;
     setBookingLinkFailed(false);
     if (link.chooseTime && showNewAppt) {
-      setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
+      setSearchParams(stripBookingLinkParams(scheduleParams), { replace: true });
       return;
     }
     let cancelled = false;
@@ -1183,17 +1159,17 @@ export default function DispatchPageV2({
       if (cancelled) return;
       if (!customer && (!link.bookFlag || link.chooseTime)) {
         setBookingLinkFailed(link.chooseTime);
-        setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
+        setSearchParams(stripBookingLinkParams(scheduleParams), { replace: true });
         return;
       }
       setNewApptDefaults(buildBookingLinkDefaults(link, customer, ++bookLinkSeqRef.current));
       setShowNewAppt(true);
-      setSearchParams(stripBookingLinkParams(searchParams), { replace: true });
+      setSearchParams(stripBookingLinkParams(scheduleParams), { replace: true });
     })();
     return () => {
       cancelled = true;
     };
-  }, [searchParams, setSearchParams, showNewAppt]);
+  }, [scheduleParams, setSearchParams, showNewAppt]);
 
   // Book it: open the New appointment modal on the held day and time. The
   // customer is preloaded only when the call is linked to one (the short
@@ -1224,14 +1200,15 @@ export default function DispatchPageV2({
     setHeldVisits((rows) => rows.filter((r) => r.call_log_id !== row.call_log_id)); setScheduleRefreshKey((k) => k + 1);
   }, []);
 
-  // Mobile only exposes Day + Week. Snap back if user loaded with 5day/month.
+  // Only Day and Week are reachable on a phone.
   useEffect(() => {
-    if (isMobile && (viewMode === "5day" || viewMode === "month")) {
+    if (isMobile && !["day", "week"].includes(viewMode)) {
       setViewMode("week");
     }
   }, [isMobile, viewMode]);
 
   const syncDispatchAI = async () => {
+    const context = syncContext.current;
     setSyncing(true);
     setSyncMsg("");
     try {
@@ -1240,12 +1217,9 @@ export default function DispatchPageV2({
         date,
         token: localStorage.getItem("waves_admin_token"),
       });
-      setSyncMsg(
-        d.message || `Synced ${d.bridge?.synced || 0} jobs from schedule`,
-      );
-      setTimeout(() => setSyncMsg(""), 5000);
+      if (context === syncContext.current) setSyncMsg(d.message || `Synced ${d.bridge?.synced || 0} jobs from schedule`);
     } catch (error) {
-      setSyncMsg(error?.message || "Sync failed");
+      if (context === syncContext.current) setSyncMsg(error?.message || "Sync failed");
     }
     setSyncing(false);
   };
@@ -1407,7 +1381,7 @@ export default function DispatchPageV2({
   }, [data?.visitCloseout, stationMapOff, stationSheetOn]);
 
   useCompleteServiceDeepLink({
-    searchParams, setSearchParams, date, viewMode, setViewMode, setDate, data, loading, handleComplete, completedVisitOwesCompletion,
+    searchParams: scheduleParams, setSearchParams, date, viewMode, setViewMode, setDate, data, loading, handleComplete, completedVisitOwesCompletion,
   });
 
   const handleEnRoute = useCallback(
@@ -1531,8 +1505,8 @@ export default function DispatchPageV2({
     else setDate(addMonthsISO(date, dir));
   }
 
-  const isReferencePanel = activeTab !== "board" && viewMode === "day";
-  const onDayBoard = activeTab === "board" && viewMode === "day";
+  const isReferencePanel = activeTab !== "board";
+  const onDayBoard = !isReferencePanel && viewMode === "day";
   const phoneDay = isMobile && isAdminRole && onDayBoard;
   const dayReady = onDayBoard && data?.date === date && !loading && !error;
   useTabReady("schedule", dayReady, !offlineSnapshotAt);
@@ -1738,30 +1712,6 @@ export default function DispatchPageV2({
         </div>
       )}
 
-      {/* Mobile: Schedule + More pills. Hidden in controlled mode (top-level
-          pill in AdminDispatchPage replaces them). */}
-      {!isControlled && viewMode === "day" && (
-        <div className="md:hidden mb-4 flex items-center gap-2">
-          {" "}
-          <button
-            onClick={() => setActiveTab("board")}
-            aria-pressed={activeTab === "board"}
-            className="ui-btn-secondary flex-1 inline-flex items-center justify-center text-14 font-medium px-3 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors"
-          >
-            Schedule
-          </button>{" "}
-          <button
-            onClick={() => setShowMoreSheet(true)}
-            aria-pressed={activeTab !== "board"}
-            className="ui-btn-secondary flex-1 inline-flex items-center justify-center text-14 font-medium px-3 h-11 rounded-sm border-hairline border-solid u-focus-ring transition-colors"
-          >
-            {activeTab === "board"
-              ? "More"
-              : scheduleTabs.find((t) => t.id === activeTab)?.label || "More"}
-          </button>{" "}
-        </div>
-      )}
-
       {/* Centered stats badges — schedule grid sub-tab on Day / 5-Day /
           Week (Month uses MonthViewV2 which has its own summary), desktop
           only. Day uses the single-day services fetch; multi-day views
@@ -1828,13 +1778,13 @@ export default function DispatchPageV2({
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}
         owesCompletion={completionResumeMarked}
       >
-      <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
-        activeTab={activeTab} setActiveTab={setActiveTab} viewMode={viewMode} setViewMode={setViewMode}
+      {(!isMobile || activeTab !== "protocols") && <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
+        activeTab={activeTab} viewMode={viewMode} setViewMode={setViewMode}
         isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect}>
         <RainOutRouteButton verifiedRole={verifiedRole} enabled={safeData.rainoutBatchMover}
           activeTab={activeTab} viewMode={viewMode} onClick={() => setShowBatchRainOut(true)} />
-        <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />
-      </DispatchDateControls>
+        {!isReferencePanel && <ScheduleBlockButton verifiedRole={verifiedRole} onClick={() => setShowBlockModal(true)} />}
+      </DispatchDateControls>}
       {syncMsg && <div className="text-14 text-ink-secondary mb-2">{syncMsg}</div>}
       </RouteFocus>
       {showNewAppt && (
@@ -2022,100 +1972,10 @@ export default function DispatchPageV2({
         />
       )}
 
-      {/* Tabs bar — day view only, and only when this page owns its own
-          activeTab state. In controlled mode AdminDispatchPage's top-level
-          pill is the single source of truth so we don't render a duplicate
-          strip here. */}
-      {!isControlled && viewMode === "day" && (
-        <>
-          {/* Desktop: tab strip — same separate-pill style as ViewModeSelectorV2
-              (Day / 5-Day / Week / Month) so the two rows of selectors read
-              consistently. */}
-          <div className="hidden md:block mb-5">
-            {" "}
-            <HorizontalScroll
-              gap={6}
-              edgeBleed={4}
-              style={{ paddingBottom: 0 }}
-            >
-              {scheduleTabs.map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => setActiveTab(t.id)}
-                  aria-pressed={activeTab === t.id}
-                  className="ui-btn-secondary h-8 px-3 text-14 font-medium rounded-sm border-hairline border-solid whitespace-nowrap flex-shrink-0 u-focus-ring transition-colors"
-                >
-                  {t.label}
-                </button>
-              ))}
-            </HorizontalScroll>{" "}
-          </div>{" "}
-        </>
-      )}
-
-      {/* Mobile "More" bottom sheet */}
-      {showMoreSheet && createPortal(
-        <div
-          className="fixed inset-0 z-[120] md:hidden"
-          role="dialog"
-          aria-modal="true"
-        >
-          {" "}
-          <div
-            className="absolute inset-0 bg-zinc-900/30"
-            onClick={() => setShowMoreSheet(false)}
-          />{" "}
-          <div
-            className="absolute inset-x-0 bottom-0 bg-white rounded-t-md border-t border-hairline border-zinc-200"
-            style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-          >
-            {" "}
-            <div className="px-4 pt-3 pb-2 flex items-center justify-between border-b border-hairline border-zinc-200">
-              {" "}
-              <span className="text-14 font-medium text-ink-secondary">
-                Switch tool
-              </span>{" "}
-              <button
-                onClick={() => setShowMoreSheet(false)}
-                className="inline-flex items-center justify-center h-11 w-11 -mr-3 border-0 bg-transparent text-ink-secondary u-focus-ring"
-              >
-                ×
-              </button>{" "}
-            </div>{" "}
-            <div className="py-2">
-              {scheduleTabs.filter((t) => !t.desktopOnly).map((t) => (
-                <button
-                  key={t.id}
-                  onClick={() => {
-                    setActiveTab(t.id);
-                    setShowMoreSheet(false);
-                  }}
-                  className={cn(
-                    "w-full flex items-center justify-between px-4 h-12 border-0 text-14 text-left u-focus-ring transition-colors",
-                    activeTab === t.id
-                      ? "bg-zinc-50 text-zinc-900 font-medium"
-                      : "bg-white text-ink-primary hover:bg-zinc-50",
-                  )}
-                >
-                  {" "}
-                  <span>{t.label}</span>
-                  {activeTab === t.id && (
-                    <span className="text-14 font-medium text-ink-tertiary">
-                      Active
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>{" "}
-          </div>{" "}
-        </div>,
-        document.body,
-      )}
       <DispatchStagedHoldStrip services={services} operatorId={fastCompleteOperatorId} request={adminFetch} onOpenService={handleComplete} onCommitted={refreshScheduleSilently} />
-      {viewMode === "day" && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
+      {onDayBoard && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
-      {/* Non-board tabs — V2 monochrome panels (Protocols). */}
-      {viewMode === "day" && activeTab === "protocols" && (
+      {activeTab === "protocols" && (
         <Suspense
           fallback={
             <div className="py-10 text-center text-14 text-ink-secondary">

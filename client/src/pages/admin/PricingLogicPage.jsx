@@ -38,7 +38,7 @@ const af = (p, o = {}) =>
 
 export const MARGIN_SAMPLE = { lotSqFt: 10000, homeSqFt: 2000, lawnSqFt: 5000, bedArea: 1500, tier: "gold" };
 
-export function MarginCalculator({ sample, onSampleChange }) {
+export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
   const { lotSqFt, homeSqFt, lawnSqFt, bedArea, tier } = sample;
   const change = (field, value) => onSampleChange({ ...sample, [field]: value });
   const [margins, setMargins] = useState(null);
@@ -47,6 +47,7 @@ export function MarginCalculator({ sample, onSampleChange }) {
   const fetchMargins = async () => {
     setLoading(true);
     try {
+      await lastPriceRequest.current; // a price can still be on its way
       const data = await af("/admin/pricing-config/margin-check", {
         method: "POST",
         body: JSON.stringify({

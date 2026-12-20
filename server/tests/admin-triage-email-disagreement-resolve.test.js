@@ -80,8 +80,9 @@ function makeFakeDb(seed = {}) {
       whereRaw(sql) {
         // The street-level address-hold exclusion: none of these fixtures holds one.
         if (sql.includes('street_level_address')) return api;
-        if (sql !== "payload->'reschedule_proposal' IS NULL") throw new Error(`Unsupported test query: ${sql}`);
-        rawPredicates.push((row) => row.payload?.reschedule_proposal == null);
+        const staged = /^payload->'(reschedule_proposal|cancel_proposal)' IS NULL$/.exec(sql);
+        if (!staged) throw new Error(`Unsupported test query: ${sql}`);
+        rawPredicates.push((row) => row.payload?.[staged[1]] == null);
         return api;
       },
       whereNull(col) { eq[col] = null; return api; },
