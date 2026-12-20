@@ -15,7 +15,6 @@ import {
   Gavel,
   Gift,
   Home,
-  KeyRound,
   Landmark,
   LayoutDashboard,
   Megaphone,
@@ -86,14 +85,6 @@ export const ADMIN_NAV_ITEMS = {
     path: "/admin/customers",
     label: "Customers",
     icon: Users,
-  },
-  gateCodes: {
-    id: "gateCodes",
-    path: "/admin/customers/gate-codes",
-    label: "Gate codes",
-    icon: KeyRound,
-    adminOnly: true,
-    keywords: ["gate", "gate code", "neighborhood", "community", "access", "customers"],
   },
   pipeline: {
     id: "pipeline",
@@ -393,7 +384,7 @@ const NAV_SECTION_DEFINITIONS = [
   { section: "Money", itemIds: ["invoices", "recovery", "payers", "banking", "taxes", "books"] },
   { section: "Field", itemIds: FIELD_OPS_ITEM_IDS },
   { section: "Growth", itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals", "bids", "priceMatch"] },
-  { section: "Team & System", itemIds: ["staff", "recruiting", "contracts", "gateCodes", "agents", "settings"] },
+  { section: "Team & System", itemIds: ["staff", "recruiting", "contracts", "agents", "settings"] },
 ];
 
 // Order on the mobile bottom bar:
@@ -510,7 +501,7 @@ const WORKSPACE_GROUPS = [
     id: "teamSystem",
     label: "Team & System",
     icon: Users,
-    itemIds: ["staff", "recruiting", "contracts", "gateCodes", "agents", "settings"],
+    itemIds: ["staff", "recruiting", "contracts", "agents", "settings"],
     section: "Manage",
   },
 ];
@@ -520,7 +511,7 @@ const WORKSPACE_GROUPS = [
 const MOBILE_BUSINESS_GROUPS = [
   { id: "money", label: "Money", icon: Landmark, itemIds: ["invoices", "alerts", "dashboard", "recovery", "payers", "banking", "taxes", "books"] },
   { id: "fieldOps", label: "Field", icon: Wrench, itemIds: ["today", ...FIELD_OPS_ITEM_IDS] },
-  { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "priceMatch", "contracts", "gateCodes"] },
+  { id: "salesExtras", label: "Sales", icon: ClipboardList, itemIds: ["pipeline", "bids", "priceMatch", "contracts"] },
   { id: "growth", label: "Growth", icon: Megaphone, itemIds: ["reviews", "seo", "ppc", "blog", "newsletter", "social", "referrals"] },
   { id: "team", label: "Team", icon: Users, itemIds: ["staff", "recruiting"] },
 ];
@@ -640,7 +631,6 @@ const TECH_ALLOWED_PATH_PREFIXES = [
 
 const OWNER_ONLY_NESTED_PATHS = [
   "/admin/customers/duplicates",
-  "/admin/customers/gate-codes",
   "/admin/customers/new",
   "/admin/settings/pest-pressure",
 ];
@@ -679,13 +669,5 @@ export function isAdminNavItemActive(item, pathname, search = "", { fieldView = 
     }
     return pathname === "/admin/more" || ADMIN_ROOT_PREFIX_RE.test(pathname);
   }
-  if (!pathname.startsWith(`${itemPathname}/`)) return false;
-  // A nested route that is its own destination (Customers → Gate codes)
-  // belongs to that destination alone, never to its parent as well.
-  return !Object.values(ADMIN_NAV_ITEMS).some((other) => {
-    const otherPathname = pathnameFor(other.path);
-    return otherPathname
-      && otherPathname.startsWith(`${itemPathname}/`)
-      && (pathname === otherPathname || pathname.startsWith(`${otherPathname}/`));
-  });
+  return pathname.startsWith(`${itemPathname}/`);
 }

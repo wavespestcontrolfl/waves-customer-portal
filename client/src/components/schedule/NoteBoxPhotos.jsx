@@ -12,7 +12,8 @@
 // otherwise).
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Camera, Mic, MicOff } from 'lucide-react';
+import { Camera } from 'lucide-react';
+import { MicGlyph } from '../tech/DictationButton';
 import useModalFocus from '../../hooks/useModalFocus';
 import useSpeechDictation from '../../hooks/useSpeechDictation';
 
@@ -410,24 +411,11 @@ function CaptionEditor({ index, initial, disabled, micBusy, palette, button, dic
               onClick={dictation.toggle}
               disabled={locked || dictation.uploading || (micBusy && !dictation.listening)}
               aria-label={dictation.listening ? 'Stop describing by voice' : 'Describe by voice'}
-              style={{
-                position: 'absolute',
-                top: '50%',
-                right: 6,
-                transform: 'translateY(-50%)',
-                width: 36,
-                height: 36,
-                borderRadius: '50%',
-                border: `1px solid ${dictation.listening ? palette.danger : palette.border}`,
-                background: dictation.listening ? palette.danger : palette.card,
-                color: dictation.listening ? palette.onDanger : palette.text,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                cursor: 'pointer',
-              }}
+              aria-pressed={dictation.listening}
+              className="ui-mic"
+              style={{ '--mic-size': '36px', position: 'absolute', top: '50%', right: 6, transform: 'translateY(-50%)' }}
             >
-              {dictation.listening ? <MicOff size={15} strokeWidth={2.2} /> : <Mic size={15} strokeWidth={2.2} />}
+              <MicGlyph size={18} />
             </button>
           )}
         </span>

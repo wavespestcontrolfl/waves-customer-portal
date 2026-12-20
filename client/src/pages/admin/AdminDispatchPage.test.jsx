@@ -7,9 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
-  default: ({ sections, activeKey, onSectionChange, ariaLabel, actions = [], beforeSections }) => (
+  default: ({ sections, activeKey, onSectionChange, ariaLabel, actions = [], beforeSections, secondarySections = [], secondaryAriaLabel }) => (
     <div>
       {beforeSections}
+      {secondarySections.length > 0 && (
+        <nav aria-label={secondaryAriaLabel}>
+          {secondarySections.map(({ key, label }) => <button key={key} type="button">{label}</button>)}
+        </nav>
+      )}
       <nav aria-label={ariaLabel}>
         {actions.map(({ label, onClick }) => <button key={label} onClick={onClick}>{label}</button>)}
         {sections.map(({ key, label, className }) => (
@@ -32,6 +37,19 @@ vi.mock("./ReportArchivePanel", () => ({ default: () => <div>Past service report
 
 vi.mock("../../components/protocols/ProtocolGlancePanel", () => ({
   default: () => <div>Shared protocol library workspace</div>,
+}));
+
+vi.mock("./NeighborhoodGateCodesPage", () => ({
+  default: ({ renderHubHeader }) => (
+    <div>
+      {renderHubHeader({
+        secondarySections: [{ key: "neighborhoods", label: "Neighborhoods" }],
+        secondaryAriaLabel: "Gate codes view",
+        actions: [{ label: "+ New gate code" }],
+      })}
+      <div>Gate code directory</div>
+    </div>
+  ),
 }));
 
 vi.mock("./DispatchBoardPage", () => ({
@@ -146,10 +164,10 @@ describe("AdminDispatchPage", () => {
     expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
   });
 
-  it("exposes Board, Schedule, and Protocols only for an admin", () => {
+  it("exposes Board, Schedule, Protocols and Gate codes only for an admin", () => {
     renderSchedule("/admin/dispatch?tab=schedule");
 
-    for (const label of ["Board", "Schedule", "Protocols", "Reports"]) {
+    for (const label of ["Board", "Schedule", "Protocols", "Gate codes", "Reports"]) {
       expect(screen.getByRole("button", { name: label })).not.toHaveClass("hidden");
     }
     for (const retired of ["Scores", "Capacity", "Scorecard"]) {
@@ -172,7 +190,7 @@ describe("AdminDispatchPage", () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=revenue");
 
-    for (const label of ["Board", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
+    for (const label of ["Board", "Gate codes", "Matching", "Booking", "Insights", "Scores", "Capacity", "Scorecard"]) {
       expect(screen.queryByRole("button", { name: label })).not.toBeInTheDocument();
     }
     for (const label of ["Schedule", "Protocols", "Reports"]) {
@@ -181,6 +199,23 @@ describe("AdminDispatchPage", () => {
     expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
     expect(screen.queryByText("Dispatch board workspace")).not.toBeInTheDocument();
   });
+  it("opens Gate codes as a Schedule tab under one header, with its views and its own action", async () => {
+    renderSchedule("/admin/dispatch?tab=gate-codes&view=found");
+    expect(await screen.findByText("Gate code directory")).toBeInTheDocument();
+    expect(screen.getAllByRole("navigation", { name: "Schedule section" })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Gate codes" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("navigation", { name: "Gate codes view" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "+ New gate code" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Appointment" })).not.toBeInTheDocument();
+  });
+
+  it("keeps a technician out of the Gate codes tab", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    renderSchedule("/admin/dispatch?tab=gate-codes");
+    expect(await screen.findByText(/Dispatch workspace:/)).toBeInTheDocument();
+    expect(screen.queryByText("Gate code directory")).not.toBeInTheDocument();
+  });
+
   it("opens the past service reports for a technician", async () => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
     renderSchedule("/admin/dispatch?tab=reports");

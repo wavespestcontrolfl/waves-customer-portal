@@ -1274,7 +1274,7 @@ export default function ReferralsPageV2() {
   return (
     <div>
       {" "}
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         title="Referrals"
         icon={Gift}
         sections={REFERRALS_TAB_GROUPS.map((g) =>

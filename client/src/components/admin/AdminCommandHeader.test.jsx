@@ -49,7 +49,6 @@ describe("AdminCommandHeader heading hierarchy", () => {
     ["Services", "Services"],
     ["Recovery", "Billing recovery"],
     ["Social", "Social media"],
-    ["Gate codes", "Neighborhood gate codes"],
     ["Matching", "Price match"],
   ])("keeps %s accessible without an empty header row", (phoneTitle, title) => {
     const { container } = render(
@@ -108,7 +107,7 @@ describe("AdminCommandHeader heading hierarchy", () => {
         secondaryActiveKey="a" onSecondaryChange={onSecondary} />);
       expect(screen.queryByRole("combobox")).toBeNull();
       const navs = screen.getAllByRole("navigation");
-      let width = 200;
+      const width = 200;
       for (const nav of navs) {
         Object.defineProperties(nav, { scrollWidth: { value: 300 }, clientWidth: { get: () => width } });
         Object.defineProperty(nav.parentElement, "clientWidth", { get: () => width });
@@ -119,22 +118,18 @@ describe("AdminCommandHeader heading hierarchy", () => {
         () => ({ left: 170 - first.scrollLeft, right: 265 - first.scrollLeft, width: 95 });
       act(() => observers.forEach(sync => sync()));
       expect(first.scrollLeft).toBeGreaterThanOrEqual(65);
-      const menu = screen.getByRole("combobox", { name: "Choose Staff section" });
-      expect(menu).toHaveDisplayValue("Schedule");
-      fireEvent.change(menu, { target: { value: "2" } });
-      expect(onChange).toHaveBeenCalledWith(2);
-      fireEvent.change(screen.getByRole("combobox", { name: "Choose Staff sub-section" }), { target: { value: "1" } });
-      expect(onSecondary).toHaveBeenCalledWith("b");
-      width = 500;
-      act(() => observers.forEach(sync => sync()));
       expect(screen.queryByRole("combobox")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+      expect(onChange).toHaveBeenCalledWith(0);
+      fireEvent.click(screen.getByRole("button", { name: "Week" }));
+      expect(onSecondary).toHaveBeenCalledWith("b");
       unmount();
     } finally {
       vi.unstubAllGlobals();
     }
   });
 
-  it("hides both section pickers when hideSectionPicker is set while keeping active reveal", () => {
+  it("scrolls both section rows to the active section and shows no section picker", () => {
     const observers = [];
     vi.stubGlobal("ResizeObserver", class {
       constructor(sync) { observers.push(sync); }
@@ -142,7 +137,7 @@ describe("AdminCommandHeader heading hierarchy", () => {
       disconnect() {}
     });
     try {
-      const { unmount } = render(<AdminCommandHeader title="SEO" hideSectionPicker
+      const { unmount } = render(<AdminCommandHeader title="SEO"
         sections={[{ key: "a", label: "Overview" }, { key: "b", label: "Content" }]} activeKey="b"
         secondarySections={[{ key: "x", label: "Audit" }, { key: "y", label: "Rankings" }]} secondaryActiveKey="y" />);
       const navs = screen.getAllByRole("navigation");

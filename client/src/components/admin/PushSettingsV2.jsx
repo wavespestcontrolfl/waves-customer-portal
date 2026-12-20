@@ -84,7 +84,7 @@ const BELL_CATEGORY_LABELS = {
   visit_prep_photos: "Customer photos before a visit",
   truck_kit: "Truck check tool issues",
   truck_photo_check: "Truck photo check reviews",
-  access_codes: "Gate codes found in messages",
+  access_codes: "Gate codes for the office to review",
   alert: "Operational alerts",
   system: "System events",
   service: "Service events",

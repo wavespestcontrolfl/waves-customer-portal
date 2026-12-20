@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
 import { ArrowLeft, Leaf } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import ActionSlider from "../../components/admin/ActionSlider";
 import {
   ActionFeedback,
   Badge,
@@ -514,6 +515,12 @@ export default function LawnAssessmentPanel({ embedded = false }) {
   const updateProfileField = (key, value) =>
     setTurfProfile((prev) => ({ ...prev, [key]: value }));
 
+  const startAssessment = (c) => {
+    startView();
+    setSelectedCustomer(c);
+    setStep("capture");
+  };
+
   const backToSelect = () => {
     startView();
     setStep("select");
@@ -573,11 +580,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    startView();
-                    setSelectedCustomer(c);
-                    setStep("capture");
-                  }}
+                  onClick={() => startAssessment(c)}
                   className="min-h-[48px] w-full sm:w-auto flex-1 min-w-0 whitespace-normal [overflow-wrap:anywhere] cursor-pointer rounded-[10px] border-0 bg-transparent p-0 text-left u-focus-ring"
                 >
                   <div className="min-w-0 [overflow-wrap:anywhere] text-ui-body font-medium text-ink-primary">
@@ -601,24 +604,15 @@ export default function LawnAssessmentPanel({ embedded = false }) {
                       Last: {new Date(c.lastAssessment).toLocaleDateString()}
                     </span>
                   )}
-                  <Button
-                    density="touch"
-                    onClick={() => {
-                      setSelectedCustomer(c);
-                      loadTurfProfile(c.id);
-                    }}
-                  >
-                    Profile
-                  </Button>
-                  <Button
-                    density="touch"
-                    onClick={() => {
-                      loadHistory(c.id);
-                      setSelectedCustomer(c);
-                    }}
-                  >
-                    History
-                  </Button>
+                  <ActionSlider
+                    label="Customer actions"
+                    className="max-w-full"
+                    actions={[
+                      { key: "assess", label: "New Assessment", density: "touch", onClick: () => startAssessment(c) },
+                      { key: "profile", label: "Profile", density: "touch", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
+                      { key: "history", label: "History", density: "touch", onClick: () => { loadHistory(c.id); setSelectedCustomer(c); } },
+                    ]}
+                  />
                 </div>
               </Card>
             ))}

@@ -1050,6 +1050,17 @@ is left out of `total` and `counts`; `unsortedTotal` counts it. The bar tool ret
 
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).
+**A gate code saved at a home with no neighborhood** (owner 2026-12-20, "save the code to the home, but also let admin know that you
+need to add the neighborhood"; `server/services/visit-home-gate-code.js`, raised by `POST /admin/neighborhood-access/visits/:visitId/entries`
+when the stop is in no active neighborhood). The code is saved as that home's own standing gate code and is live at once on that
+customer's stops. One bell per home: category `access_codes`, headline "Customers — add Sample Owner's neighborhood", why "A gate code was
+saved at this home on a visit; other stops there get it once the home is placed.", link the customer's record
+(`/admin/customers?customerId=<id>`, where the neighborhood picker is), subject the customer, done-when `home_placed`, who `person`,
+dedupeKey `home-gate-code-unplaced:<property id>` (a second code at the same home dedupes onto the open row). It does not ring when the
+office already decided the home's neighborhood (`neighborhood_source = 'office'`, linked or cleared). The office pick
+(`PUT /admin/neighborhood-access/properties/:propertyId/neighborhood`, a link or a clear) closes it (`closeAdminAlertKeys`); a home the
+county lookup places later keeps its row until a person marks it done. The bell never carries the code.
+
 Its area is inferred from the admin page its link opens, else from the category, its severity is `broken` only for a
 `FIX` digest (for a digest with no stamped kind, the legacy title prefix decides: `FIX:` broken,
 `ACT:` / `[Review]` needs-you, `FYI:` / `OK:` fyi and left out), a registry event whose rule declares severity `fyi` (a payment received, a job completed) is `fyi` and left out, its who is `person` (an engineering digest is `claude`), its subject is read

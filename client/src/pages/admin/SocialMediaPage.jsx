@@ -430,7 +430,7 @@ export default function SocialMediaPage() {
   return (
     <UiSurface density="comfortable" className="max-w-[1300px] mx-auto text-ui-body text-ink-primary">
       {" "}
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         title="Social media"
         icon={Share2}
         sections={SOCIAL_TAB_GROUPS.map((g) => ({

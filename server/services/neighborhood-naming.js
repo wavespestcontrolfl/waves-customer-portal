@@ -272,8 +272,11 @@ async function runNamingPass({
 const UNPLACED_LIMIT = 300;
 const ZIP_MISMATCH_SQL = `CASE WHEN ${FRESH_SQL} AND jsonb_typeof(p.neighborhood_naming->'zip_mismatch') = 'object'
   THEN p.neighborhood_naming->'zip_mismatch' END`;
-const SAVED_CODE_SQL = `EXISTS (SELECT 1 FROM property_preferences pp
-  WHERE pp.customer_id = p.customer_id AND btrim(coalesce(pp.neighborhood_gate_code, '')) <> '')`;
+// A multi-home account's gate code is kept on its own home, never the profile.
+const SAVED_CODE_SQL = `(EXISTS (SELECT 1 FROM property_preferences pp
+  WHERE pp.customer_id = p.customer_id AND btrim(coalesce(pp.neighborhood_gate_code, '')) <> '')
+  OR EXISTS (SELECT 1 FROM customer_access_codes ac
+  WHERE ac.property_id = p.id AND ac.kind = 'neighborhood_gate' AND ac.status = 'active' AND ac.life = 'standing'))`;
 
 async function unplacedHomes() {
   const rows = await liveHomes()

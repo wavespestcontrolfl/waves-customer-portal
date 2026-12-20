@@ -374,9 +374,7 @@ export default function AiChartsPanel({ active = true }) {
         {active && (
           <DictationButton
             onAppend={(t) => setPrompt((p) => (p ? `${p} ${t}` : t))}
-            palette={{ accent: "#18181B", muted: "#A1A1AA", red: "#C8312F", card: "#FFFFFF" }}
             title="Dictate"
-            size={44}
           />
         )}
         <input

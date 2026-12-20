@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Mic, MicOff } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { tidyDictationText } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
-import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble } from "../tech/DictationButton";
+import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble, MicGlyph } from "../tech/DictationButton";
 
 function spliceComposerWithCaret(base, start, end, snippet) {
   const text = String(base || "");
@@ -352,17 +352,18 @@ export function SmsMicButton({ dictation, listening, disabled, onClick }) {
   const label = dictationButtonLabel({ starting, uploading, listening, title: "Start voice dictation" });
   const busyIcon = starting || uploading;
   return (
-    <Button
-      variant={listening ? "danger" : "secondary"}
+    <button
+      type="button"
       onClick={onClick}
       disabled={disabled || uploading}
       aria-busy={busyIcon || undefined}
       aria-label={label}
       title={label}
-      className={`sms-writing-tool ui-icon-action${listening || starting ? " animate-pulse" : ""}`}
+      aria-pressed={listening}
+      className={`sms-writing-tool ui-mic u-focus-ring${listening || starting ? " animate-pulse" : ""}`}
     >
-      {busyIcon ? <Loader2 size={16} strokeWidth={2.2} className="animate-spin" /> : listening ? <MicOff size={16} strokeWidth={2.2} /> : <Mic size={16} strokeWidth={2.2} />}
-    </Button>
+      {busyIcon ? <Loader2 size={20} strokeWidth={2.2} className="animate-spin" /> : <MicGlyph />}
+    </button>
   );
 }
 
@@ -386,14 +387,13 @@ function SmsLivePreviewBar({ dictation }) {
             elapsedSeconds={dictation.elapsedSeconds}
             audioLevel={dictation.audioLevel}
             onCancel={dictation.abandon}
-            migrated
           />
           <span className="text-12 text-ink-secondary">{bar.text}</span>
         </div>
       )}
       {liveText && (
         <div className="mt-2" data-testid="sms-dictation-live-strip">
-          <LiveWordsBubble text={liveText} migrated fullWidth />
+          <LiveWordsBubble text={liveText} fullWidth />
         </div>
       )}
     </>
