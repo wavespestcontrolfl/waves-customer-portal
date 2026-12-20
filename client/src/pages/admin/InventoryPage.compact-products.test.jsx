@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
 import InventoryPage from './InventoryPage';
 import { IntelligenceBarPageDataProvider } from '../../hooks/useIntelligenceBarPageData';
@@ -167,18 +167,18 @@ describe('Inventory compact layout and products controls', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument());
   });
 
-  it('shows editable size and category when editing an expanded product', async () => {
+  it('edits category and size in a form that replaces the row, and Cancel brings the row back', async () => {
     mount('tab=products', 'admin');
     const toggle = await screen.findByRole('button', { name: 'Synthetic barrier concentrate' });
     const row = toggle.closest('tr');
     fireEvent.click(toggle);
-    fireEvent.click(row.querySelector('button[title="Edit"]'));
-    expect(row).toHaveAttribute('data-editing', 'true');
-    expect(row).toHaveAttribute('data-expanded', 'false');
-    expect(row.querySelector('.inv-cell-category input')).toBeVisible();
-    expect(row.querySelector('.inv-cell-size input')).toBeVisible();
+    fireEvent.click(within(row).getByRole('button', { name: 'Edit' }));
+    expect(screen.getByRole('heading', { name: 'Synthetic barrier concentrate' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Synthetic barrier concentrate' })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Category')).toBeVisible();
+    expect(screen.getByLabelText('Size')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(row).toHaveAttribute('data-editing', 'false');
+    expect(screen.getByRole('button', { name: 'Synthetic barrier concentrate' })).toBeInTheDocument();
   });
 
   it('renders null stock as unknown dash, expands and closes row details in place, and preserves delete confirmation', async () => {
