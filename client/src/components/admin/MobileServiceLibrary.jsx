@@ -334,6 +334,10 @@ function DiscountsView({ onBack, onSecondaryNav }) {
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-discount", "Add Discount");
+  const loadLatest = () => {
+    setSaving(true);
+    return refresh().finally(() => setSaving(false));
+  };
 
   const formatAmount = (d) => {
     const amt = Number(d.amount || 0);
@@ -446,7 +450,7 @@ function DiscountsView({ onBack, onSecondaryNav }) {
                     discount={d}
                     saving={saving}
                     setSaving={setSaving}
-                    onLoadLatest={refresh}
+                    onLoadLatest={loadLatest}
                     onCancel={() => setExpandedId(null)}
                     onSaved={() => load().then(() => setExpandedId(null))}
                   />
@@ -516,11 +520,7 @@ function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel
     }
   };
   // The latest copy opens a new editor. Until it is here, this one keeps what was typed.
-  const loadLatest = async () => {
-    setSaving(true);
-    await onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
-    setSaving(false);
-  };
+  const loadLatest = () => onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
 
   return (
     <form onSubmit={submit} className={editPanelChrome}>
@@ -651,6 +651,10 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
   // copy about to be replaced. The latest copy for an open editor is read behind it (refresh).
   const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
   const { records: services, loading, error: loadError, reload: load, refresh } = useRecords(fetchShown);
+  const loadLatest = () => {
+    setSaving(true);
+    return refresh().finally(() => setSaving(false));
+  };
 
   const formatDuration = (m) => {
     const n = Number(m || 0);
@@ -794,7 +798,7 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
                     service={s}
                     saving={saving}
                     setSaving={setSaving}
-                    onLoadLatest={refresh}
+                    onLoadLatest={loadLatest}
                     onCancel={() => setExpandedId(null)}
                     onSaved={() => load().then(() => setExpandedId(null))}
                   />
@@ -873,11 +877,7 @@ function ServiceEditPanel({ service, saving, setSaving, onLoadLatest, onCancel, 
     }
   };
   // The latest copy opens a new editor. Until it is here, this one keeps what was typed.
-  const loadLatest = async () => {
-    setSaving(true);
-    await onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
-    setSaving(false);
-  };
+  const loadLatest = () => onLoadLatest().catch(() => setError("The latest values did not load. Try again."));
 
   const submit = (e) => {
     e.preventDefault();
