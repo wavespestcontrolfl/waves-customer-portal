@@ -99,7 +99,7 @@ afterEach(() => {
 });
 
 describe("LeadFollowUpPanel", () => {
-  it("renders all 4 ranked buckets, preview banner when win-back gate is off, and hides retired Second-Look jump", async () => {
+  it("renders the 3 ranked buckets, shows no win-back list, and hides retired Second-Look jump", async () => {
     mockFetchSequence([{ body: SAMPLE_QUEUE }]);
     const navigate = vi.fn();
     const onMessageLead = vi.fn();
@@ -116,8 +116,8 @@ describe("LeadFollowUpPanel", () => {
     await waitFor(() => expect(screen.getByTestId(`hot-click-row-${ID_HOT}`)).toBeInTheDocument());
     expect(screen.getByTestId(`stale-draft-row-${ID_DRAFT}`)).toBeInTheDocument();
     expect(screen.getByTestId(`quiet-caller-row-${ID_CALLER}`)).toBeInTheDocument();
-    expect(screen.getByTestId(`winback-row-${ID_WINBACK}`)).toBeInTheDocument();
-    expect(screen.getByText(/Preview mode — Win-Back sending switch is OFF/i)).toBeInTheDocument();
+    expect(screen.queryByText("Jamie Quiet")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Win-Back/i)).not.toBeInTheDocument();
     expect(screen.getByText("Phone-only")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Second-Look/i })).not.toBeInTheDocument();
 
@@ -126,34 +126,6 @@ describe("LeadFollowUpPanel", () => {
     expect(onMessageLead).toHaveBeenCalledWith(
       expect.objectContaining({ id: ID_CALLER, phone: "+19415550102" }),
       "Hi Alex, it's Waves — still need a hand with pest control?",
-    );
-  });
-
-  it("allows Approve-First win-back batch confirmation and send when winbackGateLive is true", async () => {
-    const fetchSpy = mockFetchSequence([
-      { body: { ...SAMPLE_QUEUE, winbackGateLive: true } },
-      { body: { sent: 1, skipped: 0, failed: 0, results: [{ leadId: ID_WINBACK, status: "sent" }] } },
-      { body: { ...SAMPLE_QUEUE, winbackGateLive: true, winback: [] } },
-    ]);
-
-    render(
-      <LeadFollowUpPanel
-        navigate={vi.fn()}
-        onMessageLead={vi.fn()}
-        openEstimateSend={vi.fn()}
-        onOpenLead={vi.fn()}
-      />,
-    );
-
-    await waitFor(() => expect(screen.getByTestId(`winback-row-${ID_WINBACK}`)).toBeInTheDocument());
-    fireEvent.click(screen.getByLabelText("Select Jamie Quiet"));
-    fireEvent.click(screen.getByRole("button", { name: /Send 1 Selected Win-Back Email/i }));
-    fireEvent.click(screen.getByRole("button", { name: /Confirm Send/i }));
-
-    await waitFor(() => expect(screen.getByText(/Win-Back batch complete — Sent: 1/i)).toBeInTheDocument());
-    expect(fetchSpy).toHaveBeenCalledWith(
-      expect.stringContaining("/admin/leads/followup-queue/winback/approve"),
-      expect.objectContaining({ method: "POST" }),
     );
   });
 });

@@ -8,10 +8,10 @@
  *   1. Hot Clicks        (clicked quote/assessment drip link 2+ hours ago without finishing)
  *   2. Stale Drafts      (open residential leads with unsent draft estimate >24h old)
  *   3. Quiet Callers     (open unquoted 2-14d phone-only callers & priority Pest leads; 1-tap Call/Text)
- *   4. Weekly Win-Back   (quiet unquoted/draft leads 14-90d old, capped 20/wk, Approve-First email)
+ *   4. Weekly Win-Back   (quiet unquoted/draft leads 14-90d old, capped 20/wk). Not shown to staff: the manual
+ *      approve screen and route were removed (owner 2026-12-20). followup-emails-auto.js is the only sender.
  *
- * Read-only preview is safe immediately. Approve-First win-back email sends are
- * hard-blocked (409) until GATE_NEW_LEAD_FOLLOWUP_WINBACK=true.
+ * Win-back email sends are hard-blocked (409) until GATE_NEW_LEAD_FOLLOWUP_WINBACK=true.
  */
 
 const db = require('../models/db');

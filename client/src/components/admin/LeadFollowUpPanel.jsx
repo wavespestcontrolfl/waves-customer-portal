@@ -1,7 +1,5 @@
 import React, { useCallback, useEffect, useState } from "react";
 import {
-  AlertTriangle,
-  CheckCircle2,
   Flame,
   FileText,
   MessageSquare,
@@ -52,14 +50,6 @@ function dismissFollowUpBucketItem(leadId, bucket) {
     method: "POST",
     headers: authHeaders(),
     body: JSON.stringify({ leadId, bucket, reason: "handled" }),
-  }).then(parseJsonOrThrow);
-}
-
-function approveWinbackBatch(leadIds) {
-  return fetch(`${API_BASE}/admin/leads/followup-queue/winback/approve`, {
-    method: "POST",
-    headers: authHeaders(),
-    body: JSON.stringify({ leadIds }),
   }).then(parseJsonOrThrow);
 }
 
@@ -341,135 +331,6 @@ function QuietCallersSection({ items, onMessageLead, onDismiss, busyId }) {
   );
 }
 
-function WinbackSection({
-  items,
-  totalPool,
-  gateLive,
-  selected,
-  onToggle,
-  onSelectAll,
-  confirming,
-  onRequestConfirm,
-  onCancelConfirm,
-  onApproveSend,
-  sending,
-  lastResult,
-  sendError,
-  onDismiss,
-  busyId,
-}) {
-  return (
-    <Card>
-      <CardBody className="space-y-3">
-        <SectionHeader
-          icon={Send}
-          title="4. Weekly 90-Day Win-Back (Approve-First)"
-          count={items.length}
-          subtitle={`Capped 20/week · Pest first for Tech #2${totalPool > items.length ? ` (${totalPool} eligible)` : ""}`}
-        />
-
-        {!gateLive && (
-          <div role="status" className="flex items-start gap-2 rounded-lg border waves-tint-warn px-3 py-2 text-14">
-            <AlertTriangle size={16} className="shrink-0 mt-0.5" aria-hidden />
-            <span className="break-words">Preview mode — Win-Back sending switch is OFF. Zero emails can send until enabled.</span>
-          </div>
-        )}
-
-        {lastResult && (
-          <div role="status" className="flex items-start gap-2 rounded-lg border waves-tint-success px-3 py-2 text-14">
-            <CheckCircle2 size={16} className="shrink-0 mt-0.5" aria-hidden />
-            <span className="break-words">
-              Win-Back batch complete — Sent: {lastResult.sent || 0} · Skipped: {lastResult.skipped || 0} · Failed: {lastResult.failed || 0}
-            </span>
-          </div>
-        )}
-
-        {sendError && (
-          <div role="alert" className="rounded-lg border border-alert-fg bg-alert-bg px-3 py-2 text-14 text-alert-fg break-words">
-            {sendError}
-          </div>
-        )}
-
-        {items.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button type="button" size="sm" variant="secondary" onClick={onSelectAll}>
-              {selected.size === items.length ? "Clear selection" : `Select all (${items.length})`}
-            </Button>
-            {!confirming ? (
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                disabled={!gateLive || selected.size === 0 || sending}
-                onClick={onRequestConfirm}
-              >
-                <Send size={14} className="mr-1" aria-hidden />
-                Send {selected.size || ""} Selected Win-Back Email{selected.size === 1 ? "" : "s"}
-              </Button>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-14 font-medium text-[var(--text-primary)]">
-                  Send check-in email to {selected.size} lead{selected.size === 1 ? "" : "s"}?
-                </span>
-                <Button type="button" size="sm" variant="primary" disabled={sending} onClick={onApproveSend}>
-                  {sending ? "Sending..." : "Confirm Send"}
-                </Button>
-                <Button type="button" size="sm" variant="secondary" disabled={sending} onClick={onCancelConfirm}>
-                  Cancel
-                </Button>
-              </div>
-            )}
-          </div>
-        )}
-
-        {items.length === 0 ? (
-          <p className="text-14 text-[var(--text-secondary)] m-0">No eligible 14–90 day quiet leads waiting for win-back.</p>
-        ) : (
-          <div className="space-y-2">
-            {items.map((item) => (
-              <div
-                key={item.leadId}
-                data-testid={`winback-row-${item.leadId}`}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-default)] p-3 bg-[var(--surface-primary)]"
-              >
-                <label className="flex items-start gap-2.5 min-w-0 flex-1 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    className="mt-1 h-4 w-4 accent-[var(--waves-ocean)] shrink-0"
-                    checked={selected.has(item.leadId)}
-                    onChange={() => onToggle(item.leadId)}
-                    aria-label={`Select ${item.name}`}
-                  />
-                  <div className="min-w-0">
-                    <div className="font-semibold text-[var(--text-primary)] text-14 [overflow-wrap:anywhere]">{item.name}</div>
-                    <div className="text-14 text-[var(--text-secondary)] [overflow-wrap:anywhere]">{item.email}</div>
-                    <LeadMetaBadges
-                      item={item}
-                      extraBadges={[
-                        <span key="age" className="text-14 text-[var(--text-secondary)]">
-                          Lead {formatShortDate(item.createdAt)}
-                        </span>,
-                      ]}
-                    />
-                  </div>
-                </label>
-                <Button
-                  type="button" size="sm" variant="secondary"
-                  aria-label={`Dismiss ${item.name}`}
-                  disabled={busyId === `winback:${item.leadId}`}
-                  onClick={() => onDismiss(item.leadId, "winback")}
-                >
-                  <X size={14} aria-hidden />
-                </Button>
-              </div>
-            ))}
-          </div>
-        )}
-      </CardBody>
-    </Card>
-  );
-}
-
 export default function LeadFollowUpPanel({
   onMessageLead,
   openEstimateSend,
@@ -480,11 +341,6 @@ export default function LeadFollowUpPanel({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [busyId, setBusyId] = useState(null);
-  const [selected, setSelected] = useState(() => new Set());
-  const [confirming, setConfirming] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [lastResult, setLastResult] = useState(null);
-  const [sendError, setSendError] = useState(null);
 
   const load = useCallback((signal) => {
     setLoading(true);
@@ -492,8 +348,6 @@ export default function LeadFollowUpPanel({
     return fetchFollowUpQueue(signal)
       .then((res) => {
         setData(res);
-        setSelected(new Set());
-        setConfirming(false);
       })
       .catch((err) => {
         if (err?.name === "AbortError") return;
@@ -518,39 +372,6 @@ export default function LeadFollowUpPanel({
       setError(err?.message || "Could not dismiss item");
     } finally {
       setBusyId(null);
-    }
-  };
-
-  const toggleWinback = (leadId) => {
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (next.has(leadId)) next.delete(leadId);
-      else next.add(leadId);
-      return next;
-    });
-  };
-
-  const toggleSelectAllWinback = () => {
-    const list = data?.winback || [];
-    if (selected.size === list.length) setSelected(new Set());
-    else setSelected(new Set(list.map((i) => i.leadId)));
-  };
-
-  const handleApproveWinback = async () => {
-    const ids = [...selected];
-    if (!ids.length) return;
-    setSending(true);
-    setSendError(null);
-    setLastResult(null);
-    try {
-      const res = await approveWinbackBatch(ids);
-      setLastResult(res);
-      setConfirming(false);
-      await load();
-    } catch (err) {
-      setSendError(err?.message || "Win-Back send failed");
-    } finally {
-      setSending(false);
     }
   };
 
@@ -603,23 +424,6 @@ export default function LeadFollowUpPanel({
           <QuietCallersSection
             items={data?.quietCallers || []}
             onMessageLead={onMessageLead}
-            onDismiss={handleDismiss}
-            busyId={busyId}
-          />
-          <WinbackSection
-            items={data?.winback || []}
-            totalPool={data?.counts?.winbackTotalPool || 0}
-            gateLive={data?.winbackGateLive === true}
-            selected={selected}
-            onToggle={toggleWinback}
-            onSelectAll={toggleSelectAllWinback}
-            confirming={confirming}
-            onRequestConfirm={() => setConfirming(true)}
-            onCancelConfirm={() => setConfirming(false)}
-            onApproveSend={handleApproveWinback}
-            sending={sending}
-            lastResult={lastResult}
-            sendError={sendError}
             onDismiss={handleDismiss}
             busyId={busyId}
           />

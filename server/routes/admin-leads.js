@@ -903,22 +903,6 @@ router.post('/followup-queue/dismiss', async (req, res, next) => {
   }
 });
 
-// POST /api/admin/leads/followup-queue/winback/approve — Approve-First 90d Win-Back (dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK)
-router.post('/followup-queue/winback/approve', async (req, res, next) => {
-  try {
-    const { approveAndSendWinback } = require('../services/lead-followup-queue');
-    const actor = req.technician?.name || req.user?.email || 'admin';
-    const result = await approveAndSendWinback({
-      leadIds: req.body?.leadIds,
-      actor,
-    });
-    res.json(result);
-  } catch (err) {
-    if (err?.status) return res.status(err.status).json({ error: err.message, code: err.code });
-    next(err);
-  }
-});
-
 // ═══════════════════════════════════════════════════════════════════════════
 // LEAD MANAGEMENT (/:id routes last to avoid catching /sources, /campaigns, /analytics)
 // ═══════════════════════════════════════════════════════════════════════════

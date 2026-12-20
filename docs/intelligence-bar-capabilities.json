@@ -16224,30 +16224,6 @@
       "status": "unmapped"
     },
     {
-      "id": "5ecf49ece2f84a81add019e1",
-      "module": "LeadFollowUpPanel.jsx",
-      "ui": {
-        "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 60,
-        "handler": "approveWinbackBatch"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/leads/followup-queue/winback/approve",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "W0TZm9RSEb-w1YtfmnY5xe-rHkx59JkIiS8yjmUoaj4",
-      "evidence": [
-        "server/tests/lead-followup-queue.test.js",
-        "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up Approve-First 90-day Win-Back send (owner 2026-11-29 /grill-me Decisions 10-12, 100% dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK): admin-only POST /api/admin/leads/followup-queue/winback/approve protected by router-level adminAuthenticate + requireAdmin; hard-blocks 409 while dark, requires explicit checkbox selection + inline confirmation.",
-        "reason": "Owner approve-first bulk win-back customer email send stays explicitly on the Follow-Up review panel; never exposed as an Intelligence Bar action."
-      }
-    },
-    {
       "id": "5ee7e35132ac461dd0a0a254",
       "module": "AdminInvoicesPage.jsx",
       "ui": {
@@ -30785,7 +30761,7 @@
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 241,
+        "line": 231,
         "handler": "StaleDraftsSection"
       },
       "operation": {
