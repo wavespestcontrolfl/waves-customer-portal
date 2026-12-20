@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Mic, MicOff } from "lucide-react";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { checkServerDictation, refreshServerDictation, tidyDictationText } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
 import { setDictationPending } from "../../hooks/dictationPending";
-import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble } from "../tech/DictationButton";
+import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble, MicGlyph } from "../tech/DictationButton";
 import { DictationRetryBar, PendingInsertBar } from "./SmsDictationAssist";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
@@ -301,8 +300,8 @@ function MicButton({ micRef, host, place, starting, listening, uploading, liveTe
   }, [host, place, micRef]);
   const shift = nudge.host === host ? nudge : { x: 0, y: 0 };
   const style = place
-    ? { top: place.top + shift.y, left: place.left + shift.x, width: size, height: size }
-    : { bottom: "var(--admin-float-bottom, 16px)", right: 16, width: 40, height: 40 };
+    ? { top: place.top + shift.y, left: place.left + shift.x, "--mic-size": `${size}px` }
+    : { bottom: "var(--admin-float-bottom, 16px)", right: 16, "--mic-size": "40px" };
   // The recording pill (level bars + timer + Cancel) sits just to the left of the mic.
   const pillStyle = place
     ? { top: place.top + shift.y + Math.max(0, (size - 26) / 2), left: place.left + shift.x - 6, transform: "translateX(-100%)" }
@@ -318,7 +317,6 @@ function MicButton({ micRef, host, place, starting, listening, uploading, liveTe
       elapsedSeconds={elapsedSeconds}
       audioLevel={audioLevel}
       onCancel={onCancel}
-      migrated
     />
   );
   const iconSize = size <= 28 ? 14 : 16;
@@ -326,7 +324,7 @@ function MicButton({ micRef, host, place, starting, listening, uploading, liveTe
     <>
     {liveText && listening ? (
       <div className="fixed pointer-events-none" style={{ ...bubbleStyle, zIndex: Z_INDEX }}>
-        <LiveWordsBubble text={liveText} migrated />
+        <LiveWordsBubble text={liveText} />
       </div>
     ) : null}
     {listening || isStarting ? (
@@ -345,14 +343,10 @@ function MicButton({ micRef, host, place, starting, listening, uploading, liveTe
       aria-pressed={listening}
       aria-label={label}
       title={`${label} (Option+Shift+D)`}
-      className={
-        "fixed inline-flex items-center justify-center rounded-full border border-zinc-300 p-0 shadow-sm " +
-        (listening ? "bg-zinc-900 text-white" : "bg-white text-zinc-900 hover:bg-zinc-50") +
-        (isStarting || uploading ? " animate-pulse" : "")
-      }
+      className={"ui-mic fixed shadow-sm" + (isStarting || uploading ? " animate-pulse" : "")}
       style={{ ...style, zIndex: Z_INDEX }}
     >
-      {listening ? <MicOff size={iconSize} strokeWidth={2.2} aria-hidden="true" /> : <Mic size={iconSize} strokeWidth={2.2} aria-hidden="true" />}
+      <MicGlyph size={iconSize} />
     </button>
     </>,
     host,
