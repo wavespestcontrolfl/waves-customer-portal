@@ -4934,10 +4934,44 @@ const TEMPLATE_KINDS = [
   { key: "email", label: "Mail" },
 ];
 
-// counts: a tab's key is present once its one-time summary read answered (a failed read or a role
-// without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
-// countSetters, which keep one identity for the life of the page.
-function useInboxTabCounts(isAdminRole) {
+function useCommunicationsHashSync(tabs, tab, location, setTab, setTemplateKind) {
+  // A hash deep link (or stale state) to a hidden management tab must not
+  // strand a non-admin on a blank/unauthorized view.
+  useEffect(() => {
+    if (!tabs.some((t) => t.key === tab)) setTab("sms");
+  }, [tabs, tab, setTab]);
+
+  useEffect(() => {
+    const applyHashTab = (hashValue) => {
+      const parsed = parseCommunicationsHashTab(hashValue, tabs);
+      if (!parsed) return;
+      if (parsed.templateKind) setTemplateKind(parsed.templateKind);
+      setTab(parsed.nextTab);
+    };
+    applyHashTab(location.hash || window.location.hash);
+    const onHashChange = () => applyHashTab(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+    // Router transitions can skip an intermediate channel URL. A new query
+    // with the same final hash still needs to synchronize the rendered tab.
+  }, [tabs, location, setTab, setTemplateKind]);
+}
+
+export default function CommunicationsPageV2() {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
+  const [templateKind, setTemplateKind] = useState("sms");
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
+  // Server-verified role from the shell's Outlet context (never localStorage).
+  const outletContext = useOutletContext();
+  const isAdminRole = outletContext?.user?.role === "admin";
+  // Memoized by role: the hash-sync effect below depends on `tabs`, and a
+  // fresh array every render would re-run applyHashTab() after each tab
+  // click, snapping the user back to the deep-linked tab (codex P2).
+  // counts: a tab's key is present once its one-time summary read answered (a failed read or a role
+  // without the tab leaves it out, and the tab shows with no count). The tabs report later counts through
+  // countSetters, which keep one identity for the life of the page.
   const [counts, setCounts] = useState({});
   const countSeqRef = useRef({});
   const countSetters = useMemo(() => Object.fromEntries(INBOX_TABS.map(({ tab: { key } }) => [
@@ -4969,22 +5003,6 @@ function useInboxTabCounts(isAdminRole) {
   useEffect(() => {
     refreshInboxCounts();
   }, [refreshInboxCounts]);
-  return { counts, countSetters, refreshInboxCounts };
-}
-
-export default function CommunicationsPageV2() {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const [tab, setTab] = useState(() => new URLSearchParams(location.hash.replace(/^#/, "")).get("tab") || "sms");
-  const [templateKind, setTemplateKind] = useState("sms");
-  const [mobileActionSlot, setMobileActionSlot] = useState(null);
-  // Server-verified role from the shell's Outlet context (never localStorage).
-  const outletContext = useOutletContext();
-  const isAdminRole = outletContext?.user?.role === "admin";
-  // Memoized by role: the hash-sync effect below depends on `tabs`, and a
-  // fresh array every render would re-run applyHashTab() after each tab
-  // click, snapping the user back to the deep-linked tab (codex P2).
-  const { counts, countSetters, refreshInboxCounts } = useInboxTabCounts(isAdminRole);
   const tabs = useMemo(() => INBOX_TABS.reduce(
     (nav, { tab, after }) => (!tab.adminOnly || isAdminRole ? insertTabAfter(nav, tab, after) : nav),
     TABS.filter((t) => !t.adminOnly || isAdminRole),
@@ -5018,26 +5036,7 @@ export default function CommunicationsPageV2() {
     navigate({ pathname: location.pathname, search: location.search, hash: `#${params}` });
   };
 
-  // A hash deep link (or stale state) to a hidden management tab must not
-  // strand a non-admin on a blank/unauthorized view.
-  useEffect(() => {
-    if (!tabs.some((t) => t.key === tab)) setTab("sms");
-  }, [tabs, tab]);
-
-  useEffect(() => {
-    const applyHashTab = (hashValue) => {
-      const parsed = parseCommunicationsHashTab(hashValue, tabs);
-      if (!parsed) return;
-      if (parsed.templateKind) setTemplateKind(parsed.templateKind);
-      setTab(parsed.nextTab);
-    };
-    applyHashTab(location.hash || window.location.hash);
-    const onHashChange = () => applyHashTab(window.location.hash);
-    window.addEventListener("hashchange", onHashChange);
-    return () => window.removeEventListener("hashchange", onHashChange);
-    // Router transitions can skip an intermediate channel URL. A new query
-    // with the same final hash still needs to synchronize the rendered tab.
-  }, [tabs, location]);
+  useCommunicationsHashSync(tabs, tab, location, setTab, setTemplateKind);
 
   // Record the leaf that actually renders, including role fallbacks and the
   // raw hash links from NotificationEventsTabV2 that bypass router navigation.
