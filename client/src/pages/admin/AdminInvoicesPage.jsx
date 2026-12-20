@@ -92,6 +92,7 @@ import {
 } from "../../components/schedule/ServiceSearchResults";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
+import MobileListFilters from "../../components/admin/MobileListFilters";
 import { Link, useSearchParams } from "react-router-dom";
 import { registerLeaveGuard } from "../../lib/navigation-guard";
 import {
@@ -1869,7 +1870,23 @@ function SelectSendableButton({ count, receiptMode, disabled, onClick }) {
   );
 }
 
-// ── Invoice List (mirrors attached UI) ──
+function InvoiceEmptyResults({ isMobile, query, filter, datePeriod, disabled, onClearSearch, onClearFilters }) {
+  const narrowed = filter !== "all" || datePeriod !== "all";
+  if (!query && !narrowed) return <div>No invoices yet. Create an invoice to get started.</div>;
+  // The phone toolbar already offers Clear filters, even with no results.
+  return (
+    <>
+      <div>No invoices match</div>
+      {(!isMobile || !narrowed) && (
+        <Button variant="ghost" className="mt-3" disabled={disabled}
+          onClick={isMobile ? onClearSearch : () => { onClearSearch(); onClearFilters(); }}>
+          {isMobile ? "Clear search" : "Clear filters"}
+        </Button>
+      )}
+    </>
+  );
+}
+
 function InvoiceSummaryStats({ stats, isMobile }) {
   if (!stats || isMobile) return null;
   return (
@@ -2595,6 +2612,10 @@ function InvoiceList({
     }
     groupMap.get(key).items.push(inv);
   }
+  const handleStatusFilterChange = (value) => { setFilter(value); resetListPage(); };
+  const handleDatePeriodChange = (value) => { setDatePeriod(value); resetListPage(); };
+  const handleSortChange = (value) => { setSort(value); resetListPage(); };
+  const clearInvoiceFilters = () => { setFilter("all"); setDatePeriod("all"); resetListPage(); };
   const canResetTableControls = [
     Boolean(query),
     filter !== "all",
@@ -2604,6 +2625,20 @@ function InvoiceList({
   ].includes(true);
   return (
     <div>
+      {isMobile ? (
+        <div className="space-y-3 pb-3">
+          <MobileListFilters searchLabel="Search invoices" searchId="admin-invoice-search" searchName="admin_invoice_search"
+            search={query} onSearchChange={handleQueryChange} disabled={batchSending}
+            activeFilterCount={Number(filter !== "all") + Number(datePeriod !== "all")} onClearFilters={clearInvoiceFilters}>
+            <InvoiceFilter label="Status" value={filter} onChange={handleStatusFilterChange} options={INVOICE_STATUS_FILTERS} />
+            <InvoiceFilter label="Date" value={datePeriod} onChange={handleDatePeriodChange} options={INVOICE_DATE_FILTERS} />
+            <InvoiceFilter label="Sort" value={sort} onChange={handleSortChange} options={INVOICE_SORT_OPTIONS} />
+          </MobileListFilters>
+          <SelectSendableButton count={sendableInvoices.length} receiptMode={receiptMode}
+            disabled={listControlsDisabled} onClick={selectAllSendable} />
+        </div>
+      ) : (
+        <>
       <div hidden={!tableControlsEnabled}>
         <fieldset
           disabled={batchSending}
@@ -2627,33 +2662,9 @@ function InvoiceList({
             }}
             canReset={canResetTableControls}
           >
-            <InvoiceFilter
-              label="Status"
-              value={filter}
-              onChange={(value) => {
-                setFilter(value);
-                resetListPage();
-              }}
-              options={INVOICE_STATUS_FILTERS}
-            />
-            <InvoiceFilter
-              label="Date"
-              value={datePeriod}
-              onChange={(value) => {
-                setDatePeriod(value);
-                resetListPage();
-              }}
-              options={INVOICE_DATE_FILTERS}
-            />
-            <InvoiceFilter
-              label="Sort"
-              value={sort}
-              onChange={(value) => {
-                setSort(value);
-                resetListPage();
-              }}
-              options={INVOICE_SORT_OPTIONS}
-            />
+            <InvoiceFilter label="Status" value={filter} onChange={handleStatusFilterChange} options={INVOICE_STATUS_FILTERS} />
+            <InvoiceFilter label="Date" value={datePeriod} onChange={handleDatePeriodChange} options={INVOICE_DATE_FILTERS} />
+            <InvoiceFilter label="Sort" value={sort} onChange={handleSortChange} options={INVOICE_SORT_OPTIONS} />
             <SelectSendableButton
               count={sendableInvoices.length}
               receiptMode={receiptMode}
@@ -2696,6 +2707,8 @@ function InvoiceList({
           </Field>{" "}
         </div>{" "}
       </div>
+        </>
+      )}
       {customerFilterId && (
         <div
           style={{
@@ -2728,6 +2741,7 @@ function InvoiceList({
         </div>
       )}
       {/* The visibility wrapper must not carry display:flex, which overrides hidden. */}
+      {!isMobile && (
       <div hidden={tableControlsEnabled}>
       <div
         style={{
@@ -2739,36 +2753,9 @@ function InvoiceList({
         }}
       >
         {" "}
-        <InvoiceFilter
-          label="Filter"
-          disabled={batchSending}
-          value={filter}
-          onChange={(value) => {
-            setFilter(value);
-            resetListPage();
-          }}
-          options={INVOICE_STATUS_FILTERS}
-        />{" "}
-        <InvoiceFilter
-          label="Date"
-          disabled={batchSending}
-          value={datePeriod}
-          onChange={(value) => {
-            setDatePeriod(value);
-            resetListPage();
-          }}
-          options={INVOICE_DATE_FILTERS}
-        />{" "}
-        <InvoiceFilter
-          label="Sort"
-          disabled={batchSending}
-          value={sort}
-          onChange={(value) => {
-            setSort(value);
-            resetListPage();
-          }}
-          options={INVOICE_SORT_OPTIONS}
-        />
+        <InvoiceFilter label="Filter" disabled={batchSending} value={filter} onChange={handleStatusFilterChange} options={INVOICE_STATUS_FILTERS} />{" "}
+        <InvoiceFilter label="Date" disabled={batchSending} value={datePeriod} onChange={handleDatePeriodChange} options={INVOICE_DATE_FILTERS} />{" "}
+        <InvoiceFilter label="Sort" disabled={batchSending} value={sort} onChange={handleSortChange} options={INVOICE_SORT_OPTIONS} />
         <SelectSendableButton
           count={sendableInvoices.length}
           receiptMode={receiptMode}
@@ -2778,6 +2765,7 @@ function InvoiceList({
         <InvoiceSummaryStats stats={stats} isMobile={isMobile} />
       </div>
       </div>
+      )}
       {/* List */}
       {deepLinkError && (
         <ActionFeedback
@@ -2830,26 +2818,8 @@ function InvoiceList({
           ) : listLoading ? (
             "Loading invoices…"
           ) : (
-            <>
-              <div>
-                {query || filter !== "all" || datePeriod !== "all"
-                  ? "No invoices match"
-                  : "No invoices yet. Create an invoice to get started."}
-              </div>
-              {(query || filter !== "all" || datePeriod !== "all") && (
-                <Button
-                  variant="secondary"
-                  className="mt-3"
-                  onClick={() => {
-                    setQuery("");
-                    setFilter("all");
-                    setDatePeriod("all");
-                  }}
-                >
-                  Clear filters
-                </Button>
-              )}
-            </>
+            <InvoiceEmptyResults isMobile={isMobile} query={query} filter={filter} datePeriod={datePeriod}
+              disabled={batchSending} onClearSearch={() => handleQueryChange("")} onClearFilters={clearInvoiceFilters} />
           )}
         </div>
       ) : (

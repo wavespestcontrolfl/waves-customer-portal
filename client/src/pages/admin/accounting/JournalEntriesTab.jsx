@@ -24,6 +24,8 @@ import {
 import { etDateString } from "../../../lib/timezone";
 import { getJson, postJson, formatCents, parseDollarsToCents } from "./api";
 import { MobileCreateAction } from "../../../components/admin/AdminMobileActionSlot";
+import MobileListFilters from "../../../components/admin/MobileListFilters";
+import useIsMobile from "../../../hooks/useIsMobile";
 
 const JOURNAL_PAGE_SIZE = 50;
 
@@ -102,7 +104,72 @@ function mintSubmissionKey(prefix) {
   return `${prefix}:${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function JournalFilterBar({
+  isMobile,
+  search,
+  fromDate,
+  toDate,
+  onSearchChange,
+  onFromDateChange,
+  onToDateChange,
+  onClearDates,
+  onClearAll,
+}) {
+  const dateControls = (
+    <>
+      <label className="grid grid-cols-[42px_1fr] sm:flex items-center gap-2 text-14 text-[var(--text-secondary)]">From
+        <Input aria-label="Journal from date" type="date"
+          value={fromDate}
+          onChange={(e) => onFromDateChange(e.target.value)}
+          className="w-full sm:w-40"
+        />
+      </label>
+      <label className="grid grid-cols-[42px_1fr] sm:flex items-center gap-2 text-14 text-[var(--text-secondary)]">To
+        <Input aria-label="Journal to date" type="date"
+          value={toDate}
+          onChange={(e) => onToDateChange(e.target.value)}
+          className="w-full sm:w-40"
+        />
+      </label>
+    </>
+  );
+
+  if (isMobile) {
+    const activeFilterCount = Number(Boolean(fromDate)) + Number(Boolean(toDate));
+    return (
+      <MobileListFilters
+        search={search}
+        onSearchChange={onSearchChange}
+        searchLabel="Search journal entries"
+        activeFilterCount={activeFilterCount}
+        onClearFilters={onClearDates}
+      >
+        <div className="grid grid-cols-1 gap-2">{dateControls}</div>
+      </MobileListFilters>
+    );
+  }
+
+  const hasFilters = Boolean(search.trim() || fromDate || toDate);
+  return (
+    <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 min-w-0">
+      <Input
+        aria-label="Search journal entries" placeholder="Search memo or reference..."
+        value={search}
+        onChange={(e) => onSearchChange(e.target.value)}
+        className="w-full sm:w-56"
+      />
+      {dateControls}
+      {hasFilters ? (
+        <Button variant="ghost" size="sm" onClick={onClearAll}>
+          Clear
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
 export default function JournalEntriesTab({ onChanged }) {
+  const isMobile = useIsMobile();
   const today = etDateString(new Date());
   const [entries, setEntries] = useState([]);
   const [totalEntries, setTotalEntries] = useState(0);
@@ -300,41 +367,22 @@ export default function JournalEntriesTab({ onChanged }) {
   };
 
   const bsAccounts = accounts.filter((a) => a.account_type === "asset" || a.account_type === "liability");
-  const hasFilters = Boolean(search.trim() || fromDate || toDate);
 
   return (
     <div className="space-y-4">
       <Card>
         <CardBody className="flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-3">
-          <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2 min-w-0">
-            <Input
-              aria-label="Search journal entries" placeholder="Search memo or reference..."
-              value={search}
-              onChange={(e) => { setOffset(0); setSearch(e.target.value); }}
-              className="w-full sm:w-56"
-            />
-            <label className="grid grid-cols-[42px_1fr] sm:flex items-center gap-2 text-14 text-[var(--text-secondary)]">From
-              <Input aria-label="Journal from date" type="date"
-                value={fromDate}
-                onChange={(e) => { setOffset(0); setFromDate(e.target.value); }}
-                className="w-full sm:w-40"
-              />
-            </label>
-            <label className="grid grid-cols-[42px_1fr] sm:flex items-center gap-2 text-14 text-[var(--text-secondary)]">To
-              <Input aria-label="Journal to date" type="date"
-                value={toDate}
-                onChange={(e) => { setOffset(0); setToDate(e.target.value); }}
-                className="w-full sm:w-40"
-              />
-            </label>
-            {hasFilters ? (
-              <Button variant="ghost" size="sm"
-                onClick={() => { setOffset(0); setSearch(""); setFromDate(""); setToDate(""); }}
-              >
-                Clear
-              </Button>
-            ) : null}
-          </div>
+          <JournalFilterBar
+            isMobile={isMobile}
+            search={search}
+            fromDate={fromDate}
+            toDate={toDate}
+            onSearchChange={(value) => { setOffset(0); setSearch(value); }}
+            onFromDateChange={(value) => { setOffset(0); setFromDate(value); }}
+            onToDateChange={(value) => { setOffset(0); setToDate(value); }}
+            onClearDates={() => { setOffset(0); setFromDate(""); setToDate(""); }}
+            onClearAll={() => { setOffset(0); setSearch(""); setFromDate(""); setToDate(""); }}
+          />
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={() => { setFormError(""); setXferOpen(true); }} className="flex-1 sm:flex-none">
               Record Transfer / Card Payment

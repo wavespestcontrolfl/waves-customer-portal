@@ -833,3 +833,20 @@ describe("Reviews workspace foundation", () => {
     }
   });
 });
+
+it("keeps the phone search while clearing the default Needs Reply and other review filters", async () => {
+  vi.stubGlobal("innerWidth", 390);
+  vi.stubGlobal("fetch", vi.fn(async () => response({ reviews: [], locations: [], stats: { totalReviews: 0 } })));
+  render(<ReviewsPage />);
+  const search = await screen.findByRole("searchbox", { name: "Search reviews" });
+  const toggle = screen.getByRole("button", { name: /^Filters/ });
+  expect(toggle).toHaveTextContent("1");
+  fireEvent.change(search, { target: { value: "Taylor" } });
+  fireEvent.click(toggle);
+  fireEvent.change(screen.getByRole("combobox", { name: "Rating" }), { target: { value: "5" } });
+  expect(toggle).toHaveTextContent("2");
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(search).toHaveValue("Taylor");
+  expect(screen.getByRole("combobox", { name: "Rating" })).toHaveValue("all");
+  expect(screen.getByRole("combobox", { name: "Reply status" })).toHaveValue("all");
+});

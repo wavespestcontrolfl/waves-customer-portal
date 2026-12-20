@@ -89,3 +89,24 @@ it("moves only the active ledger action above the tabs on phones", async () => {
   const inline = await screen.findByRole("button", { name: /Add Vendor/ });
   expect(nav.compareDocumentPosition(inline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+it("clears both journal dates without clearing the mobile search", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ enabled: true, accounts: [], entries: [] })));
+  window.history.replaceState({}, "", "/admin/accounting?tab=journal");
+  render(<AccountingPage />);
+  const search = await screen.findByRole("searchbox", { name: "Search journal entries" });
+  expect(search).not.toHaveAttribute("placeholder");
+  fireEvent.change(search, { target: { value: "fixture" } });
+  const toggle = screen.getByRole("button", { name: /^Filters/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle);
+  fireEvent.change(screen.getByLabelText("Journal from date"), { target: { value: "2026-01-01" } });
+  fireEvent.change(screen.getByLabelText("Journal to date"), { target: { value: "2026-01-31" } });
+  expect(toggle).toHaveTextContent("2");
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(search).toHaveValue("fixture");
+  const url = fetch.mock.calls.map(([path]) => path).filter(path => path.includes("journal-entries")).at(-1);
+  const params = new URL(url, window.location.origin).searchParams;
+  expect(params.get("search")).toBe("fixture");
+  expect(params.has("from") || params.has("to")).toBe(false);
+});

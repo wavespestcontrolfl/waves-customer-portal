@@ -301,7 +301,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await page.goto(`${server.baseUrl}/admin/invoices`);
   await page.getByLabel('Search invoices').fill('no-match');
   await page.getByText('No invoices match',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'Clear filters',exact:true}).click();
+  await page.getByRole('button',{name:page.viewportSize().width < 768 ? 'Clear search' : 'Clear filters',exact:true}).click();
   await page.getByRole('button',{name:/Avery Example.*WPC-QA-001/}).waitFor();
   state.failures.add('GET /api/admin/invoices/stats');state.failures.add('GET /api/admin/invoices');
   await page.reload();await page.getByText('Could not load invoices',{exact:true}).waitFor();

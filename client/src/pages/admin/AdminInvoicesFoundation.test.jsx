@@ -1298,3 +1298,31 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
     expect(await screen.findByText("Part payment undone")).toBeInTheDocument();
   });
 });
+
+it.each(["", "&tableControls=1"])("preserves search, sort and customer scope when clearing mobile filters %s", async (mode) => {
+  vi.stubGlobal("innerWidth", 390);
+  await openPage("/admin/invoices?customerId=customer-example" + mode);
+  const search = screen.getByRole("searchbox", { name: "Search invoices" });
+  expect(search).not.toHaveAttribute("placeholder");
+  fireEvent.change(search, { target: { value: "Avery" } });
+  const toggle = screen.getByRole("button", { name: /^Filters/ });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(toggle);
+  const change = (name, value) => fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
+  change("Status", "paid");
+  change("Date", "7d");
+  change("Sort", "oldest");
+  expect(toggle).toHaveTextContent("2");
+  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+  expect(search).toHaveValue("Avery");
+  expect(screen.getByRole("button", { name: "Clear customer invoice filter" })).toBeVisible();
+  await waitFor(() => {
+    const params = requests.filter(r => r.key === "GET /api/admin/invoices").at(-1).url.searchParams;
+    expect(params.get("search")).toBe("Avery");
+    expect(params.get("sort")).toBe("oldest");
+    expect(params.get("customerId")).toBe(customer.id);
+  });
+  if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+  expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("all");
+  expect(screen.getByRole("combobox", { name: "Date" })).toHaveValue("all");
+});

@@ -218,13 +218,13 @@ async function main() {
     });
     await scenario('Email reply and SMS composer both survive channel switches', async () => {
       await page.getByRole('textbox', { name: 'Reply' }).fill('Synthetic reply to A');
-      await page.getByPlaceholder('Search emails...', { exact: true }).fill('Synthetic saved filter');
+      await page.getByRole('searchbox', { name: 'Search emails', exact: true }).fill('Synthetic saved filter');
       await channel(page, 'SMS').click();
       await page.getByPlaceholder('Type your message…', { exact: true }).fill('Synthetic unsent SMS');
       await channel(page, 'Email').click();
       await page.getByRole('textbox', { name: 'Reply' }).waitFor();
       assert.equal(await page.getByRole('textbox', { name: 'Reply' }).inputValue(), 'Synthetic reply to A');
-      assert.equal(await page.getByPlaceholder('Search emails...', { exact: true }).inputValue(), 'Synthetic saved filter');
+      assert.equal(await page.getByRole('searchbox', { name: 'Search emails', exact: true }).inputValue(), 'Synthetic saved filter');
       await channel(page, 'SMS').click();
       assert.equal(await page.getByPlaceholder('Type your message…', { exact: true }).inputValue(), 'Synthetic unsent SMS');
       await page.goBack();
