@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
+import { tidyDictationText } from "../../hooks/serverDictation";
+import { readToken } from "../../hooks/useServerDictationMode";
 import { LiveWordsBubble, RecordingStatusPill } from "../tech/DictationButton";
 
 function spliceComposerWithCaret(base, start, end, snippet) {
@@ -66,12 +68,50 @@ export function replaceSuggestionWord(text, found, replacement) {
   return re.test(text) ? text.replace(re, replacement) : text.replace(found, replacement);
 }
 
-/** Encapsulates SMS dictation, cursor insertion, paragraph breaks, Undo, money warnings, tap-to-fix chips, and "send now". */
+function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody }) {
+  const [tidying, setTidying] = useState(false);
+  const reqIdRef = useRef(0);
+  useEffect(() => { reqIdRef.current += 1; setTidying(false); }, [selectedCustomerId, toNumber]);
+  const tidyLast = useCallback(async () => {
+    if (!undo || undo.tidied || tidying || !undo.snippet) return;
+    const reqId = reqIdRef.current + 1;
+    reqIdRef.current = reqId;
+    const targetUndo = undo;
+    setTidying(true);
+    try {
+      const res = await tidyDictationText(
+        targetUndo.snippet,
+        { customerId: selectedCustomerId, phone: toNumber, channel: "sms" },
+        readToken(),
+      );
+      if (reqIdRef.current !== reqId || !res?.text || String(msgBodyRef.current || "") !== targetUndo.afterBody) return;
+      const changed = res.text !== targetUndo.snippet;
+      const { text: nextBody } = changed
+        ? spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text)
+        : { text: targetUndo.afterBody };
+      if (changed) {
+        msgBodyRef.current = nextBody;
+        setMsgBody(nextBody);
+      }
+      setUndo({
+        ...targetUndo,
+        afterBody: nextBody,
+        rawBody: changed ? targetUndo.afterBody : targetUndo.rawBody,
+        snippet: res.text,
+        tidied: true,
+      });
+    } finally {
+      if (reqIdRef.current === reqId) setTidying(false);
+    }
+  }, [msgBodyRef, selectedCustomerId, setMsgBody, setUndo, tidying, toNumber, undo]);
+  return { tidying, tidyLast };
+}
+
+/** Encapsulates SMS dictation, cursor insertion, paragraph breaks, optional 1-tap Tidy, Undo, money warnings, and tap-to-fix chips. */
 export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled = false }) {
   const [undo, setUndo] = useState(null);
   const [money, setMoney] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
-  const [voiceSendConfirm, setVoiceSendConfirm] = useState(false);
   const msgBodyRef = useRef(msgBody);
   msgBodyRef.current = msgBody;
 
@@ -85,7 +125,15 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
     msgBodyRef.current = nextBody;
     if (opts.preserveUndo) {
-      setUndo({ prevBody: base, rawBody: opts.rawSnippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null });
+      setUndo({
+        prevBody: base,
+        afterBody: nextBody,
+        snippet,
+        start,
+        end,
+        rawBody: opts.rawSnippet && opts.rawSnippet !== snippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null,
+        tidied: false,
+      });
     }
     setMsgBody(nextBody);
     if (opts.moveCaret) restoreCaret(el, caret);
@@ -93,49 +141,38 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
 
   const insertParagraphBreak = useCallback(() => {
     if (disabled) return;
-    setVoiceSendConfirm(false);
     insertAtCursor("\n\n", { moveCaret: true });
   }, [disabled, insertAtCursor]);
 
   const clearTransient = useCallback(() => {
     setUndo(null);
-    setVoiceSendConfirm(false);
   }, []);
 
   useEffect(() => {
     setUndo(null);
     setMoney(null);
     setSuggestions([]);
-    setVoiceSendConfirm(false);
   }, [selectedCustomerId, toNumber]);
 
-  // Clear stale Undo/money/confirm state after a successful send empties the composer.
   useEffect(() => {
     if (!String(msgBody || "").trim()) {
       setUndo(null);
       setMoney(null);
       setSuggestions([]);
-      setVoiceSendConfirm(false);
     }
   }, [msgBody]);
 
   const dictation = useSpeechDictation((text, meta) => {
     if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true });
-    const merged = mergeMoneyWarnings(money, meta?.money);
-    setMoney(merged);
+    if (meta?.money) setMoney((prev) => mergeMoneyWarnings(prev, meta.money));
     if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
-    setVoiceSendConfirm(Boolean(meta?.commands?.sendNow && !merged));
   }, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" } });
 
+  const { tidying, tidyLast } = useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody });
+
   return {
-    dictation,
-    undo,
-    money,
-    suggestions,
-    voiceSendConfirm,
-    insertParagraphBreak,
-    breakDisabled: Boolean(disabled),
-    clearTransient,
+    dictation, undo, tidying, money, suggestions, insertParagraphBreak,
+    breakDisabled: Boolean(disabled), clearTransient, tidyLast,
     dismissMoney: () => setMoney(null),
     applyMoneyChange: (c) => {
       setMsgBody((prev) => String(prev || "").replace(c.from, c.to));
@@ -146,9 +183,8 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
       setSuggestions((prev) => prev.filter((s) => s.found !== item.found));
     },
     dismissSuggestion: (found) => setSuggestions((prev) => prev.filter((s) => s.found !== found)),
-    cancelVoiceSend: () => setVoiceSendConfirm(false),
     useRaw: () => { if (undo?.rawBody) setMsgBody(undo.rawBody); setUndo(null); },
-    undoLast: () => { if (undo) setMsgBody(undo.prevBody); setUndo(null); setVoiceSendConfirm(false); },
+    undoLast: () => { if (undo) setMsgBody(undo.prevBody); setUndo(null); },
   };
 }
 
@@ -261,53 +297,46 @@ function SmsLivePreviewBar({ dictation }) {
   );
 }
 
-/** Spoken-money warning, live preview strip, recording status, tap-to-fix chips, 1-tap voice "send now" confirm bar, and Undo/Raw links for SMS dictation. */
-export default function SmsDictationAssist({ dict, msgBody, nameCheck, busyFlags, sendTiming = "now", onConfirmVoiceSend }) {
+function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo }) {
+  if (!undo) return null;
+  const locked = busy || tidying;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-3 text-12 text-ink-secondary" data-testid="dictation-undo-bar">
+      {showTidy && (
+        <button
+          type="button"
+          data-testid="dictation-tidy-btn"
+          className="rounded-sm border border-zinc-300 bg-white px-2.5 py-1 text-12 font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50"
+          disabled={locked}
+          onClick={onTidy}
+        >
+          {tidying ? "Tidying…" : "Tidy"}
+        </button>
+      )}
+      {undo.rawBody && (
+        <button type="button" className="appearance-none border-0 bg-transparent py-1 px-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={locked} onClick={onUseRaw}>
+          Use raw text
+        </button>
+      )}
+      <button type="button" className="appearance-none border-0 bg-transparent py-1 px-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={locked} onClick={onUndo}>
+        Undo dictation
+      </button>
+    </div>
+  );
+}
+
+/** Spoken-money warning, live preview strip, recording status, tap-to-fix chips, and optional 1-tap Tidy / Undo links for SMS dictation. */
+export default function SmsDictationAssist({ dict, busyFlags }) {
   const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
-  const { dictation, money, suggestions, undo, voiceSendConfirm, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, cancelVoiceSend, useRaw, undoLast } = dict;
-  const showSendConfirm = Boolean(voiceSendConfirm && sendTiming === "now" && String(msgBody || "").trim() && !nameCheck?.fix);
+  const { dictation, money, suggestions, undo, tidying, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, tidyLast, useRaw, undoLast } = dict;
+  const showTidy = Boolean(dictation?.tidyAvailable && undo && !undo.tidied);
 
   return (
     <>
       <SmsLivePreviewBar dictation={dictation} />
       <MoneyWarningBanner money={money} busy={busy} onDismiss={dismissMoney} onApply={applyMoneyChange} />
       <SuggestionChips suggestions={suggestions} busy={busy} onApply={applySuggestion} onDismiss={dismissSuggestion} />
-      {showSendConfirm && (
-        <div
-          className="mt-2 px-3 py-2 bg-zinc-900 text-white rounded-sm flex items-center justify-between gap-2"
-          data-testid="voice-send-confirm"
-        >
-          <span className="text-ui-label font-medium">Voice command: ready to send?</span>
-          <div className="flex items-center gap-2">
-            <Button size="sm" variant="secondary" onClick={cancelVoiceSend}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={busy}
-              onClick={() => {
-                cancelVoiceSend();
-                onConfirmVoiceSend();
-              }}
-            >
-              Send Now
-            </Button>
-          </div>
-        </div>
-      )}
-      {undo && (
-        <div className="mt-2 flex items-center gap-2 text-12 text-ink-secondary" data-testid="dictation-undo-bar">
-          {undo.rawBody && (
-            <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={busy} onClick={useRaw}>
-              Use raw text
-            </button>
-          )}
-          <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50" disabled={busy} onClick={undoLast}>
-            Undo dictation
-          </button>
-        </div>
-      )}
+      <SmsUndoBar undo={undo} showTidy={showTidy} tidying={tidying} busy={busy} onTidy={tidyLast} onUseRaw={useRaw} onUndo={undoLast} />
     </>
   );
 }

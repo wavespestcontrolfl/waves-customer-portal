@@ -4399,7 +4399,6 @@ export function SmsTab({
           />
           </Field>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
-          <SmsDictationAssist dict={smsDict} msgBody={msgBody} nameCheck={nameCheck} sendTiming={sendTiming} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} onConfirmVoiceSend={handleSend} />
           <div className="mt-2 flex items-center gap-2">
             <Button
               variant="secondary"
@@ -4533,6 +4532,7 @@ export function SmsTab({
             </div>
             )}{" "}
           </div>
+          <SmsDictationAssist dict={smsDict} busyFlags={[sending, uploading, rewritingSms, aiDrafting, hearing, insertingResched, insertingReservice, insertingMoving, insertingCustomerLink]} />
         </div>
         {/* Attachment tray */}
         {attachments.length > 0 && (

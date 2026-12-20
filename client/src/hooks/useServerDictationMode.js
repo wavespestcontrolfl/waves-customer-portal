@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { checkServerDictation, forgetServerDictation, knownLiveWords, knownServerDictation } from "./serverDictation";
+import { checkServerDictation, forgetServerDictation, knownLiveWords, knownServerDictation, knownTidyAvailable } from "./serverDictation";
 
 // A storage read can throw (private window, blocked site data): no token, no server dictation.
 export function readToken() {
@@ -21,10 +21,12 @@ export function readToken() {
 export default function useServerDictationMode({ clipMode, recorderSupported }) {
   const [available, setAvailable] = useState(() => knownServerDictation(readToken()) === true);
   const [liveWords, setLiveWords] = useState(() => knownLiveWords(readToken()));
+  const [tidyAvailable, setTidyAvailable] = useState(() => knownTidyAvailable(readToken()));
   useEffect(() => {
     if (clipMode || !recorderSupported) {
       setAvailable(false);
       setLiveWords(false);
+      setTidyAvailable(false);
       return undefined;
     }
     const token = readToken();
@@ -34,6 +36,7 @@ export default function useServerDictationMode({ clipMode, recorderSupported }) 
       if (disposed) return;
       setAvailable(yes === true);
       setLiveWords(yes === true && knownLiveWords(token));
+      setTidyAvailable(yes === true && knownTidyAvailable(token));
     });
     return () => {
       disposed = true;
@@ -43,7 +46,8 @@ export default function useServerDictationMode({ clipMode, recorderSupported }) 
     forgetServerDictation();
     setAvailable(false);
     setLiveWords(false);
+    setTidyAvailable(false);
   }, []);
   const serverMode = !clipMode && recorderSupported && available;
-  return { serverMode, liveWords: serverMode && liveWords, dropServerMode };
+  return { serverMode, liveWords: serverMode && liveWords, tidyAvailable: serverMode && tidyAvailable, dropServerMode };
 }

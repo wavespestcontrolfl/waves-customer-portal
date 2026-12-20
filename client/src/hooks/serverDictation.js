@@ -15,9 +15,14 @@ export function knownServerDictation(token) {
   return answered && answered.token === token ? answered.value : undefined;
 }
 
-/** True when the server said it will show live words (GATE_DICTATION_LIVE_WORDS) for this login. */
+/** True when the server will show live words (GATE_DICTATION_LIVE_WORDS) for this login. */
 export function knownLiveWords(token) {
   return answered && answered.token === token ? answered.liveWords === true : false;
+}
+
+/** True when the server offers optional 1-tap Tidy (GATE_DICTATION_CLEANUP) for this login. */
+export function knownTidyAvailable(token) {
+  return answered && answered.token === token ? answered.tidyAvailable === true : false;
 }
 
 /** True when the server will transcribe clips (gate on and a transcriber key set). Never rejects. */
@@ -34,7 +39,7 @@ export function checkServerDictation(token) {
     .then((d) => {
       if (!d) return false;
       const value = d.available === true;
-      answered = { token, value, liveWords: value && d.liveWords === true };
+      answered = { token, value, liveWords: value && d.liveWords === true, tidyAvailable: value && d.tidyAvailable === true };
       return value;
     })
     .catch(() => false)
@@ -148,6 +153,33 @@ function parseClipAnswer(data) {
   if (d.commands && typeof d.commands === "object") out.commands = d.commands;
   if (Array.isArray(d.suggestions) && d.suggestions.length) out.suggestions = d.suggestions;
   return out;
+}
+
+/** Optional 1-tap Tidy cleanup via POST /api/tech/dictation/tidy (behind GATE_DICTATION_CLEANUP). */
+export async function tidyDictationText(text, { customerId, serviceId, phone, channel } = {}, token) {
+  if (!token || !String(text || "").trim()) return null;
+  const ids = new URLSearchParams();
+  if (customerId) ids.set("customer_id", String(customerId));
+  if (serviceId) ids.set("service_id", String(serviceId));
+  if (channel) ids.set("channel", String(channel));
+  const query = ids.toString();
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+    ...(phone ? { "X-Dictation-Phone": String(phone) } : {}),
+  };
+  try {
+    const r = await fetch(`${API_BASE}/tech/dictation/tidy${query ? `?${query}` : ""}`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ text: String(text) }),
+    });
+    if (!r.ok) return null;
+    const data = await r.json().catch(() => null);
+    return data && typeof data.text === "string" ? data : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

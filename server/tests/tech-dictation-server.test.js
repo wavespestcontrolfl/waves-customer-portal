@@ -86,8 +86,9 @@ function clip(baseUrl, { token = 'tech', type = 'audio/webm;codecs=opus', fields
 
 describe('technician reach (GATE_STAFF_DEFAULT_DENY allow-list)', () => {
   const { technicianMayReach } = jest.requireActual('../middleware/technician-scope');
-  test('a technician login reaches exactly the two dictation routes', () => {
+  test('a technician login reaches exactly the three dictation routes', () => {
     expect(technicianMayReach('POST', '/api/tech/dictation')).toBe(true);
+    expect(technicianMayReach('POST', '/api/tech/dictation/tidy')).toBe(true);
     expect(technicianMayReach('GET', '/api/tech/dictation/availability')).toBe(true);
     expect(technicianMayReach('GET', '/api/tech/dictation')).toBe(false);
     expect(technicianMayReach('DELETE', '/api/tech/dictation')).toBe(false);
@@ -138,7 +139,7 @@ describe('server dictation endpoint', () => {
     delete process.env.GATE_SERVER_DICTATION;
     await withServer(async (baseUrl) => {
       const avail = await fetch(`${baseUrl}/api/tech/dictation/availability`, { headers: { Authorization: 'Bearer tech' } });
-      expect(await avail.json()).toEqual({ available: false, everyBox: false, liveWords: false });
+      expect(await avail.json()).toEqual({ available: false, everyBox: false, liveWords: false, tidyAvailable: false });
       const res = await clip(baseUrl);
       expect(res.status).toBe(404);
       expect(mockHints).not.toHaveBeenCalled();
@@ -153,16 +154,17 @@ describe('server dictation endpoint', () => {
     });
   });
 
-  test('availability needs the transcriber key', async () => {
+  test('availability needs the transcriber key and reports liveWords and tidyAvailable gates', async () => {
     await withServer(async (baseUrl) => {
       const on = await fetch(`${baseUrl}/api/tech/dictation/availability`, { headers: { Authorization: 'Bearer tech' } });
-      expect(await on.json()).toEqual({ available: true, everyBox: true, liveWords: false });
+      expect(await on.json()).toEqual({ available: true, everyBox: true, liveWords: false, tidyAvailable: false });
       process.env.GATE_DICTATION_LIVE_WORDS = 'true';
+      process.env.GATE_DICTATION_CLEANUP = 'true';
       const live = await fetch(`${baseUrl}/api/tech/dictation/availability`, { headers: { Authorization: 'Bearer tech' } });
-      expect(await live.json()).toEqual({ available: true, everyBox: true, liveWords: true });
+      expect(await live.json()).toEqual({ available: true, everyBox: true, liveWords: true, tidyAvailable: true });
       delete process.env.OPENAI_API_KEY;
       const noKey = await fetch(`${baseUrl}/api/tech/dictation/availability`, { headers: { Authorization: 'Bearer tech' } });
-      expect(await noKey.json()).toEqual({ available: false, everyBox: false, liveWords: false });
+      expect(await noKey.json()).toEqual({ available: false, everyBox: false, liveWords: false, tidyAvailable: false });
     });
   });
 
@@ -372,37 +374,65 @@ describe('server dictation endpoint', () => {
       });
     });
 
-    test('GATE_DICTATION_CLEANUP runs smart cleanup before respellRecordName when on, and never when off', async () => {
+    test('POST / stays as spoken even with GATE_DICTATION_CLEANUP on, keeps "send now" literal, and POST /tidy cleans on explicit tap', async () => {
       mockHints.mockResolvedValue({ prompt: 'SERVER-BUILT WORD LIST', keywords: [], recordName: { firstName: 'Sara', lastName: 'Miller' } });
       await withServer(async (baseUrl) => {
-        await say(baseUrl, 'Um hi Sarah, move it to Tuesday no wait Wednesday.');
-        expect(mockCleanup).not.toHaveBeenCalled();
-
         process.env.GATE_DICTATION_CLEANUP = 'true';
+        const asSpoken = await say(baseUrl, 'Hi Sarah, two thirds done, space or break. Gate code zero zero four seven, send now.');
+        // Automatic cleanup NEVER runs on POST / anymore; deterministic formatting + record name respelling run immediately.
+        expect(mockCleanup).not.toHaveBeenCalled();
+        expect(asSpoken.text).toBe('Hi Sara, 2/3 done.\n\nGate code 0047, send now.');
+        expect(asSpoken.commands).toBeUndefined();
+
+        // Explicit 1-tap Tidy runs cleanupDictationTranscript + respellRecordName behind GATE_DICTATION_CLEANUP.
         mockCleanup.mockResolvedValueOnce({ text: 'Hi Sarah, move it to Wednesday.', cleaned: true });
-        const body = await say(baseUrl, 'Um hi Sarah, move it to Tuesday no wait Wednesday.');
+        const tidyRes = await fetch(`${baseUrl}/api/tech/dictation/tidy?channel=sms&customer_id=${CUSTOMER_ID}`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Um hi Sarah, move it to Tuesday no wait Wednesday.' }),
+        });
+        expect(tidyRes.status).toBe(200);
+        const tidyBody = await tidyRes.json();
         expect(mockCleanup).toHaveBeenCalledWith(
           'Um hi Sarah, move it to Tuesday no wait Wednesday.',
-          expect.objectContaining({ channel: 'general' }),
+          expect.objectContaining({ channel: 'sms' }),
         );
-        expect(body.text).toBe('Hi Sara, move it to Wednesday.');
-        expect(body.cleaned).toBe(true);
-        expect(body.rawText).toBe('Um hi Sarah, move it to Tuesday no wait Wednesday.');
+        expect(tidyBody).toEqual({
+          text: 'Hi Sara, move it to Wednesday.',
+          cleaned: true,
+          rawText: 'Um hi Sarah, move it to Tuesday no wait Wednesday.',
+        });
 
-        // Spoken money warnings remain intact even when smart cleanup runs, and word-price mutations are rejected.
-        mockCleanup.mockResolvedValueOnce({ text: 'The price is 6133 a month.', cleaned: true });
-        const moneyBody = await say(baseUrl, 'The price is 6133 a month');
-        expect(moneyBody.money.ambiguous).toEqual([{ heard: '6133', candidates: ['$61.33', '$6,133'] }]);
-
+        // Tidy rejects spoken-money mutations and returns original text unchanged.
         mockCleanup.mockResolvedValueOnce({ text: 'The price is seventy dollars.', cleaned: true });
-        const mutatedWordPrice = await say(baseUrl, 'The price is sixty dollars.');
-        expect(mutatedWordPrice.text).toBe('The price is sixty dollars.');
+        const moneyMut = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'The price is sixty dollars.' }),
+        });
+        expect(await moneyMut.json()).toEqual({ text: 'The price is sixty dollars.', cleaned: false });
 
-        // Deterministic spoken commands ("space or break", "send now") work even when cleanup is off.
+        // Tidy scrubs payment card numbers BEFORE calling the cleanup provider and never returns raw card digits.
+        mockCleanup.mockClear();
+        mockCleanup.mockImplementationOnce(async (text) => ({ text, cleaned: false }));
+        const panRes = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Card 4111 1111 1111 1111 on file for Friday.' }),
+        });
+        expect(panRes.status).toBe(200);
+        expect(mockCleanup.mock.calls[0][0]).not.toContain('4111 1111 1111 1111');
+        const panBody = await panRes.json();
+        expect(JSON.stringify(panBody)).not.toContain('4111 1111 1111 1111');
+
+        // Gate off -> POST /tidy returns 404.
         delete process.env.GATE_DICTATION_CLEANUP;
-        const cmdBody = await say(baseUrl, 'Two thirds done, space or break. Gate code zero zero four seven, send now.');
-        expect(cmdBody.text).toBe('2/3 done.\n\nGate code 0047');
-        expect(cmdBody.commands).toEqual({ sendNow: true });
+        const offRes = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Um hello there.' }),
+        });
+        expect(offRes.status).toBe(404);
       });
     });
   });

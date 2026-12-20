@@ -49,6 +49,7 @@ const { dictationAudioUpload, dictationClipType, dictationLimiter } = require('.
 const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
 const { normalizeSpokenMoney } = require('../utils/spoken-money');
+const { scrubPansDetailed } = require('../utils/pan-scrub');
 const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
 const { formatDictationDeterministic, normalizeSmsPunctuation } = require('../utils/dictation-format');
@@ -82,7 +83,10 @@ async function fenceContext(req, res, next) {
 }
 
 const gateOn = () => featureGates.serverDictationLive() === true;
+const tidyGateOn = () => featureGates.dictationCleanupLive?.() === true;
 const NOT_AVAILABLE = { error: 'Server dictation is not available' };
+const TIDY_NOT_AVAILABLE = { error: 'Dictation tidy is not available' };
+const MAX_TIDY_CHARS = 4000;
 
 router.get('/availability', (req, res) => {
   const available = gateOn() && Boolean(process.env.OPENAI_API_KEY);
@@ -91,6 +95,7 @@ router.get('/availability', (req, res) => {
     available,
     everyBox: available,
     liveWords: available && featureGates.dictationLiveWordsLive() === true,
+    tidyAvailable: available && tidyGateOn(),
   });
 });
 
@@ -158,6 +163,38 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
     } catch (err) { return next(err); }
   });
 
+// Optional 1-tap Tidy (owner 2026-12-20): staff tap Tidy explicitly when they want
+// punctuation/filler cleanup on a dictated draft; default POST /api/tech/dictation stays as spoken.
+router.post('/tidy', (req, res, next) => (gateOn() && tidyGateOn() ? next() : res.status(404).json(TIDY_NOT_AVAILABLE)),
+  dictationLimiter, fenceContext, async (req, res, next) => {
+    try {
+      const input = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+      if (!input) return res.status(400).json({ error: 'No text provided' });
+      if (input.length > MAX_TIDY_CHARS) return res.status(400).json({ error: 'Text too long to tidy' });
+      // Scrub any payment card numbers BEFORE sending text to the LLM provider and
+      // keep the scrubbed baseline for every fallback and response.
+      const raw = scrubPansDetailed(input).text.trim();
+      const totalStart = Date.now();
+      const { buildDictationHints } = require('../services/dictation-word-list');
+      const { customerId, serviceId } = req.dictationContext;
+      const channel = req.dictationChannel || 'general';
+      const { recordName, cleanupContext } = await buildDictationHints({
+        customerId,
+        serviceId,
+        scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
+      });
+      const rawMoney = normalizeSpokenMoney(raw);
+      const cleanupRes = await cleanupDictationTranscript(raw, { context: cleanupContext, channel });
+      const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
+      const base = moneyChanged ? raw : cleanupRes.text;
+      const { text: respelled } = respellRecordName(base, recordName || {});
+      const finalText = scrubPansDetailed(channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled).text.trim();
+      const cleaned = !moneyChanged && cleanupRes.cleaned && finalText !== raw;
+      logger.info(`[server-dictation] tidy tech=${req.technicianId} channel=${channel} rawChars=${raw.length} outChars=${finalText.length} cleaned=${cleaned} totalMs=${Date.now() - totalStart}`);
+      return res.json({ text: finalText, cleaned, ...(cleaned ? { rawText: raw } : {}) });
+    } catch (err) { return next(err); }
+  });
+
 const hasMoneyNotes = (m) => Boolean(m && (m.changes.length || m.ambiguous.length));
 const moneySignature = (m) => JSON.stringify([m.changes.map((c) => c.to), m.ambiguous.map((a) => a.heard)]);
 
@@ -166,32 +203,21 @@ const SUGGESTION_CHANNELS = new Set(['sms', 'tech_note']);
 async function finalizeDictationTranscript(heard, { channel = 'general', recordName = null, cleanupContext = null } = {}) {
   if (channel === 'search') return dictationAnswer(heard, { rawText: heard, cleaned: false });
   const rawMoney = normalizeSpokenMoney(heard);
-  const { text: formatted, commands } = formatDictationDeterministic(heard, { channel });
-  const cleanupRes = await maybeCleanupTranscript(formatted, { context: cleanupContext, channel });
-  const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
-  const { text: respelled, fixes } = respellRecordName(moneyChanged ? formatted : cleanupRes.text, recordName || {});
+  const { text: formatted } = formatDictationDeterministic(heard, { channel });
+  const { text: respelled, fixes } = respellRecordName(formatted, recordName || {});
   if (fixes.length) logger.info(`[server-dictation] record name respelled count=${fixes.length}`);
   const finalText = channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled;
-  const cleaned = (!moneyChanged && cleanupRes.cleaned) || formatted !== heard;
+  const cleaned = formatted !== heard;
   const suggestions = SUGGESTION_CHANNELS.has(channel)
     ? buildDictationSuggestions(finalText, { recordName, customerNames: cleanupContext?.customerNames })
     : [];
-  return dictationAnswer(finalText, { rawText: heard, cleaned, commands, rawMoney, suggestions });
-}
-
-async function maybeCleanupTranscript(formatted, { context = null, channel = 'general' } = {}) {
-  if (!formatted || featureGates.dictationCleanupLive?.() !== true) return { text: formatted, cleaned: false };
-  const resCleanup = await cleanupDictationTranscript(formatted, { context, channel });
-  if (resCleanup.cleaned) {
-    logger.info(`[server-dictation] smart cleanup applied rawChars=${formatted.length} outChars=${resCleanup.text.length}`);
-  }
-  return resCleanup;
+  return dictationAnswer(finalText, { rawText: heard, cleaned, rawMoney, suggestions });
 }
 
 // Suggests "$61.33" for "sixty-one thirty-three" where a money cue is next to it, and flags an amount
 // that could be $61.33 or $6,133. The heard text is never rewritten.
 function dictationAnswer(text, opts = {}) {
-  const { rawText, cleaned, commands, rawMoney, suggestions } = opts;
+  const { rawText, cleaned, rawMoney, suggestions } = opts;
   const finalMoney = normalizeSpokenMoney(text);
   const money = hasMoneyNotes(finalMoney) ? finalMoney : (rawMoney || finalMoney);
   if (hasMoneyNotes(money)) {
@@ -202,7 +228,6 @@ function dictationAnswer(text, opts = {}) {
     out.cleaned = true;
     if (typeof rawText === 'string' && rawText !== text) out.rawText = rawText;
   }
-  if (commands?.sendNow) out.commands = { sendNow: true };
   if (suggestions?.length) out.suggestions = suggestions;
   return out;
 }
