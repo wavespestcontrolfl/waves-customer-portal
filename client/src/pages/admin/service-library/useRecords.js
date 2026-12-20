@@ -29,5 +29,8 @@ export default function useRecords(fetchAll, active = true) {
     if (active) reload();
   }, [active, reload]);
 
-  return { records, loading, error, reload };
+  // A save answers with the saved row. It shows at once, also when the next read fails.
+  const showSaved = (row) => setRecords((rows) => rows.map((r) => (r.id === row.id ? row : r)));
+
+  return { records, loading, error, reload, showSaved };
 }

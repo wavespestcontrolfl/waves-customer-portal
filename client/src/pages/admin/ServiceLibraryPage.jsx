@@ -719,7 +719,7 @@ function ServiceRows({
 }
 
 // One service's writes. Each names the copy the form stands on, and the form moves on to the copy it made.
-function useServiceWrites(id) {
+function useServiceWrites(id, onWritten) {
   // updated_at of that copy. The server refuses a write made on an older one.
   const version = useRef(null);
   const write = async (data) => {
@@ -728,6 +728,7 @@ function useServiceWrites(id) {
       body: JSON.stringify({ ...data, expected_updated_at: version.current }),
     });
     version.current = row.updated_at;
+    onWritten(row);
   };
   const archive = () =>
     aFetch(`/admin/services/${id}`, {
@@ -742,11 +743,12 @@ function DetailPane({
   creating,
   onSaveNew,
   onCancelNew,
+  onWritten,
   onUpdated,
   onLoadLatest,
   onDeleted,
 }) {
-  const { version, write, archive } = useServiceWrites(svc?.id);
+  const { version, write, archive } = useServiceWrites(svc?.id, onWritten);
   // The whole pane is locked while a write runs, so there is never a second one beside it, and
   // nothing is typed that its answer does not know of.
   const [saving, setSaving] = useState(false);
@@ -1120,6 +1122,7 @@ export default function ServiceLibraryPage() {
     loading,
     error: loadError,
     reload: loadServices,
+    showSaved: showSavedService,
   } = useRecords(fetchCatalog, isDesktopCatalog);
 
   const activeServices = services.filter(isActiveCatalogService);
@@ -1297,6 +1300,7 @@ export default function ServiceLibraryPage() {
                     <div className="border-b border-hairline border-zinc-200 bg-zinc-50">
                       <DetailPane
                         svc={service}
+                        onWritten={showSavedService}
                         onUpdated={handleUpdated}
                         onLoadLatest={handleLoadLatest}
                         onDeleted={handleDeleted}
@@ -1417,6 +1421,7 @@ export default function ServiceLibraryPage() {
                 creating={showNew}
                 onSaveNew={handleCreate}
                 onCancelNew={() => setShowNew(false)}
+                onWritten={showSavedService}
                 onUpdated={handleUpdated}
                 onLoadLatest={handleLoadLatest}
                 onDeleted={handleDeleted}

@@ -107,12 +107,10 @@ function toETDateTimeLocal(value) {
   return `${part("year")}-${part("month")}-${part("day")}T${hour}:${part("minute")}`;
 }
 
+// What the record holds, blanks included: a default shown for a blank could not be saved.
 function discountFormValues(discount) {
-  const values = { ...EMPTY };
-  Object.keys(EMPTY).forEach((key) => {
-    if (discount[key] !== null && discount[key] !== undefined)
-      values[key] = discount[key];
-  });
+  const values = Object.fromEntries(Object.keys(EMPTY).map((key) => [key, discount[key] ?? ""]));
+  values.color ||= EMPTY.color; // a colour box cannot be blank
   values.promo_code_expiry = toETDateTimeLocal(values.promo_code_expiry);
   return values;
 }
@@ -500,8 +498,8 @@ function DiscountsSection() {
                 {editing ? "Edit Discount" : "New Discount"}
               </CardTitle>
             </CardHeader>
-            {/* The form closes once it is saved, so nothing can be typed while that runs. */}
-            <fieldset disabled={pending === "form"} className="m-0 min-w-0 space-y-5 border-0 p-4">
+            {/* Nothing can be typed while a save or a reload runs: both replace what is here. */}
+            <fieldset disabled={pending !== null} className="m-0 min-w-0 space-y-5 border-0 p-4">
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <Field label="Key">
                   <Input
@@ -695,6 +693,9 @@ function DiscountsSection() {
                 </Field>
               </div>
               {feedback}
+            </fieldset>
+            {/* A reload can be left, a save cannot. */}
+            <fieldset disabled={pending === "form"} className="m-0 min-w-0 border-0 p-4 pt-1">
               <SaveActions
                 outdated={outdated}
                 onLoadLatest={loadLatest}

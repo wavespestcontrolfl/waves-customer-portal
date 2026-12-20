@@ -262,6 +262,23 @@ describe("ServiceLibraryPage status sync", () => {
     expect(rows[0]).toMatchObject({ name: "Renamed Service", is_active: false });
   });
 
+  it("shows a switched status from the answer, so a failed reload never turns the next switch around", async () => {
+    stubCatalog(base);
+    await openService();
+    const catalogFetch = fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, options) =>
+        options?.method ? catalogFetch(url, options) : { ok: false, status: 503, json: async () => ({ error: "Down" }) },
+      ),
+    );
+    await tap(/Active/);
+    expect(await screen.findByText(/Service catalog unavailable: Down/)).toBeInTheDocument();
+    expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
+    await tap(/○ Inactive/);
+    expect(puts).toEqual([{ is_active: false }, { is_active: true }]);
+  });
+
   it("follows a status switch when the save that ran beside its reload fails", async () => {
     stubCatalog(base);
     const catalogFetch = fetch;

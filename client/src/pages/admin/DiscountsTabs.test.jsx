@@ -239,6 +239,17 @@ describe("DiscountsSection", () => {
     await waitFor(() => expect(saves).toEqual([{ amount: "5" }]));
   });
 
+  it("shows a cleared priority as a blank, so 100 can be saved again", async () => {
+    const { saves } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: true, priority: null });
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const priority = screen.getByRole("spinbutton", { name: "Priority (lower = first)" });
+    expect(priority).toHaveValue(null);
+    fireEvent.change(priority, { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
+    await waitFor(() => expect(saves).toEqual([{ priority: "100" }]));
+  });
+
   it("does not switch on a discount whose terms someone else changed, and shows the new terms", async () => {
     const { saves, theySave } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: false });
     render(<DiscountsSection />);
@@ -280,6 +291,7 @@ describe("DiscountsSection", () => {
 
     it("does not bring back a form that was closed", async () => {
       await refuseThenReload();
+      expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
       expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
       await answerList();
