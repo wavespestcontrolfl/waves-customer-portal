@@ -34,6 +34,10 @@ function pilotEnabled(ladder) {
   return ladder?.gateEnabled === true && ladder.pilotActive === true;
 }
 
+function nextPlanGoal(ladder) {
+  return ladder?.plansToNextTier > 0 ? ladder.effectivePlans90d + ladder.plansToNextTier : null;
+}
+
 function Sales({ ladder, commission, revealed }) {
   const live = pilotEnabled(ladder);
   const pending = ladder?.hasLadderEvents === false;
@@ -53,7 +57,7 @@ function Sales({ ladder, commission, revealed }) {
         {pending ? <strong>Plan progress will appear after your first verified sale.</strong> : <>
         <strong className="text-ui-title">{ladder.tierLabel} · {live ? 'Plan tier' : 'Pilot preview'}</strong>
         <span>{ladder.effectivePlans90d} qualifying plans in 90 days</span>
-        <Track value={ladder.effectivePlans90d} goal={ladder.effectivePlans90d + ladder.plansToNextTier} />
+        <Track value={ladder.effectivePlans90d} goal={nextPlanGoal(ladder) ?? ladder.effectivePlans90d} />
         <strong>{nextPlanLabel(ladder)}</strong>
         </>}
         {LADDER_RUNGS.map(rung => <div key={rung.key} className="personal-row">
@@ -184,14 +188,13 @@ function Milestones({ board, months, go }) {
   const ladder = leanV3?.salesLadder;
   const nextGoal = reviews.stepReached || !reviews.stepThresholdCount ? reviews.monthlyCapCount : reviews.stepThresholdCount;
   const pending = ladder?.hasLadderEvents === false;
-  const planGoal = ladder?.plansToNextTier > 0 ? ladder.effectivePlans90d + ladder.plansToNextTier : null;
   const active = pilotEnabled(ladder);
   return <>
     <div className="flex flex-wrap items-center justify-between gap-2">
       <strong className="text-ui-title">My milestones</strong><span className="text-ink-secondary">As of {dayLabel(board.asOf)}</span>
     </div>
     <div className="grid gap-3 lg:grid-cols-3">
-      <Milestone title="Commission" icon={TrendingUp} value={pending ? null : ladder?.effectivePlans90d} goal={planGoal}
+      <Milestone title="Commission" icon={TrendingUp} value={pending ? null : ladder?.effectivePlans90d} goal={nextPlanGoal(ladder)}
         note={ladder ? `90 days · ${active ? 'Pilot active' : 'Pilot preview'}` : 'View my sales'}
         detail={pending ? 'Awaiting verified plans' : ladder && nextPlanLabel(ladder)} onClick={() => go('Sales')} />
       <Milestone title="Review bonus" icon={Star} value={reviews.countedCount} goal={nextGoal}

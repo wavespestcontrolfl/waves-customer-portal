@@ -96,14 +96,18 @@ async function updateMilestones(trx, existing, patch) {
   return { rateBps: existing.locked_rate_bps };
 }
 
+function sameSale(row, sale, day) {
+  return row.technician_id === sale.technician_id && row.customer_id === sale.customer_id && row.accepted_on === day;
+}
+
 async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
   const terms = verifiedTerms(input, sale);
   if (await trx('commission_plan_events').where({ technician_id: tech.id }).where('accepted_on', '>', day).first('id')) {
     throw new Error('Reconcile later locks before backdating a sale');
   }
   const prior = await trx('commission_sales').where({ estimate_id: input.estimateId })
-    .first('id', 'technician_id', 'customer_id', 'rate_bps', trx.raw("to_char(accepted_on, 'YYYY-MM-DD') as day"));
-  if (prior && (prior.technician_id !== tech.id || prior.customer_id !== sale.customer_id || prior.day !== day)) {
+    .first('id', 'technician_id', 'customer_id', 'rate_bps', trx.raw("to_char(accepted_on, 'YYYY-MM-DD') as accepted_on"));
+  if (prior && !sameSale(prior, sale, day)) {
     throw new Error('Ledger identity mismatch');
   }
   const { locked, preview } = await rateAtAcceptance(trx, tech, terms, day);
@@ -133,7 +137,7 @@ async function verifyCommissionPlan(trx, input) {
     .first('*', ...['accepted_on', 'cancelled_on', 'visit_1_completed_on', 'visit_2_paid_on']
       .map((column) => trx.raw("to_char(??, 'YYYY-MM-DD') as ??", [column, column])));
   const patch = milestones(input, existing, day);
-  if (existing && (existing.technician_id !== tech.id || existing.customer_id !== sale.customer_id || existing.accepted_on !== day)) {
+  if (existing && !sameSale(existing, sale, day)) {
     throw new Error('Sale identity changed after verification');
   }
   if (existing && !Object.keys(patch).length) return { recorded: false, rateBps: existing.locked_rate_bps };

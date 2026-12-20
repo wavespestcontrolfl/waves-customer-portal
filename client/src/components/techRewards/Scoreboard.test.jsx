@@ -72,6 +72,7 @@ const BOARD_V2 = {
     totalCents: 46000,
   },
   busySeason: {
+    eligible: true,
     year: 2027,
     start: '2027-03-01',
     end: '2027-08-31',

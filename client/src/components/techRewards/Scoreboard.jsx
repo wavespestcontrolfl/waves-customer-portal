@@ -215,11 +215,10 @@ function MonthChip({ chip }) {
 
 function StreakAndSeasonCard({ streak, planPending, busySeason, onSelectPrizeChoice, prizeBusy }) {
   const streakLine = planPending ? 'Gold streak tracked. Bonus pending a signed rewards plan.' : streak.streakBonusUnlocked
-    ? `3+ straight Gold months unlocked — ${centsToDollars(30000)}/mo rate active.`
-    : streak.currentGoldStreak > 0
-      ? `${streak.currentGoldStreak} straight Gold ${streak.currentGoldStreak === 1 ? 'month' : 'months'} — reach 3 in a row for $300/mo.`
-      : 'Score 90+ for 3 straight months to unlock $300/mo.';
+    ? 'Three qualifying Gold months unlocked the $300 monthly rate.'
+    : 'Score 90+ for three straight months under the signed plan to unlock $300 per month.';
 
+  const canChoosePrize = onSelectPrizeChoice && busySeason.eligible === true && busySeason.paidCents == null;
   const prizeStatus = busySeason.planPending ? 'Seasonal award pending a signed rewards plan.' : busySeason.eligible === false
     ? 'Busy-season top prize starts Mar 2027 ($500 flat or 2 paid days off for Gold in 5 of 6 months).'
     : busySeason.paidCents != null
@@ -228,7 +227,7 @@ function StreakAndSeasonCard({ streak, planPending, busySeason, onSelectPrizeCho
         ? 'Elected: 2 paid days off (cash payout skipped).'
         : busySeason.qualified && busySeason.payDate
           ? `Qualified! $500 flat (or 2 paid days off) due ${dayLabel(busySeason.payDate)}.`
-          : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug).${busySeason.payDate ? ` Paid ${dayLabel(busySeason.payDate)}.` : ''}`;
+          : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug).`;
 
   return <div className="grid gap-4 lg:grid-cols-2">
     <Card className="grid gap-3 p-4" aria-label="Gold streak">
@@ -251,25 +250,20 @@ function StreakAndSeasonCard({ streak, planPending, busySeason, onSelectPrizeCho
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         {busySeason.months.map(chip => <MonthChip key={chip.month} chip={chip} />)}
       </div>
-      {onSelectPrizeChoice && busySeason.eligible !== false && busySeason.year >= 2027 && busySeason.paidCents == null && (
+      {canChoosePrize && (
         <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-2">
           <span className="text-ui-caption text-ink-secondary">Top prize choice:</span>
-          <Button
-            type="button"
-            variant={busySeason.choice === 'cash' ? 'primary' : 'secondary'}
-            disabled={prizeBusy || busySeason.choice === 'cash'}
-            onClick={() => onSelectPrizeChoice(busySeason.year, 'cash')}
-          >
-            $500 flat cash
-          </Button>
-          <Button
-            type="button"
-            variant={busySeason.choice === 'paid_days_off' ? 'primary' : 'secondary'}
-            disabled={prizeBusy || busySeason.choice === 'paid_days_off'}
-            onClick={() => onSelectPrizeChoice(busySeason.year, 'paid_days_off')}
-          >
-            2 paid days off
-          </Button>
+          {Object.entries({ cash: '$500 flat cash', paid_days_off: '2 paid days off' }).map(([choice, label]) => (
+            <Button
+              key={choice}
+              type="button"
+              variant={busySeason.choice === choice ? 'primary' : 'secondary'}
+              disabled={prizeBusy || busySeason.choice === choice}
+              onClick={() => onSelectPrizeChoice(busySeason.year, choice)}
+            >
+              {label}
+            </Button>
+          ))}
         </div>
       )}
     </Card>
