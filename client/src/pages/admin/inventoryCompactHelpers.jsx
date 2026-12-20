@@ -4,6 +4,39 @@ import {
   ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, Select, cn,
 } from "../../components/ui";
 
+const API_BASE = import.meta.env.VITE_API_URL || "/api";
+export function adminFetch(path, options = {}) {
+  return fetch(`${API_BASE}${path}`, {
+    headers: {
+      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+      "Content-Type": "application/json",
+    },
+    ...options,
+  }).then((r) => {
+    if (!r.ok) {
+      // A refusal (4xx) carries the server's own reason; a server fault says only its
+      // status. Callers branch on status, code and details, never on the message.
+      return r.json().catch(() => null).then((body) => {
+        const reason = r.status < 500 && typeof body?.error === "string" ? body.error : "";
+        throw Object.assign(new Error(reason || `HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
+      });
+    }
+    return r.json();
+  });
+}
+
+// A read that failed: the error and Retry, never "Loading..." forever.
+export function LoadRetry({ what, error, onRetry }) {
+  return (
+    <ActionFeedback error>
+      Failed to load {what}: {error}{" "}
+      <Button type="button" onClick={onRetry} variant="primary" className="ml-[8px]">
+        Retry
+      </Button>
+    </ActionFeedback>
+  );
+}
+
 const formatStatCount = (value) => (value == null ? "—" : String(value));
 const formatStockText = (p) =>
   p.inventoryOnHand == null ? "—" : `${p.inventoryOnHand}${p.inventoryUnit ? ` ${p.inventoryUnit}` : ""}`;

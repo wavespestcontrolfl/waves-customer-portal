@@ -29,10 +29,13 @@ import {
   ConfirmDeleteDialog,
   InventorySectionHeader,
   InventoryStatsBar,
+  LoadRetry,
   ProductsSearchToolbar,
   ProductNameButton,
   ProductStock,
+  adminFetch,
 } from "./inventoryCompactHelpers";
+import ProductStockPanel from "./ProductStockPanel";
 import {
   ActionFeedback,
   Badge,
@@ -52,26 +55,6 @@ import {
   Field,
   cn,
 } from "../../components/ui";
-const API_BASE = import.meta.env.VITE_API_URL || "/api";
-function adminFetch(path, options = {}) {
-  return fetch(`${API_BASE}${path}`, {
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-      "Content-Type": "application/json",
-    },
-    ...options,
-  }).then((r) => {
-    if (!r.ok) {
-      // A refusal (4xx) carries the server's own reason; a server fault says only its
-      // status. Callers branch on status, code and details, never on the message.
-      return r.json().catch(() => null).then((body) => {
-        const reason = r.status < 500 && typeof body?.error === "string" ? body.error : "";
-        throw Object.assign(new Error(reason || `HTTP ${r.status}`), { status: r.status, code: body?.code, details: body });
-      });
-    }
-    return r.json();
-  });
-}
 // One key per Manual Adjustment draft: the server applies a draft once, so a
 // repeat send (a double tap, a retry after a lost reply) never adds stock twice.
 function newAdjustmentKey() {
@@ -85,18 +68,6 @@ function safeExternalHref(value) {
   } catch {
     return null;
   }
-}
-// A tab whose read failed: the error and Retry, never "Loading..." forever.
-// Each caller's Retry clears its error and sets loading before reloading.
-function LoadRetry({ what, error, onRetry }) {
-  return (
-    <ActionFeedback error>
-      Failed to load {what}: {error}{" "}
-      <Button type="button" onClick={onRetry} variant="primary" className="ml-[8px]">
-        Retry
-      </Button>
-    </ActionFeedback>
-  );
 }
 function formatMoney(value, decimals = 2) {
   const numeric = Number(value);
@@ -3934,25 +3905,20 @@ function BidListEditor({ product, showToast, onInventoryChanged }) {
   );
 }
 function ExpandedProduct({
-  labelPipelineEnabled = false,
-  labelRatesEnabled = false,
+  labelPipelineEnabled,
+  labelRatesEnabled,
   product,
   vendors,
-  canAuthor = false,
+  canAuthor,
   onSave,
   onInventoryChanged,
   showToast,
 }) {
   usePublishIntelligenceBarPageData({ product_id: product.id });
-  const { lastMutation } = useIntelligenceBarActions();
-  const inventoryRefresh =
-    lastMutation?.product_id === product.id ? lastMutation.id : null;
   const [vendorId, setVendorId] = useState(vendors[0]?.id || "");
   const [price, setPrice] = useState("");
   const [qty, setQty] = useState("");
-  const [movements, setMovements] = useState([]);
-  const [movementLoading, setMovementLoading] = useState(true);
-  const movementSequence = useRef(0);
+  const [stockSaves, setStockSaves] = useState(0);
   const [adjustForm, setAdjustForm] = useState(() => ({
     movementType: "restock",
     quantity: "",
@@ -3964,36 +3930,12 @@ function ExpandedProduct({
   }));
   const [adjusting, setAdjusting] = useState(false);
   const adjustingRef = useRef(false);
-  const loadMovements = useCallback(async () => {
-    const sequence = ++movementSequence.current;
-    // Movements are owner-only (rows carry costUsed; owner 2026-10-03,
-    // "narrow"): a technician's expanded product never asks for them.
-    if (!canAuthor) {
-      setMovements([]);
-      setMovementLoading(false);
-      return;
-    }
-    setMovementLoading(true);
-    try {
-      const data = await adminFetch(`/admin/inventory/${product.id}/movements`);
-      if (sequence === movementSequence.current)
-        setMovements(data.movements || []);
-    } catch {
-      if (sequence === movementSequence.current) setMovements([]);
-    } finally {
-      if (sequence === movementSequence.current) setMovementLoading(false);
-    }
-  }, [product.id, canAuthor]);
   useEffect(() => {
-    void loadMovements();
     setAdjustForm((f) => ({
       ...f,
       unit: product.inventoryUnit || f.unit || "oz",
     }));
-    return () => {
-      movementSequence.current += 1;
-    };
-  }, [loadMovements, product.inventoryUnit, inventoryRefresh]);
+  }, [product.inventoryUnit]);
 
   const submitAdjustment = async () => {
     // One send at a time: a second tap while the first is saving does nothing.
@@ -4021,7 +3963,7 @@ function ExpandedProduct({
         note: "",
         idempotencyKey: newAdjustmentKey(),
       }));
-      await loadMovements();
+      setStockSaves((n) => n + 1);
       onInventoryChanged?.();
     } catch (e) {
       // A failure keeps the draft's key, so sending it again cannot apply it
@@ -4030,7 +3972,7 @@ function ExpandedProduct({
       if (e.status === 409) {
         showToast?.("Not applied. Check Movement History: an earlier send of this adjustment may already be saved.");
         setAdjustForm((f) => ({ ...f, quantity: "", idempotencyKey: newAdjustmentKey() }));
-        await loadMovements();
+        setStockSaves((n) => n + 1);
         onInventoryChanged?.();
       } else {
         showToast?.(`Failed: ${e.message}`);
@@ -4079,7 +4021,7 @@ function ExpandedProduct({
           Stock:{" "}
           <span>
             {product.inventoryOnHand != null
-              ? `${product.inventoryOnHand} ${product.inventoryUnit || ""}`
+              ? <>{product.inventoryOnHand} {product.inventoryUnit}</>
               : "not set"}
           </span>
         </span>
@@ -4087,7 +4029,7 @@ function ExpandedProduct({
           <span className="text-ink-secondary">
             Low at:{" "}
             <span className="text-zinc-900">
-              {product.lowStockThreshold} {product.inventoryUnit || ""}
+              {product.lowStockThreshold} {product.inventoryUnit}
             </span>
           </span>
         )}
@@ -4262,12 +4204,8 @@ function ExpandedProduct({
           </Button>{" "}
         </div>
       )}{" "}
-      {/* Stock adjustment and movement history are owner-only: movement rows
-           carry costUsed (owner 2026-10-03, "narrow"). */}
       {canAuthor && (
-      <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,380px)_minmax(0,1fr)] gap-[12px] mt-[14px]">
-        {" "}
-        {canAuthor && (
+        <ProductStockPanel product={product} saves={stockSaves}>
           <Card className="p-3">
             {" "}
             <div className="text-ui-body text-ink-secondary mb-[8px]">
@@ -4358,76 +4296,8 @@ function ExpandedProduct({
               {adjusting ? "Applying…" : "Apply Adjustment"}
             </Button>{" "}
           </Card>
-        )}{" "}
-        <Card className="p-3 min-w-[0px]">
-          {" "}
-          <div className="text-ui-body text-ink-secondary mb-[8px]">
-            Movement History
-          </div>
-          {movementLoading ? (
-            <div className="text-ink-secondary text-ui-body">
-              Loading movements...
-            </div>
-          ) : movements.length === 0 ? (
-            <div className="text-ink-secondary text-ui-body">
-              No inventory movements yet.
-            </div>
-          ) : (
-            // overflowX spelled explicitly (not the `overflow` shorthand) so
-            // the serialized style attribute contains "overflow-x: auto" and
-            // the index.css scroll-shadow affordance selector matches.
-            <div className="max-h-[220px] overflow-y-auto overflow-x-auto">
-              {" "}
-              <Table className="w-full">
-                <THead>
-                  <TR>
-                    {["Date", "Type", "Amount", "Stock", "Job/Reason"].map(
-                      (h) => (
-                        <TH key={h}>{h}</TH>
-                      ),
-                    )}
-                  </TR>
-                </THead>
-                <TBody>
-                  {movements.map((m) => (
-                    <TR key={m.id}>
-                      <TD nums className="text-ink-secondary">
-                        {m.createdAt
-                          ? new Date(m.createdAt).toLocaleDateString()
-                          : "—"}
-                      </TD>
-                      <TD>
-                        <Badge
-                          tone={
-                            m.movementType === "damaged_lost"
-                              ? "alert"
-                              : "neutral"
-                          }
-                        >
-                          {m.movementType}
-                        </Badge>
-                      </TD>
-                      <TD nums>
-                        {m.quantity ?? "—"} {m.unit || ""}
-                      </TD>
-                      <TD nums>
-                        {m.stockBefore ?? "—"} → {m.stockAfter ?? "—"}
-                      </TD>
-                      <TD className="text-ink-secondary">
-                        {m.customerName ||
-                          m.metadata?.reason ||
-                          m.metadata?.note ||
-                          "—"}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>{" "}
-            </div>
-          )}
-        </Card>{" "}
-      </div>
-      )}{" "}
+        </ProductStockPanel>
+      )}
     </div>
   );
 }
