@@ -3659,3 +3659,10 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 **Supersedes** The "ONE primary action per screen" limit in the 2026-12-15 and 2026-12-19 entries above and in the redesign spec, and the "deferred until after Jan 25" hold for each screen an audit touches.
 **Retained** Waves blues for navigation and selection, the 14px floor, light and dark parity, red for alerts only, `.tech-field` readability, zero prices for technicians, Customers status colors, Autopilot green, customer Liquid Glass, and 1:1 data, endpoints and behavior on visual changes.
 **Revisit if** staff cannot tell the main action from the others on a busy screen, or a quiet text action gets missed.
+
+## 2026-12-20 — Section rows: no icons, size does the work
+
+**Decision** The owner picked "no icon, size does the work" from four mock-ups. `AdminCommandHeader` no longer draws an icon in any section row. On phones the main row is 16px words with the 3px underline (the Schedule row, larger). The second row (`secondarySections`) is plain 14px words with a thin underline and no box, at every width. The desktop main row keeps its tray at 14px.
+**Known cost** Schedule's five admin sections are about 49px wider than a 390px phone at 16px, so that row scrolls sideways; the selected section is kept in view.
+**Not done yet** The `Icon:` entries still passed in section lists are unused data, and Social media, Newsletter and Reviews still draw their own second row of yellow icon buttons.
+**Revisit if** staff miss sections that start off screen on Schedule.
