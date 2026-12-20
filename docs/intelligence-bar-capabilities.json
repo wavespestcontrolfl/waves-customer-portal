@@ -18631,6 +18631,102 @@
       }
     },
     {
+      "id": "2b2c6f64c4ebfa3447d21060",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/NoTreatmentOption.jsx",
+        "line": 62,
+        "handler": "reviewLinkFor"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/customer-link",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "o388gamb9jwQv7BX7kv-aFAZZ6dxPg_2vUJ2Sl8_dho",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
+        "server/tests/invoice-issued-closeout-completion-postgres.test.js"
+      ],
+      "exception": {
+        "review": "No treatment needed on the phone visit details sheet (owner decision 2026-12-20): the tech writes the customer's text and confirms. With Add review link ticked (admin logins only), NoTreatmentOption asks the composer's existing customer-link route for this customer's review_request link before anything else happens; a refusal closes nothing and texts nothing. Tests: MobileAppointmentDetailSheet.test.jsx (request body, refused link, technician login has no box).",
+        "reason": "The same request the Communications composer's Quick Links makes, with the same review-ask limits judged by the server. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "949fff4214ba0921cdb80e2b",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/NoTreatmentOption.jsx",
+        "line": 83,
+        "handler": "textCustomer"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/communications/sms",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "BapFBgckCwDdCBw7pqKdrmnbyjmMteB3wXZa1dXn0-8",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
+        "server/tests/invoice-issued-closeout-completion-postgres.test.js"
+      ],
+      "exception": {
+        "review": "No treatment needed on the phone visit details sheet (owner decision 2026-12-20): the tech writes the customer's text and confirms. After the visit has closed, NoTreatmentOption sends the tech's words (and the review line, when asked for) through the staff composer's existing send. A definite refusal keeps a retry with the same words; an uncertain or unanswered send is never offered again. Tests: MobileAppointmentDetailSheet.test.jsx (exact body, review line and reviewRequestId, refused, uncertain and unanswered sends).",
+        "reason": "A staff-written customer text sent on a person's tap, through the route that already owns consent, opt-out and review-link checks. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "df01417b204c9c21187a56b0",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/NoTreatmentOption.jsx",
+        "line": 52,
+        "handler": "post"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "eFgfuKGnQdgRoLTLTwi50h5MF9N5TFTO4ujD1L0eLm0",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
+        "server/tests/invoice-issued-closeout-completion-postgres.test.js"
+      ],
+      "exception": {
+        "review": "No treatment needed on the phone visit details sheet (owner decision 2026-12-20): the tech writes the customer's text and confirms. `post` is the component's one request helper: it sends the three literal requests recorded in rows 2b2c6f64c4ebfa3447d21060, fadcee46e00b2d36a436a101 and 949fff4214ba0921cdb80e2b and turns a refusal into an error that says whether anything was sent. It has no endpoint of its own.",
+        "reason": "A wrapper, not an action: every path it is called with is a literal recorded in its own row. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
+      }
+    },
+    {
+      "id": "fadcee46e00b2d36a436a101",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/components/schedule/NoTreatmentOption.jsx",
+        "line": 70,
+        "handler": "closeVisit"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/dispatch/:param/complete",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "KCS9cswx3Q9mL_sd070P7sh86Rlags2HaMwMy7KZQng",
+      "evidence": [
+        "client/src/components/schedule/MobileAppointmentDetailSheet.test.jsx",
+        "server/tests/invoice-issued-closeout-completion-postgres.test.js"
+      ],
+      "exception": {
+        "review": "No treatment needed on the phone visit details sheet (owner decision 2026-12-20): the tech writes the customer's text and confirms. NoTreatmentOption closes the visit through the ordinary completion route with visitOutcome inspection_only, noTreatmentNeeded true, no products, no automatic completion text and no review ask, under one Idempotency-Key per attempt. The server waives the findings forms for that closeout and mints no invoice. Tests: MobileAppointmentDetailSheet.test.jsx (exact body, same-key replay), invoice-issued-closeout-completion-postgres.test.js (priced visit closes with no invoice; the flag does nothing with another outcome; companion and lawn-assessment visits close).",
+        "reason": "A field closeout a person confirms on the visit itself; it is not offered on a visit with an invoice or prepayment, on a grouped visit or on a project-backed completion. No Intelligence Bar capability is claimed; parity remains unsupported and unverified."
+      }
+    },
+    {
       "id": "6cde3f2bcf1ebd6492cf596d",
       "module": "shared admin",
       "ui": {
