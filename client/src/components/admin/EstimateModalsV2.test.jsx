@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 describe('DeclineModalV2 error surfacing', () => {
-  it('alerts with the server reason on a 409', async () => {
+  it('shows the server reason inside the dialog on a 409', async () => {
     const reason = 'This estimate is held for a re-price (a customer clarify reply).';
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ error: reason }), { status: 409, headers: { 'Content-Type': 'application/json' } })));
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
@@ -25,9 +25,11 @@ describe('DeclineModalV2 error surfacing', () => {
     render(<DeclineModalV2 estimate={{ id: 'e1', customerName: 'Pat Customer' }} onClose={() => {}} onSaved={onSaved} />);
     fireEvent.click(screen.getAllByRole('radio')[0]);
     fireEvent.click(screen.getByRole('button', { name: /mark as lost|save/i }));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledTimes(1));
-    expect(alertSpy.mock.calls[0][0]).toContain(reason);
-    expect(alertSpy.mock.calls[0][0]).not.toContain('HTTP 409');
+    const error = await screen.findByRole('alert');
+    expect(screen.getByRole('dialog')).toContainElement(error);
+    expect(error).toHaveTextContent(reason);
+    expect(error).not.toHaveTextContent('HTTP 409');
+    expect(alertSpy).not.toHaveBeenCalled();
     expect(onSaved).not.toHaveBeenCalled();
   });
 });
@@ -76,6 +78,20 @@ describe('FollowUpModalV2 ready text', () => {
     await new Promise((r) => setTimeout(r, 20));
     expect(box()).toHaveValue(DEFAULT_TEXT);
     expect(alertSpy).not.toHaveBeenCalled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps the draft visible with an inline error after a failed submission', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) =>
+      String(url).endsWith('/follow-up-draft') ? json({ message: DRAFT }) : json({ error: 'Request failed' }, 409)));
+    const onSent = vi.fn();
+    render(<FollowUpModalV2 estimate={estimate} onClose={() => {}} onSent={onSent} />);
+    await waitFor(() => expect(box()).toHaveValue(DRAFT));
+    fireEvent.change(box(), { target: { value: 'Edited fixture' } });
+    fireEvent.click(screen.getByRole('button', { name: /send follow-up sms/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Request failed');
+    expect(box()).toHaveValue('Edited fixture');
+    expect(onSent).not.toHaveBeenCalled();
   });
 
   it('sends the text in the box', async () => {

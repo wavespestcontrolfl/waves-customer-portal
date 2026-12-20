@@ -14,7 +14,7 @@ const {
 
 const root = path.resolve(__dirname, "../..");
 const output = path.join(root, ".tmp/admin-blog-foundation");
-const html = `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/src/index.css"><link rel="stylesheet" href="/src/styles/brand-tokens.css"></head><body><main id="root" class="admin-shell-v2 p-4"></main><script type="module">
+const html = `<!doctype html><html class="admin-app"><head><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/src/index.css"><link rel="stylesheet" href="/src/styles/brand-tokens.css"><link rel="stylesheet" href="/src/styles/admin-waves.css"></head><body><main id="root" class="admin-shell-v2 p-4"></main><script type="module">
 import RefreshRuntime from '/@react-refresh';
 RefreshRuntime.injectIntoGlobalHook(window); window.$RefreshReg$=()=>{}; window.$RefreshSig$=()=>type=>type; window.__vite_plugin_react_preamble_installed__=true;
 const React = (await import('/node_modules/.vite/deps/react.js')).default;
@@ -132,27 +132,23 @@ function visibleTypography() {
 function tokenViolations() {
   const visible = (node) =>
     node.getClientRects().length > 0 && !node.closest("[hidden], [inert]");
-  const rgb = (value) => {
-    const match = value.match(
-      /rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?\)/,
-    );
-    return match
-      ? [
-          Number(match[1]),
-          Number(match[2]),
-          Number(match[3]),
-          Number(match[4] ?? 1),
-        ]
-      : null;
-  };
+  const scope = document.querySelector(".admin-blog-token-scope");
+  const variables = getComputedStyle(scope);
+  const probe = document.createElement("span");
+  scope.append(probe);
+  // Desktop section navigation uses #eaf2f8 in admin-waves.css.
+  const palette = new Set(["rgba(0, 0, 0, 0)", "rgb(234, 242, 248)"]);
+  for (const name of Array.from(variables)) {
+    if (!/^--(waves-|surface-|text-|border-)/.test(name)) continue;
+    const value = variables.getPropertyValue(name).trim();
+    if (!CSS.supports("color", value)) continue;
+    probe.style.color = value;
+    palette.add(getComputedStyle(probe).color);
+  }
+  probe.remove();
   const allowed = (value) => {
-    const color = rgb(value);
-    if (!color || color[3] === 0) return true;
-    const [red, green, blue] = color;
-    const neutral =
-      Math.max(red, green, blue) - Math.min(red, green, blue) <= 12;
-    const alertRed = red > green && Math.abs(green - blue) <= 6;
-    return neutral || alertRed;
+    const rgb = value.match(/^rgb\((\d+), (\d+), (\d+)\)$/)?.slice(1).map(Number);
+    return palette.has(value) || (rgb && Math.max(...rgb) - Math.min(...rgb) <= 12);
   };
   const failures = [];
   for (const node of document.querySelectorAll(".admin-blog-token-scope *")) {
@@ -176,8 +172,7 @@ function tokenViolations() {
     }
     if (node.tagName === "BUTTON") {
       if (
-        style.textTransform !== "uppercase" ||
-        parseFloat(style.letterSpacing) < 0.7
+        style.textTransform !== "none"
       ) {
         failures.push({
           text: node.textContent.trim().slice(0, 50),
@@ -448,7 +443,9 @@ async function main() {
         `Generate tab still shown at ${width}`,
       );
 
-      await blogNav.getByRole("button", { name: "Audit" }).click();
+      // Audit remains available by deep link only.
+      assert.equal(await blogNav.getByRole("button", { name: "Audit" }).count(), 0);
+      await page.goto(`${server.baseUrl}/qa-blog?tab=audit`);
       await page.getByText("Synthetic content gap", { exact: true }).waitFor();
       await capture("audit");
       await context.close();

@@ -329,6 +329,58 @@ describe('getFollowUpQueue ranking & filtering', () => {
   });
 });
 
+describe('Win-Back checks side by side', () => {
+  // Every other lookup finds nothing, so the staff do-not-contact check alone decides how long a lead takes and whether it passes.
+  function winbackConn(leads) {
+    const conn = (table) => {
+      const q = chain();
+      // Only the Win-Back read takes 120 rows; the other lists of the page stay empty.
+      if (table === 'leads as l') q.limit = jest.fn((count) => (count === 120 ? chain({ result: leads }) : q));
+      return q;
+    };
+    conn.raw = jest.fn((sql) => sql);
+    conn.schema = { hasTable: jest.fn(async () => true) };
+    return conn;
+  }
+  const lead = (number, email) => ({
+    id: `lead-${number}`, first_name: 'Synthetic', last_name: `Lead ${number}`, phone: `+1941555010${number}`, email,
+    status: 'new', service_interest: 'pest control', created_at: new Date(Date.parse('2026-11-20T15:00:00Z') - number * 60000),
+  });
+
+  test('picks the same leads in the same order when a later check ends first', async () => {
+    const leads = [
+      lead(0, 'shared@example.invalid'), // slow, and still the one who gets the email
+      lead(1, ' Shared@Example.invalid'), // same address, its check ends first
+      lead(2, 'blocked-once@example.invalid'), // blocked
+      lead(3, 'blocked-once@example.invalid'), // same address, passes: takes the place of the blocked one
+      lead(4, 'single@example.invalid'),
+      lead(5, 'shared@example.invalid'), // same address, checked in the next group
+      lead(6, 'last@example.invalid'),
+    ];
+    const slow = { '+19415550100': 30, '+19415550104': 15 };
+    let running = 0;
+    let mostAtOnce = 0;
+    checkStaffDnc.mockImplementation(async ({ customer }) => {
+      running += 1;
+      mostAtOnce = Math.max(mostAtOnce, running);
+      await new Promise((resolve) => { setTimeout(resolve, slow[customer.phone] || 0); });
+      running -= 1;
+      return customer.phone === '+19415550102' ? 'STAFF_DNC' : null;
+    });
+
+    const queue = await getFollowUpQueue({ now: new Date('2026-12-15T15:00:00Z'), conn: winbackConn(leads) });
+
+    expect(queue.winback.map((item) => [item.leadId, item.email])).toEqual([
+      ['lead-0', 'shared@example.invalid'],
+      ['lead-3', 'blocked-once@example.invalid'],
+      ['lead-4', 'single@example.invalid'],
+      ['lead-6', 'last@example.invalid'],
+    ]);
+    expect(queue.counts.winbackTotalPool).toBe(4);
+    expect(mostAtOnce).toBe(5);
+  });
+});
+
 describe('dismissFollowUpItem & approveAndSendWinback', () => {
   test('dismisses hot_click and resolves open new_lead_drip_hot_clicks row', async () => {
     const dismissChain = chain();

@@ -142,14 +142,12 @@ function CampaignHold({ campaign, onChanged, releaseOnly = false }) {
               />
             </Field>
             <Button
-              variant="secondary"
               disabled={busy || !until}
               onClick={() => setPending({ mode: "base", until })}
             >
               Keep ads on until this date
             </Button>
             <Button
-              variant="secondary"
               disabled={busy || !until}
               onClick={() => setPending({ mode: "stop", until })}
             >

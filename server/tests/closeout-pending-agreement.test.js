@@ -403,5 +403,28 @@ describe('closeout-pending-agreement', () => {
       }],
     });
     expect(await loadCloseoutPendingAgreements({ customerId: 'cust-1', serviceType: 'Quarterly Pest Control', sourceEstimateId: 'est-bundle', visitDate: VISIT_DATE, db: bundledDb, now: NOW })).toEqual([]);
+
+    // Newer third_party or legacy_unverified request with same template does NOT supersede an open customer agreement
+    const tpDoesNotSupersedeDb = createMockDb({
+      contracts: [
+        {
+          id: 'ctr-cust-open', customer_id: 'cust-1', contract_type: 'document_template',
+          document_template_key: 'service_agreement.boracare_wood_treatment',
+          document_template_document_type: 'service_agreement',
+          title: 'Bora-Care Wood Treatment Agreement', status: 'sent', recipient_type: 'customer',
+          recipient_email: 'maija@example.com', requires_signature_snapshot: true, created_at: '2026-12-15T12:00:00Z',
+        },
+        {
+          id: 'ctr-tp-newer', customer_id: 'cust-1', contract_type: 'document_template',
+          document_template_key: 'service_agreement.boracare_wood_treatment',
+          document_template_document_type: 'service_agreement',
+          title: 'Bora-Care Wood Treatment Agreement', status: 'sent', recipient_type: 'third_party',
+          recipient_email: 'pm@rental.example', requires_signature_snapshot: true, created_at: '2026-12-16T12:00:00Z',
+        },
+      ],
+    });
+    const stillOpen = await loadCloseoutPendingAgreements({ customerId: 'cust-1', serviceType: 'Bora-Care', visitDate: VISIT_DATE, db: tpDoesNotSupersedeDb, now: NOW });
+    expect(stillOpen).toHaveLength(1);
+    expect(stillOpen[0].id).toBe('ctr-cust-open');
   });
 });

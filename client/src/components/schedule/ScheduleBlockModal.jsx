@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import { X, Bell, Trash2 } from "lucide-react";
 import { Button } from "../ui";
@@ -134,7 +135,7 @@ export default function ScheduleBlockModal({
 
   return (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/40"
+      className="ui-dialog fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/40"
       role="dialog"
       aria-modal="true"
       aria-labelledby="schedule-block-modal-title"
@@ -143,18 +144,17 @@ export default function ScheduleBlockModal({
         <div className="sticky top-0 z-10 flex items-center justify-between px-4 py-3 border-b border-zinc-200 bg-white">
           <div className="flex items-center gap-2">
             <Bell className="w-4 h-4 text-zinc-700" />
-            <h2 id="schedule-block-modal-title" className="text-15 font-semibold text-zinc-900">
+            <h2 id="schedule-block-modal-title" className="text-18 font-semibold text-zinc-900">
               Schedule Block &amp; Reminder
             </h2>
           </div>
-          <button
-            type="button"
+          <Button variant="ghost" density="comfortable"
             onClick={onClose}
             aria-label="Close"
-            className="w-8 h-8 rounded-sm inline-flex items-center justify-center text-zinc-500 hover:text-zinc-900 hover:bg-zinc-100"
+            className="w-11 shrink-0"
           >
             <X className="w-4 h-4" />
-          </button>
+          </Button>
         </div>
 
         <div className="p-4 space-y-5">
@@ -178,7 +178,7 @@ export default function ScheduleBlockModal({
                 value={technicianId}
                 onChange={(e) => setTechnicianId(e.target.value)}
                 required
-                className="w-full h-10 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-14 text-zinc-900"
+                className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
               >
                 {activeStaff.map((t) => (
                   <option key={t.id} value={t.id}>
@@ -200,7 +200,7 @@ export default function ScheduleBlockModal({
                 placeholder="e.g. CareerSource OJT call"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full h-10 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-14 text-zinc-900"
+                className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
               />
             </div>
 
@@ -215,7 +215,7 @@ export default function ScheduleBlockModal({
                   required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full h-10 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-14 text-zinc-900"
+                  className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
                 />
               </div>
               <div>
@@ -228,7 +228,7 @@ export default function ScheduleBlockModal({
                   required
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full h-10 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-14 text-zinc-900"
+                  className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
                 />
               </div>
               <div>
@@ -241,7 +241,7 @@ export default function ScheduleBlockModal({
                   required
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full h-10 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-14 text-zinc-900"
+                  className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
                 />
               </div>
             </div>
@@ -254,7 +254,7 @@ export default function ScheduleBlockModal({
                 id="block-reminder"
                 value={reminderMinutes}
                 onChange={(e) => setReminderMinutes(e.target.value)}
-                className="w-full h-10 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-14 text-zinc-900"
+                className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
               >
                 {REMINDER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -275,15 +275,15 @@ export default function ScheduleBlockModal({
                 placeholder="Call link, phone number, or prep note"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                className="w-full h-10 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-14 text-zinc-900"
+                className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
               />
             </div>
 
-            <div className="pt-1 flex justify-end gap-2">
-              <Button type="button" variant="secondary" size="sm" onClick={onClose}>
+            <div className="pt-1 grid grid-cols-2 gap-2 sm:flex sm:justify-end">
+              <Button type="button" variant="ghost" density="comfortable" onClick={onClose}>
                 Close
               </Button>
-              <Button type="submit" size="sm" disabled={saving || !technicianId}>
+              <Button type="submit" density="comfortable" disabled={saving || !technicianId}>
                 {saving ? "Saving..." : "Block Time & Set Alert"}
               </Button>
             </div>
@@ -300,7 +300,7 @@ export default function ScheduleBlockModal({
                 {blocks.map((b) => (
                   <li key={b.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
                     <div className="min-w-0">
-                      <p className="text-14 font-medium text-zinc-900 truncate">{b.title}</p>
+                      <p className="text-14 font-medium text-zinc-900 [overflow-wrap:anywhere]">{b.title}</p>
                       <p className="text-14 text-zinc-600">
                         {b.date} · {formatTime12(b.start_time)}–{formatTime12(b.end_time)} ET · {b.technician_name}
                       </p>
@@ -312,15 +312,14 @@ export default function ScheduleBlockModal({
                             : `Alert ${b.reminder_minutes_before}m before`}
                       </p>
                     </div>
-                    <button
-                      type="button"
+                    <Button variant="ghost" density="comfortable"
                       onClick={() => handleDelete(b.id)}
                       disabled={deletingId === b.id}
                       aria-label={`Remove ${b.title}`}
-                      className="p-2 rounded-sm text-zinc-500 hover:text-red-700 hover:bg-zinc-100 disabled:opacity-50 flex-shrink-0"
+                      className="w-11 shrink-0"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </Button>
                   </li>
                 ))}
               </ul>

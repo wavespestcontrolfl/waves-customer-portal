@@ -173,7 +173,7 @@ export default function PickModelDialog({ target, catalog, onClose, onPick }) {
         )}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose}>
+        <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
       </DialogFooter>
@@ -188,7 +188,7 @@ function CatalogOnlyResults({ q, target, matches, probing, choose, deepBlocked, 
   return (
     <div className="flex flex-col gap-3">
       {target.canUnpin && (
-        <Button size="sm" variant="secondary" onClick={() => onPick({ id: UNPIN, label: "Unpinned", provider: null })} className="self-start">
+        <Button size="sm" onClick={() => onPick({ id: UNPIN, label: "Unpinned", provider: null })} className="self-start">
           {target.unpinLabel}
         </Button>
       )}
@@ -231,7 +231,7 @@ function LiveSearchPanel({ q, target, typed, searching, results, newest, suggest
       ) : (
         <div className="flex flex-col gap-3">
           {target.canUnpin && (
-            <Button size="sm" variant="secondary" onClick={() => onPick({ id: UNPIN, label: "Unpinned", provider: null })} className="self-start">
+            <Button size="sm" onClick={() => onPick({ id: UNPIN, label: "Unpinned", provider: null })} className="self-start">
               {target.unpinLabel}
             </Button>
           )}
@@ -279,7 +279,7 @@ function ResultList({ items, probing, onChoose, deepBlocked }) {
               </span>
               {deepBlocked(m) && <span className="text-11 text-ink-secondary">Only deep-audit lanes can run this model.</span>}
             </span>
-            <Button size="sm" variant="secondary" onClick={() => onChoose(m)} disabled={!!probing || blocked}>
+            <Button size="sm" onClick={() => onChoose(m)} disabled={!!probing || blocked}>
               {probing === m.id ? "Checking…" : "Use"}
             </Button>
           </li>

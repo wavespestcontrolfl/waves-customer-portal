@@ -8,13 +8,9 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
-import Customer360Summary from "./Customer360Summary";
+import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360ProfileV2 from "./Customer360ProfileV2";
 
-vi.mock("./StickyActionBar", async (importOriginal) => ({
-  ...await importOriginal(),
-  CustomerActionBar: () => null,
-}));
 vi.mock("./AuthenticatedCallAudio", () => ({ default: () => null }));
 vi.mock("./CustomerRequestsPanel", () => ({ default: () => null }));
 vi.mock("./CallBridgeLink", () => ({
@@ -138,20 +134,15 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
     "links %s appointments directly, with a move link only for eligible admins (%s)", (status, isAdmin, move) => {
       renderSummary({ isAdmin, upcoming: [{ id: "visit-a", scheduled_date: "2026-12-20", status }] });
       const url = "/admin/dispatch?tab=schedule&date=2026-12-20&appointment=visit-a";
-      expect(screen.getByRole("link", { name: "Visit" })).toHaveAttribute("href", url);
+      expect(screen.getByRole("link", { name: /Next visit/ })).toHaveAttribute("href", url);
       expect(screen.getByRole("link", { name: "View appointment" })).toHaveAttribute("href", url);
       const link = screen.queryByRole("link", { name: "Reschedule" });
       if (move) expect(link).toHaveAttribute("href", url + "&moveVisit=visit-a");
       else expect(link).toBeNull();
     },
   );
-  it("opens a prefilled booking with an explicit time choice when an admin has no visit to review", () => {
-    renderSummary({ isAdmin: true, customer: { id: "account/a" }, upcoming: [] });
-    const book = within(screen.getByRole("group", { name: "Quick access" })).getByRole("link", { name: "Book" });
-    expect(book).toHaveAttribute("href", "/admin/dispatch?tab=schedule&customer=account%2Fa&chooseTime=1");
-    cleanup();
-    renderSummary({ isAdmin: false, upcoming: [] });
-    expect(screen.queryByRole("link", { name: "Book" })).toBeNull();
+  it("offers a booking link with an explicit time choice", () => {
+    expect(bookingUrl("account/a")).toBe("/admin/dispatch?tab=schedule&customer=account%2Fa&chooseTime=1");
   });
 
   it("shows next visit, latest service, and verified open balance for office users", () => {
@@ -214,57 +205,23 @@ describe("Customer360Summary at-a-glance visibility and jumps", () => {
     expect(within(glance).queryByText("$145.50")).not.toBeInTheDocument();
   });
 
-  it("wires Notes, Texts, and History quick-access jumps and hides Texts without phone", () => {
-    const onTab = vi.fn();
-    const onMessage = vi.fn();
+  it("opens the service records from the Latest service card, and leaves an empty card still", () => {
     const onViewServices = vi.fn();
-    renderSummary({ isAdmin: false, unread: 2, onTab, onMessage, onViewServices });
-
-    const jumps = screen.getByRole("group", { name: "Quick access" });
-    fireEvent.click(within(jumps).getByRole("button", { name: "Notes" }));
-    fireEvent.click(within(jumps).getByRole("button", { name: /Texts/ }));
-    fireEvent.click(within(jumps).getByRole("button", { name: "History" }));
-
-    expect(onTab).toHaveBeenCalledWith("comms");
-    expect(onMessage).toHaveBeenCalledTimes(1);
+    renderSummary({ isAdmin: false, services: [{ id: "s1", service_type: "Lawn Care", service_date: "2026-11-10" }], onViewServices });
+    fireEvent.click(within(screen.getByRole("region", { name: "At a glance" })).getByRole("button", { name: /Latest service/ }));
     expect(onViewServices).toHaveBeenCalledTimes(1);
-
     cleanup();
-    renderSummary({ isAdmin: true, customer: { id: "customer-b", phone: "" } });
-    expect(within(screen.getByRole("group", { name: "Quick access" })).queryByRole("button", { name: /Texts/ })).not.toBeInTheDocument();
+    renderSummary({ isAdmin: false, services: [], upcoming: [] });
+    const glance = within(screen.getByRole("region", { name: "At a glance" }));
+    expect(glance.queryByRole("button")).not.toBeInTheDocument();
+    expect(glance.queryByRole("link")).not.toBeInTheDocument();
   });
 
-  it("places admin-only Estimates and Invoices shortcuts directly after History and hides them from non-admins", () => {
+  it("opens the contacts tab from Account details", () => {
     const onTab = vi.fn();
-    renderSummary({
-      isAdmin: true,
-      balance: { complete: true, openBalance: 85, overdueCount: 0, overdueBalance: 0 },
-      onTab,
-    });
-
-    const jumps = screen.getByRole("group", { name: "Quick access" });
-    const labels = within(jumps).getAllByRole("button").map((btn) => btn.textContent.trim());
-    expect(labels).toEqual(["Notes", "Texts", "History", "Estimates", "Invoices"]);
-
-    fireEvent.click(within(jumps).getByRole("button", { name: "Estimates" }));
-    expect(onTab).toHaveBeenLastCalledWith("billing", ".c360-estimates");
-
-    fireEvent.click(within(jumps).getByRole("button", { name: "Invoices" }));
-    expect(onTab).toHaveBeenLastCalledWith("billing", ".c360-invoices-heading");
-
-    fireEvent.click(within(screen.getByRole("region", { name: "At a glance" })).getByRole("button", { name: /Balance/ }));
-    expect(onTab).toHaveBeenLastCalledWith("billing");
-
-    cleanup();
-    renderSummary({ isAdmin: false });
-    const techJumps = screen.getByRole("group", { name: "Quick access" });
-    expect(within(techJumps).queryByRole("button", { name: "Estimates" })).not.toBeInTheDocument();
-    expect(within(techJumps).queryByRole("button", { name: "Invoices" })).not.toBeInTheDocument();
-    expect(within(techJumps).getAllByRole("button").map((btn) => btn.textContent.trim())).toEqual([
-      "Notes",
-      "Texts",
-      "History",
-    ]);
+    renderSummary({ isAdmin: true, onTab });
+    fireEvent.click(screen.getByRole("button", { name: "Account details" }));
+    expect(onTab).toHaveBeenLastCalledWith("contacts");
   });
 });
 
@@ -318,7 +275,7 @@ function stubEmbeddedCustomerFetch() {
   }));
 }
 
-describe("Customer360ProfileV2 embedded Quick access billing shortcuts", () => {
+describe("Customer360ProfileV2 embedded summary to Billing", () => {
   beforeEach(() => {
     localStorage.clear();
     localStorage.setItem("waves_admin_token", "test-token");
@@ -332,87 +289,28 @@ describe("Customer360ProfileV2 embedded Quick access billing shortcuts", () => {
     }));
   });
 
-  it("jumps admins from Quick access to Estimates and Invoices with scroll and focus while preserving Balance", async ({ onTestFinished }) => {
+  it("opens Billing at its tabs from the Balance card", async ({ onTestFinished }) => {
     localStorage.setItem("waves_admin_user", JSON.stringify({ role: "admin" }));
     stubEmbeddedCustomerFetch();
-    const original = { scrollIntoView: Element.prototype.scrollIntoView, scrollTo: Element.prototype.scrollTo };
-    onTestFinished(() => Object.assign(Element.prototype, original));
-    const scrollIntoView = vi.fn();
-    Element.prototype.scrollIntoView = scrollIntoView;
-    const scrollTo = vi.fn();
-    Element.prototype.scrollTo = scrollTo;
-
+    const original = Element.prototype.scrollTo;
+    onTestFinished(() => { Element.prototype.scrollTo = original; });
+    Element.prototype.scrollTo = vi.fn();
     render(
       <MemoryRouter>
         <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />
       </MemoryRouter>,
     );
-
-    const jumps = await screen.findByRole("group", { name: "Quick access" });
-    fireEvent.click(within(jumps).getByRole("button", { name: "Estimates" }));
-
-    const estimatesSection = await waitFor(() => {
-      const el = document.querySelector(".c360-estimates");
-      expect(el).toBeInTheDocument();
-      return el;
-    });
-    await waitFor(() => expect(document.activeElement).toBe(estimatesSection));
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
-
-    scrollIntoView.mockClear();
-    fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
-    const summaryJumps = await screen.findByRole("group", { name: "Quick access" });
-    fireEvent.click(within(summaryJumps).getByRole("button", { name: "Invoices" }));
-
-    const invoicesHeading = await waitFor(() => {
-      const el = document.querySelector(".c360-invoices-heading");
-      expect(el).toBeInTheDocument();
-      return el;
-    });
-    await waitFor(() => expect(document.activeElement).toBe(invoicesHeading));
-    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start", behavior: "instant" });
-
-    scrollIntoView.mockClear();
-    scrollTo.mockClear();
-    fireEvent.click(screen.getByRole("tab", { name: "Summary" }));
-    const glance = await screen.findByRole("region", { name: "At a glance" });
-    fireEvent.click(within(glance).getByRole("button", { name: /Balance/ }));
-
-    await waitFor(() => expect(scrollTo).toHaveBeenCalled());
-    expect(scrollIntoView).not.toHaveBeenCalled();
+    fireEvent.click(within(await screen.findByRole("region", { name: "At a glance" })).getByRole("button", { name: /Balance/ }));
+    await waitFor(() => expect(Element.prototype.scrollTo).toHaveBeenCalled());
+    expect(screen.getByRole("tab", { name: "Billing" })).toHaveAttribute("aria-selected", "true");
   });
 
-  it("omits Estimates and Invoices Quick access shortcuts for non-admin staff", async () => {
-    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
-    stubEmbeddedCustomerFetch();
-
-    render(
-      <MemoryRouter>
-        <Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} embedded />
-      </MemoryRouter>,
-    );
-
-    const jumps = await screen.findByRole("group", { name: "Quick access" });
-    expect(within(jumps).getByRole("button", { name: "Notes" })).toBeInTheDocument();
-    expect(within(jumps).getByRole("button", { name: "History" })).toBeInTheDocument();
-    expect(within(jumps).queryByRole("button", { name: "Estimates" })).not.toBeInTheDocument();
-    expect(within(jumps).queryByRole("button", { name: "Invoices" })).not.toBeInTheDocument();
-  });
-
-  it("keeps phone jump targets at 44px and below sticky headers", () => {
+  it("keeps a linked billing section below the sticky tabs", () => {
     const style = document.createElement("style");
     style.textContent = readFileSync(resolve(process.cwd(), "src/components/admin/customer360-workspace.css"), "utf8");
     document.head.appendChild(style);
     const rules = Array.from(style.sheet.cssRules);
     style.remove();
-    const phone = rules.findLast((rule) => rule.media?.mediaText === "(max-width: 767px)");
-    const styleFor = (selector) => Array.from(phone.cssRules).find((r) => r.selectorText === selector).style;
-    const layout = styleFor(".c360-workspace .c360-glance-jumps");
-    expect(layout.display).toBe("flex");
-    expect(layout.getPropertyValue("flex-wrap")).toBe("nowrap");
-    expect(layout.getPropertyValue("overflow-x")).toBe("auto");
-    expect(styleFor(".c360-workspace .c360-glance-jump").getPropertyValue("min-height")).toBe("44px");
-    expect(styleFor(".c360-workspace .c360-glance-jump[aria-haspopup]").display).not.toBe("none");
     for (const selector of [".c360-invoices-heading", ".c360-estimates"]) {
       const target = rules.findLast((rule) => rule.selectorText?.split(/,\s*/).includes(selector));
       expect(target.style.getPropertyValue("scroll-margin-top")).toContain("100px");

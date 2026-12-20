@@ -42,6 +42,52 @@ describe('ui/Tabs', () => {
     expect(screen.getByRole('button', { name: 'Scroll sections right' })).toBeInTheDocument();
   });
 
+  it('preserves manual scroll position across unrelated parent rerenders, and reveals newly selected tabs', () => {
+    function DynamicTabs({ tick, active = 'a' }) {
+      return (
+        <Tabs value={active}>
+          <TabList scrollable>
+            <Tab value="a">Alpha ({tick})</Tab>
+            <Tab value="b">Beta</Tab>
+            <Tab value="c">Gamma</Tab>
+          </TabList>
+        </Tabs>
+      );
+    }
+    const { container, rerender } = render(<DynamicTabs tick={1} active="a" />);
+    const navigation = container.querySelector('.ui-tab-navigation');
+    const strip = container.querySelector('.ui-tab-strip');
+    Object.defineProperty(navigation, 'clientWidth', { configurable: true, get: () => 240 });
+    Object.defineProperties(strip, {
+      scrollWidth: { configurable: true, value: 520 },
+      clientWidth: { configurable: true, value: 240 },
+    });
+    let scrollLeft = 0;
+    Object.defineProperty(strip, 'scrollLeft', {
+      configurable: true,
+      get: () => scrollLeft,
+      set: (v) => { scrollLeft = v; },
+    });
+    strip.getBoundingClientRect = () => ({ left: 0, right: 240, top: 0, bottom: 44, width: 240, height: 44 });
+    const alpha = screen.getByRole('tab', { name: 'Alpha (1)' });
+    const gamma = screen.getByRole('tab', { name: 'Gamma' });
+    alpha.getBoundingClientRect = () => ({ left: -scrollLeft, right: 90 - scrollLeft, top: 0, bottom: 44, width: 90, height: 44 });
+    gamma.getBoundingClientRect = () => ({ left: 400 - scrollLeft, right: 500 - scrollLeft, top: 0, bottom: 44, width: 100, height: 44 });
+
+    // User manually scrolls right to inspect later tabs while Alpha remains active.
+    scrollLeft = 180;
+    fireEvent.scroll(strip);
+    expect(strip.scrollLeft).toBe(180);
+
+    // Unrelated parent rerender (fresh children) must NOT snap scrollLeft back to Alpha.
+    rerender(<DynamicTabs tick={2} active="a" />);
+    expect(strip.scrollLeft).toBe(180);
+
+    // Selecting an off-screen tab DOES reveal it cleanly inside the strip.
+    rerender(<DynamicTabs tick={2} active="c" />);
+    expect(strip.scrollLeft).toBeGreaterThan(180);
+  });
+
   it('retains an opted-in draft while hidden, and discards it when the record changes', () => {
     function Draft() {
       const [draft, setDraft] = useState('');

@@ -10,6 +10,38 @@ export { NEW_CONSTRUCTION_WARRANTY_TEMPLATE_KEY };
 export const BUILDER_MASTER_AGREEMENT_KEY = "service_agreement.termite_builder_master_agreement";
 export const BUILDER_LOT_ORDER_KEY = "service_agreement.termite_builder_lot_order";
 
+export const THIRD_PARTY_ROLE_OPTIONS = [
+  { value: "property_manager", label: "Property manager" },
+  { value: "landlord", label: "Landlord" },
+  { value: "spouse", label: "Spouse" },
+  { value: "authorized_agent", label: "Authorized agent" },
+  { value: "other", label: "Other recipient" },
+];
+
+export const EMPTY_THIRD_PARTY = Object.freeze({
+  name: "",
+  email: "",
+  role: "property_manager",
+  authorityConfirmed: false,
+});
+
+const THIRD_PARTY_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export function thirdPartyRoleLabel(role) {
+  const match = THIRD_PARTY_ROLE_OPTIONS.find((item) => item.value === String(role || "").toLowerCase());
+  return match ? match.label : "Authorized representative";
+}
+
+export function isValidThirdParty(thirdParty, requiresSignature = true) {
+  if (!thirdParty) return false;
+  const name = String(thirdParty.name || "").trim();
+  const email = String(thirdParty.email || "").trim();
+  const validRole = THIRD_PARTY_ROLE_OPTIONS.some((item) => item.value === thirdParty.role);
+  if (name.length < 2 || !THIRD_PARTY_EMAIL_RE.test(email) || !validRole) return false;
+  if (requiresSignature && !thirdParty.authorityConfirmed) return false;
+  return true;
+}
+
 // Server fills these from customer, business, session staff, or business rules.
 const PROTECTED_PREFIXES = ["customer.", "business.", "estimate.", "warranty.", "project.", "conditions."];
 const UNSAFE_SEGMENTS = new Set(["__proto__", "constructor", "prototype"]);

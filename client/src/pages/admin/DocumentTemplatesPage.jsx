@@ -134,6 +134,7 @@ export function applyTemplateFieldUpdate(prev, key, value, { isNew = false } = {
 export default function DocumentTemplatesPage() {
   const [search, setSearch] = useState("");
   const [templates, setTemplates] = useState([]);
+  const [thirdPartyEnabled, setThirdPartyEnabled] = useState(false);
   const [selectedKey, setSelectedKey] = useState("");
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [mode, setMode] = useState("send"); // "send" | "edit"
@@ -193,6 +194,7 @@ export default function DocumentTemplatesPage() {
       if (request !== listRequestRef.current) return;
       const nextTemplates = data.templates || [];
       setTemplates(nextTemplates);
+      setThirdPartyEnabled(Boolean(data.thirdPartyEnabled));
       setSelectedKey((current) => {
         if (newModeRef.current) return current;
         if (preserveSelection && current) return current;
@@ -220,6 +222,7 @@ export default function DocumentTemplatesPage() {
       const data = await api(`/admin/document-templates/${encodeURIComponent(key)}`);
       if (request !== detailRequestRef.current) return;
       setDetail(data);
+      if (typeof data.thirdPartyEnabled === "boolean") setThirdPartyEnabled(data.thirdPartyEnabled);
       const next = draftsFromDetail(data);
       const nextTemplate = next.template;
       setTemplateDraft((draft) => (keepUnsaved === "template" && saved ? keepUnsavedEdits(saved.template, draft, nextTemplate) : nextTemplate));
@@ -627,16 +630,11 @@ export default function DocumentTemplatesPage() {
             />
           ) : (
             <ContractSendPanel
-              template={activeTemplate}
-              activeVersion={activeVersion}
-              detailLoading={detailLoading}
-              detailError={detailError}
-              onRetryDetail={() => loadDetail(selectedKey)}
-              onBack={() => setMobileDetailOpen(false)}
+              template={activeTemplate} activeVersion={activeVersion} detailLoading={detailLoading} detailError={detailError}
+              onRetryDetail={() => loadDetail(selectedKey)} onBack={() => setMobileDetailOpen(false)}
               onEditTemplate={() => { setError(""); setToast(""); setMode("edit"); }}
               onOpenBulkSend={() => { setError(""); setToast(""); setMode("edit"); }}
-              bulkEnabled={bulkEnabled}
-              api={api}
+              bulkEnabled={bulkEnabled} thirdPartyEnabled={thirdPartyEnabled} api={api}
             />
           )}
         </div>

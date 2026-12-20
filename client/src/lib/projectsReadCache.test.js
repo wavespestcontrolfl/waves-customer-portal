@@ -3,7 +3,6 @@ import { _resetAdminReadCacheForTests, clearAdminReadCache } from './adminReadCa
 import {
   clearCachedProjectsList,
   getAdminReadCacheContext,
-  projectsListCacheKey,
   readCachedProjectsList,
   readCachedProjectTypes,
   writeCachedProjectsList,
@@ -27,31 +26,26 @@ describe('projectsReadCache', () => {
     vi.unstubAllGlobals();
   });
 
-  it('scopes project lists by filter key and token, and clears on invalidation', () => {
-    const keyAll = projectsListCacheKey('', '');
-    const keyWdo = projectsListCacheKey('sent', 'wdo_inspection');
+  it('keeps the report list and types per signed-in account, and clears on invalidation', () => {
     const ctx = getAdminReadCacheContext();
-
-    writeCachedProjectsList(keyAll, [{ id: 'p1' }], ctx);
-    writeCachedProjectsList(keyWdo, [{ id: 'p2' }], ctx);
+    writeCachedProjectsList([{ id: 'p1' }], ctx);
     writeCachedProjectTypes({ wdo_inspection: { label: 'WDO' } }, ctx);
-
-    expect(readCachedProjectsList(keyAll)).toEqual([{ id: 'p1' }]);
-    expect(readCachedProjectsList(keyWdo)).toEqual([{ id: 'p2' }]);
+    expect(readCachedProjectsList()).toEqual([{ id: 'p1' }]);
     expect(readCachedProjectTypes()).toEqual({ wdo_inspection: { label: 'WDO' } });
 
-    clearCachedProjectsList(keyAll);
-    expect(readCachedProjectsList(keyAll)).toBeNull();
-    expect(readCachedProjectsList(keyWdo)).toEqual([{ id: 'p2' }]);
+    clearCachedProjectsList();
+    expect(readCachedProjectsList()).toBeNull();
+    expect(readCachedProjectTypes()).toEqual({ wdo_inspection: { label: 'WDO' } });
 
     // Token swap isolates another account completely.
+    writeCachedProjectsList([{ id: 'p1' }], ctx);
     store.set('waves_admin_token', 'tok-admin-b');
-    expect(readCachedProjectsList(keyWdo)).toBeNull();
+    expect(readCachedProjectsList()).toBeNull();
     expect(readCachedProjectTypes()).toBeNull();
 
     // Back to account A: clearAdminReadCache drops remaining entries.
     store.set('waves_admin_token', 'tok-admin-a');
     clearAdminReadCache();
-    expect(readCachedProjectsList(keyWdo)).toBeNull();
+    expect(readCachedProjectsList()).toBeNull();
   });
 });

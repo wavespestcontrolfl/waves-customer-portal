@@ -1,3 +1,4 @@
+/* admin-ui-standard: v1 */
 /* Waves Admin Notification Bell drawer & card tokens (light + dark).
  * Scoped to .admin-bell-panel (portaled onto document.body) and
  * .admin-bell-trigger so Customer Portal glass bell stays 100% untouched. */
@@ -109,7 +110,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   margin: 0;
   font-size: 18px;
   font-weight: 700;
-  letter-spacing: -0.01em;
   color: var(--bell-text);
 }
 
@@ -171,7 +171,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 }
 
 .admin-bell-push-title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--bell-text);
 }
@@ -256,7 +256,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 }
 
 .admin-bell-card-title {
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--bell-text);
   line-height: 1.32;
@@ -370,8 +370,9 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  min-height: 36px;
-  padding: 6px 13px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 8px 12px;
   border-radius: 10px;
   font-size: 14px;
   font-weight: 600;
@@ -387,41 +388,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 }
 
 .admin-bell-panel--mobile .admin-bell-btn {
-  min-height: 44px;
-  min-width: 44px;
-  padding: 0 14px;
-}
-
-.admin-bell-btn--primary {
-  background: #ffd700;
-  color: #04395e;
-  border: 1px solid #e0bd00;
-}
-
-.admin-bell-btn--primary:hover:not(:disabled) {
-  background: #f2cb00;
-  border-color: #e0bd00;
-}
-
-html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary {
-  background: #ffd700;
-  border-color: #e0bd00;
-  color: #04395e;
-}
-
-html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary:hover:not(:disabled) {
-  background: #f2cb00;
-  border-color: #e0bd00;
-}
-
-.admin-bell-btn--secondary {
-  background: var(--bell-bg);
-  color: var(--bell-text);
-  border: 1px solid var(--bell-border-strong);
-}
-
-.admin-bell-btn--secondary:hover:not(:disabled) {
-  background: var(--bell-surface-soft);
+  padding: 0 12px;
 }
 
 .admin-bell-btn--ghost {
@@ -436,6 +403,19 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary:hover:not(:disa
   color: var(--bell-text);
 }
 
+.admin-bell-btn--primary,
+.admin-bell-btn--secondary,
+.admin-bell-btn--close {
+  background: var(--waves-gold);
+  color: var(--waves-gold-ink);
+  border: 1px solid var(--waves-gold-border);
+}
+
+.admin-bell-btn:is(.admin-bell-btn--primary, .admin-bell-btn--secondary, .admin-bell-btn--close):hover:not(:disabled) {
+  background: var(--waves-gold-hover);
+  color: var(--waves-gold-ink);
+}
+
 .admin-bell-btn--close {
   margin-left: auto;
 }
@@ -443,7 +423,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary:hover:not(:disa
 .admin-bell-btn--more {
   background: transparent;
   color: var(--bell-muted);
-  border: 1px solid var(--bell-border);
+  border: 1px solid transparent;
   padding-inline: 10px;
 }
 
@@ -451,7 +431,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary:hover:not(:disa
 .admin-bell-btn--more[aria-expanded="true"] {
   background: var(--bell-surface-soft);
   color: var(--bell-text);
-  border-color: var(--bell-border-strong);
 }
 
 .admin-bell-btn--link {
@@ -494,6 +473,38 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary:hover:not(:disa
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions) {
+  flex-wrap: nowrap;
+  align-items: stretch;
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions) > .admin-bell-btn {
+  flex: 1 1 0;
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+  padding: 8px 12px;
+}
+
+.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions):has(> :nth-child(3)) > .admin-bell-btn {
+  flex: 1 0 auto;
+  max-width: 85%;
+}
+
+.admin-bell-panel--mobile :is(.admin-bell-scroll, .admin-bell-push-strip, .admin-bell-footer-block, .admin-bell-done-row, .admin-bell-empty) > .admin-bell-btn {
+  width: 100%;
+}
+
+.admin-bell-panel--mobile .admin-bell-scroll {
+  padding-bottom: 84px;
+  scroll-padding-bottom: 84px;
 }
 
 .admin-bell-claude-box {
@@ -564,6 +575,16 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-btn--primary:hover:not(:disa
   border-radius: 12px;
   border: 1px solid var(--bell-border);
   background: var(--bell-bg);
+}
+
+.admin-bell-panel--mobile .admin-bell-done-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.admin-bell-panel--mobile .admin-bell-done-title {
+  white-space: normal;
 }
 
 .admin-bell-done-title {

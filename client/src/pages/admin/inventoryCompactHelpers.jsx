@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { ChevronRight, Plus, Search, X } from "lucide-react";
 import {
-  ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input, cn,
+  ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, cn,
 } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -34,6 +34,63 @@ export function LoadRetry({ what, error, onRetry }) {
         Retry
       </Button>
     </ActionFeedback>
+  );
+}
+
+// Every unit the server can count in (server/services/inventory-units.js), one spelling each. A product
+// saved with another spelling keeps it as a choice, so opening a form never changes it.
+const STOCK_UNITS = ["fl_oz", "gal", "qt", "pt", "ml", "l", "oz", "lb", "g", "kg", "each"];
+export function UnitSelect({ value, ...rest }) {
+  const units = !value || STOCK_UNITS.includes(value) ? STOCK_UNITS : [value, ...STOCK_UNITS];
+  return (
+    <Select value={value} {...rest}>
+      <option value="">No unit</option>
+      {units.map((unit) => <option key={unit} value={unit}>{unitText(unit)}</option>)}
+    </Select>
+  );
+}
+
+const AMOUNT = { type: "number", inputMode: "decimal", step: "0.0001" };
+// The form takes the place of a tall opened product, so its top can start above the screen.
+const showForm = (el) => { el?.focus({ preventScroll: true }); el?.scrollIntoView?.({ block: "nearest" }); };
+// New product and Edit. A new product picks its default unit; a saved one shows its package size.
+export function ProductForm({ title, form, setForm, saving, onCancel, onSave }) {
+  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const box = (key, label, input) => <Field label={label}><Input value={form[key]} onChange={set(key)} {...input} /></Field>;
+  return (
+    <div ref={showForm} tabIndex={-1} className="inv-product-form">
+      <h2 className="inv-detail-title">{title}</h2>
+      <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+        <Field label="Product name" required className="col-span-2"><Input value={form.name} onChange={set("name")} /></Field>
+        {box("category", "Category")}
+        {box("activeIngredient", "Active ingredient")}
+        {box("moaGroup", "MOA/FRAC group")}
+        {"defaultUnit" in form ? (
+          <Field label="Default unit">
+            <Select value={form.defaultUnit} onChange={set("defaultUnit")}>
+              {["oz", "fl_oz", "ml", "gal", "lb", "g", "each"].map((unit) => <option key={unit} value={unit}>{unitText(unit)}</option>)}
+            </Select>
+          </Field>
+        ) : box("containerSize", "Size")}
+        {box("inventoryOnHand", "On hand", AMOUNT)}
+        <Field label="Stock unit"><UnitSelect value={form.inventoryUnit} onChange={set("inventoryUnit")} /></Field>
+        {box("lowStockThreshold", "Low at", AMOUNT)}
+      </div>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button variant="primary" onClick={onSave} disabled={saving}>{saving ? "Saving…" : "Save product"}</Button>
+      </div>
+    </div>
+  );
+}
+
+// One titled block inside an opened product.
+export function DetailSection({ title, children }) {
+  return (
+    <section className="inv-detail-section">
+      <h3 className="inv-detail-title">{title}</h3>
+      {children}
+    </section>
   );
 }
 

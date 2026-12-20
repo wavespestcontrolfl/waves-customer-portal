@@ -92,3 +92,27 @@ test('the unit list has fluid ounces and every unit already stored, by the names
   expect(units).toContainEqual(['can', 'can']);
   expect(new Set(units.map(([value]) => value)).size).toBe(units.length);
 });
+
+test('Edit opens the same form in the row, and a double tap on Save sends one change', async () => {
+  open();
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
+  expect(screen.getByRole('heading', { name: 'Synthetic fertilizer' })).toBeInTheDocument();
+  expect(screen.queryByLabelText('Product')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Unit')).toHaveDisplayValue('can');
+  type('Amount', '4');
+  const save = screen.getByRole('button', { name: 'Save' });
+  fireEvent.click(save);
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Edit' })).toBeInTheDocument());
+  const puts = fetch.mock.calls.filter(([, opts]) => opts?.method === 'PUT');
+  expect(puts).toHaveLength(1);
+  expect(puts[0][0]).toContain('/service-usage/line-1');
+  expect(JSON.parse(puts[0][1].body)).toMatchObject({ usageAmount: '4', usageUnit: 'can' });
+});
+
+test('a row without a cost says why, where a phone can show it', async () => {
+  open();
+  const row = (await screen.findByText('Synthetic fertilizer')).closest('tr');
+  expect(within(row).getByText('3 can')).toBeInTheDocument();
+  expect(within(row).getByText('No normalized cost data for Synthetic fertilizer')).toBeInTheDocument();
+});

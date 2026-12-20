@@ -151,8 +151,12 @@ describe('the box', () => {
     expect(screen.getAllByTestId('open-time-row')).toHaveLength(8);
     expect(toggle.textContent).toBe('Show fewer dates');
   });
-  it('Best and Soonest sit at the top; parts of the day filter the list', () => {
+  it('Best and Soonest sit at the top; parts of the day filter the list and use a 2x2 grid on narrow widths', () => {
     render(<OpenTimesBox availability={answer()} currentDate="2035-01-04" currentStart="09:00" onPick={() => {}} />);
+    const bandGroup = screen.getByRole('group', { name: 'Part of the day' });
+    expect(bandGroup.getAttribute('data-layout')).toBe('2x2');
+    expect(bandGroup.style.gridTemplateColumns).toBe('repeat(2, minmax(0, 1fr))');
+    expect(screen.getByTestId('open-times-box').style.background).toContain('var(--surface-primary');
     fireEvent.click(screen.getByRole('button', { name: 'Soonest' }));
     expect(rowTexts().map((t) => t.slice(0, 9))).toEqual(['Mon Jan 1', 'Tue Jan 2', 'Thu Jan 4', 'Fri Jan 5']);
     fireEvent.click(screen.getByRole('button', { name: 'Afternoon' }));

@@ -180,7 +180,7 @@ describe("Email draft and navigation preservation", () => {
     mount(); await compose();
     fireEvent.click(screen.getByRole("button", { name: "Quick Links", exact: true }));
     fireEvent.click(screen.getByRole("button", { name: /^Lawn treatment/ }));
-    expect(screen.getByRole("textbox", { name: "Search customer" })).toHaveValue("recipient@example.invalid");
+    expect(screen.getByRole("searchbox", { name: "Search customer" })).toHaveValue("recipient@example.invalid");
     expect(screen.getByRole("radio", { name: "Email only" })).toBeChecked();
     fireEvent.click(await screen.findByRole("button", { name: /Guide Fixture/ }));
     fireEvent.click(screen.getByRole("button", { name: "Send by email" }));

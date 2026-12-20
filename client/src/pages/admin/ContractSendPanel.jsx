@@ -16,12 +16,15 @@ import {
 } from "lucide-react";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { ActionFeedback, Badge, Button, Card, CardBody, Field, Input, cn } from "../../components/ui";
+import ContractThirdPartySection from "./ContractThirdPartySection";
 import {
+  EMPTY_THIRD_PARTY,
   buildSendValuesPayload,
   channelsForChoice,
   customerHasEmail,
   customerHasPhone,
   getSendFieldsForTemplate,
+  isValidThirdParty,
   isWarrantyTemplate,
   missingRequiredFieldLabels,
   resolveInitialDeliveryChoice,
@@ -43,17 +46,24 @@ function isInactiveCustomer(customer) {
   return customer?.active === false;
 }
 
-function canUseChannel(choice, customer) {
+function canUseChannel(choice, customer, recipientType = "customer") {
+  if (recipientType === "third_party") return choice === "email";
   if (!customer) return true;
   if (choice === "email") return customerHasEmail(customer);
   if (choice === "sms") return customerHasPhone(customer);
   return customerHasEmail(customer) && customerHasPhone(customer);
 }
 
-function isSendReady({ sending, detailLoading, templateKey, isWarranty, isInactiveTemplate, selectedCustomer, deliveryChoice, missingLabels }) {
-  if (sending || detailLoading || !templateKey || isWarranty || isInactiveTemplate) return false;
+function isSendReady({
+  sending, detailLoading, templateKey, isWarranty, isInactiveTemplate,
+  selectedCustomer, deliveryChoice, missingLabels, recipientType, thirdPartyUnavailable, thirdParty, requiresSignature,
+}) {
+  if (sending || detailLoading || !templateKey || isWarranty || isInactiveTemplate || thirdPartyUnavailable) return false;
   if (!selectedCustomer?.id || isInactiveCustomer(selectedCustomer)) return false;
-  if (!canUseChannel(deliveryChoice, selectedCustomer)) return false;
+  if (recipientType === "third_party") {
+    return deliveryChoice === "email" && isValidThirdParty(thirdParty, requiresSignature) && missingLabels.length === 0;
+  }
+  if (!canUseChannel(deliveryChoice, selectedCustomer, recipientType)) return false;
   return missingLabels.length === 0;
 }
 
@@ -63,8 +73,15 @@ function SafeLink({ to, className, children }) {
   return <a href={to} className={className}>{children}</a>;
 }
 
-function sendContextKey({ templateKey, customerId, propertyAddress, fieldValues }) {
-  return JSON.stringify([templateKey || "", customerId || "", (propertyAddress || "").trim(), fieldValues || {}]);
+function sendContextKey({ templateKey, customerId, propertyAddress, fieldValues, recipientType, thirdParty }) {
+  return JSON.stringify([
+    templateKey || "",
+    customerId || "",
+    (propertyAddress || "").trim(),
+    fieldValues || {},
+    recipientType || "customer",
+    recipientType === "third_party" ? thirdParty : null,
+  ]);
 }
 
 function useCustomerSearch(api, customerQuery, selectedCustomer, attempt) {
@@ -265,32 +282,61 @@ function TypedFieldsSection({ fields, fieldValues, onChange }) {
   );
 }
 
-function DeliveryChannelSection({ choice, onChoice, selectedCustomer, hasEmail, hasPhone, inactiveCustomer, channelAvailable }) {
+function CustomerDeliveryTargets({ choice, selectedCustomer, hasEmail, hasPhone, inactiveCustomer }) {
+  if (!selectedCustomer || inactiveCustomer) return null;
+  return (
+    <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-ui-body text-ink-secondary">
+      {(choice === "email" || choice === "both") && (
+        <div className="break-words">
+          <span className="font-medium text-zinc-900">Email:</span>{" "}
+          {hasEmail ? selectedCustomer.email : "No email on file"}
+        </div>
+      )}
+      {(choice === "sms" || choice === "both") && (
+        <div className="break-words">
+          <span className="font-medium text-zinc-900">SMS:</span>{" "}
+          {hasPhone ? selectedCustomer.phone : "No phone on file"}
+        </div>
+      )}
+      {!hasEmail && !hasPhone && (
+        <div className="text-alert-fg">
+          Add an email or phone number on the customer&apos;s profile before sending.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DeliveryChannelSection({
+  choice, onChoice, selectedCustomer, hasEmail, hasPhone, inactiveCustomer, channelAvailable, recipientType, thirdParty,
+}) {
+  const isThirdParty = recipientType === "third_party";
   const options = [
     { key: "email", label: "Email", Icon: Mail },
     { key: "sms", label: "SMS", Icon: MessageSquare },
     { key: "both", label: "Both", Icon: Send },
   ];
+  const thirdPartyEmail = String(thirdParty?.email || "").trim();
   return (
     <div className="space-y-2">
       <div className="ui-label text-ink-secondary">Send via</div>
       <div role="group" aria-label="Delivery method" className="grid grid-cols-3 gap-2">
         {options.map(({ key, label, Icon }) => {
           const selected = choice === key;
-          const available = channelAvailable(key);
+          const disabled = isThirdParty ? key !== "email" : Boolean(selectedCustomer && !channelAvailable(key));
           return (
             <button
               key={key}
               type="button"
               aria-pressed={selected}
-              disabled={Boolean(selectedCustomer && !available)}
+              disabled={disabled}
               onClick={() => onChoice(key)}
               className={cn(
                 "inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-sm border-hairline px-3 text-ui-body font-medium u-focus-ring",
                 selected
                   ? "border-[var(--waves-ice-border,#b8e3fa)] bg-[var(--waves-ice,#e3f5fd)] font-semibold text-[var(--waves-ocean,#065a8c)]"
                   : "border-zinc-200 bg-white text-zinc-800 hover:bg-zinc-50",
-                selectedCustomer && !available && "cursor-not-allowed opacity-45",
+                disabled && "cursor-not-allowed opacity-45",
               )}
             >
               <Icon size={15} aria-hidden />
@@ -300,26 +346,18 @@ function DeliveryChannelSection({ choice, onChoice, selectedCustomer, hasEmail, 
         })}
       </div>
 
-      {selectedCustomer && !inactiveCustomer && (
-        <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-ui-body text-ink-secondary">
-          {(choice === "email" || choice === "both") && (
-            <div className="break-words">
-              <span className="font-medium text-zinc-900">Email:</span>{" "}
-              {hasEmail ? selectedCustomer.email : "No email on file"}
-            </div>
-          )}
-          {(choice === "sms" || choice === "both") && (
-            <div className="break-words">
-              <span className="font-medium text-zinc-900">SMS:</span>{" "}
-              {hasPhone ? selectedCustomer.phone : "No phone on file"}
-            </div>
-          )}
-          {!hasEmail && !hasPhone && (
-            <div className="text-alert-fg">
-              Add an email or phone number on the customer&apos;s profile before sending.
-            </div>
-          )}
+      {isThirdParty ? (
+        <div className="text-ui-body text-ink-secondary">
+          Third-party sending is email-only for now.{thirdPartyEmail ? ` Sending to ${thirdPartyEmail}.` : ""}
         </div>
+      ) : (
+        <CustomerDeliveryTargets
+          choice={choice}
+          selectedCustomer={selectedCustomer}
+          hasEmail={hasEmail}
+          hasPhone={hasPhone}
+          inactiveCustomer={inactiveCustomer}
+        />
       )}
     </div>
   );
@@ -425,23 +463,46 @@ function ServiceAddressSection({ open, onToggle, value, onChange }) {
   );
 }
 
-async function createContractDraft({ draftContract, keyAtStart, api, templateKey, customerId, fields, fieldValues, propertyAddress }) {
-  if (draftContract && draftContract.key === keyAtStart) return draftContract.id;
+function buildDraftRequestBody({ customerId, fields, fieldValues, propertyAddress, recipientType, thirdParty }) {
   const values = buildSendValuesPayload(fields, fieldValues);
   const trimmedAddress = propertyAddress.trim();
+  const body = {
+    customerId,
+    values,
+    draftOnly: true,
+    ...(trimmedAddress ? { propertyAddress: trimmedAddress } : {}),
+  };
+  if (recipientType === "third_party") {
+    body.recipientType = "third_party";
+    body.recipientName = String(thirdParty.name || "").trim();
+    body.recipientEmail = String(thirdParty.email || "").trim();
+    body.recipientRole = thirdParty.role;
+    body.authorityConfirmed = Boolean(thirdParty.authorityConfirmed);
+  }
+  return body;
+}
+
+async function createContractDraft({ draftContract, keyAtStart, api, templateKey, customerId, fields, fieldValues, propertyAddress, recipientType, thirdParty }) {
+  if (draftContract && draftContract.key === keyAtStart) return draftContract.id;
+  const body = buildDraftRequestBody({ customerId, fields, fieldValues, propertyAddress, recipientType, thirdParty });
   const created = await api(`/admin/document-templates/${encodeURIComponent(templateKey)}/contracts`, {
     method: "POST",
-    body: { customerId, values, draftOnly: true, ...(trimmedAddress ? { propertyAddress: trimmedAddress } : {}) },
+    body,
   });
   const id = created.contract?.id;
   if (!id) throw new Error("Could not create document request.");
   return id;
 }
 
+function resolveRecipientLabel(recipientType, thirdParty, selectedCustomer) {
+  if (recipientType === "third_party") return String(thirdParty?.name || "").trim() || "recipient";
+  return customerDisplayName(selectedCustomer);
+}
+
 function useContractSendFlow(opts) {
   const {
     api, templateKey, defaultChannel, selectedCustomer, fields, fieldValues,
-    propertyAddress, currentKey, deliveryChoice, canSubmit, channelAvailable, feedbackRef, onReset,
+    propertyAddress, recipientType, thirdParty, currentKey, deliveryChoice, canSubmit, channelAvailable, feedbackRef, onReset,
   } = opts;
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState("");
@@ -458,16 +519,28 @@ function useContractSendFlow(opts) {
 
   const scrollFeedback = () => requestAnimationFrame(() => feedbackRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" }));
 
+  const applyDeliveryOutcome = (result, keyAtStart, recipientLabel) => {
+    if (latestKeyRef.current !== keyAtStart) {
+      setSendError("The customer or document changed while sending. Review details before sending again.");
+      return;
+    }
+    const summary = summarizeDeliveryResult(result.deliveries || []);
+    setSendFeedback({ ...summary, key: keyAtStart, customerName: recipientLabel, contractId: result.contract?.id || null });
+    if (summary.kind === "sent") setDraftContract(null);
+  };
+
   const handleSend = async (overrideChoice) => {
     const activeChoice = overrideChoice || deliveryChoice;
     if (sending || !canSubmit || !channelAvailable(activeChoice)) return;
     const reqId = ++requestIdRef.current;
     const keyAtStart = currentKey;
-    const customerNameAtStart = customerDisplayName(selectedCustomer);
+    const recipientLabelAtStart = resolveRecipientLabel(recipientType, thirdParty, selectedCustomer);
     setSending(true);
     setSendError("");
     try {
-      const contractId = await createContractDraft({ draftContract, keyAtStart, api, templateKey, customerId: selectedCustomer.id, fields, fieldValues, propertyAddress });
+      const contractId = await createContractDraft({
+        draftContract, keyAtStart, api, templateKey, customerId: selectedCustomer.id, fields, fieldValues, propertyAddress, recipientType, thirdParty,
+      });
       if (reqId !== requestIdRef.current || latestKeyRef.current !== keyAtStart) return;
       setDraftContract({ id: contractId, key: keyAtStart });
       const result = await api(`/admin/contracts/${encodeURIComponent(contractId)}/send`, {
@@ -475,13 +548,7 @@ function useContractSendFlow(opts) {
         body: { channels: channelsForChoice(activeChoice) },
       });
       if (reqId !== requestIdRef.current) return;
-      if (latestKeyRef.current !== keyAtStart) {
-        setSendError("The customer or document changed while sending. Review details before sending again.");
-      } else {
-        const summary = summarizeDeliveryResult(result.deliveries || []);
-        setSendFeedback({ ...summary, key: keyAtStart, customerName: customerNameAtStart, contractId });
-        if (summary.kind === "sent") setDraftContract(null);
-      }
+      applyDeliveryOutcome({ ...result, contract: { id: contractId } }, keyAtStart, recipientLabelAtStart);
       scrollFeedback();
     } catch (err) {
       if (reqId === requestIdRef.current) {
@@ -501,8 +568,60 @@ function useContractSendFlow(opts) {
   };
 }
 
+function nextDeliveryChoiceForRecipient(nextType, defaultChannel, selectedCustomer) {
+  if (nextType === "third_party") return "email";
+  return selectedCustomer ? resolveInitialDeliveryChoice(defaultChannel, selectedCustomer) : "email";
+}
+
+function ContractSendFormBody({
+  template, thirdPartyEnabled, customerQuery, selectedCustomer, search, propertyAddress, showAddressOverride,
+  activeRecipientType, thirdParty, fields, fieldValues, deliveryChoice, channelAvailable, feedbackRef, sendFlow, canSubmit,
+  onQueryChange, onSelectCustomer, onClearCustomer, onRetrySearch, onRecipientTypeChange, onThirdPartyChange,
+  onFieldChange, onToggleAddress, onAddressChange, onChoiceChange,
+}) {
+  return (
+    <div className="space-y-4">
+      <CustomerPickerSection
+        query={customerQuery} onQueryChange={onQueryChange} selectedCustomer={selectedCustomer}
+        onSelect={onSelectCustomer} onClear={onClearCustomer} results={search.results}
+        loading={search.loading} error={search.error} onRetry={onRetrySearch}
+      />
+      <ContractThirdPartySection
+        enabled={Boolean(thirdPartyEnabled)}
+        template={template}
+        customerName={selectedCustomer ? customerDisplayName(selectedCustomer) : ""}
+        propertyLabel={propertyAddress.trim() || selectedCustomer?.address || ""}
+        recipientType={activeRecipientType}
+        onRecipientTypeChange={onRecipientTypeChange}
+        thirdParty={thirdParty}
+        onThirdPartyChange={onThirdPartyChange}
+      />
+      <TypedFieldsSection fields={fields} fieldValues={fieldValues} onChange={onFieldChange} />
+      <ServiceAddressSection open={showAddressOverride} onToggle={onToggleAddress} value={propertyAddress} onChange={onAddressChange} />
+      <DeliveryChannelSection
+        choice={deliveryChoice} onChoice={onChoiceChange} selectedCustomer={selectedCustomer}
+        hasEmail={customerHasEmail(selectedCustomer)} hasPhone={customerHasPhone(selectedCustomer)}
+        inactiveCustomer={isInactiveCustomer(selectedCustomer)} channelAvailable={channelAvailable}
+        recipientType={activeRecipientType} thirdParty={thirdParty}
+      />
+      <SendActionFooter
+        feedbackRef={feedbackRef} sendError={sendFlow.sendError} sendFeedback={sendFlow.activeFeedback}
+        canSubmit={canSubmit} sending={sendFlow.sending} deliveryChoice={deliveryChoice} onSend={sendFlow.handleSend}
+      />
+    </div>
+  );
+}
+
+function nextThirdPartyState(prev, key, value) {
+  return {
+    ...prev,
+    [key]: value,
+    ...(key !== "authorityConfirmed" ? { authorityConfirmed: false } : {}),
+  };
+}
+
 export default function ContractSendPanel({
-  template, activeVersion, detailLoading, detailError, onRetryDetail, onBack, onEditTemplate, onOpenBulkSend, bulkEnabled, api,
+  template, activeVersion, detailLoading, detailError, onRetryDetail, onBack, onEditTemplate, onOpenBulkSend, bulkEnabled, thirdPartyEnabled, api,
 }) {
   const [customerQuery, setCustomerQuery] = useState("");
   const [customerSearchAttempt, setCustomerSearchAttempt] = useState(0);
@@ -510,6 +629,8 @@ export default function ContractSendPanel({
   const [fieldValues, setFieldValues] = useState({});
   const [showAddressOverride, setShowAddressOverride] = useState(false);
   const [propertyAddress, setPropertyAddress] = useState("");
+  const [recipientType, setRecipientType] = useState("customer");
+  const [thirdParty, setThirdParty] = useState(EMPTY_THIRD_PARTY);
   const [deliveryChoice, setDeliveryChoice] = useState("email");
   const feedbackRef = useRef(null);
 
@@ -518,31 +639,30 @@ export default function ContractSendPanel({
   const templateKey = safeTemplate.templateKey || "";
   const isWarranty = isWarrantyTemplate(templateKey);
   const isInactiveTemplate = Boolean(safeTemplate.status && safeTemplate.status !== "active");
+  const thirdPartyUnavailable = recipientType === "third_party" && (!thirdPartyEnabled || !safeTemplate.thirdPartyAllowed);
   const fields = useMemo(() => getSendFieldsForTemplate(templateKey, activeVersion), [templateKey, activeVersion]);
   const missingLabels = useMemo(() => missingRequiredFieldLabels(fields, fieldValues), [fields, fieldValues]);
-  const currentKey = sendContextKey({ templateKey, customerId: selectedCustomer ? selectedCustomer.id : "", propertyAddress, fieldValues });
-  const channelAvailable = (choice) => canUseChannel(choice, selectedCustomer);
-  const sendReadyWithoutBusy = isSendReady({ sending: false, detailLoading, templateKey, isWarranty, isInactiveTemplate, selectedCustomer, deliveryChoice, missingLabels });
+  const currentKey = sendContextKey({ templateKey, customerId: selectedCustomer?.id || "", propertyAddress, fieldValues, recipientType, thirdParty });
+  const channelAvailable = (choice) => canUseChannel(choice, selectedCustomer, recipientType);
+  const sendReadyWithoutBusy = isSendReady({
+    sending: false, detailLoading, templateKey, isWarranty, isInactiveTemplate, selectedCustomer, deliveryChoice, missingLabels,
+    recipientType, thirdPartyUnavailable, thirdParty, requiresSignature: safeTemplate.requiresSignature !== false,
+  });
+  const resetThirdParty = () => { setRecipientType("customer"); setThirdParty(EMPTY_THIRD_PARTY); };
   const sendFlow = useContractSendFlow({
-    api, templateKey, defaultChannel: safeTemplate.defaultDeliveryChannel, selectedCustomer, fields, fieldValues, propertyAddress, currentKey, deliveryChoice,
-    canSubmit: sendReadyWithoutBusy, channelAvailable, feedbackRef,
+    api, templateKey, defaultChannel: safeTemplate.defaultDeliveryChannel, selectedCustomer, fields, fieldValues, propertyAddress,
+    recipientType, thirdParty, currentKey, deliveryChoice, canSubmit: sendReadyWithoutBusy, channelAvailable, feedbackRef,
     onReset: {
-      template: () => { setFieldValues({}); setPropertyAddress(""); setShowAddressOverride(false); },
+      template: () => { setFieldValues({}); setPropertyAddress(""); setShowAddressOverride(false); resetThirdParty(); },
       customer: (customer, defaultChannel) => {
-        setPropertyAddress("");
-        setShowAddressOverride(false);
+        setPropertyAddress(""); setShowAddressOverride(false); resetThirdParty();
         if (customer) setDeliveryChoice(resolveInitialDeliveryChoice(defaultChannel, customer));
       },
     },
   });
-  const canSubmit = sendReadyWithoutBusy && !sendFlow.sending;
 
   if (!templateKey) {
-    return (
-      <Card>
-        <CardBody className="p-6 text-center text-ui-body text-ink-secondary">Select a contract from the list to send it.</CardBody>
-      </Card>
-    );
+    return <Card><CardBody className="p-6 text-center text-ui-body text-ink-secondary">Select a contract from the list to send it.</CardBody></Card>;
   }
 
   return (
@@ -553,21 +673,22 @@ export default function ContractSendPanel({
         {isWarranty || isInactiveTemplate ? (
           <BlockedTemplateNotice isWarranty={isWarranty} status={template.status} />
         ) : (
-          <div className="space-y-4">
-            <CustomerPickerSection
-              query={customerQuery}
-              onQueryChange={(event) => { setCustomerQuery(event.target.value); setSelectedCustomer(null); }}
-              selectedCustomer={selectedCustomer}
-              onSelect={(customer) => { setSelectedCustomer(customer); setCustomerQuery(customerDisplayName(customer)); search.setResults([]); }}
-              onClear={() => { setSelectedCustomer(null); setCustomerQuery(""); }}
-              results={search.results} loading={search.loading} error={search.error}
-              onRetry={() => setCustomerSearchAttempt((n) => n + 1)}
-            />
-            <TypedFieldsSection fields={fields} fieldValues={fieldValues} onChange={(key, value) => setFieldValues((prev) => ({ ...prev, [key]: value }))} />
-            <ServiceAddressSection open={showAddressOverride} onToggle={() => setShowAddressOverride((open) => !open)} value={propertyAddress} onChange={(event) => setPropertyAddress(event.target.value)} />
-            <DeliveryChannelSection choice={deliveryChoice} onChoice={setDeliveryChoice} selectedCustomer={selectedCustomer} hasEmail={customerHasEmail(selectedCustomer)} hasPhone={customerHasPhone(selectedCustomer)} inactiveCustomer={isInactiveCustomer(selectedCustomer)} channelAvailable={channelAvailable} />
-            <SendActionFooter feedbackRef={feedbackRef} sendError={sendFlow.sendError} sendFeedback={sendFlow.activeFeedback} canSubmit={canSubmit} sending={sendFlow.sending} deliveryChoice={deliveryChoice} onSend={sendFlow.handleSend} />
-          </div>
+          <ContractSendFormBody
+            template={template} thirdPartyEnabled={thirdPartyEnabled} customerQuery={customerQuery} selectedCustomer={selectedCustomer}
+            search={search} propertyAddress={propertyAddress} showAddressOverride={showAddressOverride} activeRecipientType={recipientType}
+            thirdParty={thirdParty} fields={fields} fieldValues={fieldValues} deliveryChoice={deliveryChoice} channelAvailable={channelAvailable}
+            feedbackRef={feedbackRef} sendFlow={sendFlow} canSubmit={sendReadyWithoutBusy && !sendFlow.sending}
+            onQueryChange={(event) => { setCustomerQuery(event.target.value); setSelectedCustomer(null); }}
+            onSelectCustomer={(customer) => { setSelectedCustomer(customer); setCustomerQuery(customerDisplayName(customer)); search.setResults([]); }}
+            onClearCustomer={() => { setSelectedCustomer(null); setCustomerQuery(""); }}
+            onRetrySearch={() => setCustomerSearchAttempt((n) => n + 1)}
+            onRecipientTypeChange={(next) => { if (next === "customer") resetThirdParty(); else setRecipientType(next); setDeliveryChoice(nextDeliveryChoiceForRecipient(next, safeTemplate.defaultDeliveryChannel, selectedCustomer)); }}
+            onThirdPartyChange={(key, value) => setThirdParty((prev) => nextThirdPartyState(prev, key, value))}
+            onFieldChange={(key, value) => setFieldValues((prev) => ({ ...prev, [key]: value }))}
+            onToggleAddress={() => setShowAddressOverride((open) => !open)}
+            onAddressChange={(event) => setPropertyAddress(event.target.value)}
+            onChoiceChange={setDeliveryChoice}
+          />
         )}
       </CardBody>
     </Card>

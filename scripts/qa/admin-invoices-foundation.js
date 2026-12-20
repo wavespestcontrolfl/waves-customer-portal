@@ -297,7 +297,7 @@ async function failureWorkflows(page,server,state,report,name) {
   assert.equal(await page.getByRole('checkbox',{name:'Select invoice WPC-QA-001',exact:true}).isChecked(),true);
   await submit.click();await submit.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);
-  assert.deepEqual(writes.map(request=>request.body),Array(2).fill({invoiceIds:[invoice.id]}));
+  assert.deepEqual(writes.map(request=>request.body),Array(2).fill({invoiceIds:[invoice.id],resendIds:[invoice.id]}));
   await page.goto(`${server.baseUrl}/admin/invoices`);
   await page.getByLabel('Search invoices').fill('no-match');
   await page.getByText('No invoices match',{exact:true}).waitFor();

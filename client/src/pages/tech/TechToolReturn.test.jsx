@@ -29,3 +29,13 @@ it.each([TechProtocolsPage, TechLawnDiagnosticPage, TechSocialPostPage])('%s Bac
   fireEvent.click(await screen.findByRole('button', { name: '← Back', exact: true }));
   expect(screen.getByRole('status')).toHaveTextContent('/admin/today?visit=visit%3Agroup');
 });
+
+it('labels the field photo note and location picker for assistive technology', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({
+    enabled: true, locations: [{ id: 'sample', name: 'Test office', area: 'South' }],
+  }) })));
+  render(<MemoryRouter><TechSocialPostPage /></MemoryRouter>);
+  await screen.findByRole('option', { name: 'Test office (South)' });
+  expect(screen.getByRole('textbox', { name: 'A couple words' })).toBeInTheDocument();
+  expect(screen.getByRole('combobox', { name: 'Location (for Google Business)' })).toHaveValue('');
+});

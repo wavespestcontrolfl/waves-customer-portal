@@ -31,24 +31,11 @@ import {
   MoneySectionCard,
   MoneySummaryGrid,
 } from "../../components/admin/MoneyLayout";
-import {
-  Button, Badge, Select, Textarea,
-  Dialog, DialogHeader, DialogTitle, DialogBody, DialogFooter,
-  ActionFeedback, Field, Input, UiSurface, buttonStyles, cn,
-} from "../../components/ui";
+import { ActionFeedback, Badge, Button, Select, UiSurface, buttonStyles, cn } from "../../components/ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { draftQuestion, reviewTags } from "./billing-recovery/reviewReasons";
+import { BilledElsewhereDialog, MarkFreeDialog } from "./billing-recovery/VisitDialogs";
 import { useRecoveryRead } from "./billing-recovery/useRecoveryRead";
-
-// Preset reasons for an intentionally-$0 visit (Adam-locked no-cost taxonomy).
-export const FREE_REASONS = [
-  "Warranty callback / re-treat",
-  "In-window rodent trap check",
-  "Inspection (waived/credited)",
-  "Follow-up re-visit",
-  "Appointment service (no-cost)",
-  "Other (see note)",
-];
 
 export function formatMoney(n) {
   const v = Number(n) || 0;
@@ -235,13 +222,13 @@ function VisitRow({ visit, busy, billing, onBill, onCheckAgain, onFree, onElsewh
 }
 
 // `stale`: the rows may already be handled. Billing waits for a finished, good read.
-function VisitTable({ label, visits, stale, busyId, freeFor, elsewhereFor, onBill, onCheckAgain, onFree, onElsewhere }) {
+function VisitTable({ label, visits, stale, busyId, onBill, onCheckAgain, onFree, onElsewhere }) {
   return (
     <table className="money-visit-table" aria-label={label}>
       <thead className="sr-only"><tr><th>Customer &amp; visit</th><th>Price</th><th>Action</th></tr></thead>
       <tbody>{visits.map((visit) => (
         <VisitRow key={visit.scheduled_service_id} visit={visit} busy={!!busyId || stale}
-          billing={busyId === visit.scheduled_service_id && !freeFor && !elsewhereFor}
+          billing={busyId === visit.scheduled_service_id}
           onBill={onBill} onCheckAgain={onCheckAgain} onFree={onFree} onElsewhere={onElsewhere} />
       ))}</tbody>
     </table>
@@ -498,14 +485,8 @@ export default function BillingRecoveryPage() {
   const [busyId, setBusyId] = useState(null);
   const busyRef = useRef(false);
   const [actionNotice, setActionNotice] = useState(null); // { text, invoiceId?, error? }
-  const [freeError, setFreeError] = useState(null);
-  const [freeFor, setFreeFor] = useState(null); // visit pending "mark free"
-  const [freeReason, setFreeReason] = useState(FREE_REASONS[0]);
-  const [freeNote, setFreeNote] = useState("");
-  const [elsewhereFor, setElsewhereFor] = useState(null); // visit pending "billed elsewhere"
-  const [elsewhereInvoice, setElsewhereInvoice] = useState("");
-  const [elsewhereNote, setElsewhereNote] = useState("");
-  const [elsewhereError, setElsewhereError] = useState(null);
+  const [freeFor, setFreeFor] = useState(null); // visit in the "mark free" popup
+  const [elsewhereFor, setElsewhereFor] = useState(null); // visit in the "billed elsewhere" popup
 
   const refreshAll = useCallback(
     () => Promise.all([leaks.load(), drafts.load(), aging.load(), atRisk.load()]),
@@ -531,72 +512,27 @@ export default function BillingRecoveryPage() {
     }
   }, [refreshAll]);
 
-  const submitFree = useCallback(async () => {
-    if (!freeFor || busyRef.current) return;
-    busyRef.current = true;
-    setFreeError(null);
-    setActionNotice(null);
-    const reason = freeReason === "Other (see note)" ? (freeNote.trim() || "Other") : `${freeReason}${freeNote.trim() ? ` — ${freeNote.trim()}` : ""}`;
-    setBusyId(freeFor.scheduled_service_id);
-    try {
-      await adminFetch(`/admin/billing-recovery/${freeFor.scheduled_service_id}/dismiss`, {
-        method: "POST", body: JSON.stringify({ reason }),
-      });
-      setFreeFor(null);
-      setFreeNote("");
-      setFreeReason(FREE_REASONS[0]);
-      setActionNotice({ text: "Visit marked intentionally free. No invoice was created." });
-      await refreshAll();
-    } catch (e) {
-      setFreeError(e.message || "Could not record disposition");
-    } finally {
-      busyRef.current = false;
-      setBusyId(null);
-    }
-  }, [freeFor, freeReason, freeNote, refreshAll]);
+  // A popup awaits its save: a refused one throws, and the popup shows why.
+  const submitFree = useCallback(async (reason) => {
+    await adminFetch(`/admin/billing-recovery/${freeFor.scheduled_service_id}/dismiss`, {
+      method: "POST", body: JSON.stringify({ reason }),
+    });
+    setFreeFor(null);
+    setActionNotice({ text: "Visit marked intentionally free. No invoice was created." });
+    await refreshAll();
+  }, [freeFor, refreshAll]);
 
-  const submitElsewhere = useCallback(async () => {
-    if (!elsewhereFor || busyRef.current) return;
-    const invoiceNumber = elsewhereInvoice.trim();
-    if (!invoiceNumber) { setElsewhereError("Enter the invoice number that bills this visit."); return; }
-    busyRef.current = true;
-    setElsewhereError(null);
-    setActionNotice(null);
-    setBusyId(elsewhereFor.scheduled_service_id);
-    try {
-      await adminFetch(`/admin/billing-recovery/${elsewhereFor.scheduled_service_id}/billed-elsewhere`, {
-        method: "POST", body: JSON.stringify({ invoiceNumber, note: elsewhereNote.trim() || null }),
-      });
-      setElsewhereFor(null);
-      setElsewhereInvoice("");
-      setElsewhereNote("");
-      setActionNotice({ text: "Covering invoice recorded. The visit was removed from recovery." });
-      await refreshAll();
-    } catch (e) {
-      setElsewhereError(e.message || "Could not record the covering invoice");
-    } finally {
-      busyRef.current = false;
-      setBusyId(null);
-    }
-  }, [elsewhereFor, elsewhereInvoice, elsewhereNote, refreshAll]);
+  const submitElsewhere = useCallback(async (invoiceNumber, elsewhereNote) => {
+    await adminFetch(`/admin/billing-recovery/${elsewhereFor.scheduled_service_id}/billed-elsewhere`, {
+      method: "POST", body: JSON.stringify({ invoiceNumber, note: elsewhereNote.trim() || null }),
+    });
+    setElsewhereFor(null);
+    setActionNotice({ text: "Covering invoice recorded. The visit was removed from recovery." });
+    await refreshAll();
+  }, [elsewhereFor, refreshAll]);
 
-  const showFree = (visit) => {
-    setActionNotice(null);
-    setFreeFor(visit);
-    setFreeReason(FREE_REASONS[0]);
-    setFreeNote("");
-    setFreeError(null);
-  };
-  const closeFree = () => { if (!busyRef.current) setFreeFor(null); };
-  const showElsewhere = (visit) => {
-    setActionNotice(null);
-    setElsewhereFor(visit);
-    // A visit an unpaid prepay bill covers opens with that bill's number filled in.
-    setElsewhereInvoice(visit.prepay_invoice_number || "");
-    setElsewhereNote("");
-    setElsewhereError(null);
-  };
-  const closeElsewhere = () => { if (!busyRef.current) setElsewhereFor(null); };
+  const showFree = (visit) => { setActionNotice(null); setFreeFor(visit); };
+  const showElsewhere = (visit) => { setActionNotice(null); setElsewhereFor(visit); };
   const reviewThenBill = (visit) => {
     if (window.confirm(draftQuestion(visit))) bill(visit);
   };
@@ -627,56 +563,14 @@ export default function BillingRecoveryPage() {
         The date filter covers visits and drafts. Open invoices include all dates. Monthly autopay bills separately.
       </MoneyHelpNote>
 
-      <VisitQueues read={leaks} busyId={busyId} freeFor={freeFor} elsewhereFor={elsewhereFor}
+      <VisitQueues read={leaks} busyId={busyId}
         onBill={bill} onReview={reviewThenBill} onFree={showFree} onElsewhere={showElsewhere} />
       <UnsentDraftsSection read={drafts} />
       <AgingSection read={aging} />
       <AtRiskSection read={atRisk} />
 
-      <Dialog open={!!freeFor} onClose={closeFree} size="sm">
-        <DialogHeader><DialogTitle>Mark visit as intentionally free</DialogTitle></DialogHeader>
-        <DialogBody>
-          <p className="text-ui-body text-zinc-600 mb-3">
-            {freeFor?.customer} · {freeFor?.service_type} · {formatMoney(freeFor?.price)}. This records the visit as no-cost — no invoice is created.
-          </p>
-          <fieldset disabled={!!busyId} className="min-w-0 m-0 p-0 border-0 space-y-3">
-          <Field label="Reason">
-          <Select value={freeReason} onChange={(e) => setFreeReason(e.target.value)}>
-            {FREE_REASONS.map((r) => <option key={r} value={r}>{r}</option>)}
-          </Select>
-          </Field>
-          <Field label="Optional note">
-            <Textarea value={freeNote} onChange={(e) => setFreeNote(e.target.value)} placeholder="Optional note" rows={2} />
-          </Field>
-          </fieldset>
-          {freeError && <ActionFeedback error className="mt-3">{freeError}</ActionFeedback>}
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" disabled={!!busyId} onClick={closeFree}>Cancel</Button>
-          <Button variant="primary" loading={!!busyId} onClick={submitFree}>Mark free</Button>
-        </DialogFooter>
-      </Dialog>
-      <Dialog open={!!elsewhereFor} onClose={closeElsewhere} size="sm">
-        <DialogHeader><DialogTitle>Billed on another invoice</DialogTitle></DialogHeader>
-        <DialogBody>
-          <p className="text-ui-body text-zinc-600 mb-3">
-            {elsewhereFor?.customer} · {elsewhereFor?.service_type} · {formatMoney(elsewhereFor?.price)}. Name the invoice that already bills this visit. The visit leaves this list and keeps its revenue. If that invoice is voided later, the visit comes back here. For a duplicate row or a visit that never happened, use Mark free instead.
-          </p>
-          <fieldset disabled={!!busyId} className="min-w-0 m-0 p-0 border-0 space-y-3">
-          <Field label="Invoice number">
-            <Input value={elsewhereInvoice} onChange={(e) => setElsewhereInvoice(e.target.value)} placeholder="WPC-2026-0000" autoComplete="off" />
-          </Field>
-          <Field label="Optional note">
-            <Textarea value={elsewhereNote} onChange={(e) => setElsewhereNote(e.target.value)} placeholder="Optional note" rows={2} />
-          </Field>
-          </fieldset>
-          {elsewhereError && <ActionFeedback error className="mt-3">{elsewhereError}</ActionFeedback>}
-        </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" disabled={!!busyId} onClick={closeElsewhere}>Cancel</Button>
-          <Button variant="primary" loading={!!busyId} onClick={submitElsewhere}>Save</Button>
-        </DialogFooter>
-      </Dialog>
+      {freeFor && <MarkFreeDialog visit={freeFor} onSave={submitFree} onClose={() => setFreeFor(null)} />}
+      {elsewhereFor && <BilledElsewhereDialog visit={elsewhereFor} onSave={submitElsewhere} onClose={() => setElsewhereFor(null)} />}
     </UiSurface>
   );
 }

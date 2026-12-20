@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <JobDrawer> — slide-in panel that opens when a job pin is clicked
  * on the dispatch map. Display + status-transition actions (Mark
@@ -82,7 +83,7 @@ function Field({ label, children }) {
   if (children == null || children === '') return null;
   return (
     <div className="mb-3">
-      <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1">
+      <div className="text-14 font-medium text-ink-tertiary mb-1">
         {label}
       </div>
       <div className="text-14 text-ink-primary">{children}</div>
@@ -540,7 +541,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
               {formatWindow(job.window_start, job.window_end) || 'Anytime'}
             </Field>
             <div className="mb-3">
-              <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1">
+              <div className="text-14 font-medium text-ink-tertiary mb-1">
                 Tech
               </div>
               {/* Reassign-disabled when the job is in a terminal
@@ -556,7 +557,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 <div className="flex items-center gap-2">
                   <Select
                     size="sm"
-                    className="flex-1"
+                    className="min-w-0 flex-1"
                     value={
                       pendingTechId === undefined
                         ? (job.tech_id || '')
@@ -581,7 +582,6 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                   </Select>
                   <Button
                     size="sm"
-                    variant="secondary"
                     onClick={handleAssign}
                     disabled={
                       savingAssign ||
@@ -594,10 +594,10 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
                 </div>
               )}
               {assignError && (
-                <div className="text-12 text-alert-fg mt-1">{assignError}</div>
+                <div className="text-14 text-alert-fg mt-1">{assignError}</div>
               )}
               {assignWarnings.map((line) => (
-                <div key={line} role="status" className="text-12 text-ink-secondary mt-1">{line}</div>
+                <div key={line} role="status" className="text-14 text-ink-secondary mt-1">{line}</div>
               ))}
             </div>
             <Field label="Customer Phone">
@@ -621,7 +621,7 @@ export default function JobDrawer({ jobId, onClose, refetchSignal = 0 }) {
       </SheetBody>
 
       {job && (canMarkEnRoute || canMarkOnSite) && (
-        <SheetFooter>
+        <SheetFooter className="max-md:portrait:pb-[140px] max-md:[&>button]:w-full">
           {canMarkEnRoute && (
             <Button
               variant="primary"

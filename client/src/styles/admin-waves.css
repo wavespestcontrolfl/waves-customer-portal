@@ -30,6 +30,9 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   --waves-shadow-panel: 0 1px 2px rgba(27, 44, 91, 0.04);
   --nav-tree-line: #cbd9e6;
   --nav-parent-open-bg: #eef4f9;
+  --visit-booked: var(--waves-ocean);
+  --visit-en-route: var(--waves-navy);
+  --visit-on-site: #065f46;
   --waves-ring-quality: #047857;
   --waves-ring-reports: #b45309;
   --waves-ring-gold: #b45309;
@@ -251,14 +254,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   --nav-tree-elbow-w: 14px;
   --nav-tree-elbow-y: 22px;
 }
-.admin-shell-v2 .office-menu-hint {
-  display: block;
-  font-size: 14px;
-  font-weight: 400;
-  line-height: 20px;
-  margin-top: 2px;
-  color: var(--text-secondary);
-}
 .admin-shell-v2 .office-menu .admin-nav-item:is(:hover, :active) {
   background: var(--surface-hover);
   color: var(--waves-ocean);
@@ -310,16 +305,22 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   color: var(--waves-ocean);
   font-weight: 600;
 }
-.admin-shell-v2 .ui-line-tab-list { border-bottom-color: var(--border-default); }
-.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *) { color: var(--text-secondary); }
-.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *):hover:not(:disabled) { color: var(--waves-ocean); }
-.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *):focus-visible {
+.admin-shell-v2 .ui-line-tab-list,
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .ui-line-tab-list { border-bottom-color: var(--border-default); }
+.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *),
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) :is(.ui-line-tab, .ui-section-tab) { color: var(--text-secondary); }
+.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *):hover:not(:disabled),
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) :is(.ui-line-tab, .ui-section-tab):hover:not(:disabled) { color: var(--waves-ocean); }
+.admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *):focus-visible,
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) :is(.ui-line-tab, .ui-section-tab):focus-visible {
   outline: 2px solid var(--waves-ocean);
   outline-offset: -2px;
   border-radius: 6px;
 }
 .admin-shell-v2 .ui-line-tab[aria-selected="true"],
-.admin-shell-v2 .ui-section-tab[aria-selected="true"] {
+.admin-shell-v2 .ui-section-tab[aria-selected="true"],
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .ui-line-tab[aria-selected="true"],
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .ui-section-tab[aria-selected="true"] {
   border-bottom-color: var(--waves-ocean);
   color: var(--waves-ocean);
   font-weight: 600;
@@ -347,6 +348,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
     --waves-shadow-panel: 0 1px 2px rgba(0, 0, 0, 0.3);
     --nav-tree-line: #363d48;
     --nav-parent-open-bg: #22262c;
+    --visit-booked: #0b6092;
+    --visit-en-route: #233d67;
+    --visit-on-site: #115441;
+    --visit-skipped: #3d2228;
     --waves-ring-quality: #34d399;
     --waves-ring-reports: #fbbf24;
     --waves-ring-gold: #fbbf24;
@@ -367,7 +372,9 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
     color: var(--waves-ocean);
   }
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-line-tab[aria-selected="true"],
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-section-tab[aria-selected="true"] {
+  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .ui-section-tab[aria-selected="true"],
+  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .ui-line-tab[aria-selected="true"],
+  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .ui-section-tab[aria-selected="true"] {
     border-bottom-color: var(--waves-ocean);
     color: var(--waves-ocean);
   }

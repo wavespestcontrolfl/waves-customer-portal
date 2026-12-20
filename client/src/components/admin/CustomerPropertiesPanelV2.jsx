@@ -339,8 +339,8 @@ export default function CustomerPropertiesPanelV2({
                 className="py-2"
                 data-testid="customer-property-row"
               >
-                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                <div className="flex-1 min-w-0">
+                <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-start gap-2">
+                <div className="w-full min-w-0">
                   <div className="text-ui-body text-zinc-900 break-words">
                     {p.is_primary && (
                       <span
@@ -394,7 +394,7 @@ export default function CustomerPropertiesPanelV2({
                     )
                   )}
                 </div>
-                <div className="flex flex-wrap gap-2">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <Select
                     aria-label={`Relationship for ${p.address_line1}`}
                     value={p.relationship || ""}

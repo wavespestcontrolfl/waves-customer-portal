@@ -20,22 +20,29 @@ import { adminFetch } from "../../utils/admin-fetch";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 
 const D = {
-  bg: "var(--surface-page, #F4F4F5)",
-  card: "var(--surface-primary, #FFFFFF)",
-  border: "var(--border-default, #E4E4E7)",
-  heading: "var(--text-primary, #09090B)",
-  onHeading: "var(--surface-page, #FFFFFF)",
-  text: "var(--text-primary, #27272A)",
-  muted: "var(--text-secondary, #71717A)",
+  bg: "var(--surface-page, #f3f7fa)",
+  card: "var(--surface-primary, #ffffff)",
+  border: "var(--border-default, #d7e4ef)",
+  borderStrong: "var(--border-strong, #bfd2e2)",
+  heading: "var(--waves-navy, var(--text-primary, #1b2c5b))",
+  onHeading: "var(--surface-primary, #ffffff)",
+  text: "var(--text-primary, #1b2c5b)",
+  muted: "var(--text-secondary, #475569)",
+  ocean: "var(--waves-ocean, #065a8c)",
+  ice: "var(--waves-ice, #e3f5fd)",
+  iceBorder: "var(--waves-ice-border, #b8e3fa)",
+  gold: "var(--waves-gold, #ffd700)",
+  goldBorder: "var(--waves-gold-border, #e0bd00)",
+  goldInk: "var(--waves-gold-ink, #04395e)",
   green: "var(--status-green, #15803D)",
   greenBg: "var(--status-green-bg, #DCFCE7)",
   amber: "var(--status-amber, #A16207)",
   amberBg: "var(--status-amber-bg, #FEF3C7)",
-  red: "var(--status-red, #991B1B)",
-  redBg: "var(--status-red-bg, #FEE2E2)",
-  blue: "var(--status-blue, #1D4ED8)",
-  blueBg: "var(--status-blue-bg, #DBEAFE)",
-  zinc: "var(--text-primary, #18181B)",
+  red: "var(--waves-ring-alert, var(--status-red, #c8312f))",
+  redBg: "var(--waves-tint-alert-bg, var(--status-red-bg, #fef2f2))",
+  blue: "var(--waves-ocean, var(--status-blue, #065a8c))",
+  blueBg: "var(--waves-ice, var(--status-blue-bg, #e3f5fd))",
+  zinc: "var(--waves-ocean, #065a8c)",
 };
 
 const AGENT_ICONS = {
@@ -119,17 +126,17 @@ function AgentCard({ agent, active, onSelect }) {
       onClick={() => onSelect(active ? "all" : agent.id)}
       style={{
         textAlign: "left",
-        background: D.card,
-        border: `1px solid ${active ? D.heading : D.border}`,
-        borderRadius: 8,
+        background: active ? D.ice : D.card,
+        border: `1px solid ${active ? D.ocean : D.border}`,
+        borderRadius: 14,
         padding: 14,
         minHeight: 154,
         cursor: "pointer",
-        boxShadow: active ? `0 0 0 1px ${D.heading} inset` : "none",
+        boxShadow: active ? `0 0 0 1px ${D.ocean} inset` : "var(--waves-shadow-panel)",
       }}
     >
       <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 12 }}>
-        <div style={{ width: 36, height: 36, borderRadius: 6, background: D.zinc, color: D.onHeading, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        <div style={{ width: 36, height: 36, borderRadius: 10, background: D.ice, border: `1px solid ${D.iceBorder}`, color: D.ocean, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
           <Icon size={17} strokeWidth={1.9} />
         </div>
         <div style={{ minWidth: 0, flex: 1 }}>
@@ -149,7 +156,7 @@ function AgentCard({ agent, active, onSelect }) {
 
 function Kpi({ label, value, tone = D.heading }) {
   return (
-    <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, padding: 14 }}>
+    <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", padding: 14 }}>
       <div style={{ fontSize: 12, fontWeight: 700, color: D.muted }}>{label}</div>
       <div style={{ marginTop: 4, fontSize: 28, fontWeight: 700, color: tone, lineHeight: 1 }}>{numberLabel(value)}</div>
     </div>
@@ -157,20 +164,19 @@ function Kpi({ label, value, tone = D.heading }) {
 }
 
 function ActionButton({ item, action, pending, onAction }) {
-  const isPrimary = action.variant === "primary";
-  const isGhost = action.variant === "ghost";
+  const isQuiet = action.variant === "ghost" || action.body?.status === "dismissed";
   const style = {
     display: "inline-flex",
     alignItems: "center",
     justifyContent: "center",
-    minHeight: 30,
-    padding: "0 10px",
-    borderRadius: 6,
-    border: isPrimary ? `1px solid ${D.heading}` : `1px solid ${isGhost ? "transparent" : D.border}`,
-    background: isPrimary ? D.heading : D.card,
-    color: isPrimary ? D.onHeading : D.heading,
-    fontSize: 12,
-    fontWeight: 700,
+    minHeight: 44,
+    padding: "0 14px",
+    borderRadius: 10,
+    border: isQuiet ? "1px solid transparent" : `1px solid ${D.goldBorder}`,
+    background: isQuiet ? "transparent" : D.gold,
+    color: isQuiet ? D.muted : D.goldInk,
+    fontSize: 14,
+    fontWeight: isQuiet ? 500 : 600,
     textDecoration: "none",
     cursor: pending ? "wait" : "pointer",
     opacity: pending ? 0.65 : 1,
@@ -258,7 +264,7 @@ function TaskRow({ item, pendingAction, onAction }) {
         )}
       </div>
       {hasUrl && !hasInlineActions && (
-        <Link to={item.actionUrl} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12, fontWeight: 700, color: D.heading, whiteSpace: "nowrap", textDecoration: "none" }}>
+        <Link to={item.actionUrl} style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 14, fontWeight: 600, color: D.ocean, whiteSpace: "nowrap", textDecoration: "none" }}>
           {item.actionLabel || "Open"}
           <ExternalLink size={14} />
         </Link>
@@ -287,7 +293,7 @@ function SourceRow({ source }) {
 
 function MetricCell({ label, value, tone = D.heading, suffix = "" }) {
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: 10, minHeight: 72, background: D.card }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 10, padding: 10, minHeight: 72, background: D.card }}>
       <div style={{ fontSize: 11, fontWeight: 700, color: D.muted, lineHeight: 1.25 }}>{label}</div>
       <div style={{ marginTop: 6, fontSize: 22, fontWeight: 700, color: tone, lineHeight: 1 }}>{valueLabel(value, suffix)}</div>
     </div>
@@ -297,7 +303,7 @@ function MetricCell({ label, value, tone = D.heading, suffix = "" }) {
 function LeadConversionPanel({ details }) {
   const metrics = details?.metrics || {};
   return (
-    <section style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, overflow: "hidden" }}>
+    <section style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", overflow: "hidden" }}>
       <div style={{ padding: "14px 16px", borderBottom: `1px solid ${D.border}`, display: "flex", alignItems: "center", gap: 9 }}>
         <CalendarClock size={16} color={D.heading} />
         <div style={{ fontSize: 15, fontWeight: 700, color: D.heading }}>Lead Conversion</div>
@@ -450,7 +456,7 @@ export default function AgentOpsPage({ embedded = false } = {}) {
           <div style={{ background: D.redBg, border: `1px solid ${D.red}`, color: D.red, borderRadius: 8, padding: 12, fontSize: 13, fontWeight: 700, display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }} role="alert">
             <span>{error}</span>
             {readError && !actionError && (
-              <button type="button" onClick={load} disabled={loading || !!pendingAction} style={{ border: `1px solid ${D.red}`, borderRadius: 6, background: D.card, color: D.red, padding: "6px 10px", font: "inherit", cursor: loading ? "default" : "pointer" }}>
+              <button type="button" onClick={load} disabled={loading || !!pendingAction} style={{ border: `1px solid ${D.goldBorder}`, borderRadius: 10, background: D.gold, color: D.goldInk, minHeight: 44, padding: "6px 14px", fontSize: 14, fontWeight: 600, fontFamily: "inherit", cursor: loading ? "default" : "pointer" }}>
                 {loading ? "Retrying…" : "Retry"}
               </button>
             )}
@@ -484,21 +490,21 @@ export default function AgentOpsPage({ embedded = false } = {}) {
             />
           ))}
           {loading && !data && Array.from({ length: 4 }).map((_, idx) => (
-            <div key={idx} style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, padding: 14, minHeight: 154, color: D.muted }}>
+            <div key={idx} style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, padding: 14, minHeight: 154, color: D.muted }}>
               Loading agent...
             </div>
           ))}
         </div>
 
         <div className="agent-ops-main">
-          <section style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, overflow: "hidden" }}>
+          <section style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", overflow: "hidden" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 10, padding: "14px 16px", borderBottom: `1px solid ${D.border}` }}>
               <div style={{ fontSize: 15, fontWeight: 700, color: D.heading }}>{activeAgentName} Task Feed</div>
               {activeAgent !== "all" && (
                 <button
                   type="button"
                   onClick={() => setActiveAgent("all")}
-                  style={{ marginLeft: "auto", height: 30, borderRadius: 6, border: `1px solid ${D.border}`, background: D.card, color: D.text, fontSize: 12, fontWeight: 700, padding: "0 10px", cursor: "pointer" }}
+                  style={{ marginLeft: "auto", minHeight: 44, borderRadius: 10, border: "1px solid transparent", background: "transparent", color: D.ocean, fontSize: 14, fontWeight: 600, padding: "0 10px", cursor: "pointer" }}
                 >
                   Show All
                 </button>
@@ -523,7 +529,7 @@ export default function AgentOpsPage({ embedded = false } = {}) {
 
           <aside style={{ display: "grid", gap: 16 }}>
             {showLeadPanel && <LeadConversionPanel details={data?.agentDetails?.lead_conversion} />}
-            <section style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, overflow: "hidden" }}>
+            <section style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 14, boxShadow: "var(--waves-shadow-panel)", overflow: "hidden" }}>
               <div style={{ padding: "14px 16px", borderBottom: `1px solid ${D.border}`, fontSize: 15, fontWeight: 700, color: D.heading }}>Source Health</div>
               {(data?.sources || []).length ? (
                 data.sources.map((source) => <SourceRow key={source.id} source={source} />)
