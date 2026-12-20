@@ -134,7 +134,6 @@ function PayerList({ payers, loading, loadError, load, search, openStatements, o
                 <ChevronRight size={15} strokeWidth={1.9} aria-hidden="true" />
               </button>
               <Button
-                variant="secondary"
                 aria-label={`Edit ${p.display_name}`}
                 onClick={(event) => {
                   event.currentTarget.focus({ preventScroll: true });
@@ -357,7 +356,6 @@ export default function PayersPage() {
           onChange={(e) => setIncludeInactive(e.target.checked)}
         />
         <Button
-          variant="secondary"
           className="money-payers-unpaid"
           onClick={openUnpaidStatements}
         >

@@ -157,6 +157,21 @@ describe("AdminAlertsPage", () => {
     expect(screen.getByRole("button", { name: "Not a miss" })).toBeInTheDocument();
   });
 
+  it("asks before clearing Board alerts and keeps decision cards protected", async () => {
+    const clear = DEFAULT_DISPATCH.clearAlerts;
+    clear.mockClear();
+    renderAlerts("/admin/alerts?tab=dispatch");
+    const open = await screen.findByRole("button", { name: "Clear" });
+    fireEvent.click(open);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/Decision cards stay open/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(clear).not.toHaveBeenCalled();
+    fireEvent.click(open);
+    fireEvent.click(await screen.findByRole("button", { name: "Clear alerts" }));
+    await waitFor(() => expect(clear).toHaveBeenCalledTimes(1));
+  });
+
   it("switches to Feed tab, sends version on Done, and reloads on 409 conflict", async () => {
     renderAlerts("/admin/alerts?tab=feed");
     expect(await screen.findByText("Text from Casey Sample")).toBeInTheDocument();

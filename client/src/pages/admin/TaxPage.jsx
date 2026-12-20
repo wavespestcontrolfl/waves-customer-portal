@@ -1116,7 +1116,7 @@ function EquipmentTab() {
           <Button
             onClick={() => setShowAdd(false)}
             type="button"
-            variant="secondary"
+            variant="ghost"
             className="min-w-11"
             disabled={!!pendingAction}
           >
@@ -1168,7 +1168,6 @@ function EquipmentTab() {
                     onClick={() => confirmVehicleUse(e.id, e.businessUsePct)}
                     title="Depreciation won't compute until business use and §280F exemption are confirmed"
                     type="button"
-                    variant="secondary"
                     className="min-w-11"
                     disabled={!!pendingAction}
                   >
@@ -1433,7 +1432,6 @@ function ExpensesTab() {
             onClick={runAutoCategorize}
             disabled={!!pendingAction || categorizing}
             type="button"
-            variant="secondary"
             loading={categorizing}
             className="min-w-11"
           >
@@ -1596,7 +1594,7 @@ function ExpensesTab() {
           <Button
             onClick={() => setShowAdd(false)}
             type="button"
-            variant="secondary"
+            variant="ghost"
             className="min-w-11"
             disabled={!!pendingAction}
           >
@@ -2224,7 +2222,6 @@ function AdvisorTab() {
           onClick={handleRunAdvisor}
           disabled={!!pendingAction || running}
           type="button"
-          variant="secondary"
           className="min-w-11"
           loading={pendingAction === "handleRunAdvisor"}
         >
@@ -2264,7 +2261,6 @@ function AdvisorTab() {
                   setAlertFilter(s);
                 }}
                 type="button"
-                variant={alertFilter === s ? "primary" : "secondary"}
                 aria-pressed={alertFilter === s}
                 className="min-w-11"
                 disabled={!!pendingAction}
@@ -2367,7 +2363,7 @@ function AdvisorTab() {
                   <Button
                     onClick={() => handleAlertAction(a.id, "dismissed")}
                     type="button"
-                    variant="secondary"
+                    variant="ghost"
                     className="min-w-11"
                     disabled={!!pendingAction}
                   >
@@ -2394,7 +2390,6 @@ function AdvisorTab() {
               key={rp.id}
               onClick={() => setSelectedReport(rp)}
               type="button"
-              variant={selectedReport?.id === rp.id ? "primary" : "secondary"}
               aria-pressed={selectedReport?.id === rp.id}
               className="min-w-11"
               disabled={!!pendingAction}
@@ -3173,7 +3168,6 @@ export function MileageTab() {
               onClick={() => bulkClassify("personal")}
               disabled={!!pendingAction || classifying}
               type="button"
-              variant="secondary"
               className="min-w-11"
             >
               Mark personal
@@ -3970,7 +3964,6 @@ function PnlTab() {
             key={p.id}
             onClick={() => setPeriod(p.id)}
             type="button"
-            variant={period === p.id ? "primary" : "secondary"}
             aria-pressed={period === p.id}
             className="min-w-11"
             disabled={!!pendingAction}
@@ -4614,7 +4607,6 @@ function ExportsTab() {
                 marginTop: "auto",
               }}
               type="button"
-              variant="secondary"
               loading={downloading === exp.type}
               className="min-w-11"
             >
@@ -5091,7 +5083,7 @@ function PlaidAccountsForm({ item, existingLabels, busy, onSave, onCancel }) {
         {onCancel && (
           <Button
             type="button"
-            variant="secondary"
+            variant="ghost"
             disabled={busy}
             onClick={onCancel}
           >
@@ -5303,7 +5295,6 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
                 <>
                   <Button
                     type="button"
-                    variant="secondary"
                     disabled={!!busy}
                     onClick={() =>
                       run(`sync-${item.id}`, async () =>
@@ -5317,7 +5308,6 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
                   </Button>
                   <Button
                     type="button"
-                    variant="secondary"
                     disabled={!!busy}
                     onClick={() =>
                       setEditing(editing === item.id ? null : item.id)
@@ -5327,7 +5317,6 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
                   </Button>
                   <Button
                     type="button"
-                    variant="secondary"
                     disabled={!!busy}
                     onClick={() => openLink(item.id, null, true)}
                   >
@@ -5337,7 +5326,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
               )}
               <Button
                 type="button"
-                variant="secondary"
+                variant="ghost"
                 disabled={!!busy}
                 onClick={() => {
                   // unreadable token: this app can't revoke it at Plaid, so
@@ -5447,7 +5436,6 @@ function PayrollBankLineNotes({ r, claimable, busy, act }) {
                       <Button
                         key={e.id}
                         type="button"
-                        variant="secondary"
                         className="mr-2 mt-1"
                         disabled={!!busy}
                         onClick={() => act("link-payroll", linkPath, { ...idField, expenseId: e.id })}
@@ -5459,7 +5447,6 @@ function PayrollBankLineNotes({ r, claimable, busy, act }) {
                 ) : null}
                 <Button
                   type="button"
-                  variant="secondary"
                   className="ml-2"
                   disabled={!!busy}
                   onClick={() =>
@@ -5924,7 +5911,6 @@ export function BankImportTab() {
                 });
             })
           }
-          variant="secondary"
           className="min-w-11"
         >
           {busy === "match" ? "Matching…" : "Run matching"}
@@ -5963,7 +5949,6 @@ export function BankImportTab() {
             });
           }}
           title="AI proposes an expense category for unmatched debits — nothing is created until you click Create"
-          variant="secondary"
           className="min-w-11"
         >
           {busy === "suggest" ? "Suggesting…" : "Suggest categories (AI)"}
@@ -6087,7 +6072,6 @@ export function BankImportTab() {
                 }}
                 onClick={forceImportDuplicates}
                 title="Imports only the checked rows as additional transactions"
-                variant="secondary"
                 className="min-w-11"
               >
                 Import selected duplicates
@@ -6277,7 +6261,6 @@ export function BankImportTab() {
                           r.status === "unmatched" && (
                             <Button
                               type="button"
-                              variant="secondary"
                               disabled={!!busy}
                               onClick={() =>
                                 act(
@@ -6292,7 +6275,7 @@ export function BankImportTab() {
                           )}
                         <Button
                           type="button"
-                          variant="secondary"
+                          variant="ghost"
                           disabled={!!busy}
                           onClick={() =>
                             act(
@@ -6715,7 +6698,6 @@ export function BankImportTab() {
                                 });
                             })
                           }
-                          variant="secondary"
                           className="min-w-11"
                           title={r.suggestion?.review && r.suggestion?.note ? r.suggestion.note : undefined}
                         >
@@ -6731,7 +6713,7 @@ export function BankImportTab() {
                       onClick={() =>
                         act("ignore", `/admin/tax/bank-import/${r.id}/ignore`)
                       }
-                      variant="secondary"
+                      variant="ghost"
                       className="min-w-11"
                     >
                       Ignore
@@ -6752,7 +6734,7 @@ export function BankImportTab() {
                             `/admin/tax/bank-import/${r.id}/unignore`,
                           )
                         }
-                        variant="secondary"
+                        variant="ghost"
                         className="min-w-11"
                       >
                         Undo
@@ -6783,7 +6765,7 @@ export function BankImportTab() {
                             `/admin/tax/bank-import/${r.id}/unlink`,
                           );
                       }}
-                      variant="secondary"
+                      variant="ghost"
                       className="min-w-11"
                     >
                       {r.status === "refund_applied" ? "Undo refund" : "Unlink"}
@@ -6811,7 +6793,6 @@ export function BankImportTab() {
                             },
                           );
                       }}
-                      variant="secondary"
                       className="min-w-11"
                     >
                       Release
@@ -6833,7 +6814,6 @@ export function BankImportTab() {
               type="button"
               style={{}}
               onClick={() => loadRows(rows.length)}
-              variant="secondary"
               className="min-w-11"
               disabled={!!busy || rowsLoading}
             >
@@ -6904,7 +6884,7 @@ export default function TaxPage() {
         title="Taxes"
         icon={Receipt}
         right={
-          <Button variant="secondary" onClick={() => setActiveTab("exports")}>
+          <Button onClick={() => setActiveTab("exports")}>
             <Download size={16} strokeWidth={1.9} aria-hidden="true" />
             Export tax package
           </Button>
@@ -6957,7 +6937,6 @@ export default function TaxPage() {
                 style={{
                   marginTop: 12,
                 }}
-                variant="secondary"
                 className="min-w-11"
               >
                 Retry

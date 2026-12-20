@@ -204,7 +204,7 @@ export default function BuilderProspectsPage({ embedded = false }) {
 
       <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Kind of builder">
         {KINDS.map((entry) => (
-          <Button key={entry.key} size="sm" variant={kind === entry.key ? "primary" : "secondary"} aria-pressed={kind === entry.key} onClick={() => setKind(entry.key)}>
+          <Button key={entry.key} size="sm" aria-pressed={kind === entry.key} onClick={() => setKind(entry.key)}>
             {entry.label}
           </Button>
         ))}

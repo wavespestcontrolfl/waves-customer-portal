@@ -235,7 +235,7 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
         {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button onClick={submit} disabled={busy}>{busy ? "Analyzing…" : "Run analysis"}</Button>
       </DialogFooter>
     </Dialog>

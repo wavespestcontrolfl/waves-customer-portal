@@ -27,7 +27,7 @@ import {
   TabList,
   Tab,
   TabPanel,
-  Input,
+  Input, SearchInput,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -105,7 +105,7 @@ function SendReportDialog({ open, onClose, type, id, defaultEmail, onSent }) {
             </div>
             <div className="flex gap-2 items-center">
               <Input readOnly value={result.reportUrl || ""} onFocus={(e) => e.target.select()} />
-              <Button variant="secondary" onClick={() => navigator.clipboard?.writeText(result.reportUrl || "")}>Copy</Button>
+              <Button onClick={() => navigator.clipboard?.writeText(result.reportUrl || "")}>Copy</Button>
             </div>
           </div>
         ) : (
@@ -126,7 +126,7 @@ function SendReportDialog({ open, onClose, type, id, defaultEmail, onSent }) {
           <Button onClick={onClose}>Done</Button>
         ) : (
           <>
-            <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+            <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
             <Button onClick={send} disabled={busy || !email.trim()}>{busy ? "Sending…" : "Send report"}</Button>
           </>
         )}
@@ -214,7 +214,7 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
             Lead linking is unavailable until the prospect unlocks their report — their claim creates and links the lead.
           </p>
         ) : null}
-        <Input placeholder={`Search ${kind}s by name, phone, email…`} value={query} onChange={(e) => setQuery(e.target.value)} />
+        <SearchInput aria-label={`Search ${kind}s by name, phone, email…`} value={query} onChange={(e) => setQuery(e.target.value)} />
         {results.length ? (
           <div className="border border-hairline border-zinc-200 rounded-md divide-y divide-zinc-100">
             {renderWithDidYouMean(results, (r) => (
@@ -237,7 +237,7 @@ function LinkDialog({ open, onClose, type, id, onLinked, allowLead = true }) {
         {error ? <div className="text-[14px] text-alert-fg">{error}</div> : null}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={busy}>Close</Button>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>Close</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -562,13 +562,13 @@ export default function PhotoAssessmentDetailSheet({ open, type, id, onClose, on
           </div>
           <div className="flex gap-2 flex-wrap">
             {assessment?.report_url ? (
-              <Button variant="secondary" onClick={copyLink}>{copied ? "Copied" : "Copy link"}</Button>
+              <Button onClick={copyLink}>{copied ? "Copied" : "Copy link"}</Button>
             ) : canRelease ? (
-              <Button variant="secondary" onClick={generateLink} disabled={minting}>
+              <Button onClick={generateLink} disabled={minting}>
                 {copied ? "Copied" : minting ? "Getting link…" : "Get link"}
               </Button>
             ) : null}
-            <Button variant="secondary" onClick={() => setShowLink(true)}>Link…</Button>
+            <Button onClick={() => setShowLink(true)}>Link…</Button>
             {canRelease ? <Button onClick={() => setShowSend(true)}>Send report</Button> : null}
             <Button variant="ghost" size="sm" onClick={onClose} aria-label="Close">Close</Button>
           </div>
