@@ -131,7 +131,7 @@ describe("Portal inbox tab", () => {
       return calls === 1 ? listing({ total: 3 }) : listing({ items: [third], total: 1 });
     });
     mount(onCount);
-    expect(await screen.findByText("Showing 2 of 3. The rest load as you handle these.")).toBeInTheDocument();
+    expect(await screen.findByText("Showing 2 of 3.")).toBeInTheDocument();
     await waitFor(() => expect(onCount).toHaveBeenLastCalledWith(3));
     fireEvent.click(within(screen.getByText("Pat Synthetic").closest("[data-testid]")).getByRole("button", { name: "Mark handled" }));
     await waitFor(() => expect(screen.queryByText("Pat Synthetic")).not.toBeInTheDocument());
@@ -231,7 +231,7 @@ describe("Portal inbox tab", () => {
     expect(screen.getByText("Kim Sample").closest("[data-testid]")).not.toHaveTextContent("Could not mark");
   });
 
-  it("closes older items only after an inline confirm, and sends the list's cutoff", async () => {
+  it("closes older items only after a confirm, and sends the list's cutoff", async () => {
     mount();
     expect(await screen.findByText("Older than 14 days: 3 chat hand-offs and 2 requests")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Close all older" }));
@@ -250,14 +250,15 @@ describe("Portal inbox tab", () => {
     });
   });
 
-  it("keeps the confirm open and says nothing changed when closing older fails", async () => {
+  it("says nothing changed when closing older fails, and offers it again", async () => {
     mount();
     await screen.findByText("Pat Synthetic");
     adminFetch.mockRejectedValue(new Error("HTTP 500"));
     fireEvent.click(screen.getByRole("button", { name: "Close all older" }));
     fireEvent.click(screen.getByRole("button", { name: "Close them" }));
     expect(await screen.findByText("Could not close them. Nothing changed.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Close them" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Close them" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Close all older" })).toBeEnabled();
   });
 
   it("lists older open items one by one under the Older line, with the same row actions", async () => {
@@ -638,7 +639,7 @@ describe("Portal inbox tab: answers in the portal", () => {
     expect(within(thread).queryByRole("button", { name: "Show earlier messages" })).toBeNull();
   });
 
-  it("labels the Waves AI's answer in the item and in the whole thread, and says the item stays open", async () => {
+  it("labels the Waves AI's answer in the item and in the whole thread, and leaves the item open", async () => {
     const answered = { ...message, aiReply: { handOff: false, body: "Yes, once it dries it is safe for pets." } };
     adminFetch.mockImplementation(async (url) => {
       if (url === "/admin/portal-inbox") return withReplies({ items: [answered, { ...message, id: "thread-2", customer: { ...message.customer, id: "cust-4", firstName: "Kim", lastName: "Sample" }, aiReply: { handOff: true, body: "Thanks for your message. A member of our team will answer here after 8 AM." } }], total: 2 });
@@ -654,7 +655,7 @@ describe("Portal inbox tab: answers in the portal", () => {
     mount();
     const row = (await screen.findByText("Lee Sample")).closest("[data-testid]");
     expect(within(row).getByTestId("portal-ai-reply-thread-1")).toHaveTextContent("Waves AI answered: Yes, once it dries it is safe for pets.");
-    expect(within(row).getByTestId("portal-ai-reply-thread-1")).toHaveTextContent("This item stays open until you answer or mark it handled.");
+    expect(within(row).getByRole("button", { name: "Mark handled" })).toBeEnabled();
     const handOffRow = screen.getByText("Kim Sample").closest("[data-testid]");
     expect(within(handOffRow).getByTestId("portal-ai-reply-thread-2")).toHaveTextContent("Waves AI told them the team will answer after 8 AM.");
     fireEvent.click(within(row).getByRole("button", { name: "Show whole thread" }));
@@ -750,7 +751,7 @@ describe("Portal inbox tab: answers in the portal", () => {
     await screen.findByTestId("portal-sent-note");
   });
 
-  it("shows a Retry button on load error and reloads when clicked", async () => {
+  it("offers Try again on a load error and reloads when clicked", async () => {
     let attempts = 0;
     adminFetch.mockImplementation(async (url) => {
       if (url === "/admin/portal-inbox") {
@@ -762,7 +763,7 @@ describe("Portal inbox tab: answers in the portal", () => {
     });
     mount();
     expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load.");
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Pat Synthetic")).toBeInTheDocument();
     expect(attempts).toBe(2);
   });
