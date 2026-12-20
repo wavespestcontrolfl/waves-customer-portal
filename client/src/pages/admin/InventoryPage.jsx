@@ -566,14 +566,10 @@ function LawnFactsTab({ showToast }) {
 
       {missingFieldEntries.length > 0 && (
         <Card className="p-5 mb-3">
-          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">
-            Most Common Readiness Gaps
-          </div>
+          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">Most Common Readiness Gaps</div>
           <div className="flex gap-[8px] flex-wrap">
             {missingFieldEntries.map(([field, count]) => (
-              <Badge key={field} tone="warn">
-                {field} · {count}
-              </Badge>
+              <Badge key={field} tone="warn">{field} · {count}</Badge>
             ))}
           </div>
         </Card>
@@ -864,15 +860,7 @@ function LawnContentModulesTab({ showToast }) {
     <div>
       <Card className="p-5 mb-3">
         <div className="flex justify-between gap-[12px] flex-wrap items-center">
-          <div>
-            <div className="text-18 font-medium text-zinc-900">
-              Lawn Outline Content Library
-            </div>
-            <div className="text-ui-body text-ink-secondary mt-[4px]">
-              These approved modules power the public page, estimate packet, and
-              service-report language.
-            </div>
-          </div>
+          <div className="text-18 font-medium text-zinc-900">Lawn Outline Content Library</div>
           <Select
             value={selectedKey}
             onChange={(e) => setSelectedKey(e.target.value)}
@@ -2210,23 +2198,13 @@ function UnitReviewTab({ showToast }) {
   return (
     <Card className="p-5 mb-3">
       <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">Inventory unit review</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Clean up unsupported, missing, and ambiguous inventory units before
-            they affect forecast or closeout math.
-          </p>
-        </div>
+        <h3 className="m-0 text-zinc-900">Inventory unit review</h3>
         <Button onClick={load} disabled={loading} variant="secondary">
           Refresh
         </Button>
       </div>
 
-      {data.forecastError && (
-        <p className="m-0 mb-[12px] text-warn-fg text-ui-body">
-          Lawn schedule: {data.forecastError}
-        </p>
-      )}
+      {data.forecastError && <p className="m-0 mb-[12px] text-warn-fg text-ui-body">Lawn schedule: {data.forecastError}</p>}
       {loading ? (
         <ActionFeedback>Loading unit review...</ActionFeedback>
       ) : loadError ? (
@@ -3152,20 +3130,11 @@ function RestockRequestsTab({
   return (
     <>
       {canAuthor && (
-        <StickerMuleAutoOrderCard
-          showToast={showToast}
-          refreshId={refreshId}
-          ordersRefreshId={ordersRefreshId}
-        />
+        <StickerMuleAutoOrderCard showToast={showToast} refreshId={refreshId} ordersRefreshId={ordersRefreshId} />
       )}
       <Card className="p-5 mb-3">
         <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-          <div>
-            <h3 className="m-0 text-zinc-900">Restock requests</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Product requests for inventory needs.
-          </p>
-        </div>
+          <h3 className="m-0 text-zinc-900">Restock requests</h3>
         {requestId ? (
           <Button
             type="button"
@@ -3505,22 +3474,14 @@ function RestockActionCell({
       <div className="grid gap-[6px] min-w-[220px]">
         <div className="grid grid-cols-[1fr_80px] gap-[6px]">
           <Input
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="any"
-            aria-label="Amount received"
+            type="number" inputMode="decimal" min="0" step="any" aria-label="Amount received"
             value={
               draft.quantity ??
               request.order?.orderedQuantity ??
               request.requestedQuantity ??
               ""
             }
-            onChange={(e) =>
-              setDraft({
-                quantity: e.target.value,
-              })
-            }
+            onChange={(e) => setDraft({ quantity: e.target.value })}
           />
 
           <Input

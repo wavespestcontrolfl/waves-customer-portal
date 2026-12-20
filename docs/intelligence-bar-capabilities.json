@@ -20268,7 +20268,7 @@
       "module": "InventoryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 3120,
+        "line": 3088,
         "handler": "runAction"
       },
       "operation": {
