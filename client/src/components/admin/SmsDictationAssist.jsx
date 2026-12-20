@@ -118,9 +118,9 @@ function useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, s
       }
       const { text: nextBody } = spliceComposerWithCaret(targetUndo.prevBody, targetUndo.start, targetUndo.end, res.text);
       msgBodyRef.current = nextBody;
-      setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.afterBody, snippet: res.text, tidied: true });
+      const metaSnap = onTidied(nextBody, res);
+      setUndo({ ...targetUndo, afterBody: nextBody, rawBody: targetUndo.afterBody, snippet: res.text, tidied: true, ...metaSnap });
       setMsgBody((prev) => (String(prev || "") === targetUndo.afterBody ? nextBody : prev));
-      onTidied(nextBody, res);
     } finally {
       if (reqIdRef.current === reqId) {
         abortRef.current = null;
@@ -169,17 +169,24 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
   }, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" } });
 
+  const moneyRef = useRef(money);
+  moneyRef.current = money;
+  const suggestionsRef = useRef(suggestions);
+  suggestionsRef.current = suggestions;
+
   const handleTidied = useCallback((nextBody, res) => {
+    const prevMeta = { rawMoney: moneyRef.current, rawSuggestions: suggestionsRef.current };
     setMoney((prev) => mergeMoneyWarnings(pruneMoneyForBody(prev, nextBody), res?.money));
     setSuggestions((prev) => mergeSuggestions(prev.filter((s) => nextBody.includes(s.found)), res?.suggestions));
+    return prevMeta;
   }, []);
   const { tidying, tidyLast } = useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody, onTidied: handleTidied });
   const busy = Boolean(dictation.uploading || tidying);
   const hearing = Boolean(dictation.listening || dictation.starting || busy);
-  const restoreBody = (body) => {
+  const restoreBody = (body, snapMoney, snapSuggestions) => {
     setMsgBody(body);
-    setMoney((prev) => pruneMoneyForBody(prev, body));
-    setSuggestions((prev) => prev.filter((s) => body.includes(s.found)));
+    setMoney((prev) => (snapMoney !== undefined ? snapMoney : pruneMoneyForBody(prev, body)));
+    setSuggestions((prev) => (snapSuggestions !== undefined ? snapSuggestions : prev.filter((s) => body.includes(s.found))));
   };
 
   return {
@@ -187,10 +194,11 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
     dismissMoney: () => setMoney(null),
     applyMoneyChange: (c) => {
-      if (!msgBodyRef.current.includes(c.from)) return;
+      const next = msgBodyRef.current.replace(c.from, c.to);
+      if (next === msgBodyRef.current) return;
       setUndo(null);
       setMsgBody((prev) => String(prev || "").replace(c.from, c.to));
-      setMoney((prev) => dropMoneyChange(prev, c));
+      if (!next.includes(c.from)) setMoney((prev) => dropMoneyChange(prev, c));
     },
     applySuggestion: (item, option) => {
       if (replaceSuggestionWord(msgBodyRef.current, item.found, option) === msgBodyRef.current) return;
@@ -199,7 +207,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
       setSuggestions((prev) => prev.filter((s) => s.found !== item.found));
     },
     dismissSuggestion: (found) => setSuggestions((prev) => prev.filter((s) => s.found !== found)),
-    useRaw: () => { if (undo?.rawBody) restoreBody(undo.rawBody); setUndo(null); },
+    useRaw: () => { if (undo?.rawBody) restoreBody(undo.rawBody, undo.rawMoney, undo.rawSuggestions); setUndo(null); },
     undoLast: () => { if (undo) restoreBody(undo.prevBody); setUndo(null); },
   };
 }

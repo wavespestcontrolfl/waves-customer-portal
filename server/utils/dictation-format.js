@@ -261,7 +261,7 @@ function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
     const marker = SELF_CORRECTION_MARKERS.find((seq) => seq.every((w, k) => tokens[i + k] === w));
     if (!marker) continue;
     const markerEnd = i + marker.length;
-    if (markerEnd >= tokens.length || sentenceBreakBefore.has(i) || blockedPrev(tokens[i - 1])) continue;
+    if (markerEnd >= tokens.length || sentenceBreakBefore.has(i) || sentenceBreakBefore.has(markerEnd) || blockedPrev(tokens[i - 1])) continue;
     if (marker[0] === 'no' && marker[1] === 'wait' && NO_WAIT_FOLLOW_RE.test(tokens[markerEnd])) continue;
     const hasPairUnit = i >= 2 && CORRECTION_PAIR_UNITS.has(tokens[i - 1]) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
     spans.push({ start: hasPairUnit ? i - 2 : i - 1, end: markerEnd, markerStart: i });
@@ -273,17 +273,6 @@ function countFactualNegations(tokens, correctionSpans = []) {
   const markerIndices = new Set();
   for (const s of correctionSpans) for (let idx = s.markerStart; idx < s.end; idx += 1) markerIndices.add(idx);
   return tokens.filter((tok, i) => !markerIndices.has(i) && SINGLE_NEGATION_RE.test(tok)).length;
-}
-
-function canSkipSlice(tokens, from, to, correctionByStart) {
-  for (let idx = from; idx < to;) {
-    const spanEnd = correctionByStart.get(idx);
-    if (spanEnd != null && spanEnd <= to) { idx = spanEnd; continue; }
-    if (FILLER_WORDS.has(tokens[idx])) { idx += 1; continue; }
-    if (tokens[idx] === 'you' && idx + 1 < to && tokens[idx + 1] === 'know') { idx += 2; continue; }
-    return false;
-  }
-  return true;
 }
 
 function buildNameSet(verifiedNames) {
@@ -339,25 +328,26 @@ function preservesWordOrder(b, rawB, a, spans, verifiedNames) {
   if (!a.length) return false;
   const correctionByStart = new Map(spans.map((s) => [s.start, s.end]));
   const nameSet = buildNameSet(verifiedNames);
-  let j = 0;
-  for (const tok of a) {
-    let matched = -1;
-    let k = j;
-    while (k < b.length) {
-      if ((b[k] === tok || isVerifiedNameReplacement(rawB, b, k, tok, nameSet)) && canSkipSlice(b, j, k, correctionByStart)) {
-        matched = k;
-        break;
-      }
-      const spanEnd = correctionByStart.get(k);
-      if (spanEnd != null) { k = spanEnd; continue; }
-      if (b[k] === 'you' && b[k + 1] === 'know') { k += 2; continue; }
-      if (!FILLER_WORDS.has(b[k])) break;
-      k += 1;
-    }
-    if (matched < 0) return false;
-    j = matched + 1;
-  }
-  return canSkipSlice(b, j, b.length, correctionByStart);
+  const failed = new Set();
+  const tokenMatches = (bi, tok) => b[bi] === tok || isVerifiedNameReplacement(rawB, b, bi, tok, nameSet);
+  const skipTarget = (bi) => {
+    if (FILLER_WORDS.has(b[bi])) return bi + 1;
+    if (b[bi] === 'you' && b[bi + 1] === 'know') return bi + 2;
+    return -1;
+  };
+  const match = (ai, bi) => {
+    if (ai === a.length && bi === b.length) return true;
+    const key = ai * (b.length + 1) + bi;
+    if (bi >= b.length || failed.has(key)) return false;
+    const spanEnd = correctionByStart.get(bi);
+    if (spanEnd != null && match(ai, spanEnd)) return true;
+    const nextSkip = skipTarget(bi);
+    if (nextSkip >= 0 && match(ai, nextSkip)) return true;
+    if (ai < a.length && tokenMatches(bi, a[ai]) && match(ai + 1, bi + 1)) return true;
+    failed.add(key);
+    return false;
+  };
+  return match(0, 0);
 }
 
 /**

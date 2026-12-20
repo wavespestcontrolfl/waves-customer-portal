@@ -309,5 +309,20 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Use raw text' }));
     await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is sixty dollars'));
+    // Restoring raw text also preserves the original money warning; repeated occurrences stay actionable until all are resolved.
+    expect(screen.getByRole('button', { name: 'Use $60' })).toBeInTheDocument();
+
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+    lastTranscriptCallback('and sixty dollars next month', {
+      money: { changes: [{ from: 'sixty dollars', to: '$60' }], ambiguous: [] },
+    });
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is sixty dollars and sixty dollars next month'));
+    fireEvent.click(screen.getByRole('button', { name: 'Use $60' }));
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is $60 and sixty dollars next month'));
+    expect(screen.getByRole('button', { name: 'Use $60' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Use $60' }));
+    await waitFor(() => expect(textarea).toHaveValue('Hi there. um total is $60 and $60 next month'));
+    expect(screen.queryByRole('button', { name: 'Use $60' })).toBeNull();
   });
 });
