@@ -1,4 +1,5 @@
 "use strict";
+// admin-ui-standard: v1
 // Frontend-only proof. Every API is fulfilled with synthetic data and all
 // external traffic and sockets are blocked.
 const assert = require("node:assert/strict");
@@ -13,6 +14,23 @@ const {
 } = require("./browser");
 
 const root = path.resolve(__dirname, "../..");
+const sections = [
+  ["Products", "products"],
+  ["Prices", "price-sync"],
+  ["Approvals", "approvals"],
+  ["Vendors", "vendors"],
+  ["Forecast", "forecast"],
+  ["Restock", "restock"],
+  ["Product usage", "protocols"],
+];
+const bookmarks = [
+  ["Limits", "limits"],
+  ["Units", "unit-review"],
+  ["Registry", "registry"],
+  ["Facts", "lawnFacts"],
+  ["Lawn", "lawnContent"],
+];
+
 const output = path.join(root, ".tmp/admin-inventory-foundation");
 const product = {
   id: "product-1",
@@ -65,6 +83,7 @@ function responseFor(url) {
   if (pathname === "/api/admin/auth/me")
     return { id: "fixture-admin", role: "admin", name: "Fixture admin" };
   if (pathname === "/api/admin/feature-flags") return { flags: {} };
+  if (pathname === "/api/tech/dictation/availability") return { available: false };
   if (
     [
       "/api/admin/notifications/unread-count",
@@ -72,7 +91,6 @@ function responseFor(url) {
     ].includes(pathname)
   )
     return { count: 0, conversations: 0 };
-  if (pathname === "/api/admin/usage/track") return { ok: true };
   if (pathname === "/api/admin/inventory/stats")
     return {
       products: { total: 1, priced: 1, needsPrice: 0, lowStock: 0 },
@@ -244,6 +262,7 @@ async function metricsFor(page, surface) {
     controls: [...node.querySelectorAll("button,input:not([type=checkbox]):not([type=radio]),select,textarea")]
       .filter((element) => element.getClientRects().length)
       .map((element) => ({
+        name: element.getAttribute("aria-label") || element.textContent.trim() || element.tagName,
         height: element.getBoundingClientRect().height,
         font: parseFloat(getComputedStyle(element).fontSize),
       })),
@@ -268,11 +287,36 @@ async function metricsFor(page, surface) {
 function assertMetrics(metrics, label) {
   assert.equal(metrics.overflow, false, `${label} overflow`);
   for (const control of metrics.controls) {
-    assert.ok(control.height >= 44, `${label} control ${control.height}px`);
-    assert.ok(control.font >= 14, `${label} control font ${control.font}px`);
+    assert.ok(control.height >= 44, `${label} control ${control.name} height ${control.height}px`);
+    assert.ok(control.font >= 14, `${label} control ${control.name} font ${control.font}px`);
   }
   for (const font of metrics.readable)
     assert.ok(font >= 14, `${label} readable font ${font}px`);
+}
+
+async function openInventoryView(page, baseUrl, strip, current, leaf, key) {
+  if (sections.some(([, tab]) => tab === key)) {
+    const button = strip.getByRole("button", { name: new RegExp(`^${leaf}(?: \\(\\d+\\))?$`) });
+    await button.click();
+    await page.waitForURL((url) => url.searchParams.get("tab") === key);
+    await button.and(current).waitFor();
+    assert.equal(await current.count(), 1);
+  } else {
+    await page.goto(`${baseUrl}/admin/inventory?source=synthetic&tab=${key}`);
+    await strip.waitFor();
+    assert.equal(await current.count(), 0);
+  }
+  assert.equal(new URL(page.url()).searchParams.get("source"), "synthetic");
+}
+
+async function checkPhoneDecisions(page) {
+  const box = (name) => page.getByRole("button", { name, exact: true }).boundingBox();
+  const [reject, approve] = await Promise.all([box("Reject"), box("Approve")]);
+  assert.ok(reject && approve, "Both approval decisions are visible");
+  assert.ok(Math.abs(reject.y - approve.y) <= 1, "The decisions share a row");
+  assert.ok(Math.abs(reject.width - approve.width) <= 1, "The decisions have equal widths");
+  assert.ok(reject.x >= 0 && reject.x + reject.width <= approve.x, "Reject fits before Approve");
+  assert.ok(approve.x + approve.width <= page.viewportSize().width, "Approve fits on the phone");
 }
 
 async function main() {
@@ -290,7 +334,7 @@ async function main() {
   let chrome;
   let safari;
   try {
-    server = await previewServer(root, process.env.ADMIN_UI_PREVIEW_URL || "http://127.0.0.1:25157");
+    server = await previewServer(root, process.env.ADMIN_UI_PREVIEW_URL);
     chrome = await launchBrowser();
     safari = await webkit.launch();
     for (const [name, browser, hasTouch] of [
@@ -304,7 +348,13 @@ async function main() {
         timezoneId: "America/New_York",
       });
       const page = await context.newPage();
+      page.setDefaultNavigationTimeout(60000);
       await page.addInitScript(() => {
+        // An unloading document's keepalive request can outlive the page route.
+        const realFetch = window.fetch.bind(window);
+        window.fetch = (url, options) => String(url).endsWith("/admin/usage/track")
+          ? Promise.resolve(new Response("{}", { headers: { "Content-Type": "application/json" } }))
+          : realFetch(url, options);
         localStorage.setItem("waves_admin_token", "synthetic-local-token");
         localStorage.setItem(
           "waves_admin_user",
@@ -389,11 +439,16 @@ async function main() {
       await page.getByText(product.name, { exact: true }).first().waitFor();
       report.leaves.push({ name, leaf: "Products" });
       await waitForFonts(page);
-      const surface = page
-        .locator('[data-ui-density="comfortable"]')
-        .filter({ has: page.getByRole("heading", { name: "Inventory" }) })
-        .first();
+      const strip = page.getByRole("navigation", { name: "Inventory section", exact: true });
+      const surface = page.locator('[data-ui-density="comfortable"]').filter({ has: strip });
+      const current = strip.locator('[aria-current="page"]');
+      await strip.waitFor();
       assert.equal(await surface.count(), 1);
+      assert.deepEqual(
+        (await strip.getByRole("button").allTextContents()).map((text) => text.trim().replace(/ \(\d+\)$/, "")),
+        sections.map(([label]) => label),
+      );
+      assert.equal(await current.innerText(), "Products");
       for (const width of [390, 700, 820, 1024, 1440]) {
         for (const height of [900, 500]) {
           await page.setViewportSize({ width, height });
@@ -443,88 +498,55 @@ async function main() {
         await page.getByText("Product added", { exact: true }).waitFor();
       }
 
-      const navigation = [
-        [
-          "Sourcing",
-          ["Prices", "Approvals", "Vendors", "Scraping"],
-        ],
-        ["Planning", ["Forecast", "Limits", "Units", "Restock"]],
-        ["Content", ["Registry", "Facts", "Lawn"]],
-        ["Protocols", ["Protocols", "Margins"]],
-      ];
-      // A stable, leaf-specific element to wait for before measuring — the
-      // fixture's actual rendered data (or its known empty state) rather
-      // than a fixed delay, so a slow render can't be measured mid-loading-
-      // placeholder. Price Sync, Registry, and Unit Review already wait on
-      // their own distinctive controls further down and aren't listed here.
-      const leafReady = {
-        Approvals: () => page.getByText("Synthetic review", { exact: true }).waitFor(),
-        Vendors: () => page.getByText(vendor.name, { exact: true }).first().waitFor(),
-        Scraping: () => page.getByText(vendor.name, { exact: true }).first().waitFor(),
-        Forecast: () => page.getByText("No forecasted WaveGuard product demand in this window.", { exact: true }).waitFor(),
-        Limits: () => page.getByText("No products with use to suggest limits for.", { exact: true }).waitFor(),
-        Restock: () => page.getByText("No restock requests in this view.", { exact: true }).waitFor(),
-        Facts: () => page.getByText("No products match this status.", { exact: true }).waitFor(),
-        Lawn: () => page.getByText("Lawn Outline Content Library", { exact: true }).waitFor(),
-        // "Templates" also labels a per-line button, so it isn't a unique
-        // match; "COGS" only labels the metric.
-        Protocols: () => page.getByText("COGS", { exact: true }).waitFor(),
-        // MarginsTab never renders product notes — wait on its always-
-        // present heading instead (rendered post-load whether or not any
-        // service line has products, same strategy as Lawn Content below).
-        Margins: () => page.getByText("COGS by Service Line", { exact: true }).waitFor(),
+      // The section strip is flat. Saved links still open editors outside the strip.
+      const readyText = {
+        Approvals: "Synthetic review",
+        Vendors: vendor.name,
+        Forecast: "No forecasted WaveGuard product demand in this window.",
+        Restock: "No restock requests in this view.",
+        "Product usage": "Treatment Protocols by Service Line",
+        Limits: "No products with use to suggest limits for.",
+        Facts: "No products match this status.",
+        Lawn: "Lawn Outline Content Library",
       };
-      for (const [group, leaves] of navigation) {
-        await page
-          .getByRole("button", {
-            name: new RegExp(`^${group}(?: \\(\\d+\\))?$`),
-          })
-          .first()
-          .click();
-        for (const leaf of leaves) {
-          await page
-            .getByRole("button", {
-              name: new RegExp(`^${leaf}(?: \\(\\d+\\))?$`),
-            })
-            .first()
-            .click();
-          await page.waitForTimeout(75);
-          if (leafReady[leaf]) await leafReady[leaf]();
-          if (leaf === "Prices" || leaf === "Registry") {
-            const initial = leaf === "Prices" ? "Status" : "All Products";
-            const next = leaf === "Prices" ? "Mapping" : "Public";
-            const initialButton = page.getByRole("button", { name: initial, exact: true });
-            const nextButton = page.getByRole("button", { name: next, exact: true });
-            await initialButton.waitFor();
-            assert.equal(await initialButton.getAttribute("aria-pressed"), "true");
-            await nextButton.click();
-            assert.equal(await nextButton.getAttribute("aria-pressed"), "true");
-            assert.equal(await initialButton.getAttribute("aria-pressed"), "false");
-          }
-          if (leaf === "Units") {
-            await page.getByRole("button", { name: "fl_oz", exact: true }).waitFor();
-            const fixPath = "/api/admin/inventory/unit-review/product-1/fix";
-            await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Apply", exact: true }).click()]);
-            assert.deepEqual(report.requests.filter(request => request.path === fixPath).at(-1).body, { inventoryUnit: "fl_oz", convertExistingStock: true });
-            await page.getByLabel(`Custom unit for ${product.name}`).fill("gal");
-            assert.equal(await page.getByLabel(`Custom unit for ${product.name}`).inputValue(), "gal");
-            await page.getByRole("checkbox", { name: "Convert existing stock and low-stock threshold" }).uncheck();
-            await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Apply", exact: true }).click()]);
-            assert.deepEqual(report.requests.filter(request => request.path === fixPath).at(-1).body, { inventoryUnit: "gal", convertExistingStock: false });
-            await page.screenshot({ path: path.join(output, `${name}-unit-review.png`), fullPage: true });
-          }
-          assert.equal(await surface.count(), 1);
-          assertMetrics(await metricsFor(page, surface), `${name} ${leaf}`);
-          report.leaves.push({ name, leaf });
+      for (const [leaf, key] of [...sections.slice(1), ...bookmarks]) {
+        await openInventoryView(page, server.baseUrl, strip, current, leaf, key);
+        if (readyText[leaf]) await page.getByText(readyText[leaf], { exact: true }).first().waitFor();
+        if (hasTouch && leaf === "Approvals") await checkPhoneDecisions(page);
+        if (leaf === "Prices" || leaf === "Registry") {
+          const initial = leaf === "Prices" ? "Status" : "All Products";
+          const next = leaf === "Prices" ? "Mapping" : "Public";
+          const initialButton = page.getByRole("button", { name: initial, exact: true });
+          const nextButton = page.getByRole("button", { name: next, exact: true });
+          await initialButton.waitFor();
+          assert.equal(await initialButton.getAttribute("aria-pressed"), "true");
+          await nextButton.click();
+          assert.equal(await nextButton.getAttribute("aria-pressed"), "true");
+          assert.equal(await initialButton.getAttribute("aria-pressed"), "false");
         }
+        if (leaf === "Units") {
+          await page.getByRole("button", { name: "fl_oz", exact: true }).waitFor();
+          const fixPath = "/api/admin/inventory/unit-review/product-1/fix";
+          await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Apply", exact: true }).click()]);
+          assert.deepEqual(report.requests.filter(request => request.path === fixPath).at(-1).body, { inventoryUnit: "fl_oz", convertExistingStock: true });
+          await page.getByLabel(`Custom unit for ${product.name}`).fill("gal");
+          assert.equal(await page.getByLabel(`Custom unit for ${product.name}`).inputValue(), "gal");
+          await page.getByRole("checkbox", { name: "Convert existing stock and low-stock threshold" }).uncheck();
+          await Promise.all([page.waitForResponse(response => response.url().includes(fixPath)), page.getByRole("button", { name: "Apply", exact: true }).click()]);
+          assert.deepEqual(report.requests.filter(request => request.path === fixPath).at(-1).body, { inventoryUnit: "gal", convertExistingStock: false });
+        }
+        assert.equal(await surface.count(), 1);
+        assertMetrics(await metricsFor(page, surface), `${name} ${leaf}`);
+        report.leaves.push({ name, leaf });
         await page.screenshot({
-          path: path.join(
-            output,
-            `${name}-${group.toLowerCase().replaceAll(/[^a-z]+/g, "-")}.png`,
-          ),
+          path: path.join(output, `${name}-${key}.png`),
           fullPage: true,
         });
       }
+      const products = strip.getByRole("button", { name: "Products", exact: true });
+      await products.click();
+      await products.and(current).waitFor();
+      await page.getByText(product.name, { exact: true }).first().waitFor();
       await context.close();
     }
     assert.deepEqual(report.unmatched, []);
@@ -543,7 +565,7 @@ async function main() {
           request.search.includes("limit=50"),
       ),
     );
-    assert.equal(report.leaves.length, 26);
+    assert.equal(report.leaves.length, 2 * (sections.length + bookmarks.length));
     report.passed = true;
   } finally {
     fs.writeFileSync(
