@@ -259,7 +259,7 @@ export default function AdminCommandHeader(rawProps) {
             </Heading>
           </div>
           {orderedActions.length > 0 && (
-            <div className="ui-command-actions">
+            <div className={cn("ui-command-actions", orderedActions.every((item) => item.variant === "ghost") && "ui-command-way-out")}>
               {orderedActions.map((item) => {
                 const ActionIcon = item.icon;
                 return (

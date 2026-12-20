@@ -103,6 +103,8 @@
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-x: contain;
     scroll-snap-type: x proximity;
+    /* A button stops this far from the edge, so a padded slider keeps its inset. */
+    scroll-padding-inline: 16px;
     scrollbar-width: none;
     padding-top: 2px;
     padding-bottom: 4px;

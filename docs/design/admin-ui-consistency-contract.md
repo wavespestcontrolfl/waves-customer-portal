@@ -12,7 +12,7 @@ The owner runs the admin app from a phone. Every new, refreshed or audited `/adm
 
 1. **Phone first.** Design and verify at 390px in light and dark before desktop. Controls are at least 44px tall. Nothing a thumb needs sits in the lowest 140px of the screen.
 2. **One yellow button look.** Every action is `Button variant="primary"` (yellow with navy text). A screen may show several. A way out (Cancel, Close, Back) is `variant="ghost"`. A destructive action is `ghost` plus a confirm step (`useConfirmDialog`, never the browser's own pop-up) whose yellow button names the action. `secondary` and `danger` are retired on admin screens. Red is for alert text and status only, never a button fill.
-3. **Pairs fill the row.** Two actions side by side each take half the width (`grid grid-cols-2 gap-2`, each `w-full`). `AdminCommandHeader`, `DialogFooter` and `SheetFooter` do this on phones by themselves.
+3. **Pairs fill the row.** Two actions side by side each take half the width (`grid grid-cols-2 gap-2`, each `w-full`). `AdminCommandHeader`, `DialogFooter` and `SheetFooter` do this on phones by themselves. A lone way out in the header shares the title's row.
 4. **Three or more actions scroll.** Use one horizontal slider (`u-mobile-slider` or `u-scroll-strip`), not wrapped rows and not a "Tools" dropdown. Payment-method, safety and answer grids stay fully visible.
 5. **No description text under a header.** Delete sentences that only say what the screen is. Keep text that changes what the reader does: amounts, deadlines, warnings, errors and empty states.
 6. **Search inputs say nothing.** Use `SearchInput`: `type="search"`, no placeholder, no visible label, `aria-label="Search"`.
@@ -120,7 +120,7 @@ Use the existing Tier-1 primitives instead of restyling local copies:
 - Record lists prioritize the record identity and next action on phones. Banking payouts use a compact amount/date/status summary; Bid Desk gives the project action the full record width. Supporting values remain labeled and expanded details retain their existing actions.
 - Secondary in-page tabs: `Tabs`; record sections use `variant="section"` and `TabList scrollable`. Section tabs have 54px targets and reveal the active tab on keyboard selection and resize.
 - Overlays: `Dialog` or `Sheet`.
-- Feedback: `ActionFeedback` for status, errors, and safe retry. `Button loading` retains its accessible name and shows a spinner only while busy, so the label stays centred at rest. The caller must guard the action itself against duplicate invocation; a disabled button does not replace that guard.
+- Feedback: `ActionFeedback` for status, errors, and safe retry. `Button loading` retains its accessible name and shows a small spinner beside the label while busy. The button and its label do not move. The caller must guard the action itself against duplicate invocation; a disabled button does not replace that guard.
 
 | Density | Control minimum | Intended use |
 | --- | --- | --- |

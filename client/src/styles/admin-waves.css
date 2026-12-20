@@ -286,7 +286,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   /* WebKit can scroll the whole workspace to reveal invisible option text. */
   overflow: hidden;
   position: relative; display: inline-flex; align-items: center; justify-content: center;
-  flex: 0 0 44px; min-height: 44px; color: var(--waves-ocean);
+  flex: 0 0 45px; min-height: 44px; color: var(--waves-ocean);
   border: 1px solid var(--border-default); border-left: 0; border-radius: 0 10px 10px 0;
   background: var(--surface-primary);
 }
@@ -389,6 +389,20 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
     background-color: var(--waves-gold-active);
   }
+  /* Choices, view switches and menu triggers keep their quiet look: the zinc utilities drew them white, and a picked one dark on dark. */
+  html.admin-app[data-admin-theme="dark"] :is(.admin-shell-v2, .ui-dialog) .ui-control.ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):not(.tech-field, .tech-field *, .tech-visit-action) {
+    background-color: var(--surface-primary);
+    border-color: var(--border-strong);
+    color: var(--waves-ocean);
+  }
+  html.admin-app[data-admin-theme="dark"] :is(.admin-shell-v2, .ui-dialog) .ui-control.ui-btn-primary:is([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):not(.tech-field, .tech-field *, .tech-visit-action):where(:hover:not(:disabled)) {
+    background-color: var(--surface-hover);
+  }
+  html.admin-app[data-admin-theme="dark"] :is(.admin-shell-v2, .ui-dialog) .ui-control.ui-btn-primary:is([aria-current]:not([aria-current="false"]), [aria-pressed="true"], [aria-expanded="true"], [role="tab"][aria-selected="true"], [data-active="true"]):not(.tech-field, .tech-field *, .tech-visit-action) {
+    background-color: var(--waves-ice);
+    border-color: var(--waves-ice-border);
+    color: var(--waves-ocean);
+  }
 }
 
 .admin-shell-v2 .ui-command-icon { background: var(--waves-ocean); color: var(--surface-primary); border-radius: 10px; }
@@ -413,6 +427,10 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
     overflow-x: auto; scrollbar-width: none;
   }
   .admin-shell-v2 .ui-workspace-command .ui-command-actions::-webkit-scrollbar { display: none; }
+  /* A lone way out shares the title's row. */
+  .admin-shell-v2 .ui-workspace-command:not([data-workspace="Customers"]) .ui-command-actions.ui-command-way-out {
+    flex: 0 0 auto; grid-column: 2; grid-row: 1; margin-left: auto;
+  }
   .admin-shell-v2 .ui-workspace-command:not([data-workspace="Customers"]) .ui-command-action {
     flex: 1 0 0; min-width: max-content; white-space: nowrap;
   }
@@ -529,11 +547,11 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) >
 
 html.admin-app:has(.admin-shell-v2) .ui-dialog :is(.ui-dialog-title, legend):not(.tech-field *) { color: var(--waves-navy); }
 html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-field *) { border-radius: 14px; }
-html.admin-app:has(.admin-shell-v2) .ui-dialog input[type="checkbox"].appearance-none:checked:not(.tech-field *) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) input[type="checkbox"].appearance-none:checked:not(.tech-field *) {
   background-color: var(--waves-ocean);
   border-color: var(--waves-ocean);
 }
-html.admin-app:has(.admin-shell-v2) .ui-dialog input[type="checkbox"].appearance-none:checked:not(.tech-field *)::after {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) input[type="checkbox"].appearance-none:checked:not(.tech-field *)::after {
   border-color: var(--surface-primary);
 }
 
@@ -559,11 +577,14 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog input[type="checkbox"].appearance
   color: var(--waves-ocean);
   font-weight: 600;
 }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(select, textarea, input:is([type="search"], [type="text"], [type="number"], :not([type]))).ui-control:not(:disabled, [aria-invalid="true"], .tech-field, .tech-field *) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(select, textarea, input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"])).ui-control:not(:disabled, .tech-field, .tech-field *) {
   background-color: var(--surface-primary);
   border-color: var(--border-strong);
   color: var(--text-primary);
   border-radius: 10px;
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(input, select, textarea).ui-control[aria-invalid="true"]:not(.tech-field, .tech-field *) {
+  border-color: var(--waves-ring-alert);
 }
 :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(input, select, textarea).ui-control:not([aria-invalid="true"], .tech-field, .tech-field *):focus {
   border-color: var(--waves-ocean);

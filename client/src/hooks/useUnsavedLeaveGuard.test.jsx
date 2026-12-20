@@ -67,4 +67,37 @@ describe("useUnsavedLeaveGuard", () => {
     expect(crossClick.defaultPrevented).toBe(true);
     expect(confirmSpy).toHaveBeenCalledWith("Leave?");
   });
+
+  it("does not ask for a phone number, a download or another site, which never leave the editor", () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    function StayHarness() {
+      useUnsavedLeaveGuard(true, "Leave?");
+      return (
+        <div onClick={(event) => event.preventDefault()}>
+          <a href="tel:+19415550100">Call</a>
+          <a href="/files/example.pdf" download>Save file</a>
+          <a href="https://example.com/">Other site</a>
+        </div>
+      );
+    }
+    render(<StayHarness />);
+    document.querySelectorAll("a").forEach((link) => link.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true })));
+    expect(confirmSpy).not.toHaveBeenCalled();
+  });
+
+  it("asks on another URL of the same page unless that page keeps its editor open", () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const here = `${window.location.pathname}?invoice=example`;
+    function SamePageHarness({ samePageKeepsWork }) {
+      useUnsavedLeaveGuard(true, "Leave?", { samePageKeepsWork });
+      return <div onClick={(event) => event.preventDefault()}><a href={here}>Same page</a></div>;
+    }
+    const click = () => document.querySelector("a").dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }));
+    const { rerender } = render(<SamePageHarness />);
+    click();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    rerender(<SamePageHarness samePageKeepsWork />);
+    click();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+  });
 });
