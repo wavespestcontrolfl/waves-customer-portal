@@ -119,19 +119,11 @@ html.admin-app .route-focus-btn--more:hover { background: #022138; }
   margin: 0; padding: 13px 14px 0; color: var(--text-secondary, #475569);
   font-size: 14px; line-height: 1.2; font-weight: 600;
 }
-.route-shortcuts :is(button, a), button.route-calendar {
+.route-shortcuts button, button.route-calendar {
   display: flex; align-items: center; gap: 10px; padding: 10px 14px; width: 100%;
   cursor: pointer; min-height: 48px; color: var(--waves-ocean, #065a8c);
   font-size: 15px; font-weight: 600; text-decoration: none; text-align: left;
 }
-.route-shortcuts :is(button, a) { background: transparent; border: 0; }
-.route-shortcuts a svg { flex-shrink: 0; }
-.route-shortcuts a strong {
-  flex-shrink: 0; padding: 4px 7px; border-radius: 7px;
-  background: var(--waves-ice); color: var(--waves-ocean);
-  font-size: 14px; font-weight: 600; line-height: 1.2; white-space: nowrap;
-}
-.route-shortcuts :is(button, a) + * { border-top: 1px solid var(--border-subtle, #e6eff6); }
+.route-shortcuts button { background: transparent; border: 0; }
+.route-shortcuts button + * { border-top: 1px solid var(--border-subtle, #e6eff6); }
 .route-shortcuts span, .route-calendar span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.route-shortcuts small, .route-calendar small { display: block; font-size: 14px; font-weight: 400; color: var(--text-secondary, #475569); }
-.route-calendar[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }

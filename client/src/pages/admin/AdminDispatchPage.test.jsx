@@ -29,6 +29,7 @@ vi.mock("./DispatchBoardPage", () => ({
 }));
 
 vi.mock("./DispatchPageV2", () => ({
+  ScheduleFollowUps: () => <div>Office follow-ups</div>,
   default: ({ activeTab }) => <div>Dispatch workspace: {activeTab}</div>,
 }));
 
@@ -95,6 +96,19 @@ function renderSchedule(entry = "/admin/dispatch") {
 }
 
 describe("AdminDispatchPage", () => {
+  it.each(["follow-ups", "on-hold"])("opens %s separately from the calendar for admins", async (view) => {
+    renderSchedule(`/admin/dispatch?tab=schedule&view=${view}`);
+    expect(await screen.findByText("Office follow-ups")).toBeVisible();
+    expect(screen.queryByText(/Dispatch workspace/)).toBeNull();
+  });
+
+  it("keeps the office lists unmounted for technicians following a saved link", async () => {
+    localStorage.setItem("waves_admin_user", JSON.stringify({ role: "technician" }));
+    renderSchedule("/admin/dispatch?tab=schedule&view=follow-ups");
+    expect(await screen.findByText("Dispatch workspace: board")).toBeVisible();
+    expect(screen.queryByText("Office follow-ups")).toBeNull();
+  });
+
   it("redirects legacy Automation links to Agent Ops with run, query, and hash intact", async () => {
     renderSchedule("/admin/dispatch?source=bookmark&tab=automation&run=run-123#audit");
     await waitFor(() => expect(screen.getByTestId("location-search")).toHaveTextContent(

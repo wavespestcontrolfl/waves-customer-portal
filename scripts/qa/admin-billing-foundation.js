@@ -116,7 +116,8 @@ async function geometry(page, state, surface) {
   assert.deepEqual(measured.wrappedAmounts, [], `${surface}: currency split across lines`);
   assert.ok(measured.controls.length, `${surface}: controls were checked`);
   for (const control of measured.controls) {
-    assert.ok(control.height >= (control.role === 'tab' ? 54 : 44) - 0.5, `${surface}: short control ${JSON.stringify(control)}`);
+    // Section tabs are 54px on desktop and 44px on phones (admin-waves.css, #9779).
+    assert.ok(control.height >= (control.role === 'tab' && page.viewportSize().width >= 768 ? 54 : 44) - 0.5, `${surface}: short control ${JSON.stringify(control)}`);
     assert.ok(control.font >= (['INPUT', 'SELECT', 'TEXTAREA'].includes(control.tag) ? 16 : 14), `${surface}: small field ${JSON.stringify(control)}`);
     assert.ok(control.labeled && control.name, `${surface}: missing label ${JSON.stringify(control)}`);
     assert.equal(control.transform, 'none', `${surface}: uppercase control`);
@@ -178,14 +179,14 @@ async function recoveryWorkflow(page, server, state, report, name) {
   assert.equal(await markFree.evaluate((node) => document.activeElement === node), true, 'Free dialog focus return');
   state.failures.add('GET /api/admin/billing-recovery/leaks');
   await page.getByLabel('Visit window').selectOption('30');
-  await page.getByText('Synthetic request failed. Try again.', { exact: true }).waitFor();
-  assert.equal(await page.getByText('$0.00', { exact: true }).count(), 0);
+  await page.getByText("Visits couldn't be loaded.").waitFor();
+  assert.equal(await page.getByText('No uninvoiced visits in this window.').count(), 0);
   state.failures.delete('GET /api/admin/billing-recovery/leaks');
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
   await page.getByRole('button', { name: 'Create draft', exact: true }).first().waitFor();
   state.failures.add('GET /api/admin/billing-recovery/at-risk-mrr');
-  await page.getByLabel('Visit window').selectOption('60');
-  await page.getByText("At-risk accounts couldn't be loaded — refresh to retry.").waitFor();
+  await page.reload();
+  await page.getByText("Accounts at risk couldn't be loaded.").waitFor();
   assert.ok(await page.getByRole('button', { name: 'Create draft', exact: true }).count());
   state.failures.delete('GET /api/admin/billing-recovery/at-risk-mrr');
   await page.getByRole('button', { name: 'Try again', exact: true }).click();
