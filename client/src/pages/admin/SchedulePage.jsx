@@ -25511,7 +25511,7 @@ function TechTipPicker({
       ? "Tips unavailable"
       : full
         ? `${TECH_TIP_MAX} of ${TECH_TIP_MAX} — remove one to add another`
-        : "Search tips…";
+        : undefined;
 
   return (
     <div
@@ -25524,7 +25524,7 @@ function TechTipPicker({
       {yardLine && (
         <div style={{ fontFamily: theme.font, fontSize: 14, color: theme.mutedText, marginBottom: 8 }}>{yardLine}</div>
       )}
-      <input
+      <InlineSearchInput
         type="text"
         role="combobox"
         aria-label="Search tips"

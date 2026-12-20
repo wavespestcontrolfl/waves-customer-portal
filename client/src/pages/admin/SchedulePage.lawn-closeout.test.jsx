@@ -576,7 +576,7 @@ it('prunes an out-of-line tip restored after the current lawn library has loaded
     selectedTipIds: ['moisture_ac_drip', 'lawn_water_morning'], areasServiced: ['Front yard'],
   }));
   mount();
-  await screen.findByPlaceholderText('Search tips…');
+  await waitFor(() => { const box = screen.getByLabelText('Search tips'); if (box.placeholder) throw new Error('tips still loading'); return box; });
   fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
   await screen.findByText('Assessment confirmed');
   fireEvent.click(screen.getByRole('button', { name: /complete & send recap/i }));
