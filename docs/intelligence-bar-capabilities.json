@@ -33699,7 +33699,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "oyQsoWnseCW33e_yo5BhMPCA5P_KXyQRaBiMICk5Ojg",
+      "reviewedFingerprint": "MFmiCqoTFnyJ9vJfJBDjb8ztD9Vu56HETvRCOS6U4RY",
       "exception": {
         "review": "Admin audit program, Pricing lane (owner 2026-12-19): the save also names the values it started from; client/src/components/admin/PricingLogicPanel.saves.test.jsx and server/tests/admin-pricing-config-authz.test.js",
         "reason": "Same endpoint, method and effect. The body gains `expected`, the values the screen started from, and the server refuses a save built on an older copy. Editing a price setting stays a manual step in Admin; Intelligence Bar parity remains unsupported and no tool may write pricing_config."

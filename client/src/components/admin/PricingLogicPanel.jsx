@@ -466,10 +466,11 @@ function usePriceSettings({ read, save }) {
   // A box starts from what the screen shows. Text replaces the whole setting, so it
   // comes with the copy it was made from (`textFrom`).
   const saveData = (config, change, textFrom) => save(config.config_key, config.name, async () => {
+    const expected = textFrom === undefined ? config.data : textFrom; // text can start from an empty setting
     const showStored = (stored) => setConfigs((all) => all.map((item) => item.config_key === config.config_key ? { ...item, data: stored } : item));
     try {
       const data = change();
-      const saved = await af(`/admin/pricing-config/${config.config_key}`, { method: "PUT", body: JSON.stringify({ data, expected: textFrom ?? config.data }) });
+      const saved = await af(`/admin/pricing-config/${config.config_key}`, { method: "PUT", body: JSON.stringify({ data, expected }) });
       showStored(saved.data ?? data); // the server can tidy a setting as it stores it
     } catch (error) {
       if (error.status !== 409) throw error;

@@ -200,9 +200,11 @@ describe("a setting that changed elsewhere", () => {
     expect(screen.queryByText(/Save failed/)).not.toBeInTheDocument();
   });
 
-  it("keeps text edited from an older copy, and refuses it however often it is saved", async () => {
+  it.each([["a setting", DATA], ["an empty setting", null]])("keeps text edited from an older copy of %s, and refuses it however often it is saved", async (_name, older) => {
     strictServer();
-    await open("Constants", "trip");
+    stored.setting = older;
+    render(<PricingLogicPanel />);
+    await openFees();
     fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
     const box = screen.getByLabelText("Configuration JSON");
     fireEvent.change(box, { target: { value: '{"trip":51}' } });
