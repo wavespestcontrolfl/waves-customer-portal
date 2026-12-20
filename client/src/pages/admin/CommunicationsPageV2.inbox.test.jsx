@@ -114,7 +114,7 @@ it("requires a recipient before composing text, media, or a scheduled send", asy
   const { container } = setup(); await tick();
   expect(screen.getByRole("textbox", { name: "Text message" })).toBeDisabled();
   expect(container.querySelector('input[type="file"]')).toBeDisabled();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550100" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550100" } });
   expect(screen.getByRole("textbox", { name: "Text message" })).toBeEnabled();
   expect(container.querySelector('input[type="file"]')).toBeEnabled();
 });
@@ -459,7 +459,7 @@ it("does not carry a reply target into a manually changed recipient", async () =
   fireEvent.click(screen.getByText("Please check the gate"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "Gate reply" } });
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550102" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550102" } });
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("");
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New recipient reply" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
@@ -573,7 +573,7 @@ it("keeps a manually selected sending line when entering a new recipient", async
   const sender = screen.getByRole("combobox", { name: "Send from" });
   const chosenLine = [...sender.options].find((option) => option.value && option.value !== line).value;
   fireEvent.change(sender, { target: { value: chosenLine } });
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550108" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550108" } });
   expect(sender).toHaveValue(chosenLine);
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New conversation" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
@@ -621,7 +621,7 @@ it("keeps a manual profile sender override when newer history arrives", async ()
 
 it("requires an explicit sender for a new message without a saved line", async () => {
   setup(); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550101" } });
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550101" } });
   fireEvent.change(screen.getByRole("textbox", { name: "Text message" }), { target: { value: "New conversation" } });
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true }));
   expect(screen.getByText("Choose a sending number before sending this message.")).toBeInTheDocument();
@@ -713,7 +713,7 @@ it("keeps a recovered draft bound to its customer when another customer shares t
   fetch.mockImplementation(async (url, options) => String(url).includes("/admin/customers?")
     ? response({ customers: [{ id: "customer-b", first_name: "Property", last_name: "B", phone: "+19415550100" }] }) : originalFetch(url, options));
   setupWithOwner(owner); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "Property" } }); await tick();
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "Property" } }); await tick();
   fireEvent.click(screen.getByText("Property B")); await tick();
   expect(screen.getByText(/Saved draft kept with its original customer/)).toBeInTheDocument();
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("Reply for property A");
@@ -730,7 +730,7 @@ it("drops an unverifiable recovered agent selection while retaining the editable
   fetch.mockImplementation(async (url, options) => String(url).includes("/communications/agent-draft?")
     ? response({ error: "Unavailable" }, 503) : originalFetch(url, options));
   setupWithOwner(owner); await tick();
-  fireEvent.change(screen.getByPlaceholderText("Search by name or enter phone number…"), { target: { value: "+19415550100" } }); await tick();
+  fireEvent.change(screen.getByLabelText("Search by name or enter phone number"), { target: { value: "+19415550100" } }); await tick();
   expect(screen.getByRole("textbox", { name: "Text message" })).toHaveValue("My edited reply");
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
   const request = fetch.mock.calls.find(([url]) => String(url).endsWith("/communications/sms"));

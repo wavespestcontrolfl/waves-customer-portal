@@ -4073,7 +4073,7 @@ export function SmsTab({
         <Field label="To">
         <Input
           type="text"
-          placeholder="Search by name or enter phone number…"
+          aria-label="Search by name or enter phone number"
           disabled={sending || uploading || hearing}
           value={toSearch || toNumber}
           onChange={async (e) => {

@@ -174,7 +174,7 @@ function SearchableProductInput({
         onChange={(event) => handleValueChange(event.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 120)}
-        placeholder={placeholder || 'Search products...'}
+        placeholder={placeholder}
         autoComplete="off"
         style={{ ...inputStyle, ...themedInputStyle(T) }}
       />
@@ -550,7 +550,7 @@ function CustomerSearchInput({ id, name, value, onChange, placeholder, inputStyl
         onChange={(event) => onChange(event.target.value)}
         onFocus={() => setFocused(true)}
         onBlur={() => setTimeout(() => setFocused(false), 120)}
-        placeholder={placeholder || 'Search customers or type contractor name'}
+        placeholder={placeholder}
         autoComplete="off"
         {...noDictationInputProps(field)}
         style={{ ...inputStyle, ...themedInputStyle(T) }}

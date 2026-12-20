@@ -2718,7 +2718,6 @@ export default function CreateProjectModal({
                   type="text"
                   value={title}
                   onChange={(e) => { setTitle(e.target.value); setServiceSearch(e.target.value); }}
-                  placeholder="Search services, e.g. Rodent Trapping"
                   style={inputStyle}
                 />
                 {(serviceLoading || serviceResults.length > 0) && (

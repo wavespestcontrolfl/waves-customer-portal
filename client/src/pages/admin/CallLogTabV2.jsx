@@ -1399,7 +1399,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
               </label>{" "}
               <Input
                 type="text"
-                placeholder="Search by name or enter phone number…"
+                aria-label="Search by name or enter phone number"
                 value={callToSearch || callTo}
                 onChange={async (e) => {
                   const val = e.target.value;

@@ -459,7 +459,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
       return Promise.resolve({ ok: true, json: async () => ({ calls: [] }) });
     }));
     render(<MemoryRouter><CallLogTabV2 /></MemoryRouter>);
-    const toInput = await screen.findByPlaceholderText(/Search by name or enter phone number/i);
+    const toInput = await screen.findByLabelText("Search by name or enter phone number");
     fireEvent.change(toInput, { target: { value: "ja" } });
     fireEvent.change(toInput, { target: { value: "jan" } });
     resolveSecond({ ok: true, json: async () => ({ customers: [{ id: "c2", firstName: "Janet", lastName: "New", phone: "+19415550002" }] }) });

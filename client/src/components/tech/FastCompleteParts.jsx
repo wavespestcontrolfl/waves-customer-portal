@@ -23,6 +23,7 @@ import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
+import { Search } from 'lucide-react';
 import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import '../../styles/tech-workflow.css';
@@ -1184,21 +1185,20 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 // `onPendingChange`, `error`.
 // Search-only before typing (owner rulings 2026-10-12 & 2026-12-19): no pre-listed
 // tip chips above the search box; section heading is "Tips".
-function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick, placeholder = 'e.g. ants, porch light' }) {
+function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick }) {
   const input = (
     <Input
-      className="tech-visit-control"
+      className={quiet ? 'tech-visit-control !pl-10' : 'tech-visit-control'}
       type="search"
       aria-label={quiet ? 'Search tips' : undefined}
       value={query}
       disabled={locked}
       onChange={(e) => onQuery(e.target.value)}
-      placeholder={placeholder}
     />
   );
   return (
     <>
-      {quiet ? <div className="ui-field tech-visit-field">{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      {quiet ? <div className="ui-field tech-visit-field relative"><Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />
@@ -1223,7 +1223,7 @@ function TipFooterControls({ picked, showWriteOwn, writingOwn, customTip, locked
   );
 }
 
-export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = false, placeholder }) {
+export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = false }) {
   const [query, setQuery] = useState('');
   const [writing, setWriting] = useState(false);
   const q = query.trim().toLowerCase();
@@ -1247,7 +1247,7 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
           <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
         </div>
       ) : (
-        <TipBrowsePanel library={library} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} placeholder={placeholder} />
+        <TipBrowsePanel library={library} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} />
       )}
       <TipFooterControls
         picked={picked}

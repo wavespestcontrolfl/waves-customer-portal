@@ -123,7 +123,7 @@ export default function EmailComposer({ active, editor, onSent }) {
             <Field id="email-compose-to" label="To" required>
               <Input type="email" value={composeForm.to} onChange={(event) => {
                 setComposeForm((form) => ({ ...form, to: event.target.value })); setToDropdownOpen(true);
-              }} onFocus={() => setToDropdownOpen(true)} placeholder="Search a customer or type an email…" autoComplete="off" />
+              }} onFocus={() => setToDropdownOpen(true)} autoComplete="off" />
             </Field>
             {toDropdownOpen && composeForm.to.trim().length >= 2 && <div className="absolute left-0 right-0 top-full z-10 mt-1 max-h-60 overflow-y-auto rounded-md border-hairline border-zinc-200 bg-white">
               {toSearching && toResults.length === 0 ? <p className="p-3 text-ink-secondary" role="status">Searching…</p>
