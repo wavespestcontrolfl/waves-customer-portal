@@ -118,11 +118,11 @@ describe('project-report-links batching and GET /api/admin/projects performance'
 
   test('GET /api/admin/projects batches report sequences in 1 flat query for 12 rows and skips subqueries on empty results', async () => {
     const handler = findGetHandler('/');
-    const invoke = async () => {
+    const invoke = async (query = {}) => {
       let body = null;
       let err = null;
       await handler(
-        { query: {}, params: {}, headers: {}, technician: { id: 'admin-1', role: 'admin' }, technicianId: 'admin-1', techRole: 'admin' },
+        { query, params: {}, headers: {}, technician: { id: 'admin-1', role: 'admin' }, technicianId: 'admin-1', techRole: 'admin' },
         { status() { return this; }, json(p) { body = p; return this; } },
         (e) => { err = e; },
       );
@@ -139,6 +139,7 @@ describe('project-report-links batching and GET /api/admin/projects performance'
         orderBy: jest.fn(() => q),
         orderByRaw: jest.fn(() => q),
         limit: jest.fn(() => q),
+        offset: jest.fn(() => q),
         where: jest.fn(() => q),
         whereIn: jest.fn(() => q),
         whereNotNull: jest.fn(() => q),
@@ -198,5 +199,14 @@ describe('project-report-links batching and GET /api/admin/projects performance'
     expect(out.projects[0].address_line1).toBe('1 Example Ave');
     expect(out.projects[0].report_url).toBe(`/report/project/sam-client1-01${'f'.repeat(10)}`);
     expect(out.projects[4].report_url).toBe(`/report/project/sam-client5-2-05${'f'.repeat(10)}`);
+
+    // The page asks for the next reports when one answer is full; the order is the same each time.
+    expect(listQuery.offset).not.toHaveBeenCalled();
+    await invoke({ limit: '500', offset: '500' });
+    expect(listQuery.offset).toHaveBeenCalledWith(500);
+    expect(listQuery.orderBy.mock.calls.slice(-2)).toEqual([['p.created_at', 'desc'], ['p.id']]);
+    await invoke({ offset: 'abc' });
+    await invoke({ offset: '-5' });
+    expect(listQuery.offset).toHaveBeenCalledTimes(1);
   });
 });

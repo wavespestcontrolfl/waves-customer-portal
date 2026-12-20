@@ -29305,7 +29305,7 @@
       "module": "ProjectsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ProjectsPage.jsx",
-        "line": 1263,
+        "line": 1266,
         "handler": "ProjectsPage"
       },
       "operation": {
@@ -29314,13 +29314,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Y8yYQzaicncWlzNrs_HVQNR8e2DkZZoHBTKgE2ln-Cw",
+      "reviewedFingerprint": "iNIRNWHimS7Hb_qCXjy_gD5_gFIuJOABZDvq21QDp54",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/ProjectsPage.list.test.jsx"
       ],
       "exception": {
-        "review": "Admin audit 2026-12-19 (Reports lane): one request for the newest 500 reports took the place of two filtered ones, and the page's search took the place of the type and status filters. Endpoint, method and permissions are unchanged.",
+        "review": "Admin audit 2026-12-19 (Reports lane): one unfiltered list, read 500 at a time, took the place of two filtered requests, and the page's search took the place of the type and status filters. Endpoint, method and permissions are unchanged.",
         "reason": "Read-only report list. No Intelligence Bar parity is claimed."
       }
     },

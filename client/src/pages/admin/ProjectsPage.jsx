@@ -1260,10 +1260,15 @@ export default function ProjectsPage() {
     const cacheCtx = getAdminReadCacheContext();
     setError("");
     try {
-      const data = await readJsonResponse(await adminFetch("/admin/projects?limit=500"), "Could not load the reports.");
+      const all = [];
+      let page;
+      do { // the server answers at most 500 at a time
+        page = await readJsonResponse(await adminFetch(`/admin/projects?limit=500&offset=${all.length}`), "Could not load the reports.");
+        all.push(...(page.projects || []));
+      } while (page.projects?.length === 500);
       if (seq !== loadSeqRef.current) return;
-      writeCachedProjectsList(data.projects || [], cacheCtx);
-      setProjects(data.projects || []);
+      writeCachedProjectsList(all, cacheCtx);
+      setProjects(all);
     } catch (e) {
       if (seq !== loadSeqRef.current) return;
       clearCachedProjectsList();
@@ -1275,8 +1280,7 @@ export default function ProjectsPage() {
     loadProjects();
   }, [loadProjects]);
 
-  // A deep link opens its report by id even when the capped directory list
-  // (the newest 500) does not hold it: ProjectDetail loads the report
+  // A deep link opens its report by id even when the list does not hold it: ProjectDetail loads the report
   // itself and shows its own error when the id is missing or not reachable.
   useEffect(() => {
     if (!initialProjectId) {

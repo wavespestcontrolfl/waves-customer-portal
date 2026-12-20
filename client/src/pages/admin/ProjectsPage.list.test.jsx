@@ -58,7 +58,7 @@ beforeEach(() => {
     const path = String(url).replace(/^\/api/, "");
     asked.push(path);
     if (path === "/admin/projects/types") return answers.types();
-    if (path.startsWith("/admin/projects?")) return answers.list();
+    if (path.startsWith("/admin/projects?")) return answers.list(path);
     return reply({ error: "Report not found" }, 404);
   }));
 });
@@ -68,7 +68,7 @@ describe("Reports list", () => {
   it("asks for one list and shows a blank search box instead of filters", async () => {
     mount();
     await screen.findByText("Customer a");
-    expect(asked.filter((path) => path.startsWith("/admin/projects?"))).toEqual(["/admin/projects?limit=500"]);
+    expect(asked.filter((path) => path.startsWith("/admin/projects?"))).toEqual(["/admin/projects?limit=500&offset=0"]);
     expect(screen.queryAllByRole("combobox")).toHaveLength(0);
     expect(screen.getByRole("searchbox", { name: "Search" })).not.toHaveAttribute("placeholder");
   });
@@ -111,6 +111,16 @@ describe("Reports list", () => {
     expect(rows()).toEqual(["old"]);
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
     expect(rows()).toEqual(["a", "old", "new"]);
+  });
+
+  it("loads past the 500 the server answers at a time, so an old draft is still called out and found", async () => {
+    const newest = Array.from({ length: 500 }, (_, index) => report(`n${index}`));
+    const old = report("old", { project_type: "wdo_inspection", status: "draft", created_at: "2026-07-01T12:00:00.000Z" });
+    answers.list = (path) => reply({ projects: path.endsWith("offset=500") ? [old] : newest });
+    mount();
+    expect(await screen.findByText("1 WDO draft is over 24 hours old")).toBeInTheDocument();
+    search("overdue");
+    expect(rows()).toEqual(["old"]);
   });
 
   it("never warns about a draft that Show would not find, however long the page stays open", async () => {

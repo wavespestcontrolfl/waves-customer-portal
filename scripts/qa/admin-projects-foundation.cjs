@@ -88,8 +88,8 @@ async function main() {
   }
 
   // The list as the phone-first standard wants it: one blank search, no filters, readable plain-case text.
-  async function assertListLook(page) {
-    const look = await page.evaluate(() => {
+  async function assertTokenPass(page) {
+    const result = await page.evaluate(() => {
       const heading = Array.from(document.querySelectorAll('h1')).find((element) => element.textContent.trim() === 'Reports');
       const rootElement = heading?.closest('.max-w-\\[1300px\\]');
       if (!rootElement) return { error: 'Reports root was not found' };
@@ -107,11 +107,11 @@ async function main() {
           .filter((item) => item.size < 14 || item.transform !== 'none'),
       };
     });
-    assert.equal(look.error, undefined, look.error);
-    assert.equal(look.filters, 0, 'search took the place of the filters');
-    assert.equal(look.placeholder, null, 'the search box is blank');
-    assert.ok(look.search.size >= 16 && look.search.height >= 44, `search must be easy to tap and must not zoom: ${JSON.stringify(look.search)}`);
-    assert.deepEqual(look.hard, [], `small or uppercase list text: ${JSON.stringify(look.hard)}`);
+    assert.equal(result.error, undefined, result.error);
+    assert.equal(result.filters, 0, 'search took the place of the filters');
+    assert.equal(result.placeholder, null, 'the search box is blank');
+    assert.ok(result.search.size >= 16 && result.search.height >= 44, `search must be easy to tap and must not zoom: ${JSON.stringify(result.search)}`);
+    assert.deepEqual(result.hard, [], `small or uppercase list text: ${JSON.stringify(result.hard)}`);
   }
 
   async function shot(page, name) {
@@ -136,8 +136,8 @@ async function main() {
       await desktop.goto(`${server.baseUrl}/admin/projects?projectId=project-1`);
       await desktop.getByRole('heading', { name: 'Reports', level: 1 }).waitFor();
       await desktop.getByText('Customer report preview', { exact: true }).waitFor();
-      await assertListLook(desktop);
-      console.log('Desktop list look passed');
+      await assertTokenPass(desktop);
+      console.log('Desktop token pass verified');
       await shot(desktop, 'projects-desktop-1440');
       const row = desktop.getByRole('button', { name: /Synthetic customer/ });
       const search = desktop.getByRole('searchbox', { name: 'Search' });
@@ -205,7 +205,7 @@ async function main() {
       assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await mobile.getByRole('button', { name: 'Close', exact: true }).click();
       await mobile.getByText('Synthetic customer', { exact: true }).waitFor();
-      await assertListLook(mobile);
+      await assertTokenPass(mobile);
       await shot(mobile, 'projects-mobile-390');
     });
 
