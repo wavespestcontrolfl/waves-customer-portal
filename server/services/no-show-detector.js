@@ -1864,6 +1864,23 @@ async function loadReconcileTickEvidence(conn, openAlerts, activeNotices, now) {
   return { tickPromises, tickArrivalHistory, tickAdminReschedules, tickAssignableTechIds };
 }
 
+// Pure, exported for tests. Decides whether an open office tracking alert
+// should be auto-resolved during sweep() reconciliation. Keeps a still-overdue
+// alert open when a replacement window is already older than the 48h creation
+// horizon (listNoShows cannot mint a replacement past that horizon, so
+// resolving the old card would silently drop an unarrived visit from the Board).
+function shouldAutoResolveOfficeAlert(alert, live, now = new Date()) {
+  if (!live) return true;
+  const sameStage = live.stage === alert.payload?.stage;
+  const sameWindow = live.promised_window?.start_at === alert.payload?.promised_window?.start_at;
+  if (sameStage && sameWindow) return false;
+  if (sameStage) {
+    const startMs = instant(live.promised_window?.start_at);
+    if (!Number.isFinite(startMs) || instant(now) > startMs + HORIZON_MS) return false;
+  }
+  return true;
+}
+
 async function sweep(conn, { now = new Date() } = {}) {
   if (!enabled()) return { alerted: 0 };
   const rows = await listNoShows(conn, { now, limit: 10000 });
@@ -1965,12 +1982,11 @@ async function sweep(conn, { now = new Date() } = {}) {
     // there would be the same silent drop, so the existing card stays open
     // (naming the tech it was raised against) until the visit itself moves
     // on or a dispatcher resolves it.
-    if (!live || live.stage !== alert.payload.stage || live.promised_window.start_at !== alert.payload.promised_window?.start_at) {
+    if (shouldAutoResolveOfficeAlert(alert, live, now)) {
       // Same automatic-supersession stamp as the per-card loop above (codex
       // P1) — this pass catches a visit that dropped out of `rows`
-      // entirely (arrived, completed, cancelled); if it later re-enters
-      // tracking under the exact same tracking_key, the `already` lookup
-      // must not treat this row as a human resolution.
+      // entirely (arrived, completed, cancelled) or moved to a replacement
+      // window within the creation horizon.
       await dispatch.resolveAlert({ id: alert.id, trx, auto: true });
     }
   }));
@@ -2013,4 +2029,4 @@ async function sweep(conn, { now = new Date() } = {}) {
   return { alerted, active: rows.length };
 }
 
-module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, ADMIN_RESCHEDULE_INITIATORS, stage1MinutesFor, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, loadAdminReschedules, scheduledSlotStartMs, effectiveTrackingPromise, stillOverdue, textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell, isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells, reconcileOfficeAlert };
+module.exports = { ASSIGNED_STAGE1_MINUTES, UNASSIGNED_STAGE1_MINUTES, PUSH_FRESHNESS_MS, ADMIN_RESCHEDULE_INITIATORS, stage1MinutesFor, standingWindowFloor, hasHistoricalArrival, isFreshTrackingPush, loadArrivalHistory, loadAdminReschedules, scheduledSlotStartMs, effectiveTrackingPromise, shouldAutoResolveOfficeAlert, stillOverdue, textActuallyWentOut, enabled, techPingEnabled, skipsTechPing, cleanupAfterDisable, evaluateNoShow, promisedStartAt, trackingStage, callCommitmentInstant, LIVE_STATUSES, latestPromises, loadPromiseEvents, seriesSupersessions, byVisit, reminderTier, promisedVisitIds, groupedStops, representativeOf, stopState, stopPromise, lockedStop, recordSentWindowFallback, listNoShows, sweep, trackingKey, resolveLegacyCollision, alreadyHasOpenAlert, noticeStillCurrent, officeAlertBell, isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells, reconcileOfficeAlert };

@@ -82,12 +82,32 @@ async function loadAdminReschedules(conn, visitIds, { now = new Date() } = {}) {
   }
   return latest;
 }
+function parseWindowStartHm(value) {
+  const startPart = String(value || '').trim().split('-')[0].trim().slice(0, 5);
+  return /^\d{2}:\d{2}$/.test(startPart) ? startPart : null;
+}
 function scheduledSlotStartMs(visit) {
   const day = dateOnlyString(visit?.scheduled_date);
-  const hm = String(visit?.window_start || '').trim().slice(0, 5);
-  if (!day || !/^\d{2}:\d{2}$/.test(hm)) return null;
+  const hm = parseWindowStartHm(visit?.window_start);
+  if (!day || !hm) return null;
   const parsed = parseETDateTime(`${day}T${hm}`);
   return parsed instanceof Date && Number.isFinite(parsed.getTime()) ? parsed.getTime() : null;
+}
+// Anchor to the admin move's own recorded slot (new_date + new_window) so a
+// later silent non-admin move (e.g. a technician self-move via RainOut.commit
+// with notifyCustomer: false) cannot hijack the admin move to push tracking
+// into the future. When an admin move logged a date change without new_window,
+// fall back to the visit's window only while the visit still sits on new_date.
+function adminMoveAnchorMs(move, member) {
+  const day = dateOnlyString(move?.new_date);
+  if (!day) return null;
+  const moveHm = parseWindowStartHm(move?.new_window);
+  if (moveHm) {
+    const parsed = parseETDateTime(`${day}T${moveHm}`);
+    return parsed instanceof Date && Number.isFinite(parsed.getTime()) ? parsed.getTime() : null;
+  }
+  if (dateOnlyString(member?.scheduled_date) !== day) return undefined;
+  return scheduledSlotStartMs(member);
 }
 function latestAdminMoveAfter(member, adminReschedules, promiseAt, nowMs) {
   const move = adminReschedules.get(String(member?.id || ''));
@@ -98,24 +118,25 @@ function latestAdminMoveAfter(member, adminReschedules, promiseAt, nowMs) {
 }
 function findSupersedingAdminMove(liveMembers, adminReschedules, promiseAt, promisedStart, nowMs) {
   let latestMove = null;
+  const anchorStarts = [];
   for (const member of liveMembers) {
     const move = latestAdminMoveAfter(member, adminReschedules, promiseAt, nowMs);
     if (move) {
+      const anchor = adminMoveAnchorMs(move, member);
+      if (anchor === undefined) return null;
+      if (Number.isFinite(anchor)) anchorStarts.push(anchor);
       if (!latestMove || instant(move.created_at) > instant(latestMove.created_at)) latestMove = move;
     } else if (Number.isFinite(promisedStart) && scheduledSlotStartMs(member) === promisedStart) {
       return null;
     }
   }
-  return latestMove;
+  return latestMove ? { move: latestMove, anchorStart: anchorStarts.length ? Math.min(...anchorStarts) : null } : null;
 }
-// Re-anchor arrival tracking to the visit's current slot after an explicit human
-// admin reschedule (owner 2026-12-20). Keeps told-visits / auto-dispatch promise
-// reads untouched, keeps automated-move safeguards intact, preserves unmoved
-// grouped siblings, and restores the original promise if moved back to that slot.
-function earliestScheduledStartMs(liveMembers) {
-  const starts = liveMembers.map(scheduledSlotStartMs).filter(Number.isFinite);
-  return starts.length ? Math.min(...starts) : null;
-}
+// Re-anchor arrival tracking to the admin move's recorded slot after an
+// explicit human admin reschedule (owner 2026-12-20). Keeps told-visits /
+// auto-dispatch promise reads untouched, blocks tech self-moves from hijacking
+// an earlier admin move, preserves unmoved grouped siblings, and restores the
+// original promise if moved back to that slot.
 function effectiveTrackingPromise(opts) {
   const { members, visit, promise, adminReschedules, now } = opts || {};
   if (!promise || !(adminReschedules instanceof Map) || !adminReschedules.size) return promise;
@@ -124,16 +145,15 @@ function effectiveTrackingPromise(opts) {
   if (!liveMembers.length) return promise;
   const promisedStart = instant(promise.start_at);
   const nowMs = instant(now || new Date());
-  const latestMove = findSupersedingAdminMove(liveMembers, adminReschedules, instant(promise.communicated_at), promisedStart, nowMs);
-  if (!latestMove) return promise;
-  const currentStart = earliestScheduledStartMs(liveMembers);
-  if (currentStart !== null && currentStart === promisedStart) return promise;
+  const match = findSupersedingAdminMove(liveMembers, adminReschedules, instant(promise.communicated_at), promisedStart, nowMs);
+  if (!match) return promise;
+  if (match.anchorStart !== null && match.anchorStart === promisedStart) return promise;
   return {
     ...promise,
-    start_at: currentStart != null ? new Date(currentStart).toISOString() : null,
-    communicated_at: latestMove.created_at,
+    start_at: match.anchorStart != null ? new Date(match.anchorStart).toISOString() : null,
+    communicated_at: match.move.created_at,
     source: 'admin_reschedule',
-    source_id: latestMove.id || promise.source_id,
+    source_id: match.move.id || promise.source_id,
   };
 }
 async function loadAssignableTechIds(conn, techIds) {

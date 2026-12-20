@@ -2401,78 +2401,116 @@ describe('admin silent reschedule re-anchor (owner 2026-12-20)', () => {
     ADMIN_RESCHEDULE_INITIATORS,
     loadAdminReschedules,
     effectiveTrackingPromise,
+    shouldAutoResolveOfficeAlert,
     evaluateNoShow,
     lockedStop,
   } = require('../services/no-show-detector');
 
-  const friPromise = {
-    visit_id: 'mike-1',
-    start_at: '2026-12-19T21:00:00.000Z', // Sat Dec 19 4:00 PM ET
-    communicated_at: '2026-12-18T15:00:00.000Z',
+  const priorEmailPromise = {
+    visit_id: 'visit-silent-1',
+    start_at: '2026-11-14T21:00:00.000Z', // Sat 4:00 PM ET
+    communicated_at: '2026-11-13T15:00:00.000Z',
     source: 'email',
-    source_id: 'email-1',
+    source_id: 'email-fixture-1',
   };
 
-  test('Mike O.: silent admin move at 6:10 PM suppresses 6:30 PM alert, then alerts if Tue slot is missed', () => {
-    const movedVisit = { id: 'mike-1', status: 'confirmed', scheduled_date: '2026-12-22', window_start: '13:00:00' };
-    const adminMoves = new Map([['mike-1', { id: 'log-1', created_at: '2026-12-19T23:10:43.000Z' }]]);
+  test('silent admin move suppresses old-window alert, then alerts if the moved future slot is missed', () => {
+    const movedVisit = { id: 'visit-silent-1', status: 'confirmed', scheduled_date: '2026-11-17', window_start: '13:00:00' };
+    const adminMoves = new Map([['visit-silent-1', {
+      id: 'log-admin-1', created_at: '2026-11-14T23:10:00.000Z', new_date: '2026-11-17', new_window: '13:00-14:00',
+    }]]);
 
-    // Sat Dec 19 6:30 PM ET — 20 min after silent admin move to Tue Dec 22.
-    const sat630 = new Date('2026-12-19T23:30:03.000Z');
-    const effSat = effectiveTrackingPromise({ members: [movedVisit], promise: friPromise, adminReschedules: adminMoves, now: sat630 });
+    // 30 min past old Sat 4-6 PM window (20 min after silent admin move to Tue).
+    const satPastOld = new Date('2026-11-14T23:30:05.000Z');
+    const effSat = effectiveTrackingPromise({ members: [movedVisit], promise: priorEmailPromise, adminReschedules: adminMoves, now: satPastOld });
     expect(effSat.source).toBe('admin_reschedule');
-    expect(effSat.start_at).toBe('2026-12-22T18:00:00.000Z');
-    expect(evaluateNoShow({ visit: movedVisit, promise: effSat, now: sat630 })).toBeNull();
+    expect(effSat.start_at).toBe('2026-11-17T18:00:00.000Z');
+    expect(evaluateNoShow({ visit: movedVisit, promise: effSat, now: satPastOld })).toBeNull();
 
-    // Tue Dec 22 3:30 PM ET — 30 min past the new 1-3 PM window with no arrival -> alerts cleanly.
-    const tue330 = new Date('2026-12-22T20:30:05.000Z');
-    const effTue = effectiveTrackingPromise({ members: [movedVisit], promise: friPromise, adminReschedules: adminMoves, now: tue330 });
-    const live = evaluateNoShow({ visit: movedVisit, promise: effTue, now: tue330 });
+    // 30 min past the new Tue 1-3 PM window with no arrival -> alerts cleanly.
+    const tuePastNew = new Date('2026-11-17T20:30:05.000Z');
+    const effTue = effectiveTrackingPromise({ members: [movedVisit], promise: priorEmailPromise, adminReschedules: adminMoves, now: tuePastNew });
+    const live = evaluateNoShow({ visit: movedVisit, promise: effTue, now: tuePastNew });
     expect(live).not.toBeNull();
     expect(live.stage).toBe(2);
     expect(live.promise_source).toBe('admin_reschedule');
-    expect(live.promised_window.start_at).toBe('2026-12-22T18:00:00.000Z');
+    expect(live.promised_window.start_at).toBe('2026-11-17T18:00:00.000Z');
     expect(live.message).toMatch(/^Office moved this visit;/);
     expect(live.message).not.toMatch(/promised/i);
   });
 
+  test('subsequent silent technician move cannot hijack an earlier admin move to push tracking into the future', () => {
+    // Admin moved Sat -> Tue 1-2 PM; later a tech silently moved the row to Fri Nov 20.
+    const techMovedRow = { id: 'visit-silent-1', status: 'confirmed', scheduled_date: '2026-11-20', window_start: '13:00:00' };
+    const adminMoves = new Map([['visit-silent-1', {
+      id: 'log-admin-1', created_at: '2026-11-14T23:10:00.000Z', new_date: '2026-11-17', new_window: '13:00-14:00',
+    }]]);
+
+    // At Tue 3:30 PM ET, tracking stays anchored to the admin's Tue slot and still alerts!
+    const tuePastAdminSlot = new Date('2026-11-17T20:30:05.000Z');
+    const eff = effectiveTrackingPromise({ members: [techMovedRow], promise: priorEmailPromise, adminReschedules: adminMoves, now: tuePastAdminSlot });
+    expect(eff.start_at).toBe('2026-11-17T18:00:00.000Z');
+    const live = evaluateNoShow({ visit: techMovedRow, promise: eff, now: tuePastAdminSlot });
+    expect(live).not.toBeNull();
+    expect(live.stage).toBe(2);
+    expect(live.promised_window.start_at).toBe('2026-11-17T18:00:00.000Z');
+  });
+
   test('open visit moved by admin to a past slot still alerts on the moved past slot', () => {
-    const pastMoved = { id: 'bill-1', status: 'confirmed', scheduled_date: '2026-12-18', window_start: '17:00:00' };
+    const pastMoved = { id: 'visit-past-1', status: 'confirmed', scheduled_date: '2026-11-18', window_start: '17:00:00' };
     const oldPromise = {
-      visit_id: 'bill-1',
-      start_at: '2026-12-10T15:00:00.000Z',
-      communicated_at: '2026-12-09T15:00:00.000Z',
+      visit_id: 'visit-past-1',
+      start_at: '2026-11-10T15:00:00.000Z',
+      communicated_at: '2026-11-09T15:00:00.000Z',
       source: 'message',
-      source_id: 'msg-1',
+      source_id: 'msg-fixture-1',
     };
-    const adminMoves = new Map([['bill-1', { id: 'log-bill', created_at: '2026-12-18T00:33:25.000Z' }]]);
-    const now = new Date('2026-12-20T10:40:00.000Z');
+    const adminMoves = new Map([['visit-past-1', {
+      id: 'log-admin-past', created_at: '2026-11-18T00:30:00.000Z', new_date: '2026-11-18', new_window: '17:00-18:00',
+    }]]);
+    const now = new Date('2026-11-20T10:40:00.000Z');
     const eff = effectiveTrackingPromise({ members: [pastMoved], promise: oldPromise, adminReschedules: adminMoves, now });
     const live = evaluateNoShow({ visit: pastMoved, promise: eff, now });
     expect(live).not.toBeNull();
     expect(live.stage).toBe(2);
-    expect(live.promised_window.start_at).toBe('2026-12-18T22:00:00.000Z');
+    expect(live.promised_window.start_at).toBe('2026-11-18T22:00:00.000Z');
     expect(live.promise_source).toBe('admin_reschedule');
   });
 
+  test('shouldAutoResolveOfficeAlert preserves an overdue card when the replacement window exceeds the 48h creation horizon', () => {
+    const alert = { payload: { stage: 2, promised_window: { start_at: '2026-11-17T20:00:00.000Z' } } };
+    const movedLive = { stage: 2, promised_window: { start_at: '2026-11-18T19:00:00.000Z' } };
+
+    // On Nov 20 10:40Z (39.6h after Nov 18 19:00Z — inside 48h creation horizon): resolves old card so fresh card replaces it.
+    expect(shouldAutoResolveOfficeAlert(alert, movedLive, new Date('2026-11-20T10:40:00.000Z'))).toBe(true);
+    // On Nov 21 15:00Z (68h after Nov 18 19:00Z — past 48h creation horizon): preserves existing overdue card instead of dropping it.
+    expect(shouldAutoResolveOfficeAlert(alert, movedLive, new Date('2026-11-21T15:00:00.000Z'))).toBe(false);
+    // When no longer overdue (future slot / arrived): always resolves.
+    expect(shouldAutoResolveOfficeAlert(alert, null, new Date('2026-11-21T15:00:00.000Z'))).toBe(true);
+  });
+
   test('moving away and back to the original promised slot restores the original promise', () => {
-    const backVisit = { id: 'mike-1', status: 'confirmed', scheduled_date: '2026-12-19', window_start: '16:00:00' };
-    const adminMoves = new Map([['mike-1', { id: 'log-back', created_at: '2026-12-19T23:10:43.000Z' }]]);
-    const sat630 = new Date('2026-12-19T23:30:03.000Z');
-    const eff = effectiveTrackingPromise({ members: [backVisit], promise: friPromise, adminReschedules: adminMoves, now: sat630 });
-    expect(eff).toBe(friPromise);
-    const live = evaluateNoShow({ visit: backVisit, promise: eff, now: sat630 });
+    const backVisit = { id: 'visit-silent-1', status: 'confirmed', scheduled_date: '2026-11-14', window_start: '16:00:00' };
+    const adminMoves = new Map([['visit-silent-1', {
+      id: 'log-admin-back', created_at: '2026-11-14T23:10:00.000Z', new_date: '2026-11-14', new_window: '16:00-17:00',
+    }]]);
+    const satPastOld = new Date('2026-11-14T23:30:05.000Z');
+    const eff = effectiveTrackingPromise({ members: [backVisit], promise: priorEmailPromise, adminReschedules: adminMoves, now: satPastOld });
+    expect(eff).toBe(priorEmailPromise);
+    const live = evaluateNoShow({ visit: backVisit, promise: eff, now: satPastOld });
     expect(live.stage).toBe(2);
     expect(live.promise_source).toBe('email');
   });
 
   test('grouped stop: one admin-moved sibling does not clear an unmoved sibling holding the promised slot', () => {
-    const moved = { id: 'sib-a', status: 'confirmed', scheduled_date: '2026-12-22', window_start: '13:00:00' };
-    const unmoved = { id: 'sib-b', status: 'confirmed', scheduled_date: '2026-12-19', window_start: '16:00:00' };
-    const adminMoves = new Map([['sib-a', { id: 'log-sib', created_at: '2026-12-19T23:10:43.000Z' }]]);
-    const sat630 = new Date('2026-12-19T23:30:03.000Z');
-    const eff = effectiveTrackingPromise({ members: [moved, unmoved], promise: friPromise, adminReschedules: adminMoves, now: sat630 });
-    expect(eff).toBe(friPromise);
+    const moved = { id: 'sib-a', status: 'confirmed', scheduled_date: '2026-11-17', window_start: '13:00:00' };
+    const unmoved = { id: 'sib-b', status: 'confirmed', scheduled_date: '2026-11-14', window_start: '16:00:00' };
+    const adminMoves = new Map([['sib-a', {
+      id: 'log-sib', created_at: '2026-11-14T23:10:00.000Z', new_date: '2026-11-17', new_window: '13:00-14:00',
+    }]]);
+    const satPastOld = new Date('2026-11-14T23:30:05.000Z');
+    const eff = effectiveTrackingPromise({ members: [moved, unmoved], promise: priorEmailPromise, adminReschedules: adminMoves, now: satPastOld });
+    expect(eff).toBe(priorEmailPromise);
   });
 
   test('loadAdminReschedules scopes strictly to admin initiators (excludes auto_dispatch, day_replan, tech) and IS DISTINCT FROM', async () => {
@@ -2487,13 +2525,13 @@ describe('admin silent reschedule re-anchor (owner 2026-12-20)', () => {
         where: () => chain,
         orderBy: () => chain,
         select: async () => [
-          { id: 'log-newest', scheduled_service_id: 'v1', created_at: '2026-12-19T23:10:00Z' },
-          { id: 'log-older', scheduled_service_id: 'v1', created_at: '2026-12-19T20:00:00Z' },
+          { id: 'log-newest', scheduled_service_id: 'v1', created_at: '2026-11-14T23:10:00Z', new_date: '2026-11-17', new_window: '13:00-14:00' },
+          { id: 'log-older', scheduled_service_id: 'v1', created_at: '2026-11-14T20:00:00Z', new_date: '2026-11-16', new_window: '10:00-11:00' },
         ],
       };
       return chain;
     };
-    const res = await loadAdminReschedules(conn, ['v1'], { now: new Date('2026-12-19T23:30:00Z') });
+    const res = await loadAdminReschedules(conn, ['v1'], { now: new Date('2026-11-14T23:30:00Z') });
     expect(calls.table).toBe('reschedule_log');
     expect(calls.initiated_by).toEqual(['admin', 'admin_ib', 'admin_bulk']);
     expect(calls.notNull).toBe('new_date');
@@ -2502,15 +2540,15 @@ describe('admin silent reschedule re-anchor (owner 2026-12-20)', () => {
   });
 
   test('lockedStop reads reschedule_log and suppresses old-window alert after silent admin move (auto_dispatch move still alerts)', async () => {
-    const sat630 = new Date('2026-12-19T23:30:03.000Z');
+    const satPastOld = new Date('2026-11-14T23:30:05.000Z');
     const movedRow = {
-      id: 'mike-1', visit_id: null, status: 'confirmed',
-      scheduled_date: '2026-12-22', window_start: '13:00:00',
+      id: 'visit-silent-1', visit_id: null, status: 'confirmed',
+      scheduled_date: '2026-11-17', window_start: '13:00:00',
       technician_id: 'tech-1', customer_id: 'cust-1', property_id: 'prop-1',
     };
     const msgRow = [{
-      id: 'm1', appointment_id: 'mike-1', sent_at: '2026-12-18T15:00:00Z',
-      metadata: { rendered_slot_ms: Date.parse('2026-12-19T21:00:00Z') },
+      id: 'm1', appointment_id: 'visit-silent-1', sent_at: '2026-11-13T15:00:00Z',
+      metadata: { rendered_slot_ms: Date.parse('2026-11-14T21:00:00Z') },
     }];
     const makeTrx = (rescheduleRows) => {
       const trx = (table) => {
@@ -2533,14 +2571,17 @@ describe('admin silent reschedule re-anchor (owner 2026-12-20)', () => {
       return trx;
     };
 
-    // With admin move in reschedule_log -> suppressed at 6:30 PM Sat.
-    const adminRes = await lockedStop(makeTrx([{ id: 'log-1', scheduled_service_id: 'mike-1', created_at: '2026-12-19T23:10:43Z' }]), 'mike-1', { now: sat630, lock: false });
+    // With admin move in reschedule_log -> suppressed past old window.
+    const adminRes = await lockedStop(makeTrx([{
+      id: 'log-admin-1', scheduled_service_id: 'visit-silent-1',
+      created_at: '2026-11-14T23:10:00Z', new_date: '2026-11-17', new_window: '13:00-14:00',
+    }]), 'visit-silent-1', { now: satPastOld, lock: false });
     expect(adminRes.live).toBeNull();
 
     // Without admin move (e.g. auto_dispatch move excluded by loadAdminReschedules) -> still alerts on old promise!
-    const autoRes = await lockedStop(makeTrx([]), 'mike-1', { now: sat630, lock: false });
+    const autoRes = await lockedStop(makeTrx([]), 'visit-silent-1', { now: satPastOld, lock: false });
     expect(autoRes.live).not.toBeNull();
     expect(autoRes.live.stage).toBe(2);
-    expect(autoRes.live.promised_window.start_at).toBe('2026-12-19T21:00:00.000Z');
+    expect(autoRes.live.promised_window.start_at).toBe('2026-11-14T21:00:00.000Z');
   });
 });
