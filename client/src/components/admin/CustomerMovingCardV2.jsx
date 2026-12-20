@@ -232,8 +232,9 @@ function ApplyMoveAction({ move, customerId, onDone }) {
         return;
       }
       await onDone(`Move applied. ${data.summary || ""}`.trim());
-    } catch (e) {
-      setNote(e?.message || "Apply move did not finish. Refresh the card before you try again.");
+    } catch {
+      // No answer from the server: nobody knows yet if the move was applied.
+      setNote("Apply move did not finish. Refresh the card before you try again.");
     } finally {
       setBusy("");
     }

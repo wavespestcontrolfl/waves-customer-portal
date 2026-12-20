@@ -543,7 +543,7 @@ describe('techSafe360Payload', () => {
       customer: {
         id: 'c1', firstName: 'Pat', phone: '941', tier: 'gold',
         monthlyRate: 89, annualValue: 1068, lifetimeRevenue: 5000, payerId: 'payer-1',
-        billingMode: 'invoice', pipelineStage: 'active_customer', churnReasonCode: 'price', leadScore: 90,
+        billingMode: 'invoice', billingLane: 'per_visit', pipelineStage: 'active_customer', churnReasonCode: 'price', leadScore: 90,
         crmNotes: 'internal', referralCode: 'WAVES-XYZ1',
         address: { line1: '1 Main' }, property: { type: 'residential' },
       },

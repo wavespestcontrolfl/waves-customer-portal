@@ -11,7 +11,7 @@
 // Renders nothing unless the customer has open (non-resolved) requests, so it
 // stays out of the way on the common case.
 import { useCallback, useEffect, useState } from "react";
-import { Button } from "../ui";
+import { ActionFeedback, Button } from "../ui";
 import { adminFetch } from "../../lib/adminFetch";
 
 function fmtDate(d) {
@@ -73,6 +73,7 @@ export default function CustomerRequestsPanel({ customerId }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [busyId, setBusyId] = useState("");
+  const [attempt, setAttempt] = useState(0);
   const [photoDetails, setPhotoDetails] = useState({});
 
   // Load is owned by this effect so a customer switch aborts the in-flight
@@ -83,12 +84,6 @@ export default function CustomerRequestsPanel({ customerId }) {
   // render-guard below also hides the panel during the switch, so a stale row
   // can never be clicked.
   useEffect(() => {
-    if (!customerId) {
-      setRequests([]);
-      setPhotoDetails({});
-      setLoading(false);
-      return;
-    }
     const ac = new AbortController();
     let cancelled = false;
     setLoading(true);
@@ -121,7 +116,7 @@ export default function CustomerRequestsPanel({ customerId }) {
       cancelled = true;
       ac.abort();
     };
-  }, [customerId]);
+  }, [customerId, attempt]);
 
   const loadPhotos = useCallback(async (requestId) => {
     setPhotoDetails((current) => ({
@@ -181,7 +176,8 @@ export default function CustomerRequestsPanel({ customerId }) {
     }
   }, []);
 
-  // Stay invisible while loading or when there's nothing to triage.
+  // Stay invisible while loading or when there's nothing to triage. No rows with an error means
+  // that the list itself did not load.
   if (loading || (!requests.length && !error)) return null;
 
   return (
@@ -189,7 +185,7 @@ export default function CustomerRequestsPanel({ customerId }) {
       <div className="text-11 uppercase tracking-label font-medium text-ink-tertiary mb-1.5">
         Service Requests ({requests.length})
       </div>
-      {error && <div className="text-13 text-alert-fg mb-1.5">{error}</div>}
+      {error && <ActionFeedback error onRetry={requests.length ? undefined : () => setAttempt((n) => n + 1)}>{error}</ActionFeedback>}
       <div className="flex flex-col gap-1.5">
         {requests.map((r) => (
           <div key={r.id} className="border-hairline border-zinc-200 rounded-sm px-3 py-2 text-13">
@@ -212,7 +208,7 @@ export default function CustomerRequestsPanel({ customerId }) {
                 variant="secondary"
                 size="sm"
                 onClick={() => markHandled(r.id)}
-                disabled={busyId === r.id}
+                disabled={!!busyId}
               >
                 {busyId === r.id ? "Saving" : "Mark handled"}
               </Button>

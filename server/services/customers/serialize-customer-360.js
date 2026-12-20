@@ -3,6 +3,8 @@
  * Keeps route handler concise and preserves exact field names and coercions.
  */
 
+const { resolveBillingLane } = require('../billing-lane');
+
 const COLLECTIBLE_STATUSES = new Set(['sent', 'viewed', 'overdue', 'paid']);
 
 function mapInvoiceFor360(inv, invoiceAmountDue) {
@@ -39,6 +41,7 @@ function mapCustomerCoreFor360(c, { lastContactDate, lifetimeRevenue, etDateStri
     property: { type: c.property_type, lawnType: c.lawn_type, sqft: c.property_sqft, lotSqft: c.lot_sqft, palmCount: c.palm_count },
     tier: c.waveguard_tier, monthlyRate: parseFloat(c.monthly_rate || 0),
     billingMode: c.billing_mode || null,
+    billingLane: resolveBillingLane(c).mode,
     servicePausedAt: c.service_paused_at || null,
     servicePausedOn: c.service_paused_at ? etDateString(new Date(c.service_paused_at)) : null,
     servicePauseReason: c.service_pause_reason || null,

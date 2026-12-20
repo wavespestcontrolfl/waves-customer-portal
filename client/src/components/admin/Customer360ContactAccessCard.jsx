@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
-import { Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input } from '../ui';
+import { ActionFeedback, Badge, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Input } from '../ui';
 
 const ACCESS_LABELS = {
   none: 'No login',
@@ -208,6 +208,7 @@ function useContactAccessList(customerId, isAdmin, refreshKey) {
   const [loadErr, setLoadErr] = useState('');
   const [statusNotice, setStatusNotice] = useState('');
   const seqRef = useRef(0);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     if (!isAdmin || !customerId) return;
@@ -228,9 +229,9 @@ function useContactAccessList(customerId, isAdmin, refreshKey) {
         setContacts([]);
         setLoadErr(e?.message || 'Could not load contact app access');
       });
-  }, [customerId, isAdmin, refreshKey]);
+  }, [customerId, isAdmin, refreshKey, attempt]);
 
-  return { enabled, contacts, setContacts, loadErr, statusNotice, setStatusNotice, seqRef };
+  return { enabled, contacts, setContacts, loadErr, retryLoad: () => setAttempt((n) => n + 1), statusNotice, setStatusNotice, seqRef };
 }
 
 function saveErrorMessage(err) {
@@ -238,7 +239,7 @@ function saveErrorMessage(err) {
 }
 
 export default function Customer360ContactAccessCard({ customerId, isAdmin, refreshKey }) {
-  const { enabled, contacts, setContacts, loadErr, statusNotice, setStatusNotice, seqRef } = useContactAccessList(customerId, isAdmin, refreshKey);
+  const { enabled, contacts, setContacts, loadErr, retryLoad, statusNotice, setStatusNotice, seqRef } = useContactAccessList(customerId, isAdmin, refreshKey);
   const [editing, setEditing] = useState(null);
   const [nextLevel, setNextLevel] = useState('view_only');
   const [verificationMethod, setVerificationMethod] = useState('');
@@ -287,7 +288,7 @@ export default function Customer360ContactAccessCard({ customerId, isAdmin, refr
       <div className="text-ui-caption ui-label text-ink-tertiary mb-1.5">
         App access (on-location contacts)
       </div>
-      {loadErr && <div role="alert" className="text-ui-label text-alert-fg mb-1.5">{loadErr}</div>}
+      {loadErr && <ActionFeedback error onRetry={retryLoad}>{loadErr}</ActionFeedback>}
       {statusNotice && <div role="status" className="text-ui-label text-zinc-900 mb-1.5">{statusNotice}</div>}
       {contacts.map((contact) => (
         <ContactAccessRow
