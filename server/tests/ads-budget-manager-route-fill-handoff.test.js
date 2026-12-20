@@ -5,6 +5,8 @@ jest.mock('../services/logger', () => ({ error: jest.fn(), warn: jest.fn(), info
 const mockGoogle = {
   isConfigured: jest.fn(() => true),
   updateBudget: jest.fn(),
+  pauseCampaign: jest.fn(),
+  enableCampaign: jest.fn(),
 };
 jest.mock('../services/ads/google-ads', () => mockGoogle);
 
@@ -20,6 +22,8 @@ const mockDbRows = {
   campaigns: [],
   updates: [],
   logs: [],
+  failNextLogInsert: false,
+  failNextCampaignUpdate: false,
 };
 
 function makeTable(name) {
@@ -37,6 +41,10 @@ function makeTable(name) {
         return Promise.resolve(found ? { ...found } : null);
       },
       update(patch) {
+        if (mockDbRows.failNextCampaignUpdate) {
+          mockDbRows.failNextCampaignUpdate = false;
+          return Promise.reject(new Error('db update failed'));
+        }
         mockDbRows.updates.push({ filters: { ...filters }, patch });
         const found = mockDbRows.campaigns.find((c) => Object.entries(filters).every(([k, v]) => c[k] === v));
         if (found) Object.assign(found, patch);
@@ -54,7 +62,14 @@ function makeTable(name) {
   }
   if (name === 'ad_budget_log') {
     return {
+      where: (filters) => ({
+        first: () => Promise.resolve(mockDbRows.logs.find((l) => Object.entries(filters).every(([k, v]) => l[k] === v)) || null),
+      }),
       insert: (row) => {
+        if (mockDbRows.failNextLogInsert) {
+          mockDbRows.failNextLogInsert = false;
+          return Promise.reject(new Error('audit log insert failed'));
+        }
         mockDbRows.logs.push(row);
         return Promise.resolve([row]);
       },
@@ -88,10 +103,13 @@ beforeEach(() => {
   mockDbRows.campaigns = [];
   mockDbRows.updates = [];
   mockDbRows.logs = [];
+  mockDbRows.failNextLogInsert = false;
+  mockDbRows.failNextCampaignUpdate = false;
   mockFeatureGates.isEnabled.mockReturnValue(true);
   mockFeatureGates.adsRouteFillLive.mockReturnValue(false);
   mockGoogle.isConfigured.mockReturnValue(true);
   mockGoogle.updateBudget.mockResolvedValue({ success: true, previousDailyBudget: 50 });
+  mockGoogle.pauseCampaign.mockResolvedValue({ success: true, verified: true, status: 'paused', previousStatus: 'active' });
   jest.spyOn(budgetManager, 'getCapacityForArea').mockResolvedValue({ utilizationPct: 99, booked: 8, slots: 8, techs: 1 });
 });
 
@@ -373,5 +391,87 @@ describe('setMode allowSameModeReconcile', () => {
     expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
     expect(mockDbRows.updates).toHaveLength(0);
     expect(mockDbRows.logs).toHaveLength(0);
+  });
+});
+
+describe('safety guards: direction-aware rollback, expired-hold isolation, and verified emergency pause', () => {
+  test('preventRaise downward stop read-back or DB persist failure NEVER calls rollbackAfterLivePush or raises Google budget', async () => {
+    mockDbRows.campaigns = [makeCampaign({ budget_mode: 'base', daily_budget_base: 50, daily_budget_current: 50 })];
+    mockGoogle.updateBudget.mockResolvedValueOnce({
+      success: false,
+      mutated: true,
+      readbackFailed: true,
+      platformCampaignId: '24535212382',
+      dailyBudget: 0.5,
+      previousDailyBudget: 50,
+    });
+    const rollbackSpy = jest.spyOn(budgetManager, 'rollbackAfterLivePush');
+
+    await expect(budgetManager.setMode('c-route', 'stop', 'Capacity stop', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      preventRaise: true,
+      verifyReadback: true,
+    })).rejects.toMatchObject({ code: 'live_push_readback_failed', stopPending: true });
+    expect(rollbackSpy).not.toHaveBeenCalled();
+    expect(mockGoogle.updateBudget).toHaveBeenCalledTimes(1);
+
+    // DB audit log insert fails after Google already accepted the $50 -> $0.50 stop: NEVER rolls back up to $50!
+    mockGoogle.updateBudget.mockClear();
+    mockGoogle.updateBudget.mockResolvedValueOnce({ success: true, dailyBudget: 0.5, previousDailyBudget: 50 });
+    mockDbRows.failNextLogInsert = true;
+    await expect(budgetManager.setMode('c-route', 'stop', 'Capacity stop', {
+      requireLivePush: true,
+      requireActive: true,
+      trigger: 'auto',
+      allowSameModeReconcile: true,
+      preventRaise: true,
+      verifyReadback: true,
+    })).rejects.toMatchObject({ code: 'live_stop_unverified', stopPending: true });
+    expect(rollbackSpy).not.toHaveBeenCalled();
+    expect(mockGoogle.updateBudget).toHaveBeenCalledTimes(1);
+    rollbackSpy.mockRestore();
+  });
+
+  test('expired-hold sweep never touches a route-fill-marked campaign in listCapacityCampaigns or releaseExpiredNonAutomatedHolds', async () => {
+    const routeHeld = makeCampaign({
+      id: 'c-route-held',
+      campaign_type: 'PERFORMANCE_MAX',
+      budget_mode: 'stop',
+      daily_budget_current: 0.5,
+      metadata: { route_line: 'pest', budget_hold: { mode: 'stop', until: '2026-11-01' } },
+    });
+    mockDbRows.campaigns = [routeHeld];
+    await budgetManager.listCapacityCampaigns();
+    expect(budgetManager._expiredNonAutomatedHolds).toEqual([]);
+
+    const out = await budgetManager.releaseExpiredNonAutomatedHolds([routeHeld], new Date('2026-11-23T15:00:00Z'), '2026-11-23');
+    expect(out).toEqual({ changed: 0, failed: 0 });
+    expect(mockGoogle.updateBudget).not.toHaveBeenCalled();
+    expect(mockDbRows.updates).toHaveLength(0);
+  });
+
+  test('pauseCampaignEmergency overrides active holds, pauses on Google with read-back, updates DB + log, and never re-enables on error', async () => {
+    mockDbRows.campaigns = [makeCampaign({
+      metadata: { route_line: 'pest', budget_hold: { mode: 'base', until: '2026-12-31' } },
+    })];
+    const res = await budgetManager.pauseCampaignEmergency('c-route', 'Monthly cap reached', { trigger: 'auto' });
+    expect(res).toMatchObject({ status: 'paused', googleAdsUpdated: true, verified: true, noop: false });
+    expect(mockGoogle.pauseCampaign).toHaveBeenCalledWith('24535212382', { verifyReadback: true });
+    expect(mockDbRows.updates[0].patch).toMatchObject({ status: 'paused' });
+    expect(mockDbRows.logs[0]).toMatchObject({ campaign_id: 'c-route', new_mode: 'paused', google_ads_updated: true });
+
+    // Refuses non-route-fill campaign
+    mockDbRows.campaigns = [makeCampaign({ id: 'c-normal', metadata: {} })];
+    await expect(budgetManager.pauseCampaignEmergency('c-normal', 'CPA guard')).rejects.toThrow(/route-fill/i);
+
+    // On DB persist error after Google already paused: throws live_pause_persist_failed and NEVER calls enableCampaign!
+    mockDbRows.campaigns = [makeCampaign()];
+    mockDbRows.failNextLogInsert = true;
+    await expect(budgetManager.pauseCampaignEmergency('c-route', 'CPA guard'))
+      .rejects.toMatchObject({ code: 'live_pause_persist_failed', googlePaused: true });
+    expect(mockGoogle.enableCampaign).not.toHaveBeenCalled();
   });
 });

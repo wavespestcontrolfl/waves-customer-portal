@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useRef, useState } from "react";
 import { Button } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
@@ -20,8 +21,7 @@ export function chemicalReviewTimelineEvent(inv) {
     label: "Held for chemical add-on billing review",
     detail:
       "Verify chemical area add-on pricing, then release the hold before sending or charging.",
-    color: "#C8312F",
-    emphasis: true,
+    tone: "alert",
   };
 }
 
@@ -59,10 +59,10 @@ export default function ChemicalReviewHoldBanner({
     <div
       role="status"
       data-testid="chemical-review-hold-banner"
-      className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-solid border-[#C8312F] bg-white px-3.5 py-2.5 text-14 text-zinc-900"
+      className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-solid border-alert-fg bg-white px-3.5 py-2.5 text-14 text-zinc-900"
     >
       <div className="min-w-0 flex-1">
-        <div className="font-semibold text-[#C8312F]">
+        <div className="font-semibold text-alert-fg">
           Held for chemical add-on billing review
         </div>
         <div className="mt-0.5 text-ink-secondary">
@@ -70,13 +70,7 @@ export default function ChemicalReviewHoldBanner({
         </div>
       </div>
       {isAdmin && (
-        <Button
-          type="button"
-          variant="secondary"
-          disabled={releasing}
-          onClick={handleRelease}
-          className="min-w-11 shrink-0"
-        >
+        <Button disabled={releasing} onClick={handleRelease} className="w-full md:w-auto">
           {releasing ? "Releasing…" : "Release review hold"}
         </Button>
       )}

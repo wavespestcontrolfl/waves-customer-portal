@@ -11,8 +11,9 @@ export function productSearch(products, query) {
   if (!needle) return [];
   const named = products.filter(p => includesName(text, norm(p.product)));
   if (named.length) return named;
-  const prefix = needle.replace(/^(?:for|of) /, "").split(/\s+(?:for|on|with|using|in)\s+/)[0];
-  return products.filter(p => norm(p.product).includes(prefix) || norm(p.epa) === prefix);
+  const prefix = needle.replace(/^(?:for|of) /, "").replace(/^epa /, "").split(/\s+(?:for|on|with|using|in)\s+/)[0];
+  if (!prefix) return [];
+  return products.filter(p => norm(p.product).includes(prefix) || norm(p.searchAlias).includes(prefix) || norm(p.epa) === prefix);
 }
 
 export function namedProduct(products, query) {

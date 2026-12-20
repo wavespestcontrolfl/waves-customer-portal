@@ -2396,7 +2396,10 @@ async function handleServiceLibraryQuery(req, res, protocols) {
   const list = await listFieldServices(db, protocols, { month, grass });
   const grassTracks = lawnV13AnyGrassTrack() ? [] : Object.entries(lawnProtocols()).map(([key, track]) => ({ key, name: track.name }));
   const result = { services: list, grassTracks };
-  if (req.query.includeProducts === '1') result.products = await listFieldProducts(db);
+  if (req.query.includeProducts === '1') {
+    result.products = await listFieldProducts(db);
+    result.references = require('../services/protocol-product-documents').referenceList(result.products);
+  }
   res.json(protocolCatalogForViewer(req, result));
   return true;
 }

@@ -15,9 +15,14 @@ export function knownServerDictation(token) {
   return answered && answered.token === token ? answered.value : undefined;
 }
 
-/** True when the server said it will show live words (GATE_DICTATION_LIVE_WORDS) for this login. */
+/** True when the server will show live words (GATE_DICTATION_LIVE_WORDS) for this login. */
 export function knownLiveWords(token) {
   return answered && answered.token === token ? answered.liveWords === true : false;
+}
+
+/** True when the server offers optional 1-tap Tidy (GATE_DICTATION_CLEANUP) for this login. */
+export function knownTidyAvailable(token) {
+  return answered && answered.token === token ? answered.tidyAvailable === true : false;
 }
 
 /** True when the server will transcribe clips (gate on and a transcriber key set). Never rejects. */
@@ -34,7 +39,7 @@ export function checkServerDictation(token) {
     .then((d) => {
       if (!d) return false;
       const value = d.available === true;
-      answered = { token, value, liveWords: value && d.liveWords === true };
+      answered = { token, value, liveWords: value && d.liveWords === true, tidyAvailable: value && d.tidyAvailable === true };
       return value;
     })
     .catch(() => false)
@@ -150,6 +155,26 @@ function parseClipAnswer(data) {
   return out;
 }
 
+export const TIDY_TIMEOUT_MS = 15000;
+
+/** Optional 1-tap Tidy cleanup via POST /api/tech/dictation/tidy (behind GATE_DICTATION_CLEANUP). */
+export async function tidyDictationText(text, { customerId, serviceId, phone, channel } = {}, token, signal) {
+  if (!token || !String(text || "").trim()) return null;
+  const ids = new URLSearchParams();
+  if (customerId) ids.set("customer_id", String(customerId));
+  if (serviceId) ids.set("service_id", String(serviceId));
+  if (channel) ids.set("channel", String(channel));
+  const query = ids.toString();
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...(phone ? { "X-Dictation-Phone": String(phone) } : {}) };
+  const abort = createClipAbort(signal, TIDY_TIMEOUT_MS);
+  try {
+    const r = await fetch(`${API_BASE}/tech/dictation/tidy${query ? `?${query}` : ""}`, { method: "POST", headers, body: JSON.stringify({ text: String(text) }), signal: abort.signal });
+    if (!r.ok) return null;
+    const data = await r.json().catch(() => null);
+    return data && typeof data.text === "string" ? data : null;
+  } catch { return null; } finally { abort.cleanup(); }
+}
+
 /** Privacy-safe numeric/boolean capture diagnostics sent as optional HTTP headers (never FormData fields or device labels). */
 export function captureTelemetryHeaders(meta) {
   if (!meta || typeof meta !== "object") return {};
@@ -171,6 +196,13 @@ export function captureTelemetryOption(captureMeta) {
   const headers = captureTelemetryHeaders(captureMeta);
   return Object.keys(headers).length ? { headers } : {};
 }
+
+/**
+ * Sends one clip and returns { text, money, rawText?, cleaned?, commands? }. Only ids/phone/channel go with it, in the query string
+ * (the server checks them before it reads the clip, and builds the transcriber's
+ * word list from its own records). Throws an Error carrying `status` when the
+ * server refuses.
+ */
 export function transcribeOnServer(blob, durationSeconds, { customerId, serviceId, phone, channel, captureMeta } = {}, token, options) {
   const ids = new URLSearchParams();
   if (customerId) ids.set("customer_id", String(customerId));

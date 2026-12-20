@@ -316,6 +316,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/answers/:kind` | tech-answers |
 | POST | `/api/tech/dictation` | tech-dictation |
 | GET | `/api/tech/dictation/availability` | tech-dictation |
+| POST | `/api/tech/dictation/tidy` | tech-dictation |
 | GET | `/api/tech/estimates` | tech-estimates |
 | POST | `/api/tech/estimates` | tech-estimates |
 | GET | `/api/tech/estimates/:id` | tech-estimates |

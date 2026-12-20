@@ -3,9 +3,26 @@ const { scrubCustomerText, SUMMARY_CAUSE_RE, residualDefinitiveClaim, spaceJoine
 const { containsReportAccessCode } = require('./service-report/technician-report-copy');
 const { findBannedCustomerCopy } = require('./service-report/activity-indicators');
 const { reentrySafetyClaimFinding } = require('./content/content-guardrails');
-const { NO_STRESS_LABEL } = require('./lawn-visit-result');
+const { NO_STRESS_LABEL, UNAVAILABLE_OBSERVATIONS } = require('./lawn-visit-result');
 
 const NO_OBSERVATIONS = 'No additional observations from the photo review.';
+const UNAVAILABLE_RE = /^visual\s+analysis\s+unavailable[.!\s]*$/i;
+const INTERNAL_COMPARISON_RE = /\bcompared\s+to\s+(?:\d{4}-\d{2}-\d{2}|the\s+last\s+visit)\s*:/i;
+const INTERNAL_RECLAIMED_RE = /\breclaimed[\s-]water\b|\bpurple\s+valve\b/i;
+const INTERNAL_MISSING_SHOTS_RE = /\bmissing\b[^.]{0,90}\b(?:shots?|photos?|views?|angles?)\b|\b(?:without|no|lack(?:s|ing)?)\b[^.]{0,80}\b(?:back|side|blade[-\s]crown|hot[-\s]edge|shadiest)\b[^.]{0,40}\b(?:shots?|photos?|views?|angles?)\b|\b(?:back|side|blade[-\s]crown|hot[-\s]edge|shadiest)\b[^.]{0,60}\b(?:shots?|limit\s+evaluation)\b/i;
+
+function isInternalObservationText(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  if (s.toLowerCase() === UNAVAILABLE_OBSERVATIONS.toLowerCase() || UNAVAILABLE_RE.test(s)) return true;
+  return INTERNAL_COMPARISON_RE.test(s) || INTERNAL_RECLAIMED_RE.test(s) || INTERNAL_MISSING_SHOTS_RE.test(s);
+}
+
+function sanitizeCustomerPhotoSummary(text) {
+  const s = String(text || '').trim();
+  if (!s || s === NO_OBSERVATIONS || isInternalObservationText(s)) return null;
+  return s;
+}
 
 // Free-form notes can contain private phrases and names that no name heuristic
 // can enumerate. When notes informed the model, keep all generated prose in
@@ -186,7 +203,7 @@ function namesUnpublishedCause(text, findings) {
 // sentence, never a rewrite (Codex #4149 r7). An access code is rejected
 // the same way.
 function unpublishableCustomerCopy(text) {
-  return containsReportAccessCode(text) || findBannedCustomerCopy(text).length > 0 || !!reentrySafetyClaimFinding(text);
+  return isInternalObservationText(text) || containsReportAccessCode(text) || findBannedCustomerCopy(text).length > 0 || !!reentrySafetyClaimFinding(text);
 }
 
 function safeConfirmationStep(text, finding = null) {
@@ -209,6 +226,8 @@ function reviewedObservations({ current, lastPublished, observations, findings =
 
 module.exports = {
   NO_OBSERVATIONS,
+  isInternalObservationText,
+  sanitizeCustomerPhotoSummary,
   withoutNoteInfluencedProse,
   customerObservations,
   namesUnpublishedCause,

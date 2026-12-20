@@ -2,6 +2,7 @@
 const { randomUUID } = require('crypto');
 const { SCORE_KEYS, confirmScores, runAiScores, calibrationScores } = require('./lawn-visit-scores');
 const lawnAssessment = require('./lawn-assessment');
+const shotList = require('./lawn-photo-shots');
 const { validateReview } = require('./lawn-visit-review-input');
 const { buildReview } = require('./lawn-visit-review-evidence');
 const { reviewedObservations } = require('./lawn-visit-customer-copy');
@@ -32,6 +33,8 @@ function initialReconciliation(assessment, analysis) {
   return {
     published_observations: assessment.observations ?? null,
     ...(analysis.scoreSource ? { score_source: analysis.scoreSource } : {}),
+    ...(analysis.photoFingerprint ? { photo_fingerprint: analysis.photoFingerprint } : {}),
+    ...(analysis.notesHash ? { notes_hash: analysis.notesHash } : {}),
   };
 }
 
@@ -222,6 +225,49 @@ async function withRunErrorShape(run) {
   }
 }
 
+function pickHeroPhotoRow(rows = []) {
+  let best = null;
+  let bestRank = -1;
+  for (const row of rows) {
+    const rank = shotList.heroRank(row.zone);
+    if (!best || rank > bestRank) {
+      best = row;
+      bestRank = rank;
+    }
+  }
+  return best;
+}
+
+// When AI timed out on /assess (status === 'unavailable'), uploaded photos
+// start unrated (customer_visible: false). Once the technician reviews and
+// confirms the visit manually, promote those unrated photos to visible and
+// pick a hero photo so the customer report never ships empty. Photos rated
+// 'poor' on a 'complete' AI run stay hidden.
+async function promoteUnavailablePhotosOnConfirm(trx, assessment, originalRun, confirmed) {
+  if (!confirmed || originalRun?.status !== 'unavailable' || !assessment?.id) return assessment;
+  const rows = await trx('lawn_assessment_photos')
+    .where({ assessment_id: assessment.id })
+    .orderBy('photo_order', 'asc');
+  if (!rows.length) return assessment;
+  const hiddenIds = rows.filter((row) => !row.customer_visible).map((row) => row.id);
+  if (hiddenIds.length) {
+    await trx('lawn_assessment_photos')
+      .whereIn('id', hiddenIds)
+      .update({ customer_visible: true, quality_gate_passed: true, updated_at: trx.fn.now() });
+  }
+  if (assessment.best_photo_id) return assessment;
+  const hero = pickHeroPhotoRow(rows);
+  if (!hero) return assessment;
+  await trx('lawn_assessment_photos')
+    .where({ id: hero.id })
+    .update({ is_best_photo: true, updated_at: trx.fn.now() });
+  const [updated] = await trx('lawn_assessments')
+    .where({ id: assessment.id })
+    .update({ best_photo_id: hero.id, updated_at: trx.fn.now() })
+    .returning('*');
+  return updated || { ...assessment, best_photo_id: hero.id };
+}
+
 async function confirmLockedRun(args, customerId, trx) {
   const { assessmentId, adjustedScores, review, technicianId = null, observationEdit,
     stressFlags, propertyHistoryEnabled, persistChecks, scoreValue, calculateOverallScore } = args;
@@ -268,6 +314,7 @@ async function confirmLockedRun(args, customerId, trx) {
       { knex: trx },
     ))
     : (await trx('lawn_assessments').where({ id: assessmentId }).update(update).returning('*'))[0];
+  assessment = await promoteUnavailablePhotosOnConfirm(trx, assessment, originalRun, decision.confirmed);
   if (persistChecks) {
     await persistChecks(assessment, trx);
     assessment = await trx('lawn_assessments').where({ id: assessmentId }).first();

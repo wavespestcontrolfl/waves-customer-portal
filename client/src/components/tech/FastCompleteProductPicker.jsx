@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/components/tech/FastCompleteProductPicker.jsx
 //
 // "+ Other product" on the Fast Complete sheet: any catalog product the
@@ -67,7 +68,7 @@ function ProductOption({ product, common, onSheet, onPick, waitingNote = null })
   return (
     <Button
       type="button"
-      variant="secondary"
+      variant="ghost"
       className="tech-visit-action tech-product-option"
       disabled={onSheet || waiting}
       onClick={() => { if (!waiting) onPick(product); }}
@@ -163,7 +164,6 @@ function InlineProductSearch({ line, products, waiting = NO_PRODUCTS, waitingNot
         enterKeyHint="search"
         autoComplete="off"
         className="tech-visit-control tech-product-search-input"
-        placeholder="Search products"
         disabled={locked}
         value={query}
         onChange={(event) => setQuery(event.target.value)}
@@ -253,7 +253,6 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
           enterKeyHint="search"
           autoComplete="off"
           className="tech-visit-control tech-product-search-input"
-          placeholder="Search name or ingredient…"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
         />
@@ -270,7 +269,7 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
       </div>
       {!results && lists.other.length > 0 && (
         <div className="tech-product-picker-foot">
-          <Button type="button" variant="secondary" className="tech-visit-action tech-visit-wide" onClick={() => setShowOther((on) => !on)}>
+          <Button type="button" variant="ghost" className="w-full" onClick={() => setShowOther((on) => !on)}>
             {showOther ? 'Hide other products' : 'Show other products'}
           </Button>
         </div>

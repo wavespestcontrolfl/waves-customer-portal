@@ -32,6 +32,7 @@ const CLEANUP_INSTRUCTIONS = [
   '- Keep every number, clock time, fraction, gate code, dollar amount, date, negation ("not", "no", "never"), and commitment exact.',
   '- Preserve existing paragraph breaks (blank lines). For multi-sentence SMS replies, insert a blank line at clear topic shifts (e.g. update -> question).',
   '- If a spoken name is a clear phonetic mishearing of one of the verified names below, use the verified spelling. Never invent a name that was not spoken.',
+  '- Keep remaining content words in the exact same order; never move negations or rephrase clauses.',
   '- Preserve the speaker\'s meaning and wording. Do not summarize, add facts, or add commentary.',
   '- Return ONLY the cleaned text.',
 ].join('\n');
@@ -69,12 +70,18 @@ function buildCleanupInstructions({ context, channel } = {}) {
   return lines.join('\n');
 }
 
-function isPlausibleCleanup(raw, cleaned) {
+function verifiedNamesFromContext(context) {
+  const customerNames = Array.isArray(context?.customerNames) ? context.customerNames : [];
+  const staffNames = Array.isArray(context?.staffNames) ? context.staffNames : [];
+  return [...customerNames, ...staffNames].filter(Boolean);
+}
+
+function isPlausibleCleanup(raw, cleaned, context = null) {
   if (!cleaned) return false;
   if (cleaned.length > Math.ceil(raw.length * 1.35) + 24) return false;
   if (cleaned.length < Math.floor(raw.length * 0.55)) return false;
   if (META_PREFIX_RE.test(cleaned) && !META_PREFIX_RE.test(raw)) return false;
-  if (!validateProtectedFacts(raw, cleaned)) return false;
+  if (!validateProtectedFacts(raw, cleaned, { verifiedNames: verifiedNamesFromContext(context) })) return false;
   return true;
 }
 
@@ -95,7 +102,7 @@ function buildCleanupPayload(raw, model, { context, channel }) {
   return payload;
 }
 
-function acceptCleanupCandidate(data, raw, channel) {
+function acceptCleanupCandidate(data, raw, channel, context = null) {
   if ((data?.status && data.status !== 'completed') || data?.incomplete_details) {
     logger.warn(`[dictation-cleanup] incomplete output status=${String(data?.status || 'unknown').slice(0, 30)} rawChars=${raw.length}`);
     recordDictationFailure('cleanup', `incomplete_${String(data?.status || 'unknown').slice(0, 20)}`);
@@ -103,7 +110,7 @@ function acceptCleanupCandidate(data, raw, channel) {
   }
   const rawCandidate = extractOutputText(data);
   const candidate = channel === 'sms' ? normalizeSmsPunctuation(rawCandidate) : rawCandidate;
-  if (!isPlausibleCleanup(raw, candidate)) {
+  if (!isPlausibleCleanup(raw, candidate, context)) {
     logger.warn(`[dictation-cleanup] rejected output rawChars=${raw.length} outChars=${candidate.length}`);
     return { text: raw, cleaned: false };
   }
@@ -114,7 +121,7 @@ function acceptCleanupCandidate(data, raw, channel) {
 }
 
 async function cleanupDictationTranscript(rawText, { fetchImpl = fetch, context = null, channel = 'general' } = {}) {
-  const raw = String(rawText || '').trim();
+  const raw = scrubPansDetailed(String(rawText || '')).text.trim();
   if (raw.length < MIN_CLEANUP_CHARS) return { text: raw, cleaned: false };
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) return { text: raw, cleaned: false };
@@ -138,7 +145,7 @@ async function cleanupDictationTranscript(rawText, { fetchImpl = fetch, context 
       recordDictationFailure('cleanup', `http_${resp.status}`);
       return { text: raw, cleaned: false };
     }
-    return acceptCleanupCandidate(await resp.json(), raw, channel);
+    return acceptCleanupCandidate(await resp.json(), raw, channel, context);
   } catch (err) {
     const errName = String(err?.name || 'Error').slice(0, 40);
     logger.warn(`[dictation-cleanup] failed name=${errName} rawChars=${raw.length}`);

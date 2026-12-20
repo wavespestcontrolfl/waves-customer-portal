@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { createPortal } from "react-dom";
 import useIsMobile from "../../../hooks/useIsMobile";
@@ -29,7 +31,7 @@ function EntriesAddAction({ mobileActionTarget, onAdd }) {
   );
 }
 
-export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = null }) {
+function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = null }) {
   const [entries, setEntries] = useState([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(0);
@@ -87,7 +89,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
 
   const handleVoid = useCallback(
     async (id) => {
-      if (!window.confirm("Void this entry?")) return;
+      if (!(await confirm("Void this entry?", { confirmLabel: "Void entry" }))) return;
       try {
         await adminFetch(`/admin/timetracking/entries/${id}`, {
           method: "DELETE",
@@ -101,7 +103,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
         showToast(`Void failed: ${e.data?.error || e.message}`);
       }
     },
-    [load],
+    [confirm, load],
   );
 
   // Returns the server's refusal (an approved or paid week, an entry changed
@@ -159,9 +161,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
           alignItems: "flex-end",
         }}
       >
-        {" "}
         <div style={{ minWidth: 120 }}>
-          {" "}
           <label
             style={{
               fontSize: 14,
@@ -293,14 +293,11 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
         </div>{" "}
       </div>
       {/* Entries table */}
-      <div style={{ overflowX: "auto" }}>
-        {" "}
+      <div className="ui-records-table staff-entries" style={{ overflowX: "auto" }}>
         <table
           style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}
         >
-          {" "}
           <thead>
-            {" "}
             <tr style={{ background: D.card }}>
               {[
                 "Date",
@@ -323,8 +320,8 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
           </thead>{" "}
           <tbody>
             {loading ? (
-              <tr>
-                <td
+              <tr className="ui-table-row">
+                <td className="ui-table-cell"
                   colSpan={11}
                   style={{ ...tdStyle, textAlign: "center", color: D.muted }}
                 >
@@ -332,8 +329,8 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
                 </td>
               </tr>
             ) : entries.length === 0 ? (
-              <tr>
-                <td
+              <tr className="ui-table-row">
+                <td className="ui-table-cell"
                   colSpan={11}
                   style={{ ...tdStyle, textAlign: "center", color: D.muted }}
                 >
@@ -342,19 +339,18 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
               </tr>
             ) : (
               entries.map((e) => (
-                <tr
+                <tr className="ui-table-row"
                   key={e.id}
                   style={{
                     borderBottom: `1px solid ${D.border}`,
                     opacity: e.status === "voided" ? 0.5 : 1,
                   }}
                 >
-                  {" "}
-                  <td style={tdStyle}>
+                  <td className="ui-table-cell" data-label="Date" style={tdStyle}>
                     {e.clock_in ? formatETDate(e.clock_in) : "--"}
                   </td>{" "}
-                  <td style={tdStyle}>{e.tech_name || "--"}</td>{" "}
-                  <td style={tdStyle}>
+                  <td className="ui-table-cell" data-label="Tech" style={tdStyle}>{e.tech_name || "--"}</td>{" "}
+                  <td className="ui-table-cell" data-label="Type" style={tdStyle}>
                     <span
                       style={sBadge(
                         tint(TYPE_COLORS[e.entry_type] || D.muted),
@@ -373,24 +369,24 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
                       </span>
                     )}
                   </td>{" "}
-                  <td style={{ ...tdStyle, fontFamily: MONO, fontSize: 14 }}>
+                  <td className="ui-table-cell" data-label="Clock In" style={{ ...tdStyle, fontFamily: MONO, fontSize: 14 }}>
                     {e.clock_in ? formatETTime(e.clock_in) : "--"}
                   </td>{" "}
-                  <td style={{ ...tdStyle, fontFamily: MONO, fontSize: 14 }}>
+                  <td className="ui-table-cell" data-label="Clock Out" style={{ ...tdStyle, fontFamily: MONO, fontSize: 14 }}>
                     {e.clock_out ? formatETTime(e.clock_out) : "--"}
                   </td>{" "}
-                  <td style={{ ...tdStyle, fontFamily: MONO }}>
+                  <td className="ui-table-cell" data-label="Duration" style={{ ...tdStyle, fontFamily: MONO }}>
                     {e.duration_minutes ? fmtHrs(e.duration_minutes) : "--"}
                   </td>{" "}
-                  <td style={tdStyle}>
+                  <td className="ui-table-cell" data-label="Customer" style={tdStyle}>
                     {e.customer_first_name
                       ? `${e.customer_first_name} ${e.customer_last_name || ""}`.trim()
                       : "--"}
                   </td>{" "}
-                  <td style={tdStyle}>
+                  <td className="ui-table-cell" data-label="Service" style={tdStyle}>
                     {e.service_type || e.job_service_type || "--"}
                   </td>{" "}
-                  <td
+                  <td className="ui-table-cell" data-label="Notes"
                     style={{
                       ...tdStyle,
                       maxWidth: 120,
@@ -401,7 +397,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
                   >
                     {e.notes || "--"}
                   </td>{" "}
-                  <td style={tdStyle}>
+                  <td className="ui-table-cell" data-label="Status" style={tdStyle}>
                     <span
                       style={sBadge(
                         tint(STATUS_COLORS[e.status] || D.muted),
@@ -419,10 +415,9 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
                       </span>
                     )}
                   </td>{" "}
-                  <td style={tdStyle}>
+                  <td className="ui-table-cell" style={tdStyle}>
                     {e.status !== "voided" && (
-                      <div style={{ display: "flex", gap: 4 }}>
-                        {" "}
+                      <div className="staff-entry-actions" style={{ display: "flex", gap: 4 }}>
                         <button
                           onClick={() => setEditModal(e)}
                           style={sBtn(D.teal, D.white)}
@@ -432,7 +427,7 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
                         </button>{" "}
                         <button
                           onClick={() => handleVoid(e.id)}
-                          style={sBtn("transparent", D.red)}
+                          style={sBtn("transparent", D.muted)}
                           title="Void"
                         >
                           Void
@@ -497,6 +492,9 @@ export function EntriesTab({ showToast, onOpenApprovals, mobileActionTarget = nu
     </div>
   );
 }
+
+const ConfirmedEntriesTab = withStaffConfirmation(EntriesTab);
+export { ConfirmedEntriesTab as EntriesTab };
 
 // A shift the technician never clocked: the admin enters the Eastern date and
 // start / end times; they are converted to instants here (the server takes

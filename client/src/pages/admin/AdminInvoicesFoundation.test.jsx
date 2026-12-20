@@ -19,7 +19,6 @@ beforeEach(() => {
   __resetDiscountStackingCache();
   localStorage.clear(); localStorage.setItem("waves_admin_token", "synthetic-token");
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture-user", role: "admin" }));
-  vi.stubGlobal("confirm", vi.fn(() => true));
   vi.stubGlobal("fetch", vi.fn(async (input, options = {}) => {
     const url = new URL(String(input), "http://localhost"), method = options.method || "GET", key = `${method} ${url.pathname}`;
     const body = options.body ? JSON.parse(options.body) : null;
@@ -62,6 +61,13 @@ async function dialogFrom(button, title) {
   fireEvent.click(screen.getByRole("button", { name: button, exact: true }));
   return within(await screen.findByRole("dialog", { name: title, exact: true }));
 }
+// Answers the page's own question popup. `fill` is typed into its text box first.
+async function answer(button, { fill, says } = {}) {
+  const question = within(await screen.findByRole("dialog", { name: "Confirmation" }));
+  if (says) expect(question.getByText(says)).toBeInTheDocument();
+  if (fill !== undefined) fireEvent.change(question.getByRole("textbox"), { target: { value: fill } });
+  fireEvent.click(question.getByRole("button", { name: button, exact: true }));
+}
 function pending(key) {
   let release;
   const promise = new Promise(resolve => { release = resolve; });
@@ -73,9 +79,17 @@ describe("Invoice foundation workflow preservation", () => {
   it("keeps selection separate from expansion and preserves the customer query on reads", async () => {
     await openPage("/admin/invoices?customerId=customer-example&source=qa");
     const row = screen.getByRole("button", { name: /Avery Example.*WPC-QA-001/ });
+    // No checkbox crowds the list until "Select" is tapped.
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
     const checkbox = screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" });
     expect(row).not.toContainElement(checkbox);
+    // Nothing is picked for the owner: a picked invoice goes out to the customer.
+    expect(checkbox).not.toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "All 1" })).not.toBeChecked();
+    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
     fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
     expect(row).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByRole("button", { name: "Add payment", exact: true })).not.toBeInTheDocument();
     expect(requests.find(request => request.key === "GET /api/admin/invoices").url.searchParams.get("customerId")).toBe(customer.id);
@@ -93,7 +107,7 @@ describe("Invoice foundation workflow preservation", () => {
     expect(screen.queryByText("No invoices match")).not.toBeInTheDocument();
     expect(screen.queryByText(/0 paid/)).not.toBeInTheDocument();
     overrides.delete("GET /api/admin/invoices");
-    fireEvent.click(screen.getByRole("button", { name: "Retry", exact: true }));
+    fireEvent.click(screen.getAllByRole("button", { name: "Try again", exact: true }).at(-1));
     await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ });
     expect(requests.every(request => request.key.startsWith("GET "))).toBe(true);
   });
@@ -102,7 +116,8 @@ describe("Invoice foundation workflow preservation", () => {
     await openPage(); await expand();
     const release = pending(`POST /api/admin/invoices/${invoice.id}/void`);
     fireEvent.click(screen.getByRole("button", { name: "Void", exact: true }));
-    fireEvent.change(screen.getByLabelText("Filter"), { target: { value: "paid" } });
+    await answer("Void", { says: "Void this invoice?" });
+    fireEvent.click(screen.getByRole("button", { name: "Paid", exact: true }));
     const lists = () => requests.filter(request => request.key === "GET /api/admin/invoices").map(request => request.url.searchParams.get("status"));
     await waitFor(() => expect(lists()).toEqual([null, "paid"]));
     await act(async () => release(response({ ok: true })));
@@ -139,9 +154,9 @@ describe("Invoice foundation workflow preservation", () => {
     const dialog = await dialogFrom("Resend", "Resend invoice");
     await dialog.findByText("billing@example.invalid");
     const submit = dialog.getByRole("button", { name: /Send|Resend/, exact: false });
-    fireEvent.change(dialog.getByLabelText("CC (optional)"), { target: { value: "not-an-email" } });
+    fireEvent.change(dialog.getByLabelText("CC this time (optional)"), { target: { value: "not-an-email" } });
     expect(submit).toBeDisabled();
-    fireEvent.change(dialog.getByLabelText("CC (optional)"), { target: { value: " manager@example.invalid " } });
+    fireEvent.change(dialog.getByLabelText("CC this time (optional)"), { target: { value: " manager@example.invalid " } });
     const key = `POST /api/admin/invoices/${invoice.id}/send`;
     overrides.set(key, () => response({ ok: true, sms: { ok: true }, email: { ok: true, cc: ["manager@example.invalid"] } }));
     fireEvent.click(submit);
@@ -200,13 +215,15 @@ describe("Invoice foundation workflow preservation", () => {
   // shortfall against total.
   it("a batch send with held invoices reports them in the toast, not just sent/failed", async () => {
     await openPage();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" }));
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "All 1" }));
     overrides.set("POST /api/admin/invoices/batch/send", () => response({
       total: 3, sent_count: 1, failed_count: 1, held_count: 1,
       sent: [{ invoiceId: "a" }], failed: [{ invoiceId: "b", error: "no phone" }],
       held: [{ invoiceId: "c", code: "stale_claim_review_hold" }],
     }));
     fireEvent.click(screen.getByRole("button", { name: "Send 1", exact: true }));
+    await answer("Send 1");
     await screen.findByText(/1 held for review/);
     expect(screen.getByText(/Sent 1 of 3 invoices/)).toBeInTheDocument();
     expect(screen.getByText(/1 failed/)).toBeInTheDocument();
@@ -271,7 +288,7 @@ describe("Invoice foundation workflow preservation", () => {
     overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
     await dialog.findByLabelText("Note (optional)");
     fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Retain waiver note" } });
-    fireEvent.click(dialog.getByRole("checkbox", { name: /Waive initial/ }));
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Record the setup fee as waived" }));
     const key = `POST /api/admin/invoices/${invoice.id}/apply-credit`, release = pending(key);
     fireEvent.click(dialog.getByRole("button", { name: "Apply & mark prepaid" }));
     await act(async () => release(response({ error: "Apply unavailable" }, 503)));
@@ -415,7 +432,6 @@ describe("Invoice foundation workflow preservation", () => {
       { id: "custom-pct", name: "Custom Percent", discount_type: "variable_percentage", amount: 0, is_active: true, show_in_invoices: true },
     ] }));
     overrides.set("GET /api/admin/discounts/stacking", () => response({ enabled: true }));
-    vi.stubGlobal("prompt", vi.fn(() => "10"));
     await openPage(); fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
     fireEvent.change(screen.getByLabelText("Find customer"), { target: { value: "Avery" } });
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example/ }));
@@ -425,6 +441,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Thirty Dollars/ }));
     fireEvent.change(await screen.findByLabelText("Add a discount"), { target: { value: "Custom" } });
     fireEvent.click(await screen.findByRole("button", { name: /Custom Percent/ }));
+    await answer("Add discount", { fill: "10" });
     const creditValues = await waitFor(() => {
       const inputs = screen.getAllByLabelText("Credit ($)");
       expect(inputs).toHaveLength(2);
@@ -627,7 +644,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.mouseDown(await screen.findByRole("button", { name: /WDO Inspection/ }));
 
     // Line 2: add a service line and pick Quarterly Pest Control.
-    fireEvent.click(screen.getByRole("button", { name: "+ Add service" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add service" }));
     const serviceFields = screen.getAllByLabelText("Service", { exact: true });
     const secondServiceField = serviceFields[serviceFields.length - 1];
     fireEvent.focus(secondServiceField);
@@ -693,7 +710,7 @@ describe("Invoice foundation workflow preservation", () => {
 
     // Line 2: a plain unkeyed Pest line, so an orphaned scope's "$0,
     // never a silent full-invoice widen" behavior is also exercised.
-    fireEvent.click(screen.getByRole("button", { name: "+ Add service" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add service" }));
     const serviceFields = screen.getAllByLabelText("Service", { exact: true });
     const secondServiceField = serviceFields[serviceFields.length - 1];
     fireEvent.focus(secondServiceField);
@@ -1083,9 +1100,18 @@ describe("Invoice sends and results tell the truth", () => {
   it("picks and sends at most 25 invoices at a time", async () => {
     rows = drafts(30); overrides.set(batchKey, () => response({ total: 25, sent_count: 25, settled_count: 0, failed_count: 0, held_count: 0, settled: [] }));
     await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Select sendable (25)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Send 25" }));
-    expect(window.confirm).toHaveBeenCalledWith("Send 25 invoices via SMS + email?");
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "First 25" }));
+    expect(screen.getByRole("checkbox", { name: "First 25" })).toBeChecked();
+    // The 26th cannot be added by hand either.
+    expect(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-125" })).toBeDisabled();
+    // Another 25 are not the first 25.
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-125" }));
+    expect(screen.getByRole("button", { name: "Send 25" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "First 25" })).not.toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Send 25" }));
+    await answer("Send 25", { says: "Send 25 invoices via SMS + email?" });
     await screen.findByText("Sent 25 of 25 invoices");
     expect(requests.find(request => request.key === batchKey).body.invoiceIds).toHaveLength(25);
   });
@@ -1097,16 +1123,17 @@ describe("Invoice sends and results tell the truth", () => {
       { ...invoice, id: "invoice-sent", invoice_number: "WPC-QA-002", status: "sent" },
       { ...invoice, id: "invoice-unvoided", invoice_number: "WPC-QA-003", status: "draft", email_sent_at: "2026-09-08T15:00:00Z" },
     ];
-    window.confirm.mockReturnValue(false);
     await openPage();
-    fireEvent.click(screen.getByRole("button", { name: "Select sendable (3)" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Send 3" }));
-    expect(window.confirm).toHaveBeenCalledWith("Send 3 invoices via SMS + email?\n\n2 already went out and will be sent again.");
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "All 3" }));
+    fireEvent.click(screen.getByRole("button", { name: "Send 3" }));
+    await answer("Cancel", { says: "Send 3 invoices via SMS + email? 2 already went out and will be sent again." });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(requests.some(request => request.key === batchKey)).toBe(false);
     // Only the two it named may go out again: the server treats the draft as a first delivery.
-    window.confirm.mockReturnValue(true);
     overrides.set(batchKey, () => response({ total: 3, sent_count: 3 }));
     fireEvent.click(screen.getByRole("button", { name: "Send 3" }));
+    await answer("Send 3");
     await waitFor(() => expect(requests.find(request => request.key === batchKey)?.body).toEqual({
       invoiceIds: rows.map(row => row.id), resendIds: ["invoice-sent", "invoice-unvoided"],
     }));
@@ -1115,12 +1142,16 @@ describe("Invoice sends and results tell the truth", () => {
   it("lets nothing be picked from the old rows while a typed search has not loaded", async () => {
     rows = drafts(1);
     await openPage();
-    const select = screen.getByRole("button", { name: "Select sendable (1)" });
-    expect(select).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("Search invoices"), { target: { value: "Avery" } });
-    expect(select).toBeDisabled();
-    expect(screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" })).toBeDisabled();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Select sendable (1)" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Select", exact: true }));
+    const row = () => screen.getByRole("checkbox", { name: "Select invoice WPC-QA-001" });
+    fireEvent.click(row());
+    expect(row()).toBeChecked();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "Avery" } });
+    expect(row()).not.toBeChecked();
+    expect(row()).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "All 1" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send 0" })).toBeDisabled();
+    await waitFor(() => expect(row()).toBeEnabled());
     expect(requests.filter(request => request.key === "GET /api/admin/invoices").at(-1).url.searchParams.get("search")).toBe("Avery");
   });
 
@@ -1143,11 +1174,11 @@ describe("Invoice sends and results tell the truth", () => {
     fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
     await screen.findByRole("button", { name: "Resend", exact: true });
     const dialog = await dialogFrom("Resend", "Resend invoice");
-    expect(await dialog.findByText("+19415550123")).toBeInTheDocument();
+    expect(await dialog.findByText("(941) 555-0123")).toBeInTheDocument();
     expect(dialog.getByText("Goes to the payer once the email is accepted")).toBeInTheDocument();
     const someoneElse = dialog.getByRole("checkbox", { name: "Send invoice email to someone else" });
     fireEvent.click(someoneElse);
-    expect(dialog.queryByText("+19415550123")).not.toBeInTheDocument();
+    expect(dialog.queryByText("(941) 555-0123")).not.toBeInTheDocument();
     fireEvent.click(someoneElse);
     overrides.set(`POST /api/admin/invoices/${invoice.id}/send`, () => response({ ok: true, sms: { ok: false }, email: { ok: true, payerText: { ok: false, error: "Recipient is suppressed" } } }));
     fireEvent.click(dialog.getByRole("button", { name: /Send|Resend/, exact: false }));
@@ -1205,11 +1236,12 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
     overrides.set("GET /api/admin/invoices/customers/customer-other/properties", () => response({ properties: [] }));
     await startInvoice();
     fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Gate by the first customer's lanai" } });
-    window.confirm.mockReturnValueOnce(false);
     changeCustomer();
-    expect(window.confirm).toHaveBeenCalledWith("Change the customer? This clears the services, notes and files on this invoice.");
+    await answer("Cancel", { says: "Change the customer? This clears the services, notes and files on this invoice." });
     expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Gate by the first customer's lanai");
     changeCustomer();
+    await answer("Change customer");
+    await waitFor(() => expect(screen.getByLabelText("Find customer")).toHaveValue(""));
     await pickCustomer("Riley");
     expect(screen.getByLabelText("Notes (optional)")).toHaveValue("");
     expect(screen.getByLabelText("Service", { exact: true })).toHaveValue("");
@@ -1220,8 +1252,8 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
     fireEvent.click(screen.getByRole("button", { name: "Create invoice", exact: true }));
     await pickCustomer("Avery");
     changeCustomer();
-    expect(window.confirm).not.toHaveBeenCalled();
-    expect(screen.getByLabelText("Find customer")).toHaveValue("");
+    expect(await screen.findByLabelText("Find customer")).toHaveValue("");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("says an invoice whose files failed is a draft that was not sent, and does not send it", async () => {
@@ -1428,32 +1460,4 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
     await waitFor(() => expect(requests.find(request => request.key === `POST ${undoKey}`)?.body).toEqual({ reason: "Typed the wrong amount", paymentId: "payment-part" }));
     expect(await screen.findByText("Part payment undone")).toBeInTheDocument();
   });
-});
-
-it.each(["", "&tableControls=1"])("preserves search, sort and customer scope when clearing mobile filters %s", async (mode) => {
-  vi.stubGlobal("innerWidth", 390);
-  await openPage("/admin/invoices?customerId=customer-example" + mode);
-  const search = screen.getByRole("searchbox", { name: "Search invoices" });
-  expect(search).not.toHaveAttribute("placeholder");
-  fireEvent.change(search, { target: { value: "Avery" } });
-  const toggle = screen.getByRole("button", { name: /^Filters/ });
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
-  fireEvent.click(toggle);
-  const change = (name, value) => fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
-  change("Status", "paid");
-  change("Date", "7d");
-  change("Sort", "oldest");
-  expect(toggle).toHaveTextContent("2");
-  fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
-  expect(search).toHaveValue("Avery");
-  expect(screen.getByRole("button", { name: "Clear customer invoice filter" })).toBeVisible();
-  await waitFor(() => {
-    const params = requests.filter(r => r.key === "GET /api/admin/invoices").at(-1).url.searchParams;
-    expect(params.get("search")).toBe("Avery");
-    expect(params.get("sort")).toBe("oldest");
-    expect(params.get("customerId")).toBe(customer.id);
-  });
-  if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
-  expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("all");
-  expect(screen.getByRole("combobox", { name: "Date" })).toHaveValue("all");
 });

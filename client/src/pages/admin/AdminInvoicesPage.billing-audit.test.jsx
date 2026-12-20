@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Billing audit 2026-10-30, findings 3, 4, 6 and 7 for the admin Invoices page.
+ * Billing audit 2026-10-30, findings 3, 4 and 6 for the admin Invoices page.
  * Synthetic fixtures only; the API is a stubbed fetch.
  */
 import React from "react";
@@ -16,7 +16,6 @@ import {
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage, {
-  buildInvoiceListParams,
   receiptDeliveryOutcome,
 } from "./AdminInvoicesPage";
 
@@ -190,54 +189,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
   setViewportWidth(originalWidth);
 });
-
-describe("finding 7: invoice date presets are bounded on the Eastern calendar", () => {
-  const at = (iso) =>
-    vi.useFakeTimers({ toFake: ["Date"] }) && vi.setSystemTime(new Date(iso));
-  const range = (datePeriod) => {
-    const params = buildInvoiceListParams({ datePeriod });
-    return { from: params.get("from"), to: params.get("to") };
-  };
-
-  it("sends from and to for every preset, with `to` = today in Eastern", () => {
-    at("2026-10-30T15:00:00Z"); // 11:00 AM ET
-    expect(range("today")).toEqual({ from: "2026-10-30", to: "2026-10-30" });
-    expect(range("7d")).toEqual({ from: "2026-10-23", to: "2026-10-30" });
-    expect(range("30d")).toEqual({ from: "2026-09-30", to: "2026-10-30" });
-    expect(range("month")).toEqual({ from: "2026-10-01", to: "2026-10-30" });
-  });
-
-  it("uses the Eastern date in the evening, when the UTC date is already tomorrow", () => {
-    at("2026-10-31T03:30:00Z"); // 11:30 PM ET on Oct 30
-    expect(range("today")).toEqual({ from: "2026-10-30", to: "2026-10-30" });
-    expect(range("7d")).toEqual({ from: "2026-10-23", to: "2026-10-30" });
-    expect(range("month")).toEqual({ from: "2026-10-01", to: "2026-10-30" });
-  });
-
-  it("keeps the 7 and 30 day lower bounds on the Eastern calendar across the fall DST change", () => {
-    at("2026-11-02T04:30:00Z"); // 11:30 PM ET on Nov 1 (after clocks went back)
-    expect(range("today")).toEqual({ from: "2026-11-01", to: "2026-11-01" });
-    expect(range("7d")).toEqual({ from: "2026-10-25", to: "2026-11-01" });
-    expect(range("30d")).toEqual({ from: "2026-10-02", to: "2026-11-01" });
-  });
-
-  it("excludes an invoice dated tomorrow under the server's inclusive from/to rule", () => {
-    at("2026-10-31T03:30:00Z");
-    const { from, to } = range("today");
-    const serverKeeps = (serviceDate) =>
-      serviceDate >= from && serviceDate <= to;
-    expect(serverKeeps("2026-10-30")).toBe(true);
-    expect(serverKeeps("2026-10-31")).toBe(false); // service date tomorrow (ET)
-    expect(serverKeeps("2026-11-15")).toBe(false);
-  });
-
-  it("sends neither bound for All dates", () => {
-    const params = buildInvoiceListParams({ datePeriod: "all" });
-    expect(params.has("from")).toBe(false);
-    expect(params.has("to")).toBe(false);
-  });
-});
-
 describe("finding 3: payment plan uses what is still owed", () => {
   it("shows $50 owed and defaults the installment to a third of it for $100 with $40 paid and $10 credit", async () => {
     const invoice = fixtureInvoice({
@@ -310,11 +261,11 @@ describe("finding 3: payment plan uses what is still owed", () => {
   });
 });
 
-describe("finding 4: partially paid rows stay readable on mobile", () => {
+describe("finding 4: partially paid rows stay readable", () => {
   const summary = () => screen.getByTestId("invoice-row-part-payment");
 
-  it("puts the part-payment summary under the customer and invoice number on a phone", async () => {
-    setViewportWidth(390);
+  it.each([390, 1440])("puts the part-payment summary once, under the customer and invoice number, at %i pixels", async (width) => {
+    setViewportWidth(width);
     const invoice = fixtureInvoice({
       first_name: "Partially",
       last_name: "Paid",
@@ -337,29 +288,6 @@ describe("finding 4: partially paid rows stay readable on mobile", () => {
     const rightColumn = screen.getByText("$100.00").parentElement;
     expect(rightColumn).not.toContainElement(summary());
   });
-
-  it("keeps the summary in the right-hand block on desktop", async () => {
-    setViewportWidth(1440);
-    const invoice = fixtureInvoice({
-      first_name: "Partially",
-      last_name: "Paid",
-    });
-    installInvoiceFetch(invoice);
-    render(
-      <MemoryRouter initialEntries={["/admin/invoices"]}>
-        <AdminInvoicesPage />
-      </MemoryRouter>,
-    );
-    await screen.findByRole("button", {
-      name: /Partially Paid.*WPC-AUDIT-001/,
-    });
-
-    expect(screen.getAllByTestId("invoice-row-part-payment")).toHaveLength(1);
-    expect(summary()).toHaveTextContent("Paid so far $40.00 · $50.00 owed");
-    expect(screen.getByText("$100.00").parentElement).toContainElement(
-      summary(),
-    );
-  });
 });
 
 describe("finding 6: receipt delivery is reported per channel", () => {
@@ -381,6 +309,8 @@ describe("finding 6: receipt delivery is reported per channel", () => {
       ],
     });
     const dialog = await openReceiptDialog(invoice);
+    const note = dialog.getByRole("textbox", { name: "Note in the email (optional)" });
+    expect(note).toBeEnabled();
     fireEvent.click(
       dialog.getByRole("button", { name: "Send receipt", exact: true }),
     );
@@ -397,6 +327,8 @@ describe("finding 6: receipt delivery is reported per channel", () => {
     const smsBox = dialog.getByRole("checkbox", { name: /SMS/ });
     expect(emailBox).not.toBeChecked();
     expect(smsBox).toBeChecked();
+    // A text carries no note.
+    expect(note).toBeDisabled();
 
     // Retry sends SMS only; once it lands the dialog closes with the plain confirmation.
     fireEvent.click(

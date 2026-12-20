@@ -70,13 +70,20 @@ describe('dictation-cleanup', () => {
     expect(body.instructions).toContain('Toma Popescu');
     expect(body.instructions).toContain('Channel: Customer SMS reply');
 
-    // Rejects cleanup if it alters a protected dollar amount, gate code, or negation.
+    // Rejects cleanup if it alters a protected dollar amount, drops a negation, or swaps negation order.
     const badPriceFetch = jest.fn(async () => ({
       ok: true,
       json: async () => ({ status: 'completed', output_text: 'The quote is $61.00 and I did treat the yard.' }),
     }));
     const rawFact = 'The quote is $61.33 and I did not treat the yard.';
     expect(await cleanupDictationTranscript(rawFact, { fetchImpl: badPriceFetch })).toEqual({ text: rawFact, cleaned: false });
+
+    const swappedNegFetch = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({ status: 'completed', output_text: 'Treat front. Do not treat back.' }),
+    }));
+    const rawOrder = 'Do not treat front. Treat back.';
+    expect(await cleanupDictationTranscript(rawOrder, { fetchImpl: swappedNegFetch })).toEqual({ text: rawOrder, cleaned: false });
   });
 
   test('rejects incomplete responses with partial text and returns the full original transcript', async () => {
@@ -122,6 +129,7 @@ describe('dictation-cleanup', () => {
   test('extracts nested output[].content[].text and validates plausibility', () => {
     expect(_extractOutputText({ output: [{ content: [{ text: 'Clean note.' }] }] })).toBe('Clean note.');
     expect(_isPlausibleCleanup('short raw note here', '')).toBe(false);
-    expect(_isPlausibleCleanup('short raw note here', 'Clean note.')).toBe(true);
+    expect(_isPlausibleCleanup('short raw note here', 'Clean note.')).toBe(false);
+    expect(_isPlausibleCleanup('um short raw note here', 'Short raw note here.')).toBe(true);
   });
 });
