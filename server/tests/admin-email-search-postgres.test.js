@@ -31,10 +31,13 @@ jest.setTimeout(30000);
   let database;
   let server;
   const schema = `email_search_${randomUUID().replaceAll('-', '')}`;
-  const list = async (params) => {
+  const read = async (params) => {
     const res = await fetch(`http://127.0.0.1:${server.address().port}/email/inbox?${new URLSearchParams(params)}`);
-    const body = await res.json();
     expect(res.status).toBe(200);
+    return res.json();
+  };
+  const list = async (params) => {
+    const body = await read(params);
     expect(body.total).toBe(body.emails.length);
     return body.emails.map((email) => email.gmail_id).sort();
   };
@@ -45,7 +48,7 @@ jest.setTimeout(30000);
     await database.schema.createTable('emails', (t) => {
       t.uuid('id').primary().defaultTo(database.raw('gen_random_uuid()'));
       ['gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'reply_to', 'subject', 'snippet', 'classification', 'auto_action'].forEach((name) => t.string(name));
-      ['to_address', 'body_text'].forEach((name) => t.text(name));
+      ['to_address', 'body_text', 'body_html'].forEach((name) => t.text(name));
       ['has_attachments', 'is_read', 'is_starred', 'is_archived'].forEach((name) => t.boolean(name).defaultTo(false));
       ['extracted_data', 'label_ids'].forEach((name) => t.jsonb(name));
       ['customer_id', 'expense_id'].forEach((name) => t.uuid(name));
@@ -66,6 +69,10 @@ jest.setTimeout(30000);
       mail('short-word', { body_text: 'We are going to rake by noon' }),
       mail('sent', { is_archived: true, label_ids: JSON.stringify(['SENT']), gmail_thread_id: 'thread-1', body_text: 'Sent words about palmetto' }),
       mail('draft', { is_archived: true, label_ids: JSON.stringify(['DRAFT']), gmail_thread_id: 'thread-1', body_text: 'Draft words about palmetto' }),
+      mail('html', { body_html: '<html><head><STYLE type="text/css"><!-- p > b { margin: 0 } --></style></head><body><a href="https://shop.example.invalid/track">Your <b>bromeliad</b> order</a><style>.x{}</style> shipped, kit 4.50 (new)</body></html>' }),
+      mail('html-other', { body_html: '<p>Batch 4x50</p>' }),
+      mail('html-sent', { is_archived: true, label_ids: JSON.stringify(['SENT']), body_html: '<div>We moved the bromeliad bed</div>' }),
+      mail('html-put-away', { is_archived: true, body_html: '<div>Old bromeliad offer</div>' }),
       mail('spam', { is_archived: true, label_ids: JSON.stringify(['SPAM']) }),
       mail('trashed', { is_archived: true, label_ids: JSON.stringify(['TRASH', 'IMPORTANT']) }),
     ]);
@@ -87,13 +94,30 @@ jest.setTimeout(30000);
     ['part of a label word, which is not a label', 'invo', []],
     ['a word of two letters', 'rake by', ['short-word']],
     ['a percent sign, as plain text', '100%', []],
+    ['words of mail that has only HTML', 'bromeliad shipped', ['html']],
+    ['a dot in such mail as a plain dot', '4.50', ['html']],
+    ['no style rule of such mail', 'margin', []],
+    ['no link address of such mail', 'shop.example.invalid', []],
   ])('search finds %s', async (_label, search, found) => {
     expect(await list({ search })).toEqual(found);
   });
 
   test('Archived lists mail that was put away, and a search there finds sent mail too', async () => {
-    expect(await list({ is_archived: 'true' })).toEqual(['hold', 'hold-unfinished', 'put-away', 'put-away-auto']);
+    expect(await list({ is_archived: 'true' })).toEqual(['hold', 'hold-unfinished', 'html-put-away', 'put-away', 'put-away-auto']);
     expect(await list({ is_archived: 'true', search: 'palmetto' })).toEqual(['sent']);
+  });
+
+  // Reading the HTML of the whole archive takes far too long; old HTML-only mail is found by people, subject and first words.
+  test('a search in Archived reads the HTML of our own replies only', async () => {
+    expect(await list({ is_archived: 'true', search: 'bromeliad' })).toEqual(['html-sent']);
+  });
+
+  test('every page carries the whole count, also one past the last', async () => {
+    const first = await read({ limit: 2 });
+    expect([first.emails.length, first.total]).toEqual([2, 7]);
+    expect(Object.keys(first.emails[0])).not.toContain('total');
+    expect(await read({ limit: 2, page: 9 })).toMatchObject({ emails: [], total: 7 });
+    expect(await read({ search: 'nothing has this word' })).toMatchObject({ emails: [], total: 0 });
   });
 
   test('a conversation shows what was sent, and never an unsent draft', async () => {

@@ -38,6 +38,7 @@ function chainFor(table, preds = []) {
   let op = 'select';
   let value;
   let first = false;
+  let counted = false;
   const rows = () => tables[table].filter((row) => preds.every((p) => p(row)));
   const chain = {
     where(a, b, c) {
@@ -57,13 +58,14 @@ function chainFor(table, preds = []) {
     orderBy() { return chain; },
     offset() { return chain; },
     limit() { return chain; },
-    select() { return chain; },
+    // The inbox list asks for its columns and the whole count on each row.
+    select(columns) { counted = Array.isArray(columns); return chain; },
     then(resolve, reject) {
       return Promise.resolve().then(() => {
         const matched = rows();
         if (op === 'update') { matched.forEach((row) => Object.assign(row, value)); return matched.length; }
         if (op === 'count') return [{ count: String(matched.length) }];
-        return first ? (matched[0] ? { ...matched[0] } : undefined) : matched.map((row) => ({ ...row }));
+        return first ? (matched[0] ? { ...matched[0] } : undefined) : matched.map((row) => ({ ...row, ...(counted && { total: matched.length }) }));
       }).then(resolve, reject);
     },
   };
@@ -82,6 +84,7 @@ function installDb() {
     if (!(table in tables)) throw new Error(`Unexpected table ${table}`);
     return chainFor(table);
   });
+  db.raw = (sql) => sql;
 }
 
 const handler = (method, path) => router.stack

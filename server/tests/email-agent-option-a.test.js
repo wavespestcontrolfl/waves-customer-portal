@@ -257,8 +257,7 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
     const state = setupDb({
       select: {
         emails: [
-          [{ count: '1' }],
-          [{ id: 'q-1', subject: 'Cold pitch', auto_action: 'spam_quarantined', is_archived: true }],
+          [{ id: 'q-1', subject: 'Cold pitch', auto_action: 'spam_quarantined', is_archived: true, total: 1 }],
         ],
       },
     });
@@ -267,7 +266,7 @@ describe('Option A — Spam Hold inbox route, stats, and vendor matching', () =>
       const res = await getJson(port, '/api/admin/email/inbox?category=quarantine&is_archived=false');
       expect(res.status).toBe(200);
       expect(res.body.total).toBe(1);
-      expect(res.body.emails[0].id).toBe('q-1');
+      expect(res.body.emails).toEqual([{ id: 'q-1', subject: 'Cold pitch', auto_action: 'spam_quarantined', is_archived: true }]);
       expect(state.wheres.find((w) => w.args[0] === 'auto_action').args[1]).toEqual(['spam_quarantined', 'spam_quarantine_ambiguous', 'spam_reclass_retry']);
       expect(state.wheres.some((w) => w.args[0] === 'is_archived')).toBe(false);
     } finally {

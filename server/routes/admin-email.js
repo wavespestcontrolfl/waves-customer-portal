@@ -52,6 +52,28 @@ const NOT_A_DRAFT_SQL = `NOT ${hasLabelSql('DRAFT')}`;
 const PUT_AWAY_SQL = `NOT ${hasLabelSql('SENT', 'SPAM', 'TRASH')}`;
 // A whole word of the mail's label ("invoice", "leads", "complaints") finds that mail.
 const LABEL_SEARCH_SQL = "regexp_replace(lower(btrim(?::text, '%')), 's$', '') = ANY (string_to_array(COALESCE(emails.classification, ''), '_'))";
+// HTML-only mail has no text part: a search word is found between the tags, not inside a tag or a style rule.
+// Inbox mail and our own replies only, since the whole archive takes far too long. The cheap checks stand first.
+const SEARCH_WORD_REGEX_SQL = "regexp_replace(regexp_replace(?::text, '^%|%$', '', 'g'), '([.+*\\?()[\\]{}|^$])', '\\\\\\1', 'g')";
+const HTML_WORDS_SQL = `(COALESCE(emails.body_text, '') = '' AND (NOT emails.is_archived OR ${hasLabelSql('SENT')})
+  AND emails.body_html ~* ('>[^<]*' || ${SEARCH_WORD_REGEX_SQL} || '[^<]*<(\\?!/style)'))`;
+const LIST_COLUMNS = ['id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address',
+  'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
+  'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id'];
+// One read gives the page and the count: a search reads every message, so it must not run twice.
+async function readListPage(query, { offset, limit }) {
+  const rows = await query.clone()
+    .orderBy('received_at', 'desc')
+    .offset(offset)
+    .limit(limit)
+    .select([...LIST_COLUMNS, db.raw('count(*) OVER ()::int AS total')]);
+  if (!rows.length && offset) {
+    // Past the last page no row carries the count, and the pager needs it to lead back.
+    const [{ count }] = await query.count('* as count');
+    return { emails: [], total: parseInt(count) };
+  }
+  return { emails: rows.map(({ total, ...email }) => email), total: rows[0]?.total || 0 };
+}
 // "Today" is the Eastern day: the server runs in UTC, where local midnight
 // is 8 PM (EDT) or 7 PM (EST) the evening before.
 const etMidnight = () => parseETDateTime(`${etDateString()}T00:00:00`);
@@ -214,22 +236,13 @@ router.get('/inbox', async (req, res) => {
     if (search) {
       query = applyListSearch(query, search, {
         textExprs: ['emails.subject', 'emails.from_name', 'emails.from_address', 'emails.to_address', 'emails.reply_to', 'emails.snippet'],
-        unitExistsSqls: [LABEL_SEARCH_SQL, 'emails.body_text ILIKE ?'],
+        unitExistsSqls: [LABEL_SEARCH_SQL, 'emails.body_text ILIKE ?', HTML_WORDS_SQL],
       });
     }
 
-    const [[{ count }], emails] = await Promise.all([
-      query.clone().count('* as count'),
-      query.clone()
-        .orderBy('received_at', 'desc')
-        .offset(offset)
-        .limit(parsedLimit)
-        .select('id', 'gmail_id', 'gmail_thread_id', 'from_address', 'from_name', 'to_address',
-          'reply_to', 'subject', 'snippet', 'has_attachments', 'received_at', 'is_read', 'is_starred',
-          'is_archived', 'classification', 'extracted_data', 'customer_id', 'auto_action', 'expense_id'),
-    ]);
+    const { emails, total } = await readListPage(query, { offset, limit: parsedLimit });
 
-    res.json({ emails, total: parseInt(count), page: parsedPage, limit: parsedLimit });
+    res.json({ emails, total, page: parsedPage, limit: parsedLimit });
   } catch (err) {
     logger.error(`[email] Inbox error: ${err.message}`);
     res.status(500).json({ error: err.message });
