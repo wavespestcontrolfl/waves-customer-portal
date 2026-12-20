@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Invoices — "Edit address" on one invoice (any status, paid included).
 //
 // Loads the address the invoice's documents currently display
@@ -81,8 +82,8 @@ export default function InvoiceAddressDialog({ invoice, onClose, onSaved }) {
         <Field label="Street (include any unit or suite)" className="min-w-0">
           <Input value={form.address_line1} onChange={set("address_line1")} disabled={loading || saving} autoComplete="off" />
         </Field>
-        <div className="grid grid-cols-[1fr_5rem_7rem] gap-3">
-          <Field label="City" className="min-w-0">
+        <div className="grid grid-cols-2 sm:grid-cols-[1fr_5rem_7rem] gap-3">
+          <Field label="City" className="min-w-0 col-span-2 sm:col-span-1">
             <Input value={form.city} onChange={set("city")} disabled={loading || saving} autoComplete="off" />
           </Field>
           <Field label="State" className="min-w-0">
@@ -92,11 +93,11 @@ export default function InvoiceAddressDialog({ invoice, onClose, onSaved }) {
             <Input value={form.zip} onChange={set("zip")} maxLength={10} inputMode="numeric" disabled={loading || saving} autoComplete="off" />
           </Field>
         </div>
-        <div className="flex justify-end gap-2">
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
+        <div className="grid grid-cols-2 gap-2">
+          <Button variant="ghost" className="w-full" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button onClick={save} disabled={loading || saving || !complete}>
+          <Button className="w-full" onClick={save} disabled={loading || saving || !complete}>
             {saving ? "Saving…" : "Save address"}
           </Button>
         </div>

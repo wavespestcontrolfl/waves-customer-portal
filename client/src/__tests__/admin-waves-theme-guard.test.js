@@ -16,9 +16,12 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
+  'components/admin/AccessCodePanels.jsx',
+  'components/admin/CommunityGatesPanel.jsx',
   'components/admin/LeadFollowUpPanel.jsx',
   'components/techRewards/Scoreboard.jsx',
   'components/techRewards/TechLeanScoreboardCards.jsx',
+  'pages/admin/NeighborhoodGateCodesPage.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');

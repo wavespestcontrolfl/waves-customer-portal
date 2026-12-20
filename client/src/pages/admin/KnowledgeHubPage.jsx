@@ -182,7 +182,7 @@ export default function KnowledgeHubPage() {
         }}
       />
 
-      <AdminCommandHeader
+      <AdminCommandHeader hideSectionPicker
         variant="workspace"
         title="Knowledge"
         icon={Library}

@@ -47,7 +47,7 @@ import {
 import { lazyPanel } from "../../components/LazyPanel";
 import { buildOnSiteMessageTarget } from "../../components/schedule/OnSiteContactRow";
 import { createPortal } from "react-dom";
-import { useOutletContext, useSearchParams } from "react-router-dom";
+import { Link, useOutletContext, useSearchParams } from "react-router-dom";
 import {
   DispatchOfflineBanner,
   blockOfflineEnRoute,
@@ -432,6 +432,32 @@ const holdRowToReschedule = (row) => ({
   technicianId: row.technicianId, estimatedDuration: row.estimatedDuration, heldAt: row.heldAt,
 });
 
+// Opened from Notifications. Keep the calendar unmounted so visit links
+// start on the requested date and no date changes poll these office lists.
+export function ScheduleFollowUps() {
+  const [moving, setMoving] = useState(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  return (
+    <section className="mx-auto max-w-3xl text-14 text-ink-secondary">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h1 className="m-0 text-xl font-semibold text-zinc-900">Schedule follow-ups</h1>
+        <Link className="text-14 u-focus-ring" to="/admin/dispatch?tab=schedule">Back to Schedule</Link>
+      </div>
+      <ForgottenMoneyStrip enabled refreshKey={refreshKey} />
+      <GateCoverageBanner enabled refreshKey={refreshKey} />
+      <OnHoldStrip enabled refreshKey={refreshKey} onReschedule={(row) => setMoving(holdRowToReschedule(row))} />
+      {moving && (
+        <Suspense fallback={<div role="status">Opening visit…</div>}>
+          <RescheduleModal service={moving} onClose={() => setMoving(null)} onRescheduled={() => {
+            setMoving(null);
+            setRefreshKey((k) => k + 1);
+          }} />
+        </Suspense>
+      )}
+    </section>
+  );
+}
+
 // Hold automatic out-of-date tab reloads while any visit completion, closeout,
 // checkout, or tender sheet is open on the Schedule page (P1-21).
 function useDispatchVisitStepReloadHold(values) {
@@ -451,14 +477,14 @@ function phoneStopActions({ compactDay, services, date, stopMenuService, technic
   return { visit, technicians, onProtocol, onEnRoute: isToday(date) ? null : onEnRoute, onRefresh };
 }
 
-function DispatchDateControls({ phoneDay, inlineToday, date, dateHeader, setDate, activeTab, setActiveTab, viewMode,
+function DispatchDateControls({ phoneDay, date, dateHeader, setDate, activeTab, setActiveTab, viewMode,
   setViewMode, isMobile, shiftDate, onAppointment, children }) {
   const changeView = (mode) => {
     setViewMode(mode);
     if (mode === "day") setActiveTab("board");
   };
   if (phoneDay) return (
-    <PhoneScheduleDay inlineToday={inlineToday} date={date} onSelect={setDate} onShiftDay={shiftDate}
+    <PhoneScheduleDay date={date} onSelect={setDate} onShiftDay={shiftDate}
       onWeek={() => changeView("week")} onAppointment={onAppointment}>
       {children}
     </PhoneScheduleDay>
@@ -1544,7 +1570,6 @@ export default function DispatchPageV2({
     viewMode, activeTab, date, dataDate: safeData.date, loading, error, offlineSnapshotAt, verifiedRole,
     services, compactDay, owesCompletion: completionResumeMarked,
   });
-  const inlineToday = Boolean(routeLayout.inlineVisit);
   const techSummary = safeData.techSummary || [];
   const technicians = safeData.technicians || [];
   const reminderCtx = buildDispatchReminderProps({ remindersState, safeData, date, isMobile, dayLayout, technicians, services, isAdminRole, verifiedRole, adminFetch, setScheduleRefreshKey, fetchSchedule, setEditingReminder, onReassignError: setError });
@@ -1784,11 +1809,11 @@ export default function DispatchPageV2({
 
       <RouteFocus
         layout={routeLayout} date={date} verifiedRole={verifiedRole}
-        isMobile={isMobile} services={services} onReviewVisit={reviewMobileStop} onShiftDay={shiftDate}
+        isMobile={isMobile} services={services} onReviewVisit={reviewMobileStop}
         onViewStop={editBoardVisit} onMessage={openCustomerMessages} onOpenStopMenu={setStopMenuService}
-        unread={outlet?.unreadConversations} owesCompletion={completionResumeMarked}
+        owesCompletion={completionResumeMarked}
       >
-      <DispatchDateControls inlineToday={inlineToday} phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
+      <DispatchDateControls phoneDay={phoneDay} date={date} dateHeader={dateHeader} setDate={setDate}
         activeTab={activeTab} setActiveTab={setActiveTab} viewMode={viewMode} setViewMode={setViewMode}
         isMobile={isMobile} shiftDate={shiftDate} onAppointment={handleClientSearchSelect}>
         <RainOutRouteButton verifiedRole={verifiedRole} enabled={safeData.rainoutBatchMover}
@@ -2072,7 +2097,6 @@ export default function DispatchPageV2({
         document.body,
       )}
       <DispatchStagedHoldStrip services={services} operatorId={fastCompleteOperatorId} request={adminFetch} onOpenService={handleComplete} onCommitted={refreshScheduleSilently} />
-      <ForgottenMoneyStrip enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} /><GateCoverageBanner enabled={verifiedRole === "admin"} refreshKey={scheduleRefreshKey} />
       {viewMode === "day" && verifiedRole === "admin" && <RecurringAlertsBannerV2 />}
 
       {/* Non-board tabs — V2 monochrome panels (Protocols). */}
@@ -2092,11 +2116,6 @@ export default function DispatchPageV2({
       {onDayBoard && (
         <div className="flex flex-col">
           <ScheduleStatusBar hidden={isMobile} weather={{ weatherTemp, windSpeed, rainProbability, sprayStatus, zoneRainAlerts, zoneLabels }} />
-          {/* GATE_VISIT_HOLD: held visits drop below route stops on mobile so they do not push today's next stop down. */}
-          <div className="order-last mt-3 md:order-none md:mt-0">
-            <OnHoldStrip enabled={verifiedRole === "admin" && safeData.visitHold === true} refreshKey={scheduleRefreshKey}
-              onChanged={() => fetchSchedule(date, { silent: true })} onReschedule={(row) => setRescheduleService(holdRowToReschedule(row))} />
-          </div>
           <HeldVisitsStrip heldVisits={heldVisits} onBook={bookHeldVisit} onDismiss={dismissHeldVisit} />
           <CalendarRemindersStrip
             date={date} isAdmin={isAdminRole} currentUserId={fastCompleteOperatorId} request={adminFetch}

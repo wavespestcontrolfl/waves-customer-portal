@@ -17,7 +17,7 @@ const SECTIONS = [
   { key: 'species', label: 'Pest ID' },
 ];
 
-function flattenReference(data) {
+function flattenReference(data, displayedPrograms = []) {
   const articles = (data.articles || []).map((item) => ({
     uid: `article:${item.id}`,
     kind: 'articles',
@@ -27,7 +27,7 @@ function flattenReference(data) {
     searchText: [item.title, item.category, item.summary, item.content, ...(item.tags || [])].join(' ').toLowerCase(),
     data: item,
   }));
-  const protocols = (data.protocols || []).map((item) => ({
+  const protocols = (data.protocols || []).filter(p => !displayedPrograms.includes(p.id)).map((item) => ({
     uid: `protocol:${item.id}`,
     kind: 'protocols',
     badge: 'Protocol',
@@ -356,6 +356,7 @@ export default function TechFieldReferencePage() {
   const [section, setSection] = useState('all');
   const [query, setQuery] = useState('');
   const [expandedId, setExpandedId] = useState(null);
+  const [glanceProgramKeys, setGlanceProgramKeys] = useState([]);
   const [data, setData] = useState({ articles: [], protocols: [], products: [], species: [] });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -393,7 +394,7 @@ export default function TechFieldReferencePage() {
     return () => controller.abort();
   }, [retryKey]);
 
-  const buckets = useMemo(() => flattenReference(data), [data]);
+  const buckets = useMemo(() => flattenReference(data, glanceProgramKeys), [data, glanceProgramKeys]);
   const visibleItems = useMemo(() => {
     const pool = buckets[section] || buckets.all;
     const needle = query.trim().toLowerCase();
@@ -412,12 +413,10 @@ export default function TechFieldReferencePage() {
         >
           Tools
         </button>
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <h1 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>Protocols</h1>
-        </div>
+        <h1 style={{ flex: 1, minWidth: 0, margin: 0, fontSize: 20, fontWeight: 700 }}>Protocols</h1>
       </div>
 
-      <ProtocolGlancePanel searchParams={searchParams} query={query} onQueryChange={setQuery} />
+      <ProtocolGlancePanel searchParams={searchParams} query={query} onQueryChange={setQuery} onCatalogKeys={setGlanceProgramKeys} />
 
       <section aria-label="More results" style={{ display: 'grid', gap: 12, paddingTop: 8 }}>
         <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>More results</h2>
