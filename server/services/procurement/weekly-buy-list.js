@@ -247,7 +247,15 @@ function extraDelivery(row) {
 
 function packCostCents(row, price) {
   if (!row || !(price > 0)) return { cents: null, plusShipping: false };
-  if (row.shipping_cost != null || row.tax_rate != null) {
+  const { scoreVendorRows, quantityToOz } = require('../../routes/admin-inventory');
+  const oz = quantityToOz(row.quantity);
+  // A pack sold by item count ("25 ea"): the comparison ranks it per item. The catalog's own container is this pack, so one
+  // pack is the row's count of items; the delivered pack cost is the delivered per-item figure times that count.
+  const scored = scoreVendorRows([{ ...row, price_amount: price }], oz > 0 ? {} : { container_size: row.quantity }).ranked[0];
+  // An exempt price with unknown shipping can still have a vendor shipping
+  // rule. Use the same decision as Inventory before accepting the stated total.
+  const stated = [row.shipping_cost, row.tax_rate].some((value) => value != null);
+  if (stated && !scored.shipping) {
     return {
       cents: Math.round(calcLandedCost(price, row.shipping_cost, row.tax_rate) * 100),
       plusShipping: extraDelivery(row),
@@ -257,11 +265,6 @@ function packCostCents(row, price) {
   // blank unit is not trusted), so such a row has no delivered cost.
   const unit = String(row.unit_normalized ?? '').trim();
   if (row.landed_unit_price != null && !unit) return { cents: null, plusShipping: false };
-  const { scoreVendorRows, quantityToOz } = require('../../routes/admin-inventory');
-  const oz = quantityToOz(row.quantity);
-  // A pack sold by item count ("25 ea"): the comparison ranks it per item. The catalog's own container is this pack, so one
-  // pack is the row's count of items; the delivered pack cost is the delivered per-item figure times that count.
-  const scored = scoreVendorRows([{ ...row, price_amount: price }], oz > 0 ? {} : { container_size: row.quantity }).ranked[0];
   const carriesDelivery = ['landed_unit_price', 'shipping_estimate', 'hazmat_fee_estimate', 'rebate_estimate'].some((c) => row[c] != null);
   // A count row is resolved when a shipping rule or estimate was added, or it states a landed price per item (valid when its unit
   // is a count unit; equal to the sticker is valid: free delivery). Otherwise the per-item figure is only the sticker.
@@ -647,7 +650,7 @@ async function readCatalog(knex, { ids, mixRows, now }) {
     ).select('vendor_pricing.product_id', 'vendor_pricing.vendor_id', 'vendor_pricing.quantity', 'vendor_pricing.is_best_price',
       'vendor_pricing.vendor_sku', 'vendor_pricing.branch_name', 'vendor_pricing.price', 'vendor_pricing.price_amount', 'vendor_pricing.tax_rate',
       'vendor_pricing.shipping_cost', 'vendor_pricing.shipping_estimate', 'vendor_pricing.hazmat_fee_estimate', 'vendor_pricing.rebate_estimate',
-      'vendor_pricing.landed_unit_price', 'vendor_pricing.unit_normalized', 'vendor_pricing.normalized_unit_price', 'vendor_pricing.price_per_oz',
+      'vendor_pricing.landed_cost', 'vendor_pricing.landed_unit_price', 'vendor_pricing.unit_normalized', 'vendor_pricing.normalized_unit_price', 'vendor_pricing.price_per_oz',
       'vendor_pricing.source_type', 'vendor_pricing.vendor_product_url', 'vendor_pricing.expires_at',
       'pv.name as vendor_name', 'pv.code as vendor_code')
     : [];

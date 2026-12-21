@@ -2302,13 +2302,20 @@ router.post('/price-sync/review-queue/:id/reject', async (req, res, next) => {
 // =========================================================================
 // PUT /:productId/pricing — add/update a vendor price (manual entry)
 // =========================================================================
-// A replacement listing is not a reprice, even for a vendor with no SKU.
-function matchingManualOffer(existing, sku, url) {
-  if (!existing || !(Number(existing.price_amount ?? existing.price) > 0)) return null;
-  if (sku) return sku === existing.vendor_sku ? existing : null;
-  const listing = cleanString(url);
-  if (listing && listing !== cleanString(existing.vendor_product_url)) return null;
-  return existing;
+// A matching vendor item number establishes continuity. Without it, a
+// different listing must not inherit the prior item's number, pack or costs.
+function priceListing(existing, skuColumn, url, manualCosts) {
+  const columns = { ...skuColumn, vendor_product_url: url };
+  if (!manualCosts || !existing) return { columns, previous: null };
+  const sku = skuColumn.vendor_sku;
+  const link = cleanString(url);
+  const replaced = sku ? sku !== existing.vendor_sku : link && link !== cleanString(existing.vendor_product_url);
+  if (replaced) {
+    // Set the missing half to NULL. Knex otherwise keeps a stale link or order SKU.
+    return { columns: { vendor_sku: sku || null, vendor_product_url: link }, previous: null };
+  }
+  const priced = Number(existing.price_amount ?? existing.price) > 0;
+  return { columns, previous: priced ? existing : null };
 }
 
 // Resolve omissions from the locked offer only. A shipping estimate or old
@@ -2377,7 +2384,7 @@ router.put('/:productId/pricing', async (req, res, next) => {
     if (!UUID_RE.test(String(vendorId))) return res.status(400).json({ error: 'vendorId must be a uuid' });
     // The vendor's own item identifier (SiteOne item number, Sticker Mule item
     // id) — the order dispatcher never orders a row without one. Optional:
-    // omitted leaves the stored SKU untouched; present must fit the column.
+    // omitted preserves the SKU unless replacing a listing; present must fit the column.
     let skuColumn = {};
     if (vendorSku != null) {
       const sku = String(vendorSku).trim();
@@ -2412,15 +2419,14 @@ router.put('/:productId/pricing', async (req, res, next) => {
       const existing = await trx('vendor_pricing')
         .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
       const manualCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
-      const previous = manualCosts ? matchingManualOffer(existing, skuColumn.vendor_sku, url) : null;
+      const { columns, previous } = priceListing(existing, skuColumn, url, manualCosts);
       const fields = manualPriceCosts(req.body, previous, manualCosts);
       // Knex skips undefined. Do not retain an unpriced placeholder or replaced item's pack.
       if (manualCosts && fields.quantity === undefined) fields.quantity = null;
       const priceColumns = {
-        ...skuColumn,
+        ...columns,
         ...offer,
         ...fields,
-        vendor_product_url: url,
         last_checked_at: trx.fn.now(),
         approval_status: 'approved',
         currency: 'USD',

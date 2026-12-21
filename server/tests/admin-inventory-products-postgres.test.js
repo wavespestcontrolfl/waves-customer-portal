@@ -267,6 +267,39 @@ postgres('Inventory products (live Postgres)', () => {
       expect(next).toMatchObject({ quantity: null, price_per_oz: null });
     });
 
+    test('a replacement item clears the old link before a later save by link', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const url = 'https://example.com/old';
+      const price = await addPrice(product, {}, { ...saved, vendor_product_url: url });
+      const second = await reprice(product, price.vendor_id, { vendorSku: 'B', quantity: '16 oz', shippingCost: 5 });
+      expect(second).toMatchObject({ vendor_sku: 'B', vendor_product_url: null, shipping_cost: '5.00', quantity: '16 oz' });
+      const first = await reprice(product, price.vendor_id, { url });
+      expect(first).toMatchObject({ vendor_sku: null, vendor_product_url: url, shipping_cost: null, tax_rate: null, quantity: '' });
+    });
+
+    test('a replacement link clears the old item number before a later save by item number', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addPrice(product, {}, { ...saved, vendor_product_url: 'https://example.com/old' });
+      const url = 'https://example.com/new';
+      const second = await reprice(product, price.vendor_id, { url, quantity: '16 oz', shippingCost: 5 });
+      expect(second).toMatchObject({ vendor_sku: null, vendor_product_url: url, shipping_cost: '5.00', quantity: '16 oz' });
+      const first = await reprice(product, price.vendor_id, { vendorSku: 'A' });
+      expect(first).toMatchObject({ vendor_sku: 'A', vendor_product_url: null, shipping_cost: null, tax_rate: null, quantity: '' });
+    });
+
+    test('the weekly buy list includes estimated shipping for a manual zero-tax price only with the switch on', async () => {
+      const { toPlanProduct } = require('../services/procurement/weekly-buy-list');
+      const product = await addProduct({ unit_size_oz: 32, inventory_unit: 'fl_oz' });
+      const price = await addPrice(product, {}, { price: 90, quantity: '32 fl oz' });
+      const offer = await reprice(product, price.vendor_id, { taxRate: 0 });
+      const plan = () => toPlanProduct({
+        row: product, pricing: [{ ...offer, vendor_name: 'Synthetic Audit Supply' }], now: new Date('2026-12-20T12:00:00Z'),
+      });
+      expect(plan()).toMatchObject({ packCents: 11500, plusShipping: false });
+      delete process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
+      expect(plan()).toMatchObject({ packCents: 10000, plusShipping: false });
+    });
+
     test('the same listing without an item number keeps its pack and delivery charges', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const url = 'https://example.com/item';
