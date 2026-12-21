@@ -69,7 +69,6 @@ const {
   coVisitSpillsIntoBlock,
   packingPolicyForTech,
   routeFitsSharedHour,
-  annotateStopForTechRole,
 } = require('../scheduling/shared-arrival-windows');
 const dryTime = require('./dry-time');
 const { serviceFamilyTieBreak, combineServiceTypes } = require('./service-category');
@@ -649,13 +648,13 @@ function sharedSlotFit(placement, overlaps, sharedCtx) {
   if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
   const w = placement.windows[0];
   const ramp = sharedCtx.rampExtraMinutes || 0;
-  const candidateStop = annotateStopForTechRole(withRamp({
+  const candidateStop = withRamp({
     ...service, lat: geo.lat, lng: geo.lng, technician_id: cand.technician_id, window_start: w.start, window_end: w.end, route_order: null,
-  }, ramp), role);
+  }, ramp);
   if (!canShareHour(candidateStop)) return null;
   const techStops = (dayStopList || [])
     .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
-    .map((s) => annotateStopForTechRole(withRamp(s, ramp), role));
+    .map((s) => withRamp(s, ramp));
   const verdict = routeFitsSharedHour({
     stops: [...techStops, candidateStop],
     origin: home,
@@ -685,7 +684,7 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
   if (endMin <= cutoffGateStart) return true;
   if (!cand?.technician_id || !geo || service?.visit_id != null || placement.windows.length !== 1) return false;
   const w = placement.windows[0];
-  const candidateStop = annotateStopForTechRole(withRamp({
+  const candidateStop = withRamp({
     ...service,
     lat: geo.lat,
     lng: geo.lng,
@@ -693,10 +692,10 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
     window_start: w.start,
     window_end: w.end,
     route_order: null,
-  }, rampExtraMinutes), role);
+  }, rampExtraMinutes);
   const techStops = (dayStopList || [])
     .filter((s) => s.technician_id != null && String(s.technician_id) === String(cand.technician_id))
-    .map((s) => annotateStopForTechRole(withRamp(s, rampExtraMinutes), role));
+    .map((s) => withRamp(s, rampExtraMinutes));
   const verdict = routeFitsSharedHour({
     stops: [...techStops, candidateStop],
     origin: home,

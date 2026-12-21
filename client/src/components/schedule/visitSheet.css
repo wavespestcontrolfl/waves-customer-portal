@@ -15,7 +15,7 @@
   background: var(--sheet-card);
   box-shadow: var(--waves-shadow-bar);
 }
-.visit-sheet-header > button[aria-label="Close"] { width: 48px; padding: 0; color: var(--sheet-accent); }
+.visit-sheet-header > button:is([aria-label="Close"], [aria-label="Back"]) { width: 48px; padding: 0; color: var(--sheet-accent); }
 .visit-sheet-muted { color: var(--text-secondary, #475569); }
 .visit-sheet-link { color: var(--sheet-accent); }
 .visit-sheet-panel {
@@ -55,5 +55,15 @@
   height: 44px;
   border-radius: 10px;
   color: var(--sheet-accent);
+  background: var(--sheet-selected);
+}
+
+.visit-sheet-keypad .ui-control {
+  background: var(--sheet-card);
+  color: inherit;
+  border: 1px solid var(--sheet-border);
+  border-radius: 12px;
+}
+.visit-sheet-keypad .ui-control:is(:hover, :active):not(:disabled) {
   background: var(--sheet-selected);
 }

@@ -17,14 +17,15 @@ export const STATUS_CHIPS = [
 ];
 
 // Without counts (a scope still loading, or its read failed) the chips carry
-// no number: a zero, or the previous scope's count, would be a claim.
-export default function StatusStrip({ value, counts, onChange }) {
+// no number: a zero, or the previous scope's count, would be a claim. The
+// Runs section passes its own chips, label and alert keys (failed, blocked).
+export default function StatusStrip({ value, counts, onChange, chips = STATUS_CHIPS, label = "Lane status", alertKeys = ["attention"] }) {
   return (
-    <div className="flex gap-2 md:flex-wrap u-mobile-slider" role="group" aria-label="Lane status">
-      {STATUS_CHIPS.map((chip) => {
+    <div className="flex gap-2 md:flex-wrap u-mobile-slider" role="group" aria-label={label}>
+      {chips.map((chip) => {
         const active = value === chip.key;
         const count = counts ? counts[chip.key] ?? 0 : null;
-        const alert = chip.key === "attention" && active && count > 0;
+        const alert = alertKeys.includes(chip.key) && active && count > 0;
         return (
           <button
             key={chip.key}

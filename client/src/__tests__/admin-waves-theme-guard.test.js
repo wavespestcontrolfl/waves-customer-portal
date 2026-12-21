@@ -26,6 +26,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/AdminPageFinder.jsx',
   'components/admin/AdminSectionNav.jsx',
   'components/admin/AdminWorkspaceNavigation.jsx',
+  'components/admin/AdsFunnelAttributionCard.jsx',
   'components/admin/AdsHealthCard.jsx',
   'components/admin/AdsNegativeKeywordsCard.jsx',
   'components/admin/AdsResultsCard.jsx',
@@ -48,6 +49,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/ui/SearchInput.jsx',
   'components/ui/TableControls.jsx',
   'pages/admin/NeighborhoodGateCodesPage.jsx',
+  'pages/admin/PPCDashboardPage.jsx',
   'pages/admin/PhotoAssessmentDetailSheet.jsx',
   'pages/admin/PhotoAssessmentsPage.jsx',
 ];

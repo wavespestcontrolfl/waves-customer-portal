@@ -585,6 +585,11 @@ describe('service report email recipient delivery', () => {
       return EmailTemplateLibrary.sendTemplate.mock.calls[0][0].payload;
     }
 
+    async function sentPrimaryPayload(args) {
+      await sentPayload(args);
+      return EmailTemplateLibrary.sendTemplate.mock.calls.map(([c]) => c).find((c) => c.to === 'owner@example.com').payload;
+    }
+
     afterEach(() => {
       buildServiceReportDynamicContext.mockImplementation(() => Promise.resolve({}));
       buildReportV1Data.mockImplementation(() => Promise.resolve({ ...fixture, serviceAddress: undefined, advisory: {} }));
@@ -619,6 +624,230 @@ describe('service report email recipient delivery', () => {
       const selected = chain.select.mock.calls[0].map((arg) => String(arg && arg.toString ? arg.toString() : arg)).join('\n');
       expect(selected).toMatch(/address_line1/);
       expect(selected).toMatch(/as zip/);
+    });
+
+    test('lawn report email includes personalized people-and-pets keep-off and drops "your technician confirms timing"', async () => {
+      const lawnReentry = {
+        targets: [],
+        condition: {
+          rule: 'dry',
+          text: 'Ready to walk on once the application has dried — your technician confirms timing.',
+          pets: 'Keep people and pets off the lawn until then.',
+          statusLabel: 'Once dry',
+        },
+        petAdvisory: 'Keep people and pets off the lawn until then.',
+        customerSummary: 'Ready to walk on once the application has dried — your technician confirms timing.',
+      };
+      const prevImpl = db.getMockImplementation();
+
+      // 1. Named pets on file (3 named dogs)
+      db.mockImplementation((table) => {
+        if (table === 'property_preferences') {
+          return query({
+            pet_count: 3,
+            pets_structured: [
+              { name: 'Biscuit', type: 'Dog', indoor: 'Both' },
+              { name: 'Mochi', type: 'Dog', indoor: 'Both' },
+              { name: 'Clover', type: 'Dog', indoor: 'Both' },
+            ],
+          });
+        }
+        return prevImpl(table);
+      });
+      const named = await sentPrimaryPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(named.reentry_summary).toBe('Ready to walk on once the application has dried. Keep people, Biscuit, Mochi, and Clover off the lawn until then.');
+      expect(named.reentry_summary).not.toMatch(/technician confirms timing/i);
+
+      // 2. Unnamed 3 dogs -> "your 3 dogs"
+      EmailTemplateLibrary.sendTemplate.mockClear();
+      db.mockImplementation((table) => {
+        if (table === 'property_preferences') {
+          return query({
+            pet_count: 3,
+            pets_structured: [
+              { name: '', type: 'Dog', indoor: 'Both' },
+              { name: '', type: 'Dog', indoor: 'Both' },
+              { name: '', type: 'Dog', indoor: 'Both' },
+            ],
+          });
+        }
+        return prevImpl(table);
+      });
+      const counted = await sentPrimaryPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(counted.reentry_summary).toBe('Ready to walk on once the application has dried. Keep people and your 3 dogs off the lawn until then.');
+
+      // 3. No pets on file -> generic "Keep people and pets off the lawn until then."
+      EmailTemplateLibrary.sendTemplate.mockClear();
+      db.mockImplementation(prevImpl);
+      const generic = await sentPrimaryPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(generic.reentry_summary).toBe('Ready to walk on once the application has dried. Keep people and pets off the lawn until then.');
+    });
+
+    test('stamped visit at a different address never personalizes report email with primary home pets', async () => {
+      const lawnReentry = {
+        targets: [],
+        condition: {
+          rule: 'watered_in_and_dry',
+          text: 'Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again — your technician confirms timing.',
+          pets: 'Keep people and pets off the lawn until then.',
+        },
+        petAdvisory: 'Keep people and pets off the lawn until then.',
+        customerSummary: 'Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again — your technician confirms timing.',
+      };
+      const prevImpl = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        if (table === 'service_records') {
+          return query({
+            id: 'record-1',
+            customer_id: 'customer-1',
+            status: 'completed',
+            service_date: '2030-01-02',
+            service_type: 'Every 6 Weeks Lawn Care Service',
+            report_view_token: 'token-1',
+            first_name: 'Owner',
+            last_name: 'Customer',
+            customer_email: 'owner@example.com',
+            customer_phone: '9415550100',
+            service_address_line1: '99 Rental Rd',
+            service_address_city: 'Sarasota',
+            service_address_zip: '34236',
+            home_address_line1: '1 Home St',
+            home_city: 'Bradenton',
+            home_zip: '34205',
+            city: 'Sarasota',
+            state: 'FL',
+            technician_name: 'Waves Tech',
+          });
+        }
+        if (table === 'property_preferences') {
+          return query({ pet_count: 1, pets_structured: [{ name: 'Biscuit', type: 'Dog', indoor: 'Both' }] });
+        }
+        return prevImpl(table);
+      });
+      const rental = await sentPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(rental.reentry_summary).toBe('Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again. Keep people and pets off the lawn until then.');
+      expect(rental.reentry_summary).not.toContain('Biscuit');
+
+      // Unitless primary home (home_address_line2: null) + visit stamped Unit 2 (COALESCE'd into address_line2): must fail closed.
+      EmailTemplateLibrary.sendTemplate.mockClear();
+      db.mockImplementation((table) => {
+        if (table === 'service_records') {
+          return query({
+            id: 'record-1',
+            customer_id: 'customer-1',
+            status: 'completed',
+            service_date: '2030-01-02',
+            service_type: 'Every 6 Weeks Lawn Care Service',
+            report_view_token: 'token-1',
+            first_name: 'Owner',
+            last_name: 'Customer',
+            customer_email: 'owner@example.com',
+            customer_phone: '9415550100',
+            service_address_line1: '1 Home St',
+            service_address_line2: 'Unit 2',
+            service_address_city: 'Bradenton',
+            service_address_zip: '34205',
+            home_address_line1: '1 Home St',
+            home_address_line2: null,
+            home_city: 'Bradenton',
+            home_zip: '34205',
+            address_line1: '1 Home St',
+            address_line2: 'Unit 2',
+            city: 'Bradenton',
+            state: 'FL',
+            technician_name: 'Waves Tech',
+          });
+        }
+        if (table === 'property_preferences') {
+          return query({ pet_count: 1, pets_structured: [{ name: 'Biscuit', type: 'Dog', indoor: 'Both' }] });
+        }
+        return prevImpl(table);
+      });
+      const stampedUnit = await sentPayload({ ...fixture, serviceLine: 'lawn', dynamicContext: { reentry: lawnReentry } });
+      expect(stampedUnit.reentry_summary).toBe('Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again. Keep people and pets off the lawn until then.');
+      expect(stampedUnit.reentry_summary).not.toContain('Biscuit');
+    });
+
+    test('primary homeowner gets personalized pets while separate service contacts get generic keep-off', async () => {
+      const lawnReentry = {
+        targets: [],
+        condition: {
+          rule: 'dry',
+          text: 'Ready to walk on once the application has dried — your technician confirms timing.',
+          pets: 'Keep people and pets off the lawn until then.',
+        },
+        petAdvisory: 'Keep people and pets off the lawn until then.',
+        customerSummary: 'Ready to walk on once the application has dried — your technician confirms timing.',
+      };
+      const prevImpl = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        if (table === 'notification_prefs') {
+          return query({
+            customer_id: 'customer-1',
+            service_report_notify_primary: true,
+            service_report_notify_service_contact: true,
+          });
+        }
+        if (table === 'property_preferences') {
+          return query({
+            pet_count: 2,
+            pets_structured: [
+              { name: 'Luna', type: 'Dog', indoor: 'Both' },
+              { name: 'Milo', type: 'Dog', indoor: 'Both' },
+            ],
+          });
+        }
+        return prevImpl(table);
+      });
+      const { sendServiceReportV1Email } = require('../services/service-report/email-delivery');
+      buildReportV1Data.mockImplementation(() => Promise.resolve({ ...fixture, serviceLine: 'lawn' }));
+      buildServiceReportDynamicContext.mockImplementation(() => Promise.resolve({ reentry: lawnReentry }));
+      EmailTemplateLibrary.sendTemplate.mockResolvedValue({ sent: true, message: { provider_message_id: 'fixture-message' } });
+      await sendServiceReportV1Email('record-1', { token: 'token-1' });
+      const calls = EmailTemplateLibrary.sendTemplate.mock.calls.map(([arg]) => arg);
+      const primaryCall = calls.find((c) => c.to === 'owner@example.com');
+      const contactCall = calls.find((c) => c.to === 'tenant@example.com');
+      expect(primaryCall.payload.reentry_summary).toBe('Ready to walk on once the application has dried. Keep people, Luna, and Milo off the lawn until then.');
+      expect(contactCall.payload.reentry_summary).toBe('Ready to walk on once the application has dried. Keep people and pets off the lawn until then.');
+      expect(contactCall.payload.reentry_summary).not.toContain('Luna');
+    });
+
+    test('pest report email appends personalized petAdvisory while preserving ready-at times even when customerSummary is blank', async () => {
+      const prevImpl = db.getMockImplementation();
+      db.mockImplementation((table) => {
+        if (table === 'property_preferences') {
+          return query({ pet_count: 1, pets_structured: [{ name: 'Milo', type: 'Dog', indoor: 'Indoor' }] });
+        }
+        return prevImpl(table);
+      });
+      const withPets = await sentPrimaryPayload({
+        ...fixture,
+        dynamicContext: {
+          reentry: {
+            ...reentry,
+            customerSummary: '',
+            petAdvisory: 'Keep people and pets off treated areas until sprays have dried.',
+          },
+        },
+      });
+      expect(withPets.reentry_summary).toBe('Exterior ready at 2:27 PM Interior ready at 3:57 PM Keep people and Milo off treated areas until sprays have dried.');
+
+      // Delayed email where clock-based re-entry targets are already ready: never append a contradictory "until dry" pet keep-off line.
+      EmailTemplateLibrary.sendTemplate.mockClear();
+      const alreadyReady = await sentPrimaryPayload({
+        ...fixture,
+        dynamicContext: {
+          reentry: {
+            displayTimezone: 'America/New_York',
+            customerSummary: 'Treated areas are ready for normal use.',
+            petAdvisory: 'Keep people and pets off treated areas until sprays have dried.',
+            targets: [
+              { key: 'exterior', label: 'Exterior', statusAtGeneratedAt: 'ready', readyAt: '2026-05-18T18:27:00.000Z' },
+            ],
+          },
+        },
+      });
+      expect(alreadyReady.reentry_summary).toBe('Treated areas are ready for normal use.');
     });
   });
 
