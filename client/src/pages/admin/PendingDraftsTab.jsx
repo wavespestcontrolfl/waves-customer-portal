@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <PendingDraftsTab> — "Pending Drafts" tab inside /admin/agents.
  *
@@ -16,6 +17,7 @@
  * Tier 2 styling (inline + light D palette) to match the sibling
  * AgentShadowDraftsPage; the hub shell stays Tier 1.
  */
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { adminFetch } from "../../utils/admin-fetch";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
@@ -302,8 +304,20 @@ function DraftCard({ draft, busy, onApprove, onRevise, onReject, onRevisionState
   );
 }
 
+function approvalQuestion(draft) {
+  const to = draft.recipientPhone || draft.customerPhone || "the customer";
+  // Clarify drafts may be narrowed at dispatch: if the customer already
+  // answered some questions, the lane's deterministic composer trims the
+  // copy to what's STILL missing before sending (designed behavior —
+  // estimate-clarify-asks.js claimClarifyDispatch).
+  return draft.intent === "estimate_clarify"
+      ? `Send this clarify ask to ${to}? If the customer already answered part of it, only the still-missing questions are sent.`
+      : `Send this draft to ${to} as-is?`;
+}
+
 export default function PendingDraftsTab({ embedded = false }) {
   const [drafts, setDrafts] = useState([]);
+  const { ask, dialog } = useAdminDialogs(drafts);
   const [pendingCount, setPendingCount] = useState(0);
   const [nextCursor, setNextCursor] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -403,7 +417,7 @@ export default function PendingDraftsTab({ embedded = false }) {
   const hasOpenRevision = drafts.some((draft) => openRevisionIds.has(draft.id));
   useVisiblePageRefresh(() => load({ background: true, visibleCount: drafts.length }), {
     intervalMs: 30_000,
-    enabled: !loading && !loadingMore && busyId === null && !hasOpenRevision,
+    enabled: busyId === null && ![loading, loadingMore, hasOpenRevision, dialog].some(Boolean),
   });
 
   const lanes = useMemo(() => {
@@ -445,37 +459,31 @@ export default function PendingDraftsTab({ embedded = false }) {
     }
   }, [load]);
 
-  const approve = useCallback((draft) => {
-    const to = draft.recipientPhone || draft.customerPhone || "the customer";
-    // Clarify drafts may be narrowed at dispatch: if the customer already
-    // answered some questions, the lane's deterministic composer trims the
-    // copy to what's STILL missing before sending (designed behavior —
-    // estimate-clarify-asks.js claimClarifyDispatch).
-    const ok = window.confirm(draft.intent === "estimate_clarify"
-      ? `Send this clarify ask to ${to}? If the customer already answered part of it, only the still-missing questions are sent.`
-      : `Send this draft to ${to} as-is?`);
+  const approve = useCallback(async (draft) => {
+    const ok = await ask(approvalQuestion(draft), { confirmLabel: "Send draft" });
     if (!ok) return;
     runAction(draft, "Sent", () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/approve`, { method: "PUT" }));
-  }, [runAction]);
+  }, [ask, runAction]);
 
-  const revise = useCallback((draft, revisedResponse) => {
+  const revise = useCallback(async (draft, revisedResponse) => {
     const to = draft.recipientPhone || draft.customerPhone || "the customer";
-    const ok = window.confirm(`Send the revised text to ${to}?`);
+    const ok = await ask(`Send the revised text to ${to}?`, { confirmLabel: "Send revision" });
     if (!ok) return;
     runAction(draft, "Sent (revised)", () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/revise`, {
       method: "PUT",
       body: JSON.stringify({ revisedResponse }),
     }));
-  }, [runAction]);
+  }, [ask, runAction]);
 
-  const reject = useCallback((draft) => {
-    const ok = window.confirm("Reject this draft? Nothing is sent.");
+  const reject = useCallback(async (draft) => {
+    const ok = await ask("Reject this draft? Nothing is sent.", { confirmLabel: "Reject draft" });
     if (!ok) return;
     runAction(draft, "Rejected", () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/reject`, { method: "PUT" }));
-  }, [runAction]);
+  }, [ask, runAction]);
 
   return (
     <div className="pending-drafts-wrap">
+      {dialog}
       <style>{`
         .pending-drafts-wrap { padding: ${embedded ? "16px 24px 32px" : "0 24px 32px"}; display: grid; gap: 14px; align-content: start; }
         .pending-draft-grid { display: grid; gap: 10px; grid-template-columns: 1fr; }

@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect, useRef } from "react";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
 import { ArrowLeft, Leaf, Plus } from "lucide-react";
@@ -160,6 +161,7 @@ function CustomerSearch({ value, onChange, onSecondaryNav }) {
 // Appointment): it puts the cursor in the customer search, and tapping a
 // customer starts their assessment.
 export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }) {
+  const { dialog, inform } = useAdminDialogs();
   // 'profile' step lets the tech edit a customer's turf profile from
   // the lawn-care surface — feeds the WaveGuard plan engine later.
   const [step, setStep] = useState("select"); // select, capture, analyzing, review, history, profile
@@ -316,14 +318,11 @@ export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }
       // tiles match what will be persisted if the tech makes no changes.
       const initialScores = r.adjustedScores || r.displayScores;
       setTechScores({ ...initialScores });
-      setProtocolChecks({
-        irrigation_inches_per_week: "",
-        protocol_field_notes: "",
-      });
+      setProtocolChecks({ irrigation_inches_per_week: "", protocol_field_notes: "" });
       setStep("review");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Analysis failed: " + e.message);
+      inform("Analysis failed: " + e.message);
       setStep("capture");
     } finally {
       setAnalyzing(false);
@@ -377,13 +376,13 @@ export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }
       }
       if (response.confirmed === false) {
         setAssessmentConfirmed(false);
-        alert("Scores saved. Complete the missing scores before confirming.");
+        inform("Scores saved. Complete the missing scores before confirming.");
       } else {
         setAssessmentConfirmed(true);
-        alert("Assessment confirmed.");
+        inform("Assessment confirmed.");
       }
     } catch (e) {
-      alert("Confirm failed: " + e.message);
+      inform("Confirm failed: " + e.message);
     }
     setConfirming(false);
   };
@@ -427,7 +426,7 @@ export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }
       setStep("history");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Failed to load history: " + e.message);
+      inform("Failed to load history: " + e.message);
     }
   };
 
@@ -461,7 +460,7 @@ export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }
       setStep("profile");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Failed to load turf profile: " + e.message);
+      inform("Failed to load turf profile: " + e.message);
     } finally {
       if (seq === viewSeq.current) setProfileLoading(false);
     }
@@ -492,7 +491,7 @@ export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }
           body: JSON.stringify(payload),
         },
       );
-      alert("Turf profile saved");
+      inform("Turf profile saved");
       if (seq !== viewSeq.current) return;
       setCountyTouched(false);
       setGrassTouched(false);
@@ -509,7 +508,7 @@ export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }
         ),
       });
     } catch (e) {
-      alert("Save failed: " + e.message);
+      inform("Save failed: " + e.message);
     } finally {
       setProfileSaving(false);
     }
@@ -532,7 +531,7 @@ export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }
         bermuda_removal: d.profile?.bermuda_removal === true,
       }));
     } catch (e) {
-      alert("Bermuda removal switch failed: " + e.message);
+      inform("Bermuda removal switch failed: " + e.message);
     } finally {
       setBermudaRemovalSaving(false);
     }
@@ -561,6 +560,7 @@ export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }
       density="comfortable"
       className="mx-auto max-w-[1200px] text-ui-body text-ink-primary"
     >
+      {dialog}
       {embedded ? (
         step !== "select" && (
           <Button

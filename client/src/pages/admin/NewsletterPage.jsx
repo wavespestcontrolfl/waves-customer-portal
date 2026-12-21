@@ -18,6 +18,7 @@
 // History / Subscribers render named exports from ./NewsletterTabs.
 // Automations renders EmailAutomationsPanelV2 directly.
 
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -652,6 +653,7 @@ function bulkActionNotice(action, requested, updated, failure) {
 
 function EventInboxView() {
   const [events, setEvents] = useState([]);
+  const { ask, dialog } = useAdminDialogs(events);
   const [counts, setCounts] = useState({});
   const [sources, setSources] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -747,9 +749,7 @@ function EventInboxView() {
     if (selected.size === 0) return;
     if (
       action === "reject" &&
-      !confirm(
-        `Reject ${selected.size} selected event${selected.size === 1 ? "" : "s"}?`,
-      )
+      !(await ask(`Reject ${selected.size} selected event${selected.size === 1 ? "" : "s"}?`, { confirmLabel: "Reject events" }))
     )
       return;
     cancelPendingEventRead();
@@ -803,13 +803,11 @@ function EventInboxView() {
       );
       return;
     }
-    if (
-      !confirm(
-        `Keep "${primary.title}" and merge ${duplicateIds.length} duplicate${duplicateIds.length === 1 ? "" : "s"} into it?\n\n` +
-          `Kept because it's the most complete (image / link). The others will be rejected (removed from the queue) and any planned calendars repointed to the kept event.`,
-      )
-    )
-      return;
+    if (!(await ask(
+      `Keep "${primary.title}" and merge ${duplicateIds.length} duplicate${duplicateIds.length === 1 ? "" : "s"} into it?\n\n` +
+        `Kept because it's the most complete (image / link). The others will be rejected (removed from the queue) and any planned calendars repointed to the kept event.`,
+      { confirmLabel: "Merge events" },
+    ))) return;
     cancelPendingEventRead();
     try {
       const result = await adminFetch("/admin/newsletter/events/merge", {
@@ -822,7 +820,7 @@ function EventInboxView() {
       );
       fetchEvents();
     } catch (e) {
-      alert("Merge failed: " + e.message);
+      setActionStatus("Merge failed: " + e.message);
     }
   };
   const toggleSelect = (id) => {
@@ -848,6 +846,7 @@ function EventInboxView() {
   };
   return (
     <div className="space-y-4 mt-4">
+      {dialog}
       {/* Source Health Strip */}
       <div className="bg-white border-hairline border-zinc-200 rounded-sm">
         <Button
