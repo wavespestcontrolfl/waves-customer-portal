@@ -208,9 +208,11 @@ function applyLeadSearch(query, search, serviceTexts = [], wholeList = false) {
 // Speed-to-Lead fresh-start baseline — the live backlog gauge (Avg Speed to
 // Lead + the "waiting" count) only counts leads first contacted on/after this
 // ET date. Resolution (env override, fail-open validation, rolled-over-date
-// rejection) lives in the shared module, which the dashboard Action Inbox
-// also uses so the two "still waiting" definitions can't drift.
+// rejection) lives in the shared module. The gauge's filter lives in
+// lead-waiting-queue.js, which the dashboard Action Inbox also uses so the two
+// "still waiting" definitions can't drift.
 const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
+const { applySpeedToLeadBacklogFilter } = require('../services/lead-waiting-queue');
 const { ensureCustomerAccount } = require('./admin-customers');
 const { createDefaultCustomerRows } = require('../services/customer-default-rows');
 const { applyContactNormalization } = require('../utils/intake-normalize');
@@ -325,17 +327,9 @@ router.get('/analytics/overview', async (req, res, next) => {
     // only while status is 'new' — the sole pre-first-response state; every
     // other status ('contacted', 'estimate_sent', terminal, etc.) implies a
     // first response has happened. response_time_minutes IS NULL is kept as a
-    // belt-and-suspenders guard against status/timestamp drift.
-    const openLeadsQuery = db('leads')
-      .whereNull('deleted_at')
-      .where('status', 'new')
-      .whereNull('response_time_minutes')
-      .whereNotNull('first_contact_at');
-    // Fresh-start floor: exclude the pre-reset backlog so the gauge measures the
-    // team's speed-to-lead from the reset date forward, not against leads that
-    // predate the clean slate.
-    if (SPEED_TO_LEAD_FRESH_START) openLeadsQuery.where('first_contact_at', '>=', SPEED_TO_LEAD_FRESH_START);
-    const openLeads = await openLeadsQuery;
+    // belt-and-suspenders guard against status/timestamp drift. The fresh-start
+    // floor keeps out the pre-reset backlog, and internal / test leads never count.
+    const openLeads = await applySpeedToLeadBacklogFilter(db('leads'), db);
     const nowMs = Date.now();
     const avgSpeedToLead = openLeads.length > 0
       ? Math.round(openLeads.reduce((s, l) =>

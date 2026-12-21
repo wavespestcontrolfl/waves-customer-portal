@@ -4,7 +4,7 @@
  * the nightly lead repeat sweep (services/lead-repeat-sweep.js), so the sweep
  * only ever touches rows the inbox counts and the two can never drift.
  *
- * Mirrors the Speed-to-Lead backlog definition (routes/admin-leads.js):
+ * Built on the Speed-to-Lead backlog filter, which routes/admin-leads.js also uses:
  * status='new' is the sole pre-first-response state, response_time_minutes is
  * stamped at first response, and first_contact_at is the lead's own inbound
  * moment. Soft-deleted leads are invisible on every Leads surface. Internal /
@@ -25,25 +25,33 @@ const { phoneIdentityKey } = require('../utils/phone');
 // fires earlier: 30 minutes is where a same-day booking realistically slips.
 const LEAD_RESPONSE_SLA_MINUTES = 30;
 
-// `database` is the knex instance the query came from (its .raw builds the
-// internal-name exclusion). Optional `cutoff` overrides NOW() for callers
-// running against a fixed snapshot instant (e.g. EOD digest). Returns the
-// query for chaining.
-function applyLeadsAwaitingContactFilter(query, database, { cutoff = null } = {}) {
+// Every lead still awaiting its first response right now: the Speed-to-Lead
+// backlog gauge (routes/admin-leads.js analytics overview) as is, and the base
+// of the waiting queue below. `database` is the knex instance the query came
+// from (its .raw builds the internal-name exclusion). Returns the query.
+function applySpeedToLeadBacklogFilter(query, database) {
   query
     .where('status', 'new')
     .whereNull('deleted_at')
     .whereNull('response_time_minutes')
     .whereNotNull('first_contact_at');
+  if (SPEED_TO_LEAD_FRESH_START) {
+    query.where('first_contact_at', '>=', SPEED_TO_LEAD_FRESH_START);
+  }
+  return excludeInternalTestLeads(query, database);
+}
+
+// The backlog above, less the leads still inside the 30-minute wait. Optional
+// `cutoff` overrides NOW() for callers running against a fixed snapshot instant
+// (e.g. EOD digest). Returns the query for chaining.
+function applyLeadsAwaitingContactFilter(query, database, { cutoff = null } = {}) {
+  applySpeedToLeadBacklogFilter(query, database);
   if (cutoff instanceof Date) {
     query.where('first_contact_at', '<=', new Date(cutoff.getTime() - LEAD_RESPONSE_SLA_MINUTES * 60 * 1000));
   } else {
     query.whereRaw(`first_contact_at <= NOW() - INTERVAL '${LEAD_RESPONSE_SLA_MINUTES} minutes'`);
   }
-  if (SPEED_TO_LEAD_FRESH_START) {
-    query.where('first_contact_at', '>=', SPEED_TO_LEAD_FRESH_START);
-  }
-  return excludeInternalTestLeads(query, database);
+  return query;
 }
 
 // Internal / test leads never count (shared with the lead contact sync, which
@@ -80,6 +88,7 @@ function countWaitingPeople(rows) {
 module.exports = {
   LEAD_RESPONSE_SLA_MINUTES,
   applyLeadsAwaitingContactFilter,
+  applySpeedToLeadBacklogFilter,
   excludeInternalTestLeads,
   waitingPersonKey,
   countWaitingPeople,
