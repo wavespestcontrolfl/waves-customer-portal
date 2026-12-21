@@ -1454,7 +1454,7 @@ self.addEventListener('push', event => {
       body: data.body || '', icon: '/waves-logo.png', badge: '/waves-logo.png',
       tag: data.tag || 'waves', data: { url: destination },
       actions: data.actions || [],
-      vibrate: data.vibrate || [200, 100, 200],
+      ...(data.silent ? {} : { vibrate: data.vibrate || [200, 100, 200] }),
       silent: !!data.silent,
       renotify: !!data.renotify,
       requireInteraction,
