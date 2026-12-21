@@ -4789,13 +4789,13 @@ export default function CommunicationsPageV2() {
   useRenderedTabBeacon("/admin/communications", usageLeafFor(activeTab));
 
   const navigation = {
-    title: "Communications",
+    title: "Messages", workspaceKey: "communications",
     icon: MessageSquare,
     sections: tabs.filter((t) => !t.hiddenFromNav)
       .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
     activeKey: activeTab,
     onSectionChange: selectTab,
-    ariaLabel: "Communications section",
+    ariaLabel: "Messages section",
   };
 
   return (

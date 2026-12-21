@@ -98,7 +98,7 @@ async function main() {
     });
     return page;
   }
-  const channel = (page, name) => page.getByRole('navigation', { name: 'Communications section', exact: true }).getByRole('button', { name, exact: true });
+  const channel = (page, name) => page.getByRole('navigation', { name: 'Messages section', exact: true }).getByRole('button', { name, exact: true });
   async function scenario(name, work) { stage = name; console.log(`Checking: ${name}`); await work(); report.scenarios.push({ name, passed: true }); }
   async function shot(page, name) {
     await waitForFonts(page);
