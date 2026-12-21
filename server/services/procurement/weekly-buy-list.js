@@ -41,9 +41,10 @@
  * N/P fertilizer is held June 1 - Sept 30 (fertilizer-blackout.js): listed, not bought.
  */
 const db = require('../../models/db');
+const { manualCostsEnabled, manualTotal, vendorTotal } = require('../inventory-manual-price');
 const { etParts, etWeekStart, etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
-const { calcLandedCost, parsePackCount } = require('../product-costing');
+const { parsePackCount } = require('../product-costing');
 const { convertInventoryQuantity, normalizeInventoryUnit } = require('../inventory-units');
 const { eligibleVendorPricing } = require('../vendor-pricing-eligibility');
 const { packFor, packReorder, pickPriceRow } = require('./reorder-limit-suggestions');
@@ -234,7 +235,7 @@ function lineNotes(product, line) {
 // comparison resolves a row (admin-inventory scoreVendorRows: stated shipping and tax, the price-sync worker's landed unit
 // price, a shipping estimate, a vendor shipping rule), so the list and the comparison never disagree. A row that carries
 // delivery in a form that gives no pack cost has NO cost here (the line is unpriced: the sticker price is never shown as the
-// full cost). A stated shipping + tax row is costed by calcLandedCost, as the comparison does for it; one that also has a
+// full cost). A stated shipping + tax row is costed by vendorTotal, as the comparison does for it; one that also has a
 // delivery or hazmat estimate on top reads "plus shipping".
 // A delivery charge the landed cost does NOT already hold: a hazmat fee, or a shipping estimate that is not the same figure
 // as the shipping_cost already in it (a manual quote stores one entered shipping in BOTH columns; the price-sync worker stores
@@ -245,11 +246,36 @@ function extraDelivery(row) {
   return Number(row.hazmat_fee_estimate) > 0 || (estimate > 0 && !inCost);
 }
 
-function packCostCents(row, price) {
-  if (!row || !(price > 0)) return { cents: null, plusShipping: false };
-  if (row.shipping_cost != null || row.tax_rate != null) {
+function packCents(row, price) {
+  return price > 0 && price < 0.01 && manualCostsEnabled(row.source_type) ? price * 100 : Math.round(price * 100);
+}
+
+// Add shipping to the pack directly, without a trip through the per-ounce price.
+function manualPackWithShipping(row, price, shipping) {
+  if (!shipping || !manualCostsEnabled(row.source_type)) return null;
+  return { cents: packCents(row, manualTotal(price, shipping.amount, 0)), plusShipping: false };
+}
+
+function vendorPackPrice(row) {
+  return Number(row?.price_amount ?? row?.price);
+}
+
+function packCostCents(row) {
+  const price = vendorPackPrice(row);
+  if (!(price > 0)) return { cents: null, plusShipping: false };
+  const { scoreVendorRows, quantityToOz } = require('../../routes/admin-inventory');
+  const oz = quantityToOz(row.quantity);
+  // A pack sold by item count ("25 ea"): the comparison ranks it per item. The catalog's own container is this pack, so one
+  // pack is the row's count of items; the delivered pack cost is the delivered per-item figure times that count.
+  // Only the manual zero-tax check needs this field. A pack total alone cannot resolve a fee.
+  const { landed_cost: manual_pack_total, ...offer } = row;
+  const scored = scoreVendorRows([{ ...offer, manual_pack_total, price_amount: price }], oz > 0 ? {} : { container_size: row.quantity }).ranked[0];
+  // An exempt price with unknown shipping can still have a vendor shipping
+  // rule. Use the same decision as Inventory before accepting the stated total.
+  const stated = [row.shipping_cost, row.tax_rate].some((value) => value != null);
+  if (stated && !scored.shipping) {
     return {
-      cents: Math.round(calcLandedCost(price, row.shipping_cost, row.tax_rate) * 100),
+      cents: packCents(row, vendorTotal(row, price, { ship: row.shipping_cost, tax: row.tax_rate })),
       plusShipping: extraDelivery(row),
     };
   }
@@ -257,23 +283,21 @@ function packCostCents(row, price) {
   // blank unit is not trusted), so such a row has no delivered cost.
   const unit = String(row.unit_normalized ?? '').trim();
   if (row.landed_unit_price != null && !unit) return { cents: null, plusShipping: false };
-  const { scoreVendorRows, quantityToOz } = require('../../routes/admin-inventory');
-  const oz = quantityToOz(row.quantity);
-  // A pack sold by item count ("25 ea"): the comparison ranks it per item. The catalog's own container is this pack, so one
-  // pack is the row's count of items; the delivered pack cost is the delivered per-item figure times that count.
-  const scored = scoreVendorRows([{ ...row, price_amount: price }], oz > 0 ? {} : { container_size: row.quantity }).ranked[0];
+  const manual = manualPackWithShipping(row, price, scored.shipping);
+  if (manual) return manual;
   const carriesDelivery = ['landed_unit_price', 'shipping_estimate', 'hazmat_fee_estimate', 'rebate_estimate'].some((c) => row[c] != null);
   // A count row is resolved when a shipping rule or estimate was added, or it states a landed price per item (valid when its unit
   // is a count unit; equal to the sticker is valid: free delivery). Otherwise the per-item figure is only the sticker.
   const landedPerItem = Number(row.landed_unit_price) > 0 && parsePackCount(`1 ${unit}`) != null;
   const delivered = oz > 0 ? scored.deliveredPerOz * oz : (scored.shipping != null || landedPerItem) && scored.rankPerUnit * (price / scored.perUnit);
-  if (delivered > 0) return { cents: Math.round(delivered * 100), plusShipping: false };
-  return { cents: carriesDelivery ? null : Math.round(price * 100), plusShipping: false };
+  if (delivered > 0) return { cents: packCents(row, delivered), plusShipping: false };
+  return { cents: carriesDelivery ? null : packCents(row, price), plusShipping: false };
 }
 
 function costCents(product, packs) {
   if (!(packs > 0) || product.packCents == null || product.countOrder) return null;
-  return product.packCents * packs;
+  const total = product.packCents * packs;
+  return Number.isInteger(product.packCents) ? total : Math.round(Number(total.toPrecision(15)));
 }
 
 /**
@@ -421,10 +445,10 @@ function storedLandedPerUnit(row, inventoryUnit) {
 }
 
 function deliveredPerUnitOf(row, unit) {
-  const rawPrice = Number(row.price_amount ?? row.price);
+  const rawPrice = vendorPackPrice(row);
   const packSize = packFor({ row }, unit).pack?.pack;
   if (rawPrice > 0) {
-    const cost = packCostCents(row, rawPrice);
+    const cost = packCostCents(row);
     if (cost.cents > 0 && packSize > 0) {
       return { perUnit: Number((cost.cents / 100 / packSize).toFixed(4)), plusShipping: Boolean(cost.plusShipping) };
     }
@@ -519,8 +543,8 @@ function toPlanProduct({ row, pricing, now, floorKey = null, onOrder = 0, dealEm
 // The pack and the price of ONE picked price row: the pack in stock units, its label, its delivered cost.
 function priceView(picked, unit) {
   const { pack, countOrder } = packFor(picked, unit);
-  const price = Number(picked.row?.price_amount ?? picked.row?.price);
-  const cost = countOrder ? { cents: null, plusShipping: false } : packCostCents(picked.row, price);
+  const price = vendorPackPrice(picked.row);
+  const cost = countOrder ? { cents: null, plusShipping: false } : packCostCents(picked.row);
   return {
     picked, pack, countOrder,
     packLabel: String(picked.row?.quantity || '').trim() || null,
@@ -647,7 +671,7 @@ async function readCatalog(knex, { ids, mixRows, now }) {
     ).select('vendor_pricing.product_id', 'vendor_pricing.vendor_id', 'vendor_pricing.quantity', 'vendor_pricing.is_best_price',
       'vendor_pricing.vendor_sku', 'vendor_pricing.branch_name', 'vendor_pricing.price', 'vendor_pricing.price_amount', 'vendor_pricing.tax_rate',
       'vendor_pricing.shipping_cost', 'vendor_pricing.shipping_estimate', 'vendor_pricing.hazmat_fee_estimate', 'vendor_pricing.rebate_estimate',
-      'vendor_pricing.landed_unit_price', 'vendor_pricing.unit_normalized', 'vendor_pricing.normalized_unit_price', 'vendor_pricing.price_per_oz',
+      'vendor_pricing.landed_cost', 'vendor_pricing.landed_unit_price', 'vendor_pricing.unit_normalized', 'vendor_pricing.normalized_unit_price', 'vendor_pricing.price_per_oz',
       'vendor_pricing.source_type', 'vendor_pricing.vendor_product_url', 'vendor_pricing.expires_at',
       'pv.name as vendor_name', 'pv.code as vendor_code')
     : [];

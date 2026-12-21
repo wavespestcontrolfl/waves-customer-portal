@@ -1029,6 +1029,8 @@ function PriceSyncTab({ showToast }) {
   const [mappingImportCsv, setMappingImportCsv] = useState("");
   const [importResult, setImportResult] = useState(null);
   const [autoMapIds, setAutoMapIds] = useState(() => new Set());
+  const [importing, setImporting] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
@@ -1076,6 +1078,7 @@ function PriceSyncTab({ showToast }) {
       showToast?.("Paste mapping CSV first");
       return;
     }
+    setImporting(true);
     try {
       const result = await adminFetch(
         "/admin/inventory/price-sync/mappings/import",
@@ -1089,10 +1092,12 @@ function PriceSyncTab({ showToast }) {
       await load();
     } catch (e) {
       showToast?.(`Import failed: ${e.message}`);
+    } finally {
+      setImporting(false);
     }
   };
-  const autoMapVendor = async (vendorId) => {
-    if (autoMapIds.has(vendorId)) return;
+  const autoMapVendor = async ({ id: vendorId, name }) => {
+    if (!(await confirm(`Search the web for up to 8 products at ${name}? This is a paid AI search.`, { confirmLabel: "Auto-map" }))) return;
     setAutoMapIds((prev) => new Set(prev).add(vendorId));
     try {
       const result = await adminFetch("/admin/inventory/price-sync/auto-map", {
@@ -1117,92 +1122,23 @@ function PriceSyncTab({ showToast }) {
     return <ActionFeedback>Loading price sync...</ActionFeedback>;
   }
   if (loadError) return <LoadRetry what="prices" error={loadError} onRetry={load} />;
-  const totalConnections = vendors.reduce(
-    (sum, vendor) => sum + (vendor.connections?.length || 0),
-    0,
-  );
-  const verifiedMappings = vendors.reduce(
-    (sum, vendor) => sum + (vendor.verifiedMappings || 0),
-    0,
-  );
-  const currentPrices = vendors.reduce(
-    (sum, vendor) => sum + (vendor.currentPrices || 0),
-    0,
-  );
   return (
     <div>
-      <div className="flex gap-[10px] flex-wrap">
+      {confirmDialog}
+      <div role="group" aria-label="Prices view" className="inv-tabs-row u-scroll-strip mb-3">
         {[
-          {
-            label: "Vendors",
-            value: vendors.length,
-          },
-          {
-            label: "Connections",
-            value: totalConnections,
-          },
-          {
-            label: "Needs Mapping",
-            value: needsMapping.length,
-          },
-          {
-            label: "Verified Maps",
-            value: verifiedMappings,
-          },
-          {
-            label: "Current Prices",
-            value: currentPrices,
-          },
-          {
-            label: "Pending Review",
-            value: reviewQueue.length,
-          },
-        ].map((item) => (
-          <Card
-            key={item.label}
-            className="p-5 mb-3 flex-[1_1_130px] min-w-[130px] mb-[12px] text-center"
-          >
-            <div className="text-22 font-medium u-nums">{item.value}</div>
-            <div className="text-ui-body text-ink-secondary mt-[2px]">
-              {item.label}
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
-        {[
-          {
-            key: "vendors",
-            label: "Status",
-          },
-          {
-            key: "mapping",
-            label: "Mapping",
-          },
-          {
-            key: "csv",
-            label: "CSV",
-          },
-          {
-            key: "review",
-            label: "Review",
-          },
-        ].map((tab) => (
-          <Button
-            key={tab.key}
-            onClick={() => setView(tab.key)}
-            variant={view === tab.key ? "primary" : "secondary"}
-            aria-pressed={view === tab.key}
-          >
-            {tab.label}
-          </Button>
+          ["vendors", "Vendors", vendors.length],
+          ["mapping", "Needs mapping", needsMapping.length],
+          ["csv", "CSV"],
+          ["review", "Review", reviewQueue.length],
+        ].map(([key, label, value]) => (
+          <CountTab key={key} label={label} showCount={value != null} value={value} active={view === key} onClick={() => setView(key)} />
         ))}
       </div>
 
       {view === "vendors" && (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <Card>
+          <Table layout="records" aria-label="Vendor price status">
             <THead>
               <TR>
                 {[
@@ -1223,35 +1159,29 @@ function PriceSyncTab({ showToast }) {
               {vendors.map((vendor) => (
                 <TR key={vendor.id}>
                   <TD className="font-medium text-zinc-900">{vendor.name}</TD>
-                  <TD>
-                    <div className="flex gap-[4px] flex-wrap">
+                  <TD data-label="Connections">
+                    <div className="flex gap-1 flex-wrap">
                       {(vendor.connections || []).map((connection) => (
                         <Badge
                           key={connection.id}
                           title={`${connection.approvalStatus} / ${connection.credentialStatus}`}
                           tone={connection.credentialStatus === "missing" ? "warn" : "neutral"}
                         >
-                          {connection.type}
+                          {String(connection.type || "").replaceAll("_", " ")}
                         </Badge>
                       ))}
                     </div>
                   </TD>
-                  <TD nums>{vendor.mappedProducts}</TD>
-                  <TD nums>{vendor.verifiedMappings}</TD>
-                  <TD nums>{vendor.currentPrices}</TD>
-                  <TD nums>{vendor.bestPrices}</TD>
-                  <TD nums>{vendor.pendingApprovals}</TD>
-                  <TD className="text-ink-secondary">
-                    <div className="flex items-center gap-[8px] flex-wrap">
-                      <span>{vendor.nextAction}</span>
-                      {(vendor.nextAction === "Needs mapping" ||
-                        vendor.nextAction === "Verify mappings") && (
-                        <Button
-                          onClick={() => autoMapVendor(vendor.id)}
-                          disabled={autoMapIds.has(vendor.id)}
-                          title="AI-propose vendor SKUs/URLs for this vendor's unmapped products (writes unverified — review before pricing)"
-                          variant="primary"
-                        >
+                  <TD nums data-label="Mapped">{vendor.mappedProducts}</TD>
+                  <TD nums data-label="Verified">{vendor.verifiedMappings}</TD>
+                  <TD nums data-label="Current">{vendor.currentPrices}</TD>
+                  <TD nums data-label="Best">{vendor.bestPrices}</TD>
+                  <TD nums data-label="Pending">{vendor.pendingApprovals}</TD>
+                  <TD>
+                    <div className="grid gap-2">
+                      <span className="text-ink-secondary">{vendor.nextAction}</span>
+                      {["Needs mapping", "Verify mappings"].includes(vendor.nextAction) && (
+                        <Button variant="primary" className="w-full" onClick={() => autoMapVendor(vendor)} disabled={autoMapIds.has(vendor.id)}>
                           {autoMapIds.has(vendor.id) ? "Mapping…" : "Auto-map"}
                         </Button>
                       )}
@@ -1261,12 +1191,12 @@ function PriceSyncTab({ showToast }) {
               ))}
             </TBody>
           </Table>
-        </div>
+        </Card>
       )}
 
       {view === "mapping" && (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <Card>
+          <Table layout="records" aria-label="Products that need mapping">
             <THead>
               <TR>
                 {[
@@ -1287,77 +1217,44 @@ function PriceSyncTab({ showToast }) {
               {needsMapping.map((product) => (
                 <TR key={product.id}>
                   <TD className="font-medium text-zinc-900">{product.name}</TD>
-                  <TD>{product.category || "—"}</TD>
-                  <TD>{product.sku || "—"}</TD>
-                  <TD>{product.containerSize || "—"}</TD>
-                  <TD>
-                    <Badge tone="warn">
-                      {product.bestPriceStatus || "needs_mapping"}
-                    </Badge>
+                  <TD data-label="Category">{product.category || "—"}</TD>
+                  <TD data-label="SKU">{product.sku || "—"}</TD>
+                  <TD data-label="Package">{product.containerSize || "—"}</TD>
+                  <TD data-label="Status">
+                    <div><Badge tone="warn">{String(product.bestPriceStatus || "needs_mapping").replaceAll("_", " ")}</Badge></div>
                   </TD>
-                  <TD nums>{product.mappedVendors}</TD>
-                  <TD nums>{product.verifiedMappings}</TD>
-                  <TD nums>{product.completePackageMaps}</TD>
+                  <TD nums data-label="Mapped">{product.mappedVendors}</TD>
+                  <TD nums data-label="Verified">{product.verifiedMappings}</TD>
+                  <TD nums data-label="Package maps">{product.completePackageMaps}</TD>
                 </TR>
               ))}
             </TBody>
           </Table>
           {needsMapping.length === 0 && (
-            <Card className="p-5 mb-3 text-ink-secondary text-center">
-              All active products have verified mappings.
-            </Card>
+            <div className="p-4 text-ui-body text-ink-secondary">All active products have verified mappings.</div>
           )}
-        </div>
+        </Card>
       )}
 
       {view === "csv" && (
-        <Card className="p-5 mb-3">
-          <div className="flex gap-[8px] flex-wrap mb-[12px]">
-            <Button onClick={() => loadCsv("needs_mapping")} variant="primary">
-              Needs Mapping Export
-            </Button>
-            <Button onClick={() => loadCsv("existing")} variant="primary">
-              Existing Mappings Export
-            </Button>
-            <Button
-              onClick={copyCsv}
-              disabled={!csvPreview}
-              variant="secondary"
-            >
-              Copy CSV
-            </Button>
+        <Card className="grid gap-3 p-4">
+          <div className="grid grid-cols-2 gap-2 md:flex">
+            <Button variant="primary" className="w-full md:w-auto" onClick={() => loadCsv("needs_mapping")}>Export needs mapping</Button>
+            <Button variant="primary" className="w-full md:w-auto" onClick={() => loadCsv("existing")}>Export mappings</Button>
           </div>
-          <Textarea
-            readOnly
-            value={csvPreview}
-            placeholder="Choose an export/template..."
-            className="w-full min-h-[260px]"
-          />
-
-          <div className="mt-[16px] border-t border-solid border-zinc-200 pt-[14px]">
-            <div className="text-ui-body text-ink-secondary mb-[8px]">
-              Mapping Import
-            </div>
-            <Textarea
-              value={mappingImportCsv}
-              onChange={(e) => setMappingImportCsv(e.target.value)}
-              placeholder="Paste mapping CSV here..."
-              className="w-full min-h-[180px]"
-            />
-
-            <div className="flex gap-[8px] mt-[8px]">
-              <Button onClick={importMappings} variant="primary">
-                Import Mappings
-              </Button>
-              <Button
-                onClick={() => {
-                  setMappingImportCsv("");
-                  setImportResult(null);
-                }}
-                variant="secondary"
-              >
-                Clear
-              </Button>
+          {csvPreview && (
+            <>
+              <Textarea readOnly aria-label={csvName} value={csvPreview} className="w-full min-h-[260px]" />
+              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy CSV</Button>
+            </>
+          )}
+          <div>
+            <Field label="Mapping CSV to import">
+              <Textarea value={mappingImportCsv} onChange={(e) => setMappingImportCsv(e.target.value)} className="w-full min-h-[180px]" />
+            </Field>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <Button variant="ghost" className="w-full" onClick={() => { setMappingImportCsv(""); setImportResult(null); }}>Clear</Button>
+              <Button variant="primary" className="w-full" disabled={importing} onClick={importMappings}>{importing ? "Importing…" : "Import mappings"}</Button>
             </div>
             {/* Structured, multi-row result — ActionFeedback wraps children
                 in a <span>, which can't hold these block-level divs without
@@ -1366,7 +1263,7 @@ function PriceSyncTab({ showToast }) {
             {importResult && (
               <div
                 role="status"
-                className="mt-[10px] rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-[10px] text-ui-caption text-zinc-900"
+                className="mt-[10px] rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-[10px] text-ui-body text-zinc-900"
               >
                 <div>
                   Imported {importResult.imported || 0} of{" "}
@@ -1384,8 +1281,8 @@ function PriceSyncTab({ showToast }) {
       )}
 
       {view === "review" && (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <Card>
+          <Table layout="records" aria-label="Prices to review">
             <THead>
               <TR>
                 {[
@@ -1409,46 +1306,38 @@ function PriceSyncTab({ showToast }) {
                   <TD className="font-medium text-zinc-900">
                     {approval.productName}
                   </TD>
-                  <TD>{approval.vendorName}</TD>
-                  <TD nums>
+                  <TD data-label="Vendor">{approval.vendorName}</TD>
+                  <TD nums data-label="Old">
                     {approval.oldPrice != null
                       ? `$${approval.oldPrice.toFixed(2)}`
                       : "—"}
                   </TD>
-                  <TD nums>
+                  <TD nums data-label="New">
                     {approval.newPrice != null
                       ? `$${approval.newPrice.toFixed(2)}`
                       : "—"}
                   </TD>
-                  <TD nums>
+                  <TD nums data-label="Change">
                     {approval.changePercent != null
                       ? `${approval.changePercent.toFixed(1)}%`
                       : "—"}
                   </TD>
-                  <TD>{approval.sourceType || "—"}</TD>
-                  <TD nums>
+                  <TD data-label="Source">{String(approval.sourceType || "—").replaceAll("_", " ")}</TD>
+                  <TD nums data-label="Confidence">
                     {approval.confidence != null
                       ? `${Math.round(approval.confidence * 100)}%`
                       : "—"}
                   </TD>
-                  <TD className="text-ink-secondary">
-                    {approval.approvalReason || "—"}
-                  </TD>
-                  <TD nums>
-                    {approval.capturedAt
-                      ? new Date(approval.capturedAt).toLocaleDateString()
-                      : "—"}
-                  </TD>
+                  <TD data-label="Reason">{approval.approvalReason || "—"}</TD>
+                  <TD nums data-label="Captured">{approval.capturedAt ? formatETDate(new Date(approval.capturedAt)) : "—"}</TD>
                 </TR>
               ))}
             </TBody>
           </Table>
           {reviewQueue.length === 0 && (
-            <Card className="p-5 mb-3 text-ink-secondary text-center">
-              No pending price approvals.
-            </Card>
+            <div className="p-4 text-ui-body text-ink-secondary">No pending price approvals.</div>
           )}
-        </div>
+        </Card>
       )}
     </div>
   );

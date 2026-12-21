@@ -456,6 +456,8 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
     expect(opts.dedupeKey).toBe(`truck-photo-check:${result.id}`);
     expect(opts.metadata.subject).toEqual({ type: 'equipment', id: VEHICLE_ID });
     expect(opts.metadata.doneWhen).toBe('truck_photo_reviewed');
+    // The alert opens the tab that holds the flagged check and its two decision buttons.
+    expect(opts.link).toBe('/admin/timetracking?tab=scoreboard-preview');
   });
 
   test('single-photo retake sends ONLY retaken slot + previous slot, converts second retake to fail, and enforces 24h deadline', async () => {

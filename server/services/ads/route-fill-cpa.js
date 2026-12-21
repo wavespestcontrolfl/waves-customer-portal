@@ -305,7 +305,7 @@ async function evaluateCpaGuard(conn, campaign, { now = new Date() } = {}) {
 async function notifyEarlyZeroWinWarning(campaign, cpaGuard, now) {
   const monthKey = etDateString(now).slice(0, 7);
   try {
-    await raiseAdminAlert('lead', { area: 'Leads', severity: 'needs-you', action: 'Route Fill ad spent 500 with no wins', why: 'A Route Fill search campaign spent over 500 dollars with no won customers yet, review search terms.', subject: { type: 'check', id: campaign.id }, doneWhen: 'review_ads_spend', who: 'person', link: '/admin/ads' }, { bell: true, dedupeKey: `ads-route-fill:cpa-warn-500:${campaign.id}:${monthKey}`, metadata: { spend: cpaGuard.spend, qualifiedLeads: cpaGuard.qualifiedLeads } });
+    await raiseAdminAlert('lead', { area: 'Leads', severity: 'needs-you', action: 'Route Fill ad spent 500 with no wins', why: 'A Route Fill search campaign spent over 500 dollars with no won customers yet, review search terms.', subject: { type: 'check', id: campaign.id }, doneWhen: 'review_ads_spend', who: 'person', link: '/admin/ppc?tab=route-fill' }, { bell: true, dedupeKey: `ads-route-fill:cpa-warn-500:${campaign.id}:${monthKey}`, metadata: { spend: cpaGuard.spend, qualifiedLeads: cpaGuard.qualifiedLeads } });
   } catch (err) { logger.warn(`[ads-route-fill-cpa] early zero-win alert failed for ${campaign.campaign_name}: ${err.message}`); }
 }
 module.exports = { CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS, CPA_GUARD_ZERO_WIN_WARN_DOLLARS, CPA_GUARD_MIN_SPEND_DOLLARS, CPA_GUARD_MAX_COST_PER_WON_DOLLAR, CPA_GUARD_WINDOW_DAYS, CPA_LATCH_KEY, evaluateCpaGuard, notifyEarlyZeroWinWarning, _clearPendingLatches: () => pendingLatches.clear() };

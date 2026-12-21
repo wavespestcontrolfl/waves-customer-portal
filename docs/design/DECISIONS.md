@@ -3698,3 +3698,17 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Decision** Runs: the Window, Status and Agent dropdowns are replaced by a blank search (matches title, agent, subtitle and status word), a swipe row of status chips with the server's counts, and three window buttons. Rows read title, badge and one meta line; Review, Open and Done are yellow buttons that fill the row on a phone. Models: 14px text floor, 44px controls, the lane filter uses the same chip row, and the description line under the header is gone. Both share `StatusStrip` and `WindowPresets` with Overview.
 **Retained** Endpoints, the `?focus=` deep link, Done's version check, the picker's provider rules, and the fact that Models never writes.
 **Revisit if** staff miss filtering Runs by one agent with a single tap.
+
+## 2026-12-21 — Agents Overview opens on an areas board
+
+**Decision** With every area and every status in view, Overview opens on one table: a row per product area with Calls, Errors and Cost for the window (Lanes and Change join at desktop width), read from the existing `/admin/agents/control/areas`. A row opens that area's lane cards. Lanes that need attention are listed above the table. A blank search finds a lane by name, purpose, area or model. Inside an area, lanes that need attention come first, then active, then idle.
+**Why** The default view was a card for every lane (180 of them, most idle), which the owner called messy with all the text.
+**Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on the chips, the lane card and its sheet, and red only for attention. An area, a status chip or a search word still shows lane cards.
+**Revisit if** the owner wants fleet totals above the table, or idle lanes folded away inside an area.
+
+## 2026-12-21 — Agents Models lists lanes as rows
+
+**Decision** Each product area on Models is one card of rows: the lane name, `Runs on` and `Backup`, the Change button and a details button. What the lane does, why it is locked, the other legs and the continuity note open under the row. A row badges `Verified` or `Judged`; an unchecked lane carries no badge. A blank search finds a lane by name, purpose, area or any model it runs on, and sits above the chips. The area sentence, the icons in the buttons and the see-through pending bar are gone.
+**Why** The tab was a card per lane with a sentence on each (about 53 phone screens for 180 lanes), which the owner called messy with all the text.
+**Retained** The `/admin/agents/models` read, the chips, the picker, the migration set, the pending bar and the review dialog with its warnings. The Unchecked chip, the pending bar count and the review dialog still name every unchecked lane before a change.
+**Revisit if** the owner wants the unchecked state shown on every row, or areas folded shut by default.

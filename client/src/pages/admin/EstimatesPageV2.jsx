@@ -39,7 +39,6 @@ import {
   classifyEstimateForPipeline,
   getUrgencyIndicator,
   detectCompetitor,
-  isBookedOtherWayEstimate,
 } from "./EstimatePage";
 import { LEADS_PARTS, LeadsSection, leadsPartFromParams } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -74,7 +73,6 @@ import {
   ExtendEstimateModalV2,
 } from "../../components/admin/EstimateModalsV2";
 import useIsMobile from "../../hooks/useIsMobile";
-import { useFeatureFlag } from "../../hooks/useFeatureFlag";
 import {
   Badge,
   Button,
@@ -211,86 +209,7 @@ function StatusBadgeV2({ status }) {
   );
 }
 
-// Estimates v2 status pills (spec §6). Monochrome-professional; red is
-// reserved strictly for `expired` so Virginia can scan "what needs attention
-// today" in under 5 seconds. Gated by the `estimates_v2_status_pills` flag.
-function StatusPillV3({ status }) {
-  const label = (STATUS_CONFIG[status] || STATUS_CONFIG.draft).label;
-  const tone =
-    status === "expired"
-      ? "alert"
-      : status === "accepted"
-        ? "strong"
-        : "neutral";
-  return <Badge tone={tone}>{label}</Badge>;
-}
-
-// Estimates v2 status-rank sort. Available as an explicit mobile sort option,
-// but the Estimates tab defaults to chronological createdAt order.
-const V3_STATUS_RANK = {
-  expired: 0,
-  viewed: 1,
-  scheduled: 2,
-  sent: 2,
-  accepted: 3,
-  declined: 3,
-  draft: 4,
-};
-function v3SortFn(a, b) {
-  const ra = V3_STATUS_RANK[a.status] ?? 5;
-  const rb = V3_STATUS_RANK[b.status] ?? 5;
-  if (ra !== rb) return ra - rb;
-  const ta = new Date(a.updatedAt || a.createdAt || 0).getTime();
-  const tb = new Date(b.updatedAt || b.createdAt || 0).getTime();
-  return tb - ta;
-}
-
-// Estimates v2 filter chips (spec §7). Action Required = expired plus viewed
-// sitting idle (viewed >48h). Open = sent+viewed. Closed = accepted+declined.
-const V3_CHIPS = [
-  {
-    key: "all",
-    label: "All",
-  },
-  {
-    key: "action",
-    label: "Action Required",
-  },
-  {
-    key: "pricing_risk",
-    label: "Pricing Risk",
-  },
-  {
-    key: "missing_cogs",
-    label: "Missing COGS",
-  },
-  {
-    key: "low_margin",
-    label: "Low Margin",
-  },
-  {
-    key: "risk_type_review",
-    label: "Risk Type",
-  },
-  {
-    key: "open",
-    label: "Open",
-  },
-  {
-    key: "closed",
-    label: "Closed",
-  },
-  {
-    key: "drafts",
-    label: "Drafts",
-  },
-  {
-    key: "archived",
-    label: "Archived",
-  },
-];
-// The call-list filters, added to whichever chip set is showing (V3_CHIPS
-// when estimates_v2_status_pills is on, PIPELINE_AND_RISK_FILTERS otherwise).
+// The call-list filters, added to PIPELINE_AND_RISK_FILTERS.
 const CALL_LIST_CHIPS = [
   { key: "call_today", label: "Call today" },
   { key: "awaiting_approval", label: "Awaiting approval" },
@@ -423,9 +342,6 @@ function withCallListChips(chips, afterKey) {
   const at = chips.findIndex((c) => c.key === afterKey);
   if (at < 0) return [...chips, ...CALL_LIST_CHIPS];
   return [...chips.slice(0, at + 1), ...CALL_LIST_CHIPS, ...chips.slice(at + 1)];
-}
-function v3Chips() {
-  return withCallListChips(V3_CHIPS, "action");
 }
 function pipelineChips() {
   return withCallListChips(PIPELINE_AND_RISK_FILTERS, "follow_up");
@@ -611,15 +527,6 @@ function matchesPricingRiskFilter(e, key) {
   if (key === "pricing_warning") return e.pricingRisk?.status === "warning";
   return false;
 }
-function isActionChipMatch(e) {
-  if (e.archivedAt || e.undeliveredSelfServe) return false;
-  if (e.status === "expired") return !isBookedOtherWayEstimate(e);
-  if (e.status === "viewed") {
-    const last = lastEngagementMs(e);
-    return last != null && (Date.now() - last) / 3.6e6 >= 48;
-  }
-  return false;
-}
 const RISK_FILTER_KEYS = new Set([
   "pricing_risk",
   "missing_cogs",
@@ -627,26 +534,6 @@ const RISK_FILTER_KEYS = new Set([
   "risk_type_review",
   "pricing_warning",
 ]);
-export function v3ChipMatches(e, chip) {
-  if (chip === "all") return true;
-  if (Object.hasOwn(CALL_LIST_MATCHERS, chip)) return CALL_LIST_MATCHERS[chip](e);
-  if (RISK_FILTER_KEYS.has(chip)) return matchesPricingRiskFilter(e, chip);
-  if (chip === "archived") return !!e.archivedAt;
-  if (chip === "drafts") return e.status === "draft" || e.status === "send_failed";
-  if (chip === "open")
-    return (
-      e.status === "scheduled" || e.status === "sent" || e.status === "viewed"
-    );
-  // Closed also holds an expired offer whose customer booked another way (a win).
-  if (chip === "closed")
-    return (
-      e.status === "accepted" ||
-      e.status === "declined" ||
-      isBookedOtherWayEstimate(e)
-    );
-  if (chip === "action") return isActionChipMatch(e);
-  return true;
-}
 const PRICING_RISK_FILTERS = [
   {
     key: "pricing_risk",
@@ -833,13 +720,6 @@ function LawnOutlineStatusBadge({ outline }) {
     </Badge>
   );
 }
-function v3ChipCounts(estimates, chips = V3_CHIPS) {
-  const out = {};
-  for (const c of chips) {
-    out[c.key] = estimates.filter((e) => v3ChipMatches(e, c.key)).length;
-  }
-  return out;
-}
 
 // Urgency indicator — "Going cold" / "Final follow-up" get alert tone,
 // "Not opened" / "Follow up" stay neutral. V1 used red-at-72h/168h, amber
@@ -939,7 +819,7 @@ export function AcceptanceRecordDialog({ estimate, onClose }) {
 // the row's status. Mobile = bottom sheet, desktop = small centered popover.
 function RowActionsMenu({ items, label = "More actions" }) {
   const [open, setOpen] = useState(false);
-  const visible = (items || []).filter((item) => item && !item.hidden);
+  const visible = (items || []).filter(Boolean);
   if (visible.length === 0) return null;
   return (
     <>
@@ -1002,88 +882,10 @@ function RowActionsMenu({ items, label = "More actions" }) {
                     {item.icon || null}
                   </span>
                   <span className="flex-1">{item.label}</span>
-                  {item.detail && (
-                    <span className="text-ui-body text-ink-tertiary">
-                      {item.detail}
-                    </span>
-                  )}
                 </Button>
               </li>
             ))}
           </ul>
-        </DialogBody>
-      </Dialog>
-    </>
-  );
-}
-
-// Filter — 7 pipeline filters exceed the 4-item pill cap. Per UI SoR §6.1
-// "over 4" rule + §6.6, we collapse to a single FILTER control that opens a
-// shared dialog listing every option with its live count.
-function FilterSheetV2({ value, onChange, options, counts }) {
-  const [open, setOpen] = useState(false);
-  const active = options.find((option) => option.key === value) || options[0];
-  return (
-    <>
-      <Button
-        type="button"
-        onClick={() => setOpen(true)}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        aria-label={`Filter estimates. Current filter: ${active.label} (${counts[active.key] ?? 0})`}
-        className="gap-2"
-      >
-        <SlidersHorizontal size={16} strokeWidth={1.75} aria-hidden />
-        <span>
-          Filter: {active.label} ({counts[active.key] ?? 0})
-        </span>
-      </Button>
-      <Dialog
-        open={open}
-        onClose={() => setOpen(false)}
-        size="md"
-        aria-label="Filter estimates"
-      >
-        <DialogHeader className="flex items-center justify-between gap-3">
-          <DialogTitle>Filter estimates</DialogTitle>
-          <Button
-            type="button"
-            variant="ghost"
-            onClick={() => setOpen(false)}
-            aria-label="Close"
-            className="h-9 w-9 px-0"
-          >
-            <X size={16} strokeWidth={1.75} aria-hidden />
-          </Button>
-        </DialogHeader>
-        <DialogBody className="p-2">
-          <div className="space-y-1">
-            {options.map((option) => {
-              const isActive = option.key === value;
-              return (
-                <Button
-                  key={option.key}
-                  type="button"
-                  variant={isActive ? "secondary" : "ghost"}
-                  onClick={() => {
-                    onChange(option.key);
-                    setOpen(false);
-                  }}
-                  className="h-auto min-h-11 w-full justify-between gap-3 px-3 py-2 text-left"
-                >
-                  <span>{option.label}</span>
-                  <span className="flex items-center gap-3">
-                    <span className="u-nums text-ink-tertiary">
-                      {counts[option.key] ?? 0}
-                    </span>
-                    {isActive && (
-                      <Check size={16} strokeWidth={2} aria-hidden />
-                    )}
-                  </span>
-                </Button>
-              );
-            })}
-          </div>
         </DialogBody>
       </Dialog>
     </>
@@ -1263,79 +1065,6 @@ function fmtDateTime(value) {
   }
 }
 
-const WORK_QUEUE_GROUPS = [
-  {
-    label: "Work Queue",
-    keys: [
-      "needs_estimate",
-      "ready_to_send",
-      "scheduled",
-      "awaiting",
-      "follow_up",
-    ],
-  },
-  {
-    label: "Risk Review",
-    keys: ["pricing_risk", "missing_cogs", "low_margin"],
-  },
-  {
-    label: "Outcomes",
-    keys: ["won", "lost", "archived"],
-  },
-];
-function WorkQueueRail({ value, onChange, counts }) {
-  const optionsByKey = useMemo(() => {
-    const entries = PIPELINE_AND_RISK_FILTERS.map((item) => [item.key, item]);
-    return Object.fromEntries(entries);
-  }, []);
-  return (
-    <Card className="hidden xl:block sticky top-[132px] p-3">
-      {" "}
-      <Button
-        type="button"
-        variant="secondary" aria-pressed={value === "all"}
-        onClick={() => onChange("all")}
-        className="w-full justify-between gap-2 text-left"
-      >
-        {" "}
-        <span className="text-ui-body font-medium uppercase tracking-label">
-          All Work
-        </span>{" "}
-        <span className="text-ui-body u-nums">{counts.all ?? 0}</span>{" "}
-      </Button>
-      {WORK_QUEUE_GROUPS.map((group) => (
-        <div key={group.label} className="mt-4">
-          {" "}
-          <div className="px-1 mb-1.5 text-ui-body uppercase tracking-label font-medium text-ink-tertiary">
-            {group.label}
-          </div>{" "}
-          <div className="space-y-1">
-            {group.keys.map((key) => {
-              const item = optionsByKey[key];
-              if (!item) return null;
-              const active = value === key;
-              return (
-                <Button
-                  key={key}
-                  type="button"
-                  variant="secondary" aria-pressed={active}
-                  onClick={() => onChange(key)}
-                  className="w-full justify-between gap-2 text-left"
-                >
-                  {" "}
-                  <span className="text-ui-body">{item.label}</span>{" "}
-                  <span className="text-ui-body u-nums opacity-80">
-                    {counts[key] ?? 0}
-                  </span>{" "}
-                </Button>
-              );
-            })}
-          </div>{" "}
-        </div>
-      ))}
-    </Card>
-  );
-}
 // The page's one tab row. Follow-Up, Sources and Analytics are parts of Leads (`leadsTab` in the address).
 const PIPELINE_SECTIONS = [
   { key: "leads", label: "Leads" },
@@ -1809,7 +1538,7 @@ function estimateHasLawnLine(estimate = {}) {
   // Treatment Program") so the Lawn service-outline workflow still gates on.
   return haystack.includes("lawn") || haystack.includes("turf");
 }
-function LawnOutlineQuickButton({ estimate, onClick, compact = false }) {
+function LawnOutlineQuickButton({ estimate, onClick }) {
   if (!estimateHasLawnLine(estimate)) return null;
   const outline = estimate.lawnServiceOutline;
   const clicked = outline?.ctaClickCount > 0;
@@ -1845,22 +1574,9 @@ function LawnOutlineQuickButton({ estimate, onClick, compact = false }) {
         outline ? "Open lawn service outline" : "Generate lawn service outline"
       }
       title={title || "Open lawn service outline"}
-      className={compact ? "h-11 w-11 px-0 sm:h-9 sm:w-9" : "gap-1.5"}
+      className="h-11 w-11 px-0 sm:h-9 sm:w-9"
     >
       <ClipboardList size={16} strokeWidth={1.75} aria-hidden />
-      {!compact && (
-        <span>
-          {stale
-            ? "Stale"
-            : clicked
-              ? "Clicked"
-              : viewed
-                ? "Viewed"
-                : outline
-                  ? "Outline"
-                  : "Outline"}
-        </span>
-      )}
     </Button>
   );
 }
@@ -1891,7 +1607,7 @@ const SOURCE_ICON = {
 // (lane + reasons, or reasoning/assumptions/uncertainty) in the list payload —
 // it lives in estimate_data because the notes COLUMN is customer-visible via
 // the public endpoint. This badge is the operator's pre-send surface for it.
-function EngineReviewBadge({ engine, agentReview, onOpen }) {
+export function EngineReviewBadge({ engine, agentReview, onOpen }) {
   if (!engine?.lane && !agentReview) return null;
   const flagged =
     (engine?.lane && engine.lane !== "green") ||
@@ -2169,7 +1885,6 @@ function estimateMatchesTableSearch(estimate, query) {
 
 function estimateTableSortFn(sortKey, enabled = true) {
   if (!enabled) return estimateTableSortFn("newest");
-  if (sortKey === "v3") return v3SortFn;
   if (sortKey === "oldest") {
     return (a, b) => new Date(a.createdAt) - new Date(b.createdAt);
   }
@@ -2273,12 +1988,6 @@ function EstimateTableControls({
   );
 }
 
-function estimateTableSortOptions(prioritySortEnabled) {
-  return prioritySortEnabled
-    ? [{ key: "v3", label: "Action priority" }, ...MOBILE_SORT_OPTIONS]
-    : MOBILE_SORT_OPTIONS;
-}
-
 function estimateTableControlsChanged(search, filter, dateRange, sort) {
   return (
     Boolean(search.trim()) ||
@@ -2318,7 +2027,6 @@ function EstimatePipelineViewV2({
 }) {
   const openMessages = useCustomerSms();
   const sendEstimateFromPipeline = useEstimateSend();
-  const v3Flag = useFeatureFlag("estimates_v2_status_pills");
   const navigate = useNavigate();
   const [estimates, setEstimates] = useState([]);
   const [archivedEstimates, setArchivedEstimates] = useState([]);
@@ -2669,7 +2377,7 @@ function EstimatePipelineViewV2({
     ...e,
     _class: classifyEstimateForPipeline(e),
   }));
-  const sortOptions = estimateTableSortOptions(v3Flag);
+  const sortOptions = MOBILE_SORT_OPTIONS;
   const sorted = [...classified].sort(
     estimateTableSortFn(sort, tableControlsEnabled),
   );
@@ -2923,11 +2631,7 @@ function EstimatePipelineViewV2({
                         Urgent
                       </div>
                     )}
-                    {v3Flag ? (
-                      <StatusPillV3 status={e.status} />
-                    ) : (
-                      <StatusBadgeV2 status={e.status} />
-                    )}
+                    <StatusBadgeV2 status={e.status} />
                     {/* Customer info */}
                     <div className="flex-1 min-w-[150px]">
                       {" "}
@@ -3059,7 +2763,6 @@ function EstimatePipelineViewV2({
                         <LawnOutlineQuickButton
                           estimate={e}
                           onClick={setOutlineTarget}
-                          compact
                         />
                         {e.customerPhone && (
                           <Button
@@ -3693,15 +3396,12 @@ function EstimatePipelineViewV2({
 const TABS = [
   {
     key: "leads",
-    label: "Leads",
   },
   {
     key: "estimates",
-    label: "Estimates",
   },
   {
     key: "new",
-    label: "Create",
   },
 ];
 const PREFILL_PARAM_KEYS = [
@@ -3817,8 +3517,8 @@ function mobileSortFn(sortKey, tableControlsEnabled = false) {
 function mobileMatchesSearch(estimate, search) {
   return estimateMatchesTableSearch(estimate, search);
 }
-function mobileFilterOptions(v3Flag, filterCounts) {
-  return (v3Flag ? v3Chips() : pipelineChips()).map((item) => ({
+function mobileFilterOptions(filterCounts) {
+  return pipelineChips().map((item) => ({
     ...item,
     label:
       item.key === "all"
@@ -3837,8 +3537,8 @@ function shortEstimateRef(id) {
     .toUpperCase();
 }
 
-// Bottom-sheet single-select chip. Matches FilterSheetV2 pattern but chip
-// visual is lighter (zinc-100 bg, label + bold value) to match the mockup.
+// Bottom-sheet single-select chip. Visual is lighter (zinc-100 bg, label +
+// bold value) to match the mockup.
 function MobileChipSheet({ label, value, options, onChange, title }) {
   const [open, setOpen] = useState(false);
   const active =
@@ -4073,24 +3773,20 @@ function MobileApprovalActions({ filter, estimate, onFollowUp }) {
 export function MobileEstimateRow({
   estimate,
   onSoldByChanged,
-  onCreateFromAddress,
   onOpenCustomerPanel,
   onSend,
   onMarkAccepted,
   onMarkAnnualPrepayAccepted,
-  onDeleted,
   onAudit,
   onSendBooking,
   onArchive,
   onUnarchive,
   onDeleteDraft,
-  onResend,
   onCopyLink,
   onExtend,
   onLawnOutline,
   onEngineReview,
   onViewAcceptance,
-  v3Flag = false,
   highlighted = false,
   onPickReason,
   onCalled,
@@ -4110,7 +3806,6 @@ export function MobileEstimateRow({
   const [calling, setCalling] = useState(false);
   const callingRef = useRef(false);
   const customerName = estimate.customerName || "Unknown";
-  const isDraftMuted = v3Flag && estimate.status === "draft";
   const hasCustomer = !!estimate.customerId;
   const openPanel = () => {
     if (hasCustomer) onOpenCustomerPanel?.(estimate.customerId);
@@ -4124,7 +3819,6 @@ export function MobileEstimateRow({
         className={cn(
           "min-h-16 h-auto px-3 py-3 flex flex-col gap-2",
           "cursor-default",
-          isDraftMuted && "opacity-60",
           highlighted &&
             "ring-2 ring-zinc-500 ring-offset-2 ring-offset-white transition-shadow",
         )}
@@ -4150,71 +3844,9 @@ export function MobileEstimateRow({
               {customerName}
             </span>
           )}
-          {v3Flag ? (
-            <div className="flex items-center gap-2 flex-wrap">
-              {" "}
-              <MobilePriceText
-                text={amountInline}
-                className="text-ui-body text-ink-tertiary"
-              />{" "}
-              <StatusPillV3 status={estimate.status} />
-              {estimate.viewCount > 1 && (
-                <span
-                  className="u-nums text-ui-body text-ink-tertiary"
-                  title={
-                    estimate.lastViewedAt
-                      ? `Last viewed ${timeAgo(estimate.lastViewedAt)}`
-                      : undefined
-                  }
-                >
-                  {estimate.viewCount}× viewed
-                </span>
-              )}
-              <PricingRiskBadges
-                risk={estimate.pricingRisk}
-                onMissingCogs={() => onAudit?.(estimate, "missing_cogs")}
-                onLowMargin={() => onAudit?.(estimate, "low_margin")}
-              />
-              <AutomationStatusBadge automation={estimate.automation} />
-              {(estimate.estimatorEngine || estimate.agentDraftReview) && (
-                <EngineReviewBadge
-                  engine={estimate.estimatorEngine}
-                  agentReview={estimate.agentDraftReview}
-                  onOpen={() => onEngineReview?.(estimate)}
-                />
-              )}
-              {estimate.riskTypeNeedsReview && (
-                <>
-                  {" "}
-                  <Badge
-                    tone="alert"
-                    title="Set the commercial business type — it drives the pest/rodent service cadence."
-                  >
-                    Risk Type
-                  </Badge>
-                </>
-              )}
-              <LawnOutlineStatusBadge outline={estimate.lawnServiceOutline} />
-              {estimate.confirmedAppointment && (
-                <span
-                  className="text-ui-body text-ink-tertiary truncate"
-                  title={
-                    estimate.confirmedAppointment.linked
-                      ? `This call also booked ${formatApptShort(estimate.confirmedAppointment)} — review the schedule before sending a fresh quote.`
-                      : `Customer has a confirmed appointment ${formatApptShort(estimate.confirmedAppointment)}.`
-                  }
-                >
-                  {formatApptShort(estimate.confirmedAppointment)}
-                </span>
-              )}
-              <span className="u-nums text-ui-body text-ink-tertiary">
-                #{shortEstimateRef(estimate.id)}
-              </span>{" "}
-            </div>
-          ) : (
-            // The status keeps its full width. The price shortens first (the
-            // full text is in its title), and the details get the width left.
-            <div className="flex min-w-0 items-center overflow-hidden whitespace-nowrap text-ui-body text-ink-tertiary">
+          {/* The status keeps its full width. The price shortens first (the
+              full text is in its title), and the details get the width left. */}
+          <div className="flex min-w-0 items-center overflow-hidden whitespace-nowrap text-ui-body text-ink-tertiary">
               <MobilePriceText text={amountInline} />
               <span
                 className={cn(
@@ -4322,7 +3954,6 @@ export function MobileEstimateRow({
                 </span>
               </span>
             </div>
-          )}
           <EstimateSoldByRow estimate={estimate} onChanged={onSoldByChanged} />
           <MobileApprovalActions filter={approvalFilter} estimate={estimate} onFollowUp={onFollowUp} />
           {estimate.lastCallOutcome && (
@@ -4402,7 +4033,6 @@ export function MobileEstimateRow({
         <LawnOutlineQuickButton
           estimate={estimate}
           onClick={onLawnOutline}
-          compact
         />
         {/* Trailing actions — Call + Text (when phone) + Overflow. All
        secondary actions live in the overflow sheet so the row stays a
@@ -4631,14 +4261,11 @@ function EmptyQuoteList({ selectedQuote, hasRows }) {
 }
 
 function EstimatesMobileListView({
-  onCreateFromAddress,
   selectedQuote,
   deepLinkEstimateId = null,
   deepLinkToken = 0,
   tableControlsEnabled = false,
 }) {
-  const sendEstimateFromPipeline = useEstimateSend();
-  const v3Flag = useFeatureFlag("estimates_v2_status_pills");
   const [reasonTarget, setReasonTarget] = useState(null);
   const [declineTarget, setDeclineTarget] = useState(null);
   const [followUpTarget, setFollowUpTarget] = useState(null);
@@ -4835,23 +4462,6 @@ function EstimatesMobileListView({
       }),
     [actionLocks, refreshEstimates],
   );
-  const resendEstimateMobile = useCallback(
-    async (e) => {
-      if (!canSendEstimate(e)) {
-        window.alert(
-          "Estimate needs a positive monthly or one-time total before it can be sent.",
-        );
-        return;
-      }
-      try {
-        await sendEstimateFromPipeline(e.id);
-        refreshEstimates();
-      } catch (err) {
-        window.alert("Send failed: " + err.message);
-      }
-    },
-    [refreshEstimates],
-  );
   const copyEstimateLinkMobile = useCallback((e) => {
     // The menu item is token-gated, but keep the guard here too — an id-based
     // /estimate/<id> URL 404s for customers and must never reach a clipboard.
@@ -4868,8 +4478,6 @@ function EstimatesMobileListView({
     let list = classified;
     if (filter === "call_today") {
       list = list.filter((e) => callOutcomes.onCallToday(e));
-    } else if (v3Flag) {
-      list = list.filter((e) => v3ChipMatches(e, filter));
     } else if (filter !== "all") {
       list = list.filter((e) => estimateMatchesFilter(e, filter));
     }
@@ -4880,20 +4488,17 @@ function EstimatesMobileListView({
       );
     }
     list = list.filter((e) =>
-      mobileMatchesSearch(e, search, tableControlsEnabled),
+      mobileMatchesSearch(e, search),
     );
     // The Call today list runs oldest open first, ungrouped.
     if (filter === "call_today") {
       return [[0, sortOldestEngagementFirst(list)]];
     }
-    const useV3Sort = v3Flag && sort === "v3";
-    list = useV3Sort
-      ? [...list].sort(v3SortFn)
-      : [...list].sort(mobileSortFn(sort, tableControlsEnabled));
+    list = [...list].sort(mobileSortFn(sort, tableControlsEnabled));
 
-    // Preview sorts and v3 priority ranking must remain global before paging,
+    // Preview sorts must remain global before paging,
     // rather than being regrouped into date buckets that change their order.
-    if (tableControlsEnabled || useV3Sort) return [[0, list]];
+    if (tableControlsEnabled) return [[0, list]];
 
     // Otherwise group by ET calendar day; sort=oldest reverses group order.
     const byDay = new Map();
@@ -4917,11 +4522,9 @@ function EstimatesMobileListView({
     dateFilter,
     sort,
     tableControlsEnabled,
-    v3Flag,
     callOutcomes,
   ]);
   const filterCounts = useMemo(() => {
-    if (v3Flag) return v3ChipCounts(estimates, v3Chips());
     const counts = {
       all: estimates.length,
     };
@@ -4935,24 +4538,12 @@ function EstimatesMobileListView({
         .filter((e) => estimateMatchesFilter(e, f.key)).length;
     }
     return counts;
-  }, [estimates, v3Flag]);
-  const filterOptions = mobileFilterOptions(v3Flag, filterCounts);
-
-  // Preserve supported deep-link filters on mobile mount and when v3Flag flips;
-  // only reset when a flag flip leaves the active filter absent from the new chip set.
-  const prevV3FlagRef = useRef(v3Flag);
-  useEffect(() => {
-    if (prevV3FlagRef.current === v3Flag) return;
-    prevV3FlagRef.current = v3Flag;
-    const supported = new Set(
-      (v3Flag ? v3Chips() : pipelineChips()).map((c) => c.key),
-    );
-    setFilter((current) => (supported.has(current) ? current : "all"));
-  }, [v3Flag]);
+  }, [estimates]);
+  const filterOptions = mobileFilterOptions(filterCounts);
 
   // Flat list across all days — mirrors CustomersPageV2 directory layout.
   const flat = useMemo(() => groups.flatMap(([, items]) => items), [groups]);
-  const sortOptions = estimateTableSortOptions(v3Flag);
+  const sortOptions = MOBILE_SORT_OPTIONS;
   const paging = useEstimateTablePaging(
     flat,
     tableControlsEnabled,
@@ -5053,17 +4644,7 @@ function EstimatesMobileListView({
             label="Sort"
             value={sort}
             onChange={setSort}
-            options={
-              v3Flag
-                ? [
-                    {
-                      key: "v3",
-                      label: "Action Priority",
-                    },
-                    ...MOBILE_SORT_OPTIONS,
-                  ]
-                : MOBILE_SORT_OPTIONS
-            }
+            options={MOBILE_SORT_OPTIONS}
             title="Sort estimates"
           />{" "}
         </div>{" "}
@@ -5120,24 +4701,20 @@ function EstimatesMobileListView({
               estimate={e}
               onSoldByChanged={refreshEstimates}
               highlighted={String(e.id) === String(highlightId)}
-              onCreateFromAddress={onCreateFromAddress}
               onOpenCustomerPanel={setCustomerPanelId}
               onSend={refreshEstimates}
               onMarkAccepted={markEstimateAccepted}
               onMarkAnnualPrepayAccepted={markEstimateAnnualPrepayAccepted}
-              onDeleted={refreshEstimates}
               onAudit={(estimate, focus = "all") => setAuditTarget({ estimate, focus })}
               onSendBooking={sendBookingLink}
               onArchive={archiveEstimateMobile}
               onUnarchive={unarchiveEstimateMobile}
               onDeleteDraft={deleteDraftMobile}
-              onResend={resendEstimateMobile}
               onCopyLink={copyEstimateLinkMobile}
               onExtend={setExtendTarget}
               onLawnOutline={setOutlineTarget}
               onEngineReview={setEngineReviewTarget}
               onViewAcceptance={setAcceptanceTarget}
-              v3Flag={v3Flag}
               onPickReason={setReasonTarget}
               onCalled={(row) => {
                 if (filter === "call_today" && isCallTodayEstimate(row))
@@ -5243,7 +4820,7 @@ function EstimatesMobileListView({
           estimate={outlineTarget}
           adminFetch={adminFetch}
           onClose={() => setOutlineTarget(null)}
-          onChanged={() => refreshEstimates({ silent: true })}
+          onChanged={() => refreshEstimates()}
         />
       )}
     </div>
@@ -5415,8 +4992,6 @@ function EstimatesWorkspace() {
   // previous customer's address/contact (EstimateToolViewV2 seeds its form
   // from the initial* props). Mobile + desktop now share the tab header; this
   // replaces the old mobile-only clearPrefill() the create/back handlers ran.
-  // onCreateFromAddress sets prefill and switches to "new" in the same batch,
-  // so this only fires on an actual move away from the create tab.
   useEffect(() => {
     if (activeTab === "new" || !hasPrefill) return;
     setPrefill({
@@ -5467,20 +5042,6 @@ function EstimatesWorkspace() {
             deepLinkEstimateId={deepLink.id}
             deepLinkToken={deepLink.token}
             tableControlsEnabled={tableControlsEnabled}
-            onCreateFromAddress={(addr) => {
-              setPrefill({
-                leadId: "",
-                customerId: "",
-                address: addr || "",
-                customerName: "",
-                customerPhone: "",
-                customerEmail: "",
-                serviceInterest: "",
-                editEstimateId: "",
-                moveId: "",
-              });
-              selectTab("new");
-            }}
           />
         ) : (
           <EstimatePipelineViewV2

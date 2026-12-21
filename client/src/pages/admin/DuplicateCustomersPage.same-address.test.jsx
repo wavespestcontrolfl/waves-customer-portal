@@ -55,9 +55,18 @@ function mockApi({ list, mergeResult = { ok: true, journalId: "j1", phoneCarry: 
 const renderPage = () => render(<MemoryRouter><DuplicateCustomersPage /></MemoryRouter>);
 const posts = () => rawAdminFetch.mock.calls.filter(([, options]) => options?.method === "POST");
 
+// Taps a button on the card, answers the confirm window, and returns what the window said.
+async function tapAndAnswer(card, name, yes = true) {
+  fireEvent.click(within(card).getByRole("button", { name }));
+  const dialog = await screen.findByRole("dialog", { name });
+  const said = dialog.textContent;
+  fireEvent.click(within(dialog).getByRole("button", { name: yes ? name : "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  return said;
+}
+
 beforeEach(() => {
   rawAdminFetch.mockReset();
-  vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(() => {
   cleanup();
@@ -75,7 +84,7 @@ it("shows no same-address section when the API does not send one (gate off)", as
 it("lists same-address groups in their own section with phones, address, added date and what each has", async () => {
   mockApi({ list: withSameAddress });
   renderPage();
-  expect(await screen.findByText("Same address, different phone", { selector: "span.text-ui-caption" })).toBeInTheDocument();
+  expect(await screen.findByRole("heading", { name: "Same address, different phone" })).toBeInTheDocument();
   expect(screen.getByText("Shared phone")).toBeInTheDocument();
   expect(screen.getByText("(941) 555-0101 · 2 upcoming visits")).toBeInTheDocument();
   expect(screen.getByText("(941) 555-0102 · no upcoming visits")).toBeInTheDocument();
@@ -89,7 +98,7 @@ it("Merge on a same-address pair names the kind and reports where the phone went
   mockApi({ list: withSameAddress });
   renderPage();
   const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
+  await tapAndAnswer(card, "Merge into kept");
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [path, options] = posts()[0];
   expect(path).toBe("/admin/customer-duplicates/merge");
@@ -102,7 +111,7 @@ it("a merge with no free contact slot tells the office to add the number by hand
   mockApi({ list: withSameAddress, mergeResult: { ok: true, journalId: "j1", phoneCarry: { status: "no_free_slot" } } });
   renderPage();
   const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
+  await tapAndAnswer(card, "Merge into kept");
   expect(await screen.findByText(/no free contact slot — add \(941\) 555-0102 to them manually/)).toBeInTheDocument();
 });
 
@@ -110,7 +119,7 @@ it("Not a duplicate on a same-address pair uses the existing dismiss endpoint wi
   mockApi({ list: withSameAddress });
   renderPage();
   const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
-  fireEvent.click(within(card).getByRole("button", { name: "Not a duplicate" }));
+  await tapAndAnswer(card, "Not a duplicate");
   await waitFor(() => expect(posts()).toHaveLength(1));
   const [path, options] = posts()[0];
   expect(path).toBe("/admin/customer-duplicates/dismiss");
@@ -121,7 +130,7 @@ it("an ordinary phone-group merge is unchanged: no kind in the body", async () =
   mockApi({ list: withSameAddress, mergeResult: { ok: true, journalId: "j2" } });
   renderPage();
   const card = (await screen.findByText("Phone Loser")).closest("div.rounded-sm");
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
+  await tapAndAnswer(card, "Merge into kept");
   await waitFor(() => expect(posts()).toHaveLength(1));
   expect(JSON.parse(posts()[0][1].body)).toEqual({ winnerId: "p-winner", loserId: "p-loser" });
 });
@@ -244,11 +253,10 @@ it.each([
   mockApi({ list: listWithPhones({ state, carry, winnerState, loserState, winnerPhone: winnerState === "none" ? "" : "+19415550101", loserPhone: loserState === "none" ? "" : "+19415550102" }) });
   renderPage();
   const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalled());
-  expect(window.confirm.mock.calls[0][0]).toMatch(expected);
-  if (state !== "both_usable") expect(window.confirm.mock.calls[0][0]).not.toMatch(/different phones/);
-  if (carry === "not_applicable") expect(window.confirm.mock.calls[0][0]).not.toMatch(/saved as a contact/);
+  const said = await tapAndAnswer(card, "Merge into kept");
+  expect(said).toMatch(expected);
+  if (state !== "both_usable") expect(said).not.toMatch(/different phones/);
+  if (carry === "not_applicable") expect(said).not.toMatch(/saved as a contact/);
 });
 
 it.each([
@@ -263,7 +271,7 @@ it.each([
   });
   renderPage();
   const card = (await screen.findByText("Blake Sample")).closest("div.rounded-sm");
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
+  await tapAndAnswer(card, "Merge into kept");
   const text = await screen.findByText(expected);
   expect(text).toBeInTheDocument();
   if (status !== "carried") expect(text.textContent).not.toMatch(/saved as a contact/);
@@ -278,9 +286,7 @@ it("a same-address pair that shares a phone (kept out of the phone list) says so
   renderPage();
   expect(await screen.findByText(/Same address and the same phone/)).toBeInTheDocument();
   const card = screen.getByText("Blake Sample").closest("div.rounded-sm");
-  fireEvent.click(within(card).getByRole("button", { name: "Merge into kept" }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalled());
-  const text = window.confirm.mock.calls[0][0];
+  const text = await tapAndAnswer(card, "Merge into kept");
   expect(text).toMatch(/with the same phone number \(one record is not marked active/);
   expect(text).toMatch(/They already share a phone number, so there is no number to save\./);
   expect(text).not.toMatch(/different phones|saved as a contact|no usable phone/);
