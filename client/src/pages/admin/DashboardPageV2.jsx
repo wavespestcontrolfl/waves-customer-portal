@@ -226,7 +226,6 @@ export default function DashboardPageV2() {
           cohort={cohort}
           reviewTrend={reviewTrend}
           reportEngagement={reportEngagement}
-          isMobile={isMobile}
           {...kpiStripProps}
         />
       )}

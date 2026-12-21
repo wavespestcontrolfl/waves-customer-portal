@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
   ChartCard,
@@ -8,7 +9,7 @@ import {
   fmtMoneyCompact,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
-import MobileFold from "../MobileFold";
+import FoldCard from "../FoldCard";
 import { KpiStrip, KpiTile, signed } from "../KpiTile";
 import RecurringPlansToggleCard from "../RecurringPlansToggleCard";
 import ChurnParetoCard from "../ChurnParetoCard";
@@ -48,9 +49,44 @@ function ReportQualityTile({ reportEngagement }) {
   );
 }
 
-// RETENTION — are customers staying? Net recurring-revenue momentum, the MRR
-// trend + the bridge decomposing WHY it moved, signup-cohort retention, and
-// the customer-quality signals behind it.
+function RetentionKpiTiles({ kpis, kpiTargets, kpiHistory, reportEngagement }) {
+  const { momentum, retention } = kpis;
+  const tile = { targets: kpiTargets, history: kpiHistory };
+  return (
+    <>
+      <NetTile
+        {...tile}
+        label="Net Plan Revenue"
+        metricKey="net_mrr"
+        historyKey="net_plan_revenue"
+        change={momentum?.mrr}
+        lost={momentum?.mrr.churned}
+        fmt={fmtMoney}
+        fmtSub={fmtMoneyCompact}
+      />
+      <NetTile
+        {...tile}
+        label="Net Customers"
+        metricKey="net_customers"
+        change={momentum?.customers}
+        lost={momentum?.customers.lost}
+        fmt={fmtInt}
+      />
+      <KpiTile
+        {...tile}
+        label="Retention"
+        metricKey="retention_pct"
+        value={retention.pct != null ? `${retention.pct}%` : "—"}
+        sub={retention.lost == null ? "unavailable" : `${retention.lost} lost`}
+        chart={{ kind: "gauge", value: retention.pct, max: 100 }}
+      />
+      <ReportQualityTile reportEngagement={reportEngagement} />
+    </>
+  );
+}
+
+// RETENTION: are customers staying? Net movement first, then why it moved, who stays by signup month, why they leave,
+// and what they say about us.
 export default function RetentionSection({
   kpis,
   kpisLoading,
@@ -64,135 +100,45 @@ export default function RetentionSection({
   cohort,
   reviewTrend,
   reportEngagement,
-  isMobile,
   pending = {},
   onRetry,
 }) {
+  const feed = (key, value, label) => ({ value, label, onRetry, pending: pending[key] });
+  // From the ratings customers give after a visit, not from Google.
+  const nps = kpis?.quality?.nps != null && <span className="text-14 text-ink-secondary">NPS {kpis.quality.nps}</span>;
   return (
-    <DashboardSection
-      id="retention"
-      title="Retention"
-    >
+    <DashboardSection id="retention" title="Retention">
       <div className="mb-4 md:mb-5">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
-            <>
-              <NetTile
-                label="Net Plan Revenue"
-                metricKey="net_mrr"
-                historyKey="net_plan_revenue"
-                targets={kpiTargets}
-                history={kpiHistory}
-                change={kpis.momentum?.mrr}
-                lost={kpis.momentum?.mrr.churned}
-                fmt={fmtMoney}
-                fmtSub={fmtMoneyCompact}
-              />
-              <NetTile
-                label="Net Customers"
-                metricKey="net_customers"
-                targets={kpiTargets}
-                history={kpiHistory}
-                change={kpis.momentum?.customers}
-                lost={kpis.momentum?.customers.lost}
-                fmt={fmtInt}
-              />
-              <KpiTile
-                label="Retention"
-                metricKey="retention_pct"
-                targets={kpiTargets}
-                history={kpiHistory}
-                value={
-                  kpis.retention.pct != null ? `${kpis.retention.pct}%` : "—"
-                }
-                sub={kpis.retention.lost == null ? "unavailable" : `${kpis.retention.lost} lost`}
-                chart={{ kind: "gauge", value: kpis.retention.pct, max: 100 }}
-              />
-              <ReportQualityTile reportEngagement={reportEngagement} />
-            </>
+            <RetentionKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} reportEngagement={reportEngagement} />
           )}
         </KpiStrip>
       </div>
 
-      {/* Recurring plans (all billing lanes) & monthly-dues MRR toggle */}
       <RecurringPlansToggleCard
         recurringPlansBridge={recurringPlansBridge}
         mrrTrend={mrrTrend}
         mrrBridge={mrrBridge}
         pending={pending}
         onRetry={onRetry}
-        isMobile={isMobile}
       />
 
-      {/* Retention by signup cohort — % of each month's new customers still
-          active over the months since they joined. */}
-      {isMobile ? (
-        <MobileFold
-          title="Retention by Cohort"
-          sub="% still active by signup month"
-        >
-          <div className="px-1 pt-1">
-            <DashboardFeed value={cohort} pending={pending.cohort} label="retention cohorts" onRetry={onRetry}>
-              <RetentionCohortGrid
-                cohorts={cohort?.cohorts || []}
-                maxOffset={cohort?.maxOffset || 0}
-              />
-            </DashboardFeed>
-          </div>
-        </MobileFold>
-      ) : (
-        <div className="mb-5">
-          <ChartCard
-            title="Retention by cohort"
-            sub="% of each signup month still active"
-          >
-            <DashboardFeed value={cohort} pending={pending.cohort} label="retention cohorts" onRetry={onRetry}>
-              <RetentionCohortGrid
-                cohorts={cohort?.cohorts || []}
-                maxOffset={cohort?.maxOffset || 0}
-              />
-            </DashboardFeed>
-          </ChartCard>
-        </div>
-      )}
+      <FoldCard title="Retention by cohort" sub="% of each signup month still active · last 12 months">
+        <DashboardFeed {...feed("cohort", cohort, "retention cohorts")}>
+          <RetentionCohortGrid cohorts={cohort?.cohorts} maxOffset={cohort?.maxOffset} />
+        </DashboardFeed>
+      </FoldCard>
 
-      {/* Churn Pareto — WHY customers leave, by lost MRR (codes live from
-          Jul 2026; earlier rows unclassified until the backfill runs). */}
-      {isMobile ? (
-        <MobileFold title="Why Customers Leave" sub="churn reasons · last 12 months">
-          <div className="px-1 pt-1">
-            <DashboardFeed value={churnReasons} pending={pending.churnReasons} label="churn reasons" onRetry={onRetry}>
-              <ChurnParetoCard data={churnReasons} />
-            </DashboardFeed>
-          </div>
-        </MobileFold>
-      ) : (
-        <div className="mb-5">
-          <ChartCard title="Why customers leave" sub="churn reasons by lost MRR · last 12 months">
-            <DashboardFeed value={churnReasons} pending={pending.churnReasons} label="churn reasons" onRetry={onRetry}>
-              <ChurnParetoCard data={churnReasons} />
-            </DashboardFeed>
-          </ChartCard>
-        </div>
-      )}
+      <FoldCard title="Why customers leave" sub="by lost MRR · last 12 months">
+        <DashboardFeed {...feed("churnReasons", churnReasons, "churn reasons")}>
+          <ChurnParetoCard data={churnReasons} />
+        </DashboardFeed>
+      </FoldCard>
 
-      {/* Reviews trend — reputation compounds retention and referrals */}
-      <ChartCard
-        title="Reviews"
-        sub={reviewTrend ? `${reviewTrend.total ?? 0} reviews · ${reviewTrend.avgRating ?? "—"}★ avg` : undefined}
-        action={
-          kpis?.quality?.nps != null ? (
-            <span className="text-ui-caption text-ink-secondary">
-              Index{" "}
-              <span className="u-nums font-medium text-zinc-900 ml-1">
-                {kpis.quality.nps}
-              </span>
-            </span>
-          ) : null
-        }
-      >
-        <DashboardFeed value={reviewTrend} pending={pending.reviewTrend} label="reviews" onRetry={onRetry}>
-          <ReviewTrendChart trend={reviewTrend?.trend || []} />
+      <ChartCard title="Reviews" sub={reviewTrend && `${reviewTrend.total ?? 0} reviews · ${reviewTrend.avgRating ?? "—"}★ avg`} action={nps}>
+        <DashboardFeed {...feed("reviewTrend", reviewTrend, "reviews")}>
+          <ReviewTrendChart trend={reviewTrend?.trend} />
         </DashboardFeed>
       </ChartCard>
     </DashboardSection>
