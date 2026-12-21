@@ -97,15 +97,26 @@ function isReminder72hOnVisitDate(promise, visitDate) {
   return diff == null || (diff >= 0 && diff <= 4);
 }
 
+function isStrictDateOnly(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  return require('../../utils/date-only').validDateOnly(value);
+}
+
 /** Is this promise about `visitDate` (the REQUESTED visit's own date)? A known slot on another ET date is not (owner
- *  2026-11-24, "fix"), and a 72-hour day-only reminder matches `promised_date` (or 0–4 days when absent). Pre-72h
- *  day-only confirmations, unknown windows, unknown visit dates and unreadable slots keep the promise (fail closed). */
+ *  2026-11-24, "fix"), a 72-hour day-only reminder matches `promised_date` (or 0–4 days when absent), and a
+ *  start_at-null series_move tombstone only pins the occurrence's post-move date (`series_after_date`, owner
+ *  2026-12-21). Pre-72h day-only confirmations, unknown windows, missing/invalid dates and unreadable slots keep
+ *  the promise (fail closed). */
 function onVisitDate(promise, visitDate) {
-  if (!promise || !visitDate) return true;
+  if (!promise || !isStrictDateOnly(visitDate)) return true;
   if (promise.start_at == null) {
-    return promise.tier === 'reminder72h' && promise.level === 'day'
-      ? isReminder72hOnVisitDate(promise, visitDate)
-      : true;
+    if (promise.tier === 'reminder72h' && promise.level === 'day') {
+      return isReminder72hOnVisitDate(promise, visitDate);
+    }
+    if (promise.source === 'series_move' && promise.series_after_date != null) {
+      return !isStrictDateOnly(promise.series_after_date) || promise.series_after_date === visitDate;
+    }
+    return true;
   }
   const at = new Date(promise.start_at);
   const slotDate = Number.isNaN(at.getTime()) ? null : slotDateOf(at);
@@ -459,4 +470,4 @@ module.exports = {
   QUEUED_IN_FLIGHT_MS,
   resolveSignupEmailEffectiveMs,
   signupEmailMatchesVisitSlot,
-  earliestToldOnDate, loadToldVisitIds, loadSignupEmailToldVisitIds, loadSignupEmailToldRows, loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot };
+  earliestToldOnDate, onVisitDate, loadToldVisitIds, loadSignupEmailToldVisitIds, loadSignupEmailToldRows, loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot };

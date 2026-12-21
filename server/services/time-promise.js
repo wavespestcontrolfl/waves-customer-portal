@@ -10,7 +10,7 @@
  * Parts B1 (booking confirmation, 72-hour reminder) and B2 (move notices) call it. It sends nothing and spends nothing.
  */
 
-const { loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot } = require('./auto-dispatch/told-visits');
+const { loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, onVisitDate, readSnapshot } = require('./auto-dispatch/told-visits');
 const { parseETDateTime } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
@@ -620,6 +620,12 @@ const entryOf = (out, id) => {
  * `told` = { level: 'none' | 'day' | 'hour', dayOnly, date, window } (toldOf). A failed read leaves that field out: the office
  * sees no badge rather than a promise nobody can prove (the fail-closed answer would read as "hour").
  */
+function officePromiseFor(row, raw) {
+  if (!raw || raw.source !== 'series_move' || raw.start_at != null || typeof onVisitDate !== 'function') return raw;
+  const visitDay = dayOf(row.scheduled_date !== undefined ? row.scheduled_date : row.scheduledDate);
+  return onVisitDate(raw, visitDay) ? raw : null;
+}
+
 async function loadOfficeToldFields(conn, rows, now = new Date()) {
   const out = new Map();
   const list = Array.isArray(rows) ? rows.filter((r) => r && r.id != null) : [];
@@ -653,7 +659,7 @@ async function loadOfficeToldFields(conn, rows, now = new Date()) {
     });
     if (open.length) {
       const promises = await resolvePromises(conn, open.map((r) => r.id), now);
-      for (const r of open) entry(r.id).told = toldOf(promises.get(r.id));
+      for (const r of open) entry(r.id).told = toldOf(officePromiseFor(r, promises.get(r.id)));
     }
   } catch { /* no badge */ }
   await addReminder24hFields(conn, out, visitsForReminders);
