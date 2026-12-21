@@ -36,15 +36,17 @@ function petIncludedForScope(kind, where, scope) {
 
 function extractEligiblePets(petsStructured, scope) {
   const rows = parsePets(petsStructured);
+  let structuredCount = 0;
   const eligible = [];
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
+    structuredCount += 1;
     const kind = normalizeKind(row.type || row.species);
     const where = String(row.indoor || '').trim().toLowerCase();
     if (!petIncludedForScope(kind, where, scope)) continue;
     eligible.push({ kind, rawName: row.name });
   }
-  return { hasStructuredRows: rows.some((r) => r && typeof r === 'object'), eligible };
+  return { structuredCount, eligible };
 }
 
 function cleanPetNames(eligible, asciiOnly) {
@@ -85,16 +87,19 @@ function formatCountWho(eligible, petCount, hasStructuredRows) {
   return GENERIC_KEEP_OFF;
 }
 
-// Returns { primary, countFallback, generic } safe to place in "Keep <who> off ...".
 function resolvePetKeepOffSubjects(petProfile, { scope = 'outside', asciiOnly = false } = {}) {
   if (!petProfile || typeof petProfile !== 'object') {
     return { primary: GENERIC_KEEP_OFF, countFallback: GENERIC_KEEP_OFF, generic: GENERIC_KEEP_OFF };
   }
-  const { hasStructuredRows, eligible } = extractEligiblePets(petProfile.pets_structured ?? petProfile.petsStructured, scope);
-  const countFallback = formatCountWho(eligible, petProfile.pet_count ?? petProfile.petCount, hasStructuredRows);
+  const { structuredCount, eligible } = extractEligiblePets(petProfile.pets_structured ?? petProfile.petsStructured, scope);
+  const rawCount = Number(petProfile.pet_count ?? petProfile.petCount);
+  if (structuredCount > 0 && Number.isInteger(rawCount) && rawCount > structuredCount) {
+    const countFallback = rawCount <= MAX_PET_COUNT ? `people and your ${rawCount} pets` : GENERIC_KEEP_OFF;
+    return { primary: countFallback, countFallback, generic: GENERIC_KEEP_OFF };
+  }
+  const countFallback = formatCountWho(eligible, rawCount, structuredCount > 0);
   const names = cleanPetNames(eligible, asciiOnly);
-  const primary = names ? formatNamedWho(names) : countFallback;
-  return { primary, countFallback, generic: GENERIC_KEEP_OFF };
+  return { primary: names ? formatNamedWho(names) : countFallback, countFallback, generic: GENERIC_KEEP_OFF };
 }
 
 function safePersonalizedLine(buildLine, candidates) {

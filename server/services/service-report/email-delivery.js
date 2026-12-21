@@ -637,6 +637,10 @@ async function loadServiceRecord(recordId) {
     .then((row) => (row ? applyReportIdentitySnapshot(row) : row));
 }
 
+function recipientPetProfile(recipient, petProfile) {
+  return recipient?.role === 'primary' ? petProfile : null;
+}
+
 function reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }) {
   const isPrimary = recipient.role === 'primary';
   return require('../doc-offer-email-line').joinBodyAppends(isPrimary ? pendingAgreementAppend : null, isPrimary ? offerLine : null, followUsLine());
@@ -960,7 +964,7 @@ async function sendServiceReportV1Email(recordId, {
           serviceLabel,
           pdf,
           inspectionCreditNote,
-          firstReport, petProfile,
+          firstReport, petProfile: recipientPetProfile(recipient, petProfile),
         }),
         bodyAppend: reportRecipientBodyAppend(recipient, { pendingAgreementAppend, offerLine }),
         recipientType: 'customer',
@@ -1057,7 +1061,7 @@ async function sendServiceReportV1Email(recordId, {
       data: legacyRecipientData(data, recipient, fullPdfUrl),
       reportUrl: fullReportUrl,
       pdfAttached: !!pdf,
-      inspectionCreditNote, petProfile,
+      inspectionCreditNote, petProfile: recipientPetProfile(recipient, petProfile),
     });
     return sendLegacyServiceReportEmail({
       recordId,

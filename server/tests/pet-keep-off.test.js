@@ -101,6 +101,14 @@ describe('pet-keep-off: personalized people-and-pets keep-off lines (owner 2026-
     };
     expect(personalizePetAdvisory('Keep people and pets off the lawn until then.', dogPlusPond))
       .toBe('Keep people and Waffles off the lawn until then.');
+
+    // Incomplete structured rows (pet_count > structured rows): never narrow warning to a single named pet.
+    const partialStructured = {
+      pet_count: 3,
+      pets_structured: [{ name: 'Pip', type: 'Dog', indoor: 'Both' }],
+    };
+    expect(personalizePetAdvisory('Keep people and pets off the lawn until then.', partialStructured))
+      .toBe('Keep people and your 3 pets off the lawn until then.');
   });
 
   test('upgrades legacy "Keep pets..." advisories cleanly and stays generic when no pets are on file', () => {
