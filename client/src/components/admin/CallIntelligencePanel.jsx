@@ -1,4 +1,5 @@
 // client/src/components/admin/CallIntelligencePanel.jsx
+// admin-ui-standard: v1
 // Per-call review surface for the Calls tab (V2 zinc system + components/ui).
 //
 // Reads GET /admin/call-recordings/calls/:id/intelligence — one normalized
@@ -20,7 +21,7 @@
 //   - the call sound check's notes (caller mood, talk-over, rushed, risky claim).
 import { renderWithDidYouMean } from "./DidYouMean";
 import { useEffect, useRef, useState } from "react";
-import { Badge, Button, Input, SearchInput, Select, cn } from "../ui";
+import { ActionFeedback, Badge, Button, Input, SearchInput, Select, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../lib/timezone";
 
@@ -29,7 +30,7 @@ const PHASE_LABEL = {
   waiting_for_recording: "Waiting for recording",
   processing: "Processing",
   complete: "Complete",
-  failed_retrying: "Failed — retrying",
+  failed_retrying: "Failed, retrying",
   failed: "Failed",
   unknown: "Unknown state",
 };
@@ -83,7 +84,7 @@ function formatPriceEntry(p) {
 function Row({ label, children }) {
   if (children == null || children === "" || (Array.isArray(children) && !children.length)) return null;
   return (
-    <div className="flex gap-2 text-14 md:text-12">
+    <div className="flex gap-2 text-14">
       <span className="w-28 shrink-0 text-ink-tertiary">{label}</span>
       <span className="text-ink-secondary min-w-0 break-words">{children}</span>
     </div>
@@ -214,31 +215,28 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
   const isAdmin = state.isAdmin === true;
 
   return (
-    <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline rounded-md" id={`call-intel-${callId}`}>
+    <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md" id={`call-intel-${callId}`}>
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         className="w-full flex items-center justify-between gap-2 p-2 text-left u-focus-ring min-h-11 sm:min-h-0"
         aria-expanded={open}
       >
-        <span className="text-13 md:text-11 text-ink-tertiary font-medium">Call intelligence</span>
-        <span aria-hidden className="text-12 text-ink-tertiary">{open ? "▾" : "▸"}</span>
+        <span className="text-14 text-ink-tertiary font-medium">Call intelligence</span>
+        <span aria-hidden className="text-14 text-ink-tertiary">{open ? "▾" : "▸"}</span>
       </button>
 
       {open && state.status === "loading" && (
-        <div className="px-2 pb-2 text-13 md:text-12 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>
+        <div className="px-2 pb-2 text-14 text-ink-tertiary" role="status" aria-live="polite">Loading…</div>
       )}
       {open && state.status === "error" && (
-        <div className="px-2 pb-2 text-13 md:text-12 text-alert-fg" role="alert">
-          {state.error}{" "}
-          <button type="button" className="underline u-focus-ring" onClick={load}>Retry</button>
-        </div>
+        <ActionFeedback error onRetry={load} className="px-2 pb-2">{state.error}</ActionFeedback>
       )}
 
       {open && view && (
         <div className="px-2 pb-2 space-y-3">
           {notice && (
-            <div className={cn("text-13 md:text-12", notice.tone === "alert" ? "text-alert-fg" : "text-ink-secondary")} role="status" aria-live="polite">
+            <div className={cn("text-14", notice.tone === "alert" ? "text-alert-fg" : "text-ink-secondary")} role="status" aria-live="polite">
               {notice.text}
             </div>
           )}
@@ -252,23 +250,23 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
               <Badge tone="alert">Needs review</Badge>
             )}
             {view.processing.generation != null && (
-              <span className="text-12 md:text-11 text-ink-tertiary">pass {view.processing.generation}</span>
+              <span className="text-14 text-ink-tertiary">pass {view.processing.generation}</span>
             )}
             {view.processing.timings?.total_ms != null && (
-              <span className="text-12 md:text-11 text-ink-tertiary">{Math.round(view.processing.timings.total_ms / 1000)}s</span>
+              <span className="text-14 text-ink-tertiary">{Math.round(view.processing.timings.total_ms / 1000)}s</span>
             )}
           </div>
           {view.processing.detail && (
-            <div className="text-13 md:text-12 text-ink-secondary">{view.processing.detail}</div>
+            <div className="text-14 text-ink-secondary">{view.processing.detail}</div>
           )}
           {Array.isArray(view.processing.validation_errors) && view.processing.validation_errors.length > 0 && (
-            <div className="text-13 md:text-12 text-ink-tertiary">
+            <div className="text-14 text-ink-tertiary">
               Extraction schema issues: {view.processing.validation_errors.map((e) => `${e.instancePath || ""} ${e.message || ""}`.trim()).join("; ")}
             </div>
           )}
 
           {/* Summary + facts */}
-          {view.summary && <p className="text-14 md:text-12 text-ink-primary leading-relaxed">{view.summary}</p>}
+          {view.summary && <p className="text-14 text-ink-primary leading-relaxed">{view.summary}</p>}
           <div className="space-y-0.5">
             <Row label="Outcome">
               {[humanize(view.outcome.disposition), view.outcome.recommended_disposition && `suggested: ${humanize(view.outcome.recommended_disposition)}`, humanize(view.outcome.call_nature)].filter(Boolean).join(" · ")}
@@ -280,7 +278,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
             {view.caller?.caller_id_disclaimed === true && (
               <Row label="Caller ID">
                 <span className="text-alert-fg">
-                  {["Not caller's own number", view.caller.phone_note].filter(Boolean).join(" — ")}
+                  {["Not caller's own number", view.caller.phone_note].filter(Boolean).join(" · ")}
                 </span>
               </Row>
             )}
@@ -307,7 +305,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
 
           {/* Next action */}
           {view.next_action && (
-            <div className="text-14 md:text-12 text-ink-primary">
+            <div className="text-14 text-ink-primary">
               <span className="text-ink-tertiary">Next: </span>
               {view.next_action.action}
               {view.next_action.due_at && <span className="text-ink-tertiary"> · by {fmtWhen(view.next_action.due_at)}</span>}
@@ -316,15 +314,15 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
           )}
 
           {/* Customer link */}
-          <div className="text-14 md:text-12 flex flex-wrap items-center gap-2">
+          <div className="text-14 flex flex-wrap items-center gap-2">
             <span className="text-ink-tertiary">Customer:</span>
             <span className="text-ink-secondary">{view.links.customer_name || (view.links.customer_id ? view.links.customer_id : "not linked")}</span>
             <Badge tone={view.links.customer_link.source === "human" ? "strong" : "neutral"}>
               {view.links.customer_link.source === "human" ? "set by office" : view.links.customer_link.source === "generated" ? "generated" : "none"}
             </Badge>
             {isAdmin && (
-              <Button size="sm" variant="secondary" onClick={() => setRelink(relink ? null : { query: "", results: [] })} aria-label="Change linked customer">
-                {relink ? "Cancel" : "Change"}
+              <Button size="sm" aria-expanded={!!relink} onClick={() => setRelink(relink ? null : { query: "", results: [] })} aria-label="Change linked customer">
+                Change
               </Button>
             )}
           </div>
@@ -357,7 +355,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                   <Button
                     key={cust.id}
                     size="sm"
-                    variant="secondary"
+                    variant="primary"
                     disabled={!!busy}
                     onClick={() => act("relink", async () => {
                       await adminFetch(`/admin/call-recordings/calls/${encodeURIComponent(callId)}/customer`, { method: "PUT", body: JSON.stringify({ customer_id: cust.id }) });
@@ -387,10 +385,10 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
           {/* Commitments */}
           <div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-13 md:text-11 text-ink-tertiary font-medium uppercase tracking-label">Commitments</span>
+              <span className="text-14 text-ink-primary font-medium">Commitments</span>
               {canEdit && (
-                <Button size="sm" variant="ghost" onClick={() => setAdding(adding ? null : { party: "waves", kind: "callback", description: "", due_at: "" })}>
-                  {adding ? "Cancel" : "Add"}
+                <Button size="sm" aria-expanded={!!adding} onClick={() => setAdding(adding ? null : { party: "waves", kind: "callback", description: "", due_at: "" })}>
+                  Add
                 </Button>
               )}
             </div>
@@ -428,9 +426,9 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
               </form>
             )}
             {view.commitments.length === 0 && !adding && (
-              <div className="mt-1 text-13 md:text-12 text-ink-tertiary">No commitments were detected on this call.</div>
+              <div className="mt-1 text-14 text-ink-tertiary">No commitments were detected on this call.</div>
             )}
-            <ul className="mt-1 space-y-1.5">
+            <ul className="mt-1 list-none space-y-1.5 pl-0">
               {view.commitments.map((c) => {
                 // Stale = not seen by the NEWEST pass that recorded commitments
                 // (the max last_seen_generation over the call's AI rows) — never
@@ -441,15 +439,15 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                 const stale = Number.isFinite(latestSeen) && c.source === "ai" && c.last_seen_generation != null && Number(c.last_seen_generation) < latestSeen;
                 const isEditing = editing?.id === c.id;
                 return (
-                  <li key={c.id} className="border-hairline rounded-md bg-white p-2 space-y-1">
+                  <li key={c.id} className="border-hairline border-zinc-200 rounded-md bg-white p-2 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <Badge tone={c.party === "waves" ? "strong" : "neutral"}>{c.party === "waves" ? "Waves" : "Customer"}</Badge>
-                      <span className="text-13 md:text-11 text-ink-tertiary">{KIND_LABEL[c.kind] || humanize(c.kind)}</span>
+                      <span className="text-14 text-ink-tertiary">{KIND_LABEL[c.kind] || humanize(c.kind)}</span>
                       <Badge tone={commitmentStatusTone(c)} dot>{c.status}</Badge>
                       <Badge tone="neutral">{c.source === "human" ? "office" : c.human_state ? `AI · ${c.human_state}` : "AI"}</Badge>
-                      {stale && <span className="text-12 md:text-11 text-ink-tertiary">not detected on pass {latestSeen}</span>}
+                      {stale && <span className="text-14 text-ink-tertiary">not detected on pass {latestSeen}</span>}
                       {c.confidence != null && c.source !== "human" && (
-                        <span className="text-12 md:text-11 text-ink-tertiary">{Math.round(c.confidence * 100)}%</span>
+                        <span className="text-14 text-ink-tertiary">{Math.round(c.confidence * 100)}%</span>
                       )}
                     </div>
                     {isEditing ? (
@@ -471,64 +469,64 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                         </div>
                       </form>
                     ) : (
-                      <div className="text-14 md:text-12 text-ink-primary">
+                      <div className="text-14 text-ink-primary">
                         {c.description}
                         {(c.effective_due_at || c.due_at) && <span className="text-ink-tertiary"> · due {fmtWhen(c.effective_due_at || c.due_at)}{c.due_basis === "suggested" ? " (suggested)" : ""}</span>}
                       </div>
                     )}
                     {c.status === "fulfilled" && c.fulfillment && (
-                      <div className="text-13 md:text-12 text-ink-secondary">
+                      <div className="text-14 text-ink-secondary">
                         Kept: {humanize(c.fulfillment.kind)}{c.fulfillment.matched_at ? ` on ${fmtWhen(c.fulfillment.matched_at)}` : ""}
                         <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)}</span>
                       </div>
                     )}
                     {c.status === "open" && c.fulfillment?.strength === "association" && (
-                      <div className="text-13 md:text-12 text-ink-secondary">
+                      <div className="text-14 text-ink-secondary">
                         Possibly kept: {humanize(c.fulfillment.kind)}{c.fulfillment.matched_at ? ` on ${fmtWhen(c.fulfillment.matched_at)}` : ""}
-                        <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} — same customer, not linked to this call; confirm with Mark done</span>
+                        <span className="text-ink-tertiary"> · {humanize(c.fulfillment.basis)} · same customer, not linked to this call; confirm with Mark done</span>
                       </div>
                     )}
-                    {c.human_note && <div className="text-13 md:text-12 text-ink-tertiary">Note: {c.human_note}</div>}
+                    {c.human_note && <div className="text-14 text-ink-tertiary">Note: {c.human_note}</div>}
                     {Array.isArray(c.evidence) && c.evidence.length > 0 && (
-                      <ul className="space-y-0.5">
+                      <ul className="list-none space-y-0.5 pl-0">
                         {c.evidence.map((e, i) => (
-                          <li key={i} className="text-13 md:text-12 text-ink-secondary italic flex flex-wrap items-baseline gap-1.5">
+                          <li key={i} className="text-14 text-ink-secondary italic flex flex-wrap items-baseline gap-1.5">
                             <span>
                               {e.speaker ? `${e.speaker === "agent" ? "Agent" : "Caller"}: ` : ""}"{e.quote}"
                               {e.start_ms != null && <span className="not-italic text-ink-tertiary"> @{Math.floor(e.start_ms / 60000)}:{String(Math.floor((e.start_ms % 60000) / 1000)).padStart(2, "0")}</span>}
                               {e.matched === false && <span className="not-italic text-ink-tertiary"> (not found in transcript)</span>}
                             </span>
                             {e.matched !== false && onJumpToQuote && (
-                              <button type="button" className="not-italic text-12 md:text-11 underline u-focus-ring" onClick={() => onJumpToQuote(e.quote)}>
+                              <Button size="sm" className="not-italic" onClick={() => onJumpToQuote(e.quote)}>
                                 Jump
-                              </button>
+                              </Button>
                             )}
                             {e.start_ms != null && onPlayAt && (
-                              <button type="button" className="not-italic text-12 md:text-11 underline u-focus-ring" onClick={() => onPlayAt(e.start_ms)}>
+                              <Button size="sm" className="not-italic" onClick={() => onPlayAt(e.start_ms)}>
                                 Play
-                              </button>
+                              </Button>
                             )}
                           </li>
                         ))}
                       </ul>
                     )}
                     {!isEditing && canEdit && (
-                      <div className="flex flex-wrap gap-1.5">
+                      <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
                         {c.status === "open" && c.human_state !== "confirmed" && (
-                          <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => act("confirm", () => patchCommitment(c.id, { action: "confirm" }))}>Confirm</Button>
+                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("confirm", () => patchCommitment(c.id, { action: "confirm" }))}>Confirm</Button>
                         )}
                         {c.status === "open" && (
-                          <Button size="sm" variant="secondary" disabled={!!busy} onClick={() => act("fulfill", () => patchCommitment(c.id, { action: "fulfill" }))}>Mark done</Button>
+                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("fulfill", () => patchCommitment(c.id, { action: "fulfill" }))}>Mark done</Button>
                         )}
                         {c.status === "open" && (
                           <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act("dismiss", () => patchCommitment(c.id, { action: "dismiss" }))}>Dismiss</Button>
                         )}
                         {c.status !== "open" && (
-                          <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act("reopen", () => patchCommitment(c.id, { action: "reopen" }))}>Reopen</Button>
+                          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => act("reopen", () => patchCommitment(c.id, { action: "reopen" }))}>Reopen</Button>
                         )}
                         <Button
                           size="sm"
-                          variant="ghost"
+                          variant="primary"
                           disabled={!!busy}
                           onClick={() => setEditing({ id: c.id, description: c.description, due_at: etDatetimeLocalValue(c.due_at) })}
                         >
@@ -545,9 +543,9 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
           {/* Parked recordings */}
           {view.recordings.additional.length > 0 && (
             <div className="space-y-1">
-              <span className="text-13 md:text-11 text-ink-tertiary font-medium uppercase tracking-label">Recordings that arrived later</span>
+              <span className="text-14 text-ink-primary font-medium">Recordings that arrived later</span>
               {view.recordings.additional.map((r) => (
-                <div key={r.recording_sid} className="flex flex-wrap items-center gap-2 text-13 md:text-12 text-ink-secondary">
+                <div key={r.recording_sid} className="flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
                   <span>
                     {r.recording_duration_seconds != null ? `${r.recording_duration_seconds}s` : "unknown length"}
                     {r.received_at ? ` · received ${fmtWhen(r.received_at)}` : ""}
@@ -557,7 +555,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
                   {isAdmin && !r.quarantined_at && (
                     <Button
                       size="sm"
-                      variant="secondary"
+                      variant="primary"
                       disabled={!!busy}
                       onClick={() => act("adopt", () => adminFetch(`/admin/call-recordings/calls/${encodeURIComponent(callId)}/adopt-recording`, { method: "POST", body: JSON.stringify({ recording_sid: r.recording_sid }) }))}
                     >
@@ -572,7 +570,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
           {/* Later outcomes */}
           {view.outcomes && (view.outcomes.lead || view.outcomes.estimates.length || view.outcomes.appointments.length || view.outcomes.invoices.length) ? (
             <div className="space-y-0.5">
-              <span className="text-13 md:text-11 text-ink-tertiary font-medium uppercase tracking-label">After the call</span>
+              <span className="text-14 text-ink-primary font-medium">After the call</span>
               <Row label="Lead">{view.outcomes.lead ? `${humanize(view.outcomes.lead.status)}${view.outcomes.lead.lost_reason ? ` (${humanize(view.outcomes.lead.lost_reason)})` : ""} · ${humanize(view.outcomes.lead.basis)}` : null}</Row>
               <Row label="Estimates">{view.outcomes.estimates.map((e) => `${humanize(e.status)}${e.sent_at ? ` sent ${fmtWhen(e.sent_at)}` : ""}${e.accepted_at ? `, accepted ${fmtWhen(e.accepted_at)}` : ""} · ${humanize(e.basis)}`).join("; ")}</Row>
               <Row label="Visits">{view.outcomes.appointments.map((a) => `${humanize(a.status)} ${a.scheduled_date || ""}${a.completed_at ? " (completed)" : ""} · ${humanize(a.basis)}`).join("; ")}</Row>

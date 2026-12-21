@@ -5094,6 +5094,7 @@ router.post('/execute', async (req, res, next) => {
 // consumed by a Confirm (claimForConfirm): its way forward is /choose-product.
 const CLAIM_REFUSALS = {
   contract_mismatch: 'The confirmation card no longer matches the proposed action. Ask again to get a fresh card.',
+  context_mismatch: 'This change card belongs to Settings and can only be confirmed there.',
   product_choice_required: 'Pick the product on the card first. Nothing was written.',
 };
 const CLAIM_REFUSAL_FACTS = { product_choice_required: { code: 'product_choice_required', written: false } };
@@ -5131,7 +5132,7 @@ async function commitPendingAction(req, { id, contractHash }) {
     // Exact-effect confirm (W0B): the card echoes the contract hash it
     // displayed; the claim refuses any other, so the operator can only ever
     // approve exactly the effect set they saw.
-    const claim = await PendingActions.claimForConfirm(id, getAdminActorId(req), { contractHash });
+    const claim = await PendingActions.claimForConfirm(id, getAdminActorId(req), { contractHash, excludeContexts: ['settings_gate_flip'] });
     if (claim.error) {
       const status = claim.error === 'not_found' ? 404
         : claim.error === 'actor_mismatch' ? 403

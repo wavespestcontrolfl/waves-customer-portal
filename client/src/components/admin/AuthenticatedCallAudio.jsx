@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, {
   forwardRef,
   useCallback,
@@ -8,6 +9,7 @@ import React, {
 } from "react";
 
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
+import { Button } from "../ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -219,38 +221,25 @@ const AuthenticatedCallAudio = forwardRef(function AuthenticatedCallAudio(
         />
       )}
       {ready ? null : current.status === "loading" ? (
-        <div role="status" aria-live="polite" style={{ fontSize: 13 }}>
+        <div role="status" aria-live="polite" className="text-14">
           Loading recording…
         </div>
       ) : (
         <div>
           {retry && (
-            <span role="alert" style={{ fontSize: 13, marginRight: 8 }}>
+            <span role="alert" className="mr-2 text-14">
               Recording unavailable.
             </span>
           )}
-          <button
-            type="button"
+          <Button
             onClick={loadRecording}
             disabled={!id}
             aria-label={buttonName}
             title={title}
-            style={{
-              minHeight: 32,
-              padding: "5px 12px",
-              border: "1px solid currentColor",
-              borderRadius: 6,
-              background: "transparent",
-              color: "inherit",
-              font: "inherit",
-              fontSize: 13,
-              fontWeight: 500,
-              cursor: id ? "pointer" : "not-allowed",
-              ...buttonStyle,
-            }}
+            style={buttonStyle}
           >
             {buttonText}
-          </button>
+          </Button>
         </div>
       )}
     </div>

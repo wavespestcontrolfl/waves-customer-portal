@@ -53,7 +53,7 @@ const EMERGENCY_CONTACTS = Object.freeze({
   wavesOffice: '(941) 297-5749',
   wavesOfficeTel: 'tel:+19412975749',
   fdacsLicense: 'JB351547',
-  eyeFlushSource: 'Truck eyewash bottles + fresh-water tank/wash supply (never a chemical mix tank)',
+  eyeFlushSource: 'Fresh-water tank or nearest hose spigot (never a mix tank)',
 });
 
 function resolveFieldLeadContact() {

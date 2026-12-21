@@ -100,12 +100,12 @@ function EntryDetailMeta({ selected, readOnlyLabel }) {
 }
 
 const ADMIN_ARTICLE_THEME = {
-  "--safe-md-navy": "var(--waves-navy, #04395E)",
-  "--safe-md-ink": "var(--text-primary, #1E293B)",
-  "--safe-md-soft": "var(--surface-hover, #F1F7FA)",
-  "--safe-md-rule": "var(--border-default, #D5DEE5)",
-  "--safe-md-accent": "var(--waves-navy, #04395E)",
-  "--safe-md-link-rule": "var(--waves-ocean, #065a8c)",
+  "--safe-md-navy": "var(--waves-navy)",
+  "--safe-md-ink": "var(--text-primary)",
+  "--safe-md-soft": "var(--surface-hover)",
+  "--safe-md-rule": "var(--border-default)",
+  "--safe-md-accent": "var(--waves-navy)",
+  "--safe-md-link-rule": "var(--waves-ocean)",
 };
 
 function EntryBodySection({ editing, editable, selected, editContent, setEditContent, setEditing, onSave, busy, isMobile }) {

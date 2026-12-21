@@ -7,13 +7,26 @@
  * of the uuid column's 500. Drives the handlers on router.stack against a
  * mocked db, like admin-departure-time-route.test.js.
  */
-const mockState = { transactions: 0, inserts: [], existing: null, deletes: 0 };
-const mockDb = jest.fn(() => {
-  const q = {};
-  q.where = jest.fn(() => q);
-  q.first = jest.fn(async () => undefined);
+const mockState = { transactions: 0, inserts: [], existing: null, deletes: 0, systemSettings: {}, failKey: null };
+const mockDb = jest.fn((table) => {
+  const q = { _key: null };
+  q.where = jest.fn((col, val) => {
+    if (col === 'key') q._key = val;
+    return q;
+  });
+  q.orderBy = jest.fn(() => q);
+  q.select = jest.fn(async () => (table === 'schedule_blackout_dates' ? [] : []));
+  q.first = jest.fn(async () => {
+    if (table === 'system_settings') {
+      if (mockState.failKey && q._key === mockState.failKey) throw new Error(`${q._key} read failed`);
+      const value = mockState.systemSettings[q._key];
+      return value === undefined ? undefined : { value };
+    }
+    return undefined;
+  });
   return q;
 });
+mockDb.raw = jest.fn((sql) => sql);
 mockDb.fn = { now: jest.fn(() => 'NOW') };
 mockDb.transaction = jest.fn(async (work) => {
   mockState.transactions += 1;
@@ -68,6 +81,7 @@ async function call(method, path, { body = {}, params = {} } = {}) {
 }
 
 const post = (body) => call('post', '/blackout-dates', { body });
+const get = () => call('get', '/blackout-dates');
 const remove = (id) => call('delete', '/blackout-dates/:id', { params: { id } });
 
 beforeEach(() => {
@@ -75,6 +89,8 @@ beforeEach(() => {
   mockState.inserts = [];
   mockState.existing = null;
   mockState.deletes = 0;
+  mockState.systemSettings = {};
+  mockState.failKey = null;
   jest.clearAllMocks();
 });
 
@@ -144,5 +160,32 @@ describe('DELETE /blackout-dates/:id', () => {
     expect(res.statusCode).toBe(404);
     expect(res.body).toEqual({ error: 'Not found' });
     expect(mockState.transactions).toBe(1);
+  });
+});
+
+describe('GET /blackout-dates strict weekly days off read (Settings audit #6)', () => {
+  it('returns empty weeklyDaysOff when the setting row is absent, and sorted ints when stored', async () => {
+    const absent = await get();
+    expect(absent.next).not.toHaveBeenCalled();
+    expect(absent.res.body.weeklyDaysOff).toEqual([]);
+
+    mockState.systemSettings.schedule_weekly_days_off = JSON.stringify([6, 0]);
+    const stored = await get();
+    expect(stored.next).not.toHaveBeenCalled();
+    expect(stored.res.body.weeklyDaysOff).toEqual([0, 6]);
+  });
+
+  it('forwards DB read failure on weekly days off to next(err) instead of failing open to []', async () => {
+    mockState.failKey = 'schedule_weekly_days_off';
+    const { res, next } = await get();
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ message: 'schedule_weekly_days_off read failed' }));
+    expect(res.body).toBeUndefined();
+  });
+
+  it('forwards malformed weekly days off JSON to next(err) instead of failing open to []', async () => {
+    mockState.systemSettings.schedule_weekly_days_off = '{not-valid-json';
+    const { res, next } = await get();
+    expect(next).toHaveBeenCalledWith(expect.objectContaining({ code: 'MALFORMED_SETTING' }));
+    expect(res.body).toBeUndefined();
   });
 });

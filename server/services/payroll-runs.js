@@ -968,6 +968,7 @@ async function evaluate(conn, run, { lock = false, shareInputs = null } = {}) {
   }));
 
   const workedRows = approved.filter((row) => Number(row.regular_minutes || 0) + Number(row.overtime_minutes || 0) > 0);
+  const zeroApprovedIds = new Set(approved.filter((row) => !workedRows.includes(row)).map((row) => row.technician_id));
   let withHours = workedRows;
   // Time off rides on the worked check, or makes a check of its own when nothing
   // was worked. A technician whose worked time waits for approval stays waiting.
@@ -980,12 +981,11 @@ async function evaluate(conn, run, { lock = false, shareInputs = null } = {}) {
       return rowWithHolidayWork({ ...row, pto_minutes: off ? off.pto : 0, holiday_minutes: off ? off.holiday : 0 }, holidayWork);
     });
     const workedIds = new Set(workedRows.map((row) => row.technician_id));
-    // A technician whose time-off bank this run pays out gets a row with no time off in the week too.
-    // Unpaid leave alone (0 worked, 0 PTO, 0 holiday) creates no paycheck and needs no unpaid PTO decision.
-    const payableTimeOffIds = [...timeOff.entries()]
-      .filter(([, off]) => off.pto > 0 || off.holiday > 0)
-      .map(([id]) => id);
-    const offOrPayoutIds = new Set([...payableTimeOffIds, ...(await timeOffBank.payoutTechnicianIds(conn, start))]);
+    // Include payable PTO/holiday, approved 0-hour weeks (storm closures), and bank payouts; unpaid leave alone makes no check.
+    const offOrPayoutIds = new Set([
+      ...[...timeOff.entries()].filter(([, off]) => off.pto > 0 || off.holiday > 0).map(([id]) => id),
+      ...zeroApprovedIds, ...(await timeOffBank.payoutTechnicianIds(conn, start)),
+    ]);
     const offOnlyIds = [...offOrPayoutIds].filter((id) => !workedIds.has(id) && !waitingIds.has(id));
     if (offOnlyIds.length) {
       const techs = await conn('technicians').whereIn('id', offOnlyIds).where({ employment_type: 'w2' })
@@ -995,9 +995,8 @@ async function evaluate(conn, run, { lock = false, shareInputs = null } = {}) {
         const off = timeOff.get(row.id) || { pto: 0, holiday: 0 };
         return {
           technician_id: row.id, name: row.name, pay_rate: row.pay_rate, pay_method: row.pay_method,
-          flsa_overtime_covered: row.flsa_overtime_covered,
-          regular_minutes: 0, overtime_minutes: 0,
-          pto_minutes: off.pto, holiday_minutes: off.holiday,
+          flsa_overtime_covered: row.flsa_overtime_covered, regular_minutes: 0, overtime_minutes: 0,
+          pto_minutes: off.pto, holiday_minutes: off.holiday, approved_zero_hours: zeroApprovedIds.has(row.id),
         };
       });
     }

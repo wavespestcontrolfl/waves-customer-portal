@@ -118,7 +118,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
     return () => controller.abort();
   }, [profileReload]);
   useEffect(() => {
-    if (!canManage) return undefined;
+    if (!canManage) { setStarters([]); return undefined; }
     const controller = new AbortController();
     request('/starters', undefined, controller.signal).then(result => { setStarters(result.starters); setRequestError('starters', ''); }).catch(failure => { if (failure.name !== 'AbortError') setRequestError('starters', failure.message); });
     return () => controller.abort();
@@ -161,7 +161,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
       <div style={{ ...row, justifyContent: 'space-between' }}><h2 {...appearance('tf-docs-title', { fontSize: 20, margin: 0, color: D.accent })}>Staff documents</h2>{canManage && <div style={row}><button style={buttonStyle} onClick={() => { setPolicyEditor(true); setEditing(null); setMessage(''); }}>Shared policy values</button><button style={primaryStyle} onClick={() => { setEditing(emptyDraft()); setPolicyEditor(false); setMessage(''); }}>New document</button></div>}</div>
       {message && <p role="status" {...appearance('tf-alert tf-signoff-ok', { padding: '10px 12px', background: D.successBg, border: `1px solid ${D.successBorder}`, color: D.successText, borderRadius: 6 })}>{message}</p>}
       {Object.entries(errors).filter(([, errText]) => errText).map(([scope, errText]) => <div key={scope} {...appearance('tf-alert tf-error tf-docs-error', { ...row, marginTop: 8, padding: '10px 12px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: 6 })}><p role="alert" style={{ margin: 0, flex: 1 }}>{errText}</p><button type="button" {...appearance('tf-button', buttonStyle)} onClick={() => { setRequestError(scope, ''); if (scope === 'profile') setProfileReload(v => v + 1); else if (scope === 'starters') setStartersReload(v => v + 1); else setReload(v => v + 1); }}>Retry</button></div>)}
-      {canManage && <Field label="Start from a reviewed draft"><select style={{ ...inputStyle, marginTop: 8 }} value="" onChange={e => { const starter = starters.find(item => item.key === e.target.value); if (starter) { setEditing(structuredClone(starter)); setPolicyEditor(false); setMessage(''); } }}><option value="">Choose a draft…</option>{starters.map(starter => <option key={starter.key} value={starter.key}>{starter.source.title}</option>)}</select></Field>}
+      {starters.length > 0 && <Field label="Start from a reviewed draft"><select style={{ ...inputStyle, marginTop: 8 }} value="" onChange={e => { const starter = starters.find(item => item.key === e.target.value); if (starter) { setEditing(structuredClone(starter)); setPolicyEditor(false); setMessage(''); } }}><option value="">Choose a draft…</option>{starters.map(starter => <option key={starter.key} value={starter.key}>{starter.source.title}</option>)}</select></Field>}
     </section>
     {editing ? <DocumentEditor key={`${editing.id || editing.key}-${editing.base_version_id || 'new'}`} initial={editing} onClose={() => setEditing(null)} onSaved={(id, version) => { select(id, version); saved('Draft revision saved.'); }} /> : policyEditor ? <PolicyValuesEditor onClose={() => setPolicyEditor(false)} onSaved={text => { setPolicyEditor(false); saved(text); }} /> : <>
       {selected ? <>

@@ -5,6 +5,8 @@ const tokenHealth = require('./token-health');
 const TOKEN_STATUS_MAP = {
   healthy: 'connected',
   expired: 'expired',
+  'expiring-soon': 'expiring_soon',
+  expiring_soon: 'expiring_soon',
   error: 'error',
   not_configured: 'not_configured',
 };
@@ -24,6 +26,8 @@ function statusLabel(status) {
     connected: 'Connected',
     degraded: 'Degraded',
     expired: 'Expired',
+    expiring_soon: 'Expiring soon',
+    'expiring-soon': 'Expiring soon',
     missing: 'Missing config',
     not_configured: 'Not configured',
     error: 'Check failed',
@@ -78,6 +82,13 @@ function latestDate(rows) {
   return new Date(Math.max(...times)).toISOString();
 }
 
+const CREDENTIAL_STATUS_REASONS = {
+  expired: 'Credential is expired or unauthorized.',
+  expiring_soon: 'Credential is expiring soon.',
+  error: 'Credential check failed.',
+  not_configured: 'Credential is not configured.',
+};
+
 function reasonForSingle({ integration, cred, credentialStatus, envSummary }) {
   if (credentialStatus === 'connected') {
     if (envSummary.missingReadiness.length) {
@@ -90,9 +101,8 @@ function reasonForSingle({ integration, cred, credentialStatus, envSummary }) {
   if (envSummary.missingRequired.length) {
     return `Missing required config: ${envSummary.missingRequired.join(', ')}.`;
   }
-  if (credentialStatus === 'expired') return cred?.last_error || 'Credential is expired or unauthorized.';
-  if (credentialStatus === 'error') return cred?.last_error || 'Credential check failed.';
-  if (credentialStatus === 'not_configured') return cred?.last_error || 'Credential is not configured.';
+  const fallback = CREDENTIAL_STATUS_REASONS[credentialStatus];
+  if (fallback) return cred?.last_error || fallback;
   return 'No credential check has run yet.';
 }
 
@@ -147,6 +157,7 @@ function composeGrouped(integration, credByPlatform, present) {
   else if (connectedChecks > 0) status = 'degraded';
   else if (children.some((child) => child.status === 'expired')) status = 'expired';
   else if (children.some((child) => child.status === 'error')) status = 'error';
+  else if (children.some((child) => child.status === 'expiring_soon')) status = 'expiring_soon';
   else if (envSummary.missingRequired.length) status = 'not_configured';
   else if (knownChildren.length) status = 'not_configured';
 
