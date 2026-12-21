@@ -133,7 +133,7 @@ describe("A link to one call", () => {
     expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(2);
   });
 
-  it("says so when the call is not in the log, and Retry asks again", async () => {
+  it("says so when the call is not in the log, and Try again asks again", async () => {
     let found = [];
     const answerNow = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, options) => (String(url).includes("?id=call-gone")
@@ -141,7 +141,7 @@ describe("A link to one call", () => {
     show({}, "#tab=calls&call=call-gone");
     expect(await screen.findByText("The linked call is not in the call log.")).toBeInTheDocument();
     found = [row({ id: "call-gone" })];
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(document.getElementById("call-intel-call-gone")).not.toBeNull());
     expect(screen.queryByText("The linked call is not in the call log.")).not.toBeInTheDocument();
   });
