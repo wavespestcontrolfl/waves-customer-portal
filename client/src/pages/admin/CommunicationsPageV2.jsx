@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
 import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
@@ -121,8 +122,6 @@ import {
   Loader2,
   Link2,
   MessageSquare,
-  Ban,
-  PhoneCall,
   ScanSearch,
   Sparkles,
 } from "lucide-react";
@@ -702,13 +701,12 @@ function SmsLogItemV2({ msg: m, onReply }) {
           {contactPhone && canCall && (
             <Button
               size="sm"
-              variant="secondary"
+              variant="primary"
               onClick={(e) => {
                 e.stopPropagation();
                 callViaBridge(contactPhone, contactLabel, ourNumber, m.linkedCustomerId || m.customerId);
               }}
             >
-              <PhoneCall size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
               Call back
             </Button>
           )}
@@ -721,13 +719,12 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 onReply(contactPhone, ourNumber, m.customerId, { messageId: m.id, messageType: m.messageType, createdAt: m.createdAt || null });
               }}
             >
-              <MessageSquare size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
               Text back
             </Button>
           )}
           <Button
             size="sm"
-            variant="secondary"
+            variant="primary"
             onClick={async (e) => {
               e.stopPropagation();
               try {
@@ -767,7 +764,7 @@ function spamTagState(thread, { canAct }) {
 function SpamLabel({ message }) {
   if (message.direction === "outbound" || message.spamEnforced !== true) return null;
   return (
-    <span className="text-ui-body uppercase tracking-label text-ink-tertiary">
+    <span className="text-ui-body text-ink-tertiary">
       Spam · no alert sent
     </span>
   );
@@ -805,8 +802,8 @@ function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadDat
 function ThreadLockNotice({ threadLock, onOverride }) {
   if (!threadLock) return null;
   return (
-    <div className="grid grid-cols-[1fr_auto] md:flex items-center gap-x-2 px-3 py-2 bg-zinc-50 border-hairline border-zinc-900 rounded-sm mb-3">
-      <Badge tone="strong" className="justify-self-start">Locked</Badge>
+    <div className="grid grid-cols-[1fr_auto] md:flex items-center gap-x-2 px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-sm mb-3">
+      <Badge className="justify-self-start">Locked</Badge>
       <span className="col-span-2 row-start-2 text-ui-label text-zinc-900 flex-1 min-w-0 break-words">
         Replying from <strong>{threadLock.label}</strong>{" "}to continue
         thread with {threadLock.contactPhone}
@@ -932,7 +929,7 @@ function useConversationView(messages, compact, highlight, unread, olderHistory)
   return {
     ...likeView, visible: visible.slice(start),
     earlier: (
-      <Button type="button" variant="secondary" className="staff-earlier min-h-11"
+      <Button type="button" variant="ghost" className="staff-earlier min-h-11"
         onClick={() => setFirstId(start === count ? null : visible[start - count].id)}>
         Show {count} earlier {count === 1 ? "message" : "messages"}
       </Button>
@@ -948,19 +945,17 @@ function SpamTagButton({ thread, contactPhone, canNotSpam, canMarkSpam, onMarkSp
     <>
       {dialog}
       {canNotSpam ? (
-        <Button size="sm" variant="secondary" className="flex-1 md:flex-none"
+        <Button size="sm" variant="primary" className="flex-1 md:flex-none"
           title="Bring this number's texts back as needing a reply"
           onClick={async () => { if (await ask(`Bring ${contactPhone}'s texts back as needing a reply?`, { confirmLabel: "Not spam" })) onNotSpam(thread); }}
         >
-          <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
           Not spam
         </Button>
       ) : canMarkSpam ? (
-        <Button size="sm" variant="secondary" className="flex-1 md:flex-none"
+        <Button size="sm" variant="ghost" className="flex-1 md:flex-none"
           title="Tag this number as spam: its texts stay here, marked read, with no alerts"
           onClick={async () => { if (await ask(`Mark ${contactPhone} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" })) onMarkSpam(thread); }}
         >
-          <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
           Mark spam
         </Button>
       ) : null}
@@ -988,7 +983,7 @@ function ConversationViewV2({
     <div className="flex flex-col h-full">
       <div className="staff-conversation-header flex flex-col md:flex-row md:flex-wrap md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
-          <Button size="sm" variant="secondary" onClick={onBack}>Back</Button>
+          <Button size="sm" variant="ghost" className="min-w-11" onClick={onBack}>Back</Button>
           <div className="min-w-0 flex-1">
             {canOpenProfile ? (
               <button type="button" onClick={() => onOpenProfile(profileCustomerId)}
@@ -1013,11 +1008,10 @@ function ConversationViewV2({
           {canCall && (
             <Button
               size="sm"
-              variant="secondary"
+              variant="primary"
               className="flex-1 md:flex-none"
               onClick={() => callViaBridge(contactPhone, contactName, thread.ourNumber, thread.linkedCustomerId || thread.customerId)}
             >
-              <PhoneCall size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
               Call back
             </Button>
           )}{" "}
@@ -1029,7 +1023,6 @@ function ConversationViewV2({
               onReply(contactPhone, thread.ourNumber, thread.customerId, latestInboundContext(thread.messages))
             }
           >
-            <MessageSquare size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
             Text back
           </Button>{" "}
         </div>{" "}
@@ -1088,7 +1081,7 @@ function ConversationViewV2({
                   {m.messageType && (
                     <span
                       className={cn(
-                        "text-ui-body uppercase tracking-label",
+                        "text-ui-body",
                         isOut ? "text-white/70" : "text-ink-tertiary",
                       )}
                     >
@@ -1389,7 +1382,7 @@ function AnalyzePhotosDialog({ open, onClose, photos, fixedCustomerId, fixedCust
         {error ? <div className="text-14 text-alert-fg">{error}</div> : null}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button onClick={submit} disabled={busy || !selectedKeys.size}>{busy ? "Analyzing…" : "Run analysis"}</Button>
       </DialogFooter>
     </Dialog>
@@ -1418,7 +1411,7 @@ function AnalyzePhotosAction({ active, isAdmin, activeThread, customerMessages, 
   return (
     <>
       <Button
-        variant="secondary"
+        variant="primary"
         onClick={() => setOpen(true)}
         title="Run a lawn, pest, or tree & shrub assessment on photos from this thread"
         aria-label="Analyze photos"
@@ -1574,7 +1567,7 @@ function OpeningConversation({ thread, active, route, onBack }) {
   const inbound = thread.lastDirection === "inbound";
   return (
     <div className="space-y-3">
-      <Button variant="secondary" onClick={onBack}>Back to conversations</Button>
+      <Button variant="ghost" onClick={onBack}>Back to conversations</Button>
       <section aria-busy="true" aria-label="Conversation preview" className="admin-waves-panel p-4">
         <div className="flex items-center gap-3">
           <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-700">{getInitials(thread.name)}</span>
@@ -3773,7 +3766,7 @@ export function SmsTab({
       <div className="pt-4 flex justify-center">
         <Button
           type="button"
-          variant="secondary"
+          variant="ghost"
           onClick={handleLoadMoreSmsHistory}
           disabled={smsLoadingMore}
         >
@@ -4057,7 +4050,7 @@ export function SmsTab({
             return (
               <div className="mb-3 px-3 py-2.5 bg-zinc-50 border-hairline border-zinc-200 rounded-sm">
                 {" "}
-                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary mb-1">
+                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal text-zinc-900 md:text-ink-tertiary mb-1">
                   Last message from customer
                 </div>{" "}
                 <div className="text-16 md:text-ui-body text-zinc-900 leading-normal whitespace-pre-wrap">
@@ -4093,7 +4086,7 @@ export function SmsTab({
                 <Bot size={15} strokeWidth={2} />
               </span>
               <div className="flex-1 min-w-0">
-                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
+                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal text-zinc-900 md:text-ink-secondary">
                   {translationAssist.language ? `Customer wrote in ${translationAssist.language}` : "Customer wrote in another language"}
                 </div>
               </div>
@@ -4101,7 +4094,7 @@ export function SmsTab({
               {translationAssist.replyTranslated && !loadedMessageDraft?.id && (
                 <Button
                   size="sm"
-                  variant="secondary"
+                  variant="primary"
                   onClick={() => {
                     setMsgBody(translationAssist.replyTranslated);
                     // A translated reply is not the Agent Review draft: it is sent as an ordinary staff message.
@@ -4151,7 +4144,7 @@ export function SmsTab({
                 <Bot size={15} strokeWidth={2} />
               </span>
               <div className="flex-1 min-w-0">
-                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
+                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal text-zinc-900 md:text-ink-secondary">
                   Agent review draft
                 </div>
                 {agentDraft?.workflow && (
@@ -4166,7 +4159,7 @@ export function SmsTab({
               {agentDraft?.suggestedMessage && (
                 <Button
                   size="sm"
-                  variant="secondary"
+                  variant="primary"
                   onClick={() => {
                     setMsgBody(agentDraft.suggestedMessage);
                     setSelectedAgentDraft(agentDraft);
@@ -4249,7 +4242,7 @@ export function SmsTab({
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
           <div className={`mt-2 flex items-center gap-2${smsDict.hearing ? " opacity-40" : ""}`}>
             <Button
-              variant="secondary"
+              variant="primary"
               onClick={handleRewriteSms}
               disabled={
                 rewritingSms ||
@@ -4268,12 +4261,12 @@ export function SmsTab({
                 <Sparkles size={16} strokeWidth={2.2} />
               )}
             </Button>
-            <Button variant="secondary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
+            <Button variant="primary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
             {/* Insert Link — opens the searchable link library sheet: the
                 per-customer minted links, per-office review links, the whole
                 website, app stores, and socials. */}
             <Button
-              variant="secondary"
+              variant="primary"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 openLinkSheet();
@@ -4306,7 +4299,7 @@ export function SmsTab({
             <div className="relative">
               {" "}
               <Button
-                variant="secondary"
+                variant="primary"
                 onClick={() => setShowAttachSheet((v) => !v)}
                 disabled={uploading}
                 aria-label="Add attachment"
@@ -4453,10 +4446,9 @@ export function SmsTab({
             )}
           />
         )}
-        <div className="flex flex-wrap gap-2 items-center">
+        <div className="grid grid-cols-2 gap-2">
           <Button
             variant="primary"
-            className="flex-1"
             onClick={handleSend}
             disabled={
               sending ||
@@ -4490,7 +4482,7 @@ export function SmsTab({
                   : "Schedule"}
           </Button>{" "}
           <Button
-            variant="secondary"
+            variant="primary"
             onClick={handleAiDraft}
             disabled={aiDrafting || sending || uploading || rewritingSms || hearing || !toNumber.trim()}
           >
@@ -4499,7 +4491,7 @@ export function SmsTab({
         </div>
         {loadedMessageDraft?.id && (
           <Button
-            variant="secondary"
+            variant="ghost"
             className="mt-3"
             disabled={sending || uploading || hearing || rewritingSms || aiDrafting || insertingResched || insertingReservice || insertingMoving || !!insertingCustomerLink}
             onClick={leaveApprovalDraft}
@@ -4509,7 +4501,7 @@ export function SmsTab({
         )}
         {!loadedMessageDraft?.id && selectedAgentDraft?.decisionId && (
           <Button
-            variant="secondary"
+            variant="ghost"
             className="mt-3"
             disabled={sending}
             onClick={discardAgentDraft}
@@ -4627,7 +4619,7 @@ export function SmsTab({
                             )}
                             <SmsWaitBadge waitLabel={t.waitLabel} />
                           </div>
-                          {!t.waitLabel && <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
+                          {!t.waitLabel && <span className="font-mono text-14 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
                         <InboxRowActions thread={t} displayName={displayName} booking={booking}>
                           <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} onLiked={handleLiked} onLikeError={setListReadError} />
