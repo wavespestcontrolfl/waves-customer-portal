@@ -1844,26 +1844,7 @@
         "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
       }
     },
-    {
-      "id": "0b110f94ad60ff1ffc0ede80",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 2425,
-        "handler": "EarningsModal"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/timetracking/technicians/:param/earnings",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "x9MpcvpnA8oybww1V_BlLdkgcMxXcBzUlMgLPgTtiUI",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (f715a3932dddb4e4999f204e) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
+    {"id":"ca80b600563ab0979eb86a9b","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamDialogs.jsx","line":162,"handler":"read"},"operation":{"method":"GET","endpoint":"/admin/timetracking/technicians/:param/earnings","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"YDALwdz9oCo2GcjtQTJaScDmhAmmvNLdtrl2UT_kAuo","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (0b110f94ad60ff1ffc0ede80, 7cf0ce3ad374cca958a48930) to client/src/pages/admin/staff/TeamDialogs.jsx when the Earnings statement moved to the new admin look (PR #10197, 2026-12-21); the two reads became one helper called for this week and last week, with the same method, endpoint and query.","reason":"Read-only earnings statement for one staff member, opened from the Roster; Intelligence Bar parity stays unsupported and unverified, as for the TeamTab call sites it replaces."}},
     {
       "id": "0b186010234880be36d62a86",
       "module": "DocumentTemplatesPage.jsx",
@@ -20936,26 +20917,6 @@
       },
       "baselineFingerprint": "5ceGsqzyjgVPvVAmr2la2BtvQmmq2Ipo3ZoHE8iMpLI",
       "status": "unmapped"
-    },
-    {
-      "id": "7cf0ce3ad374cca958a48930",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 2422,
-        "handler": "EarningsModal"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/timetracking/technicians/:param/earnings",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "aaez2MCKHzTab3RAsLjy532vXXOcONv021UTWnFpalk",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (3da23c5a0e688ea34d4178a6) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
     },
     {
       "id": "7cf63a43bae2859a6de20207",
