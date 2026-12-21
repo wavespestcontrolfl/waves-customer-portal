@@ -155,11 +155,8 @@ async function main() {
     ['link-library', 'Link library'], ['service-reports', 'Service coverage'], ['blackout-days', 'Blackout days'],
     ['kpi-targets', 'KPI targets'], ['operating-costs', 'Operating costs'], ['system', 'System info'], ['usage', 'Portal usage'],
   ];
-  // Integrations and Portal Usage render companion-owned descendants
-  // (IntegrationHealthSection, PortalUsageTab) migrated by sibling PRs. They
-  // still route and lay out here, so keep them in the navigation sweep and drop
-  // the exclusion once those migrations land.
-  const companionOwned = new Set(['integrations', 'usage']);
+  // Portal Usage renders a companion-owned descendant (PortalUsageTab).
+  const companionOwned = new Set(['usage']);
 
   try {
     server = await previewServer(root);
@@ -181,8 +178,8 @@ async function main() {
     await scenario('integration health refresh preserves the check and reload sequence', async () => {
       await desktop.goto(`${server.baseUrl}/admin/settings?tab=integrations`);
       await desktop.getByText('Synthetic provider', { exact: true }).waitFor();
-      await desktop.getByRole('button', { name: 'Refresh checks' }).click();
-      await desktop.getByRole('button', { name: 'Refresh checks' }).waitFor();
+      await desktop.getByRole('button', { name: 'Check all' }).click();
+      await desktop.getByRole('button', { name: 'Check all' }).waitFor();
       assert.ok(report.requests.some((request) => request.path === '/admin/token-health/check' && request.method === 'POST'));
       await desktop.getByText('Synthetic provider', { exact: true }).scrollIntoViewIfNeeded();
       await shot(desktop, 'settings-health-desktop-1440');

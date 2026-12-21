@@ -1,0 +1,605 @@
+// admin-ui-standard: v1
+import { formatETDate } from "../../../lib/timezone";
+
+export const INTEGRATION_CATEGORIES = [
+  { key: "all", label: "All" },
+  { key: "needs_attention", label: "Needs attention" },
+  { key: "messaging", label: "Messaging" },
+  { key: "payments", label: "Payments" },
+  { key: "ads", label: "Ads" },
+  { key: "social", label: "Social" },
+  { key: "ai", label: "AI" },
+  { key: "data", label: "Data" },
+  { key: "fleet", label: "Fleet" },
+];
+
+const CATEGORY_LABELS = Object.fromEntries(
+  INTEGRATION_CATEGORIES.map((entry) => [entry.key, entry.label]),
+);
+
+const META_ADS_IDS = new Set(["meta_ads", "meta_capi", "meta_audiences"]);
+
+const META_CHILD_LABELS = {
+  meta_ads: "Ad results",
+  meta_capi: "Conversions",
+  meta_audiences: "Audiences",
+};
+
+const CURATED_ORDER = [
+  "google_business_profile",
+  "twilio",
+  "sendgrid",
+  "stripe",
+  "meta_ads",
+  "facebook",
+  "instagram",
+  "linkedin",
+  "anthropic",
+  "openai",
+  "gemini",
+  "typesafe",
+  "cloudflare_workers_ai",
+  "google_apis",
+  "dataforseo",
+  "bouncie",
+];
+
+const STEP1_META = {
+  google_business_profile: {
+    name: "Google Business Profile",
+    category: "social",
+    logo: "/integrations/google-business-profile.svg",
+    description: "Posts and review replies for the 4 offices.",
+    tags: ["Posts", "Review replies"],
+    usedBy: ["Social", "Reviews", "Newsletter"],
+    signin: "gbp",
+  },
+  twilio: {
+    name: "Twilio",
+    category: "messaging",
+    logo: "/integrations/twilio.png",
+    description: "Texts, login codes and phone calls.",
+    tags: ["Texts", "Calls", "Login codes"],
+    usedBy: ["Messages", "Calls", "Customer login"],
+  },
+  sendgrid: {
+    name: "SendGrid",
+    category: "messaging",
+    logo: "/integrations/sendgrid.png",
+    description: "Service emails and the Pest Insider newsletter.",
+    tags: ["Service email", "Newsletter"],
+    usedBy: ["Newsletter", "Invoices"],
+  },
+  stripe: {
+    name: "Stripe",
+    category: "payments",
+    logo: "/integrations/stripe.svg",
+    description: "Card payments, invoices and Tap to Pay.",
+    tags: ["Cards", "Invoices", "Tap to Pay"],
+    usedBy: ["Invoices", "Recovery"],
+  },
+  meta_ads: {
+    name: "Meta Ads",
+    category: "ads",
+    logo: "/integrations/meta.svg",
+    description: "Facebook and Instagram ads: results, conversions, audiences.",
+    tags: ["Ad results", "Conversions", "Audiences"],
+    usedBy: ["PPC"],
+  },
+  facebook: {
+    name: "Facebook",
+    category: "social",
+    logo: "/integrations/facebook.ico",
+    description: "Scheduled posts and lead forms.",
+    tags: ["Posts", "Lead forms"],
+    usedBy: ["Social"],
+  },
+  instagram: {
+    name: "Instagram",
+    category: "social",
+    logo: "/integrations/instagram.webp",
+    description: "Scheduled posts.",
+    tags: ["Posts"],
+    usedBy: ["Social"],
+  },
+  linkedin: {
+    name: "LinkedIn",
+    category: "social",
+    logo: "/integrations/linkedin.png",
+    description: "Company page posts.",
+    tags: ["Posts"],
+    usedBy: ["Social"],
+    signin: "linkedin",
+  },
+  anthropic: {
+    name: "Claude (Anthropic)",
+    category: "ai",
+    logo: "/integrations/claude.svg",
+    description: "The Ask bar, agents and call triage.",
+    tags: ["Ask bar", "Agents"],
+    usedBy: ["Ask", "Agents"],
+  },
+  openai: {
+    name: "ChatGPT (OpenAI)",
+    category: "ai",
+    logo: "/integrations/openai.svg",
+    description: "Property lookup and satellite review.",
+    tags: ["Estimates"],
+    usedBy: ["Quotes"],
+  },
+  gemini: {
+    name: "Gemini (Google)",
+    category: "ai",
+    logo: "/integrations/google-gemini.png",
+    description: "Property lookup and satellite review.",
+    tags: ["Estimates"],
+    usedBy: ["Quotes"],
+  },
+  typesafe: {
+    name: "TypeSafe",
+    category: "ai",
+    logo: "/integrations/typesafe.png",
+    description: "Second check on yes/no answers. Test mode.",
+    tags: ["Test mode"],
+    usedBy: ["Test runs only"],
+  },
+  cloudflare_workers_ai: {
+    name: "Cloudflare AI",
+    category: "ai",
+    logo: "/integrations/cloudflare.svg",
+    description: "Second check on yes/no answers. Test mode.",
+    tags: ["Test mode"],
+    usedBy: ["Test runs only"],
+  },
+  google_apis: {
+    name: "Google Maps",
+    category: "data",
+    logo: "/integrations/google-maps.svg",
+    description: "Maps, address search and page speed.",
+    tags: ["Maps", "Address search"],
+    usedBy: ["Schedule", "Quotes", "Reviews"],
+  },
+  dataforseo: {
+    name: "DataForSEO",
+    category: "data",
+    logo: "/integrations/dataforseo.png",
+    description: "Rank tracking and backlinks.",
+    tags: ["Rankings"],
+    usedBy: ["SEO"],
+  },
+  bouncie: {
+    name: "Bouncie",
+    category: "fleet",
+    logo: "/integrations/bouncie.png",
+    description: "Truck GPS and mileage.",
+    tags: ["GPS", "Mileage"],
+    usedBy: ["Dispatch", "Mileage"],
+  },
+};
+
+export function normalizeCategoryKey(raw) {
+  if (!raw) return "all";
+  const value = String(raw).trim().toLowerCase();
+  if (CATEGORY_LABELS[value]) return value;
+  return "all";
+}
+
+function inferCategoryKey(rawCategory) {
+  const lower = String(rawCategory || "").toLowerCase();
+  if (lower.includes("messag")) return "messaging";
+  if (lower.includes("pay") || lower.includes("bill")) return "payments";
+  if (lower.includes("advert") || lower === "ads") return "ads";
+  if (lower.includes("social") || lower.includes("listing")) return "social";
+  if (lower.includes("ai")) return "ai";
+  if (lower.includes("fleet")) return "fleet";
+  return "data";
+}
+
+export function normalizeStatus(rawStatus) {
+  if (rawStatus === "connected" || rawStatus === "healthy") {
+    return { state: "connected", tone: "accent", label: "Connected" };
+  }
+  if (rawStatus === "expiring-soon" || rawStatus === "expiring") {
+    return { state: "expiring", tone: "warn", label: "Expiring soon" };
+  }
+  if (rawStatus === "expired" || rawStatus === "error" || rawStatus === "degraded" || rawStatus === "missing") {
+    return { state: "needs_attention", tone: "alert", label: "Needs attention" };
+  }
+  return { state: "not_set_up", tone: "neutral", label: "Not set up" };
+}
+
+export function formatRelativeCheck(iso) {
+  if (!iso) return "Never checked";
+  const ms = new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "Never checked";
+  const diff = Math.max(0, Date.now() - ms);
+  if (diff < 60_000) return `Checked ${Math.round(diff / 1000)}s ago`;
+  if (diff < 3_600_000) return `Checked ${Math.round(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `Checked ${Math.round(diff / 3_600_000)}h ago`;
+  return `Checked ${Math.round(diff / 86_400_000)}d ago`;
+}
+
+function latestTimestamp(list) {
+  const times = list
+    .filter(Boolean)
+    .map((val) => new Date(val).getTime())
+    .filter((ms) => Number.isFinite(ms));
+  return times.length ? new Date(Math.max(...times)).toISOString() : null;
+}
+
+function dedupeEnv(envLists) {
+  const byKey = new Map();
+  for (const list of envLists) {
+    for (const row of list || []) {
+      if (!row?.key) continue;
+      const existing = byKey.get(row.key);
+      if (!existing || (!row.present && existing.present)) {
+        byKey.set(row.key, row);
+      }
+    }
+  }
+  return Array.from(byKey.values());
+}
+
+function buildMetaGroupItem(metaEntries) {
+  const meta = STEP1_META.meta_ads;
+  const parts = metaEntries.map((entry) => {
+    const norm = normalizeStatus(entry.health?.status);
+    return {
+      id: entry.id,
+      label: META_CHILD_LABELS[entry.id] || entry.name,
+      state: norm.state,
+      tone: norm.tone,
+      statusLabel: norm.label,
+      detail: norm.state === "needs_attention" ? entry.health?.reason || "" : "",
+    };
+  });
+  const connectedCount = parts.filter((p) => p.state === "connected").length;
+  const anyAttention = parts.some((p) => p.state === "needs_attention");
+  const anyExpiring = parts.some((p) => p.state === "expiring");
+  const total = parts.length;
+
+  let norm = { state: "not_set_up", tone: "neutral", label: "Not set up" };
+  let badgeLabel = "Not set up";
+  if (connectedCount === total) {
+    norm = { state: "connected", tone: "accent", label: "Connected" };
+    badgeLabel = `${connectedCount} of ${total} checks`;
+  } else if (anyAttention || connectedCount > 0) {
+    norm = { state: "needs_attention", tone: "alert", label: "Needs attention" };
+    badgeLabel = "Needs attention";
+  } else if (anyExpiring) {
+    norm = { state: "expiring", tone: "warn", label: "Expiring soon" };
+    badgeLabel = "Expiring soon";
+  }
+
+  const firstProblem = parts.find((p) => p.detail)?.detail || "";
+  const lastCheckedAt = latestTimestamp(metaEntries.map((e) => e.health?.lastCheckedAt));
+
+  return {
+    id: "meta_ads",
+    name: meta.name,
+    category: meta.category,
+    categoryLabel: CATEGORY_LABELS[meta.category],
+    logo: meta.logo,
+    description: meta.description,
+    tags: meta.tags,
+    usedBy: meta.usedBy,
+    signin: null,
+    state: norm.state,
+    badgeTone: norm.tone,
+    badgeLabel,
+    problemMessage: norm.state === "needs_attention" ? firstProblem || `${connectedCount} of ${total} Meta checks passed.` : "",
+    lastCheckedAt,
+    footerText: formatRelativeCheck(lastCheckedAt),
+    parts,
+    gates: metaEntries.flatMap((e) => e.gates || []),
+    env: dedupeEnv(metaEntries.map((e) => e.env)),
+    loadError: null,
+  };
+}
+
+function buildGbpParts(integration, gbpLocations) {
+  if (Array.isArray(gbpLocations) && gbpLocations.length > 0) {
+    return gbpLocations.map((loc) => {
+      const state = loc.authError ? "needs_attention" : loc.hasCredentials ? "connected" : "not_set_up";
+      const norm = normalizeStatus(state === "needs_attention" ? "error" : state === "connected" ? "connected" : "not_configured");
+      return {
+        id: loc.id,
+        label: loc.name,
+        state: norm.state,
+        tone: norm.tone,
+        statusLabel: loc.authError ? "Needs attention" : loc.hasCredentials ? "Connected" : "Not set up",
+        detail: loc.authError || "",
+        canConnect: true,
+        connected: Boolean(loc.hasCredentials),
+      };
+    });
+  }
+  return (integration.health?.children || []).map((child) => {
+    const norm = normalizeStatus(child.status);
+    return {
+      id: child.id,
+      label: child.label,
+      state: norm.state,
+      tone: norm.tone,
+      statusLabel: norm.label,
+      detail: child.reason || "",
+      canConnect: false,
+      connected: norm.state === "connected",
+    };
+  });
+}
+
+function applyGbpOverrides(item, integration, gbpLocations, gbpError) {
+  const parts = buildGbpParts(integration, gbpLocations);
+  const total = parts.length;
+  const connectedCount = parts.filter((p) => p.state === "connected").length;
+  const anyAttention = parts.some((p) => p.state === "needs_attention");
+
+  let state = item.state;
+  let badgeTone = item.badgeTone;
+  let badgeLabel = item.badgeLabel;
+  let problemMessage = item.problemMessage;
+
+  if (total > 0) {
+    if (connectedCount === total && item.state === "connected" && !anyAttention) {
+      state = "connected";
+      badgeTone = "accent";
+      badgeLabel = `${connectedCount} of ${total} offices`;
+      problemMessage = "";
+    } else if (anyAttention || (connectedCount > 0 && connectedCount < total) || item.state === "needs_attention") {
+      state = "needs_attention";
+      badgeTone = "alert";
+      badgeLabel = "Needs attention";
+      const errDetail = parts.find((p) => p.detail)?.detail;
+      problemMessage = errDetail || `${connectedCount} of ${total} offices connected.`;
+    } else if (connectedCount === 0) {
+      state = "not_set_up";
+      badgeTone = "neutral";
+      badgeLabel = "Not set up";
+      problemMessage = "";
+    }
+  }
+
+  return {
+    ...item,
+    state,
+    badgeTone,
+    badgeLabel,
+    problemMessage,
+    parts,
+    loadError: gbpError || null,
+  };
+}
+
+function applyLinkedinOverrides(item, linkedinStatus, linkedinError) {
+  if (linkedinError) {
+    return {
+      ...item,
+      loadError: linkedinError,
+      parts: [{
+        id: "linkedin-company",
+        label: "Waves Pest Control",
+        state: item.state,
+        tone: item.badgeTone,
+        statusLabel: item.badgeLabel,
+        detail: "",
+        canConnect: false,
+        connected: item.state === "connected",
+      }],
+    };
+  }
+  if (!linkedinStatus) return item;
+
+  if (!linkedinStatus.configured) {
+    return {
+      ...item,
+      state: "not_set_up",
+      badgeTone: "neutral",
+      badgeLabel: "Not set up",
+      problemMessage: "",
+      notConfiguredMessage: "Not configured. Set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Railway.",
+      parts: [],
+    };
+  }
+
+  const connected = Boolean(linkedinStatus.connected);
+  const orgMismatch = connected && linkedinStatus.orgVerified === false;
+  const expiryLabel = linkedinStatus.tokenExpiresAt
+    ? formatETDate(linkedinStatus.tokenExpiresAt)
+    : "";
+
+  let detail = "";
+  let footerText = item.footerText;
+  let state = connected ? "connected" : "not_set_up";
+  let badgeTone = connected ? "accent" : "neutral";
+  let badgeLabel = connected ? "Connected" : "Not set up";
+  let problemMessage = "";
+
+  if (orgMismatch) {
+    state = "needs_attention";
+    badgeTone = "alert";
+    badgeLabel = "Needs attention";
+    detail = "Connected, but this account does not administer the configured company page. Reconnect as a page admin.";
+    problemMessage = detail;
+  } else if (connected && linkedinStatus.hasRefreshToken) {
+    footerText = "Sign-in renews itself";
+    detail = "Sign-in renews itself";
+  } else if (connected) {
+    footerText = "Re-sign in about every 60 days";
+    detail = expiryLabel
+      ? `No refresh token (re-sign in about every 60 days) · token expires ${expiryLabel}`
+      : "No refresh token (re-sign in about every 60 days)";
+  }
+
+  return {
+    ...item,
+    state,
+    badgeTone,
+    badgeLabel,
+    problemMessage,
+    footerText,
+    expiryLabel,
+    parts: [{
+      id: "linkedin-company",
+      label: "Waves Pest Control",
+      state,
+      tone: badgeTone,
+      statusLabel: badgeLabel,
+      detail,
+      canConnect: true,
+      connected,
+    }],
+  };
+}
+
+function mapHealthChild(child) {
+  const norm = normalizeStatus(child.status);
+  return {
+    id: child.id,
+    label: child.label,
+    state: norm.state,
+    tone: norm.tone,
+    statusLabel: norm.label,
+    detail: child.reason || "",
+    canConnect: false,
+    connected: norm.state === "connected",
+  };
+}
+
+function problemTextFor(state, reason) {
+  if (state !== "needs_attention" && state !== "expiring") return "";
+  return reason || "";
+}
+
+function resolveItemMeta(integration, gates) {
+  const curated = STEP1_META[integration.id];
+  if (curated) {
+    return {
+      name: curated.name,
+      category: curated.category,
+      logo: curated.logo,
+      description: curated.description,
+      tags: curated.tags,
+      usedBy: curated.usedBy,
+      signin: curated.signin || null,
+    };
+  }
+  return {
+    name: integration.name,
+    category: inferCategoryKey(integration.category),
+    logo: null,
+    description: integration.description || "",
+    tags: gates.map((g) => g.label),
+    usedBy: [],
+    signin: null,
+  };
+}
+
+function buildSingleItem(integration, overrides) {
+  const gates = integration.gates || [];
+  const meta = resolveItemMeta(integration, gates);
+  const norm = normalizeStatus(integration.health?.status);
+  const lastCheckedAt = integration.health?.lastCheckedAt || null;
+
+  const base = {
+    id: integration.id,
+    ...meta,
+    categoryLabel: CATEGORY_LABELS[meta.category],
+    state: norm.state,
+    badgeTone: norm.tone,
+    badgeLabel: norm.label,
+    problemMessage: problemTextFor(norm.state, integration.health?.reason),
+    lastCheckedAt,
+    footerText: formatRelativeCheck(lastCheckedAt),
+    parts: (integration.health?.children || []).map(mapHealthChild),
+    gates,
+    env: integration.env || [],
+    loadError: null,
+  };
+
+  if (integration.id === "google_business_profile") {
+    return applyGbpOverrides(base, integration, overrides.gbpLocations, overrides.gbpError);
+  }
+  if (integration.id === "linkedin") {
+    return applyLinkedinOverrides(base, overrides.linkedinStatus, overrides.linkedinError);
+  }
+  return base;
+}
+
+const STATE_PRIORITY = {
+  needs_attention: 0,
+  expiring: 1,
+  connected: 2,
+  not_set_up: 3,
+};
+
+function orderRank(id) {
+  const idx = CURATED_ORDER.indexOf(id);
+  return idx === -1 ? CURATED_ORDER.length : idx;
+}
+
+export function buildHubItems({ integrations = [], gbpLocations = null, gbpError = null, linkedinStatus = null, linkedinError = null }) {
+  const metaEntries = integrations.filter((entry) => META_ADS_IDS.has(entry.id));
+  const others = integrations.filter((entry) => !META_ADS_IDS.has(entry.id));
+  const seen = new Set(others.map((entry) => entry.id));
+  const overrides = { gbpLocations, gbpError, linkedinStatus, linkedinError };
+
+  const items = others.map((entry) => buildSingleItem(entry, overrides));
+  if (metaEntries.length > 0) {
+    items.push(buildMetaGroupItem(metaEntries));
+  }
+  if (!seen.has("google_business_profile") && ((Array.isArray(gbpLocations) && gbpLocations.length > 0) || gbpError)) {
+    items.push(buildSingleItem({ id: "google_business_profile", name: "Google Business Profile", health: { status: "connected" }, env: [], gates: [] }, overrides));
+  }
+  if (!seen.has("linkedin") && (linkedinStatus || linkedinError)) {
+    items.push(buildSingleItem({ id: "linkedin", name: "LinkedIn", health: { status: "connected" }, env: [], gates: [] }, overrides));
+  }
+
+  return items.sort((a, b) => {
+    const stateDiff = (STATE_PRIORITY[a.state] ?? 9) - (STATE_PRIORITY[b.state] ?? 9);
+    if (stateDiff !== 0) return stateDiff;
+    const rankDiff = orderRank(a.id) - orderRank(b.id);
+    if (rankDiff !== 0) return rankDiff;
+    return a.name.localeCompare(b.name);
+  });
+}
+
+function matchesSearch(item, needle) {
+  if (!needle) return true;
+  const haystack = [
+    item.name,
+    item.categoryLabel,
+    item.description,
+    item.problemMessage,
+    ...(item.tags || []),
+    ...(item.usedBy || []),
+    ...(item.parts || []).map((p) => p.label),
+    ...(item.env || []).map((e) => e.key),
+  ].join(" ").toLowerCase();
+  return haystack.includes(needle);
+}
+
+export function filterHubItems(items, categoryKey, query) {
+  const needle = String(query || "").trim().toLowerCase();
+  return items.filter((item) => {
+    if (categoryKey === "needs_attention") {
+      if (item.state !== "needs_attention" && item.state !== "expiring") return false;
+    } else if (categoryKey !== "all" && item.category !== categoryKey) {
+      return false;
+    }
+    return matchesSearch(item, needle);
+  });
+}
+
+export function summarizeHubCounts(items) {
+  let connected = 0;
+  let needsAttention = 0;
+  let notSetUp = 0;
+  for (const item of items) {
+    if (item.state === "connected") connected += 1;
+    else if (item.state === "needs_attention" || item.state === "expiring") needsAttention += 1;
+    else notSetUp += 1;
+  }
+  return { total: items.length, connected, needsAttention, notSetUp };
+}

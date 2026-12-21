@@ -412,14 +412,17 @@ describe("Settings audit fixes", () => {
       expect(await screen.findByText(/website pages last synced 9\/30\/2026, 10:30:00\sPM/)).toBeInTheDocument();
     });
 
-    it("LinkedIn shows the token expiry day in Eastern", async () => {
+    it("LinkedIn shows refresh copy and the token expiry day in Eastern inside its detail sheet", async () => {
+      vi.stubGlobal("scrollTo", vi.fn());
       override({
         "/admin/settings/linkedin/status": () => response({
           configured: true, connected: true, orgVerified: true, hasRefreshToken: true, tokenExpiresAt: "2026-12-01T03:00:00.000Z",
         }),
       });
       mount("integrations");
-      expect(await screen.findByText(/token expires 11\/30\/2026/)).toBeInTheDocument();
+      expect(await screen.findByText("Sign-in renews itself")).toBeInTheDocument();
+      fireEvent.click(screen.getByText("LinkedIn"));
+      expect(await screen.findByText(/expires 11\/30\/2026/)).toBeInTheDocument();
     });
 
     it("Operating Costs shows the Eastern day the figures were entered", async () => {
@@ -432,6 +435,7 @@ describe("Settings audit fixes", () => {
   });
 
   it("a failed Google or LinkedIn read says so with a retry, never 'Not configured'", async () => {
+    vi.stubGlobal("scrollTo", vi.fn());
     let fail = true;
     override({
       "/admin/gbp/locations": () => (fail ? response({ error: "GBP read failed" }, 500) : undefined),
@@ -443,7 +447,11 @@ describe("Settings audit fixes", () => {
     expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument();
     fail = false;
     screen.getAllByRole("button", { name: "Try again" }).forEach((button) => fireEvent.click(button));
+    await waitFor(() => expect(screen.queryByText(/GBP read failed/)).not.toBeInTheDocument());
+    fireEvent.click(screen.getByText("Google Business Profile"));
     expect(await screen.findByText("Bradenton")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByText("LinkedIn"));
     expect(await screen.findByText("Waves Pest Control")).toBeInTheDocument();
   });
 
@@ -701,18 +709,17 @@ describe("Settings audit fixes", () => {
   });
 
   it.each([
-    // Both fixtures are connected, so each card's button reads "Reconnect":
-    // Google's card renders first, LinkedIn's second.
-    ["Google", "/admin/settings/google/auth-url?location=bradenton", 0],
-    ["LinkedIn", "/admin/settings/linkedin/auth-url", 1],
-  ])("a failed %s connect shows its error in the card, not a browser alert", async (_label, path, index) => {
+    ["Google Business Profile", "/admin/settings/google/auth-url?location=bradenton"],
+    ["LinkedIn", "/admin/settings/linkedin/auth-url"],
+  ])("a failed %s connect shows its error in the detail sheet, not a browser alert", async (cardName, path) => {
+    vi.stubGlobal("scrollTo", vi.fn());
     const alertSpy = vi.fn();
     vi.stubGlobal("alert", alertSpy);
     override({ [path]: () => response({ error: "Auth service unavailable" }, 500) });
     mount("integrations");
-    const buttons = await screen.findAllByRole("button", { name: "Reconnect" });
-    expect(buttons).toHaveLength(2);
-    fireEvent.click(buttons[index]);
+    fireEvent.click(await screen.findByText(cardName));
+    const button = await screen.findByRole("button", { name: "Reconnect" });
+    fireEvent.click(button);
     expect((await screen.findByText("Connect failed: Auth service unavailable")).closest('[role="alert"]')).not.toBeNull();
     expect(alertSpy).not.toHaveBeenCalled();
   });

@@ -1,0 +1,252 @@
+// @vitest-environment jsdom
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { UiSurface } from "../../ui";
+import IntegrationsHubTab from "./IntegrationsHubTab";
+
+vi.mock("../../../hooks/useIsMobile", () => ({ default: () => false }));
+
+function jsonResp(data, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => data };
+}
+
+const SAMPLE_INTEGRATIONS = [
+  {
+    id: "twilio",
+    category: "Messaging",
+    name: "Twilio",
+    description: "SMS, OTP login, voice calls",
+    health: { status: "connected", label: "Connected", reason: "OK", lastCheckedAt: "2026-12-21T01:00:00.000Z", children: [] },
+    gates: [{ key: "twilioSms", label: "SMS", enabled: true }],
+    env: [{ key: "TWILIO_AUTH_TOKEN", present: true, required: true }],
+  },
+  {
+    id: "meta_ads",
+    category: "Advertising",
+    name: "Meta Ads (ingestion)",
+    description: "Campaign ingestion",
+    health: { status: "connected", label: "Connected", reason: "OK", lastCheckedAt: "2026-12-21T01:00:00.000Z", children: [] },
+    gates: [],
+    env: [{ key: "META_ADS_ACCESS_TOKEN", present: true, required: true }],
+  },
+  {
+    id: "meta_capi",
+    category: "Advertising",
+    name: "Meta Conversions API",
+    description: "Server-side conversions",
+    health: { status: "connected", label: "Connected", reason: "OK", lastCheckedAt: "2026-12-21T01:00:00.000Z", children: [] },
+    gates: [],
+    env: [{ key: "META_CAPI_ACCESS_TOKEN", present: true, required: true }],
+  },
+  {
+    id: "meta_audiences",
+    category: "Advertising",
+    name: "Meta Custom Audiences",
+    description: "Audience uploads",
+    health: { status: "connected", label: "Connected", reason: "OK", lastCheckedAt: "2026-12-21T01:00:00.000Z", children: [] },
+    gates: [],
+    env: [{ key: "META_AUDIENCES_ACCESS_TOKEN", present: true, required: true }],
+  },
+  {
+    id: "google_business_profile",
+    category: "Social & Listings",
+    name: "Google Business Profile",
+    description: "4 locations",
+    health: { status: "connected", label: "Connected", reason: "4/4", lastCheckedAt: "2026-12-21T01:00:00.000Z", children: [] },
+    gates: [],
+    env: [{ key: "GBP_CLIENT_ID_LWR", present: true, required: true }],
+  },
+  {
+    id: "linkedin",
+    category: "Social & Listings",
+    name: "LinkedIn",
+    description: "Company page",
+    health: { status: "connected", label: "Connected", reason: "OK", lastCheckedAt: "2026-12-21T01:00:00.000Z", children: [] },
+    gates: [],
+    env: [{ key: "LINKEDIN_CLIENT_ID", present: true, required: true }],
+  },
+  {
+    id: "facebook",
+    category: "Social & Listings",
+    name: "Facebook",
+    description: "Posts",
+    health: { status: "expired", label: "Expired", reason: "Facebook signed us out.", lastCheckedAt: "2026-12-21T01:00:00.000Z", children: [] },
+    gates: [],
+    env: [{ key: "FACEBOOK_ACCESS_TOKEN", present: true, required: true }],
+  },
+];
+
+let overrides;
+
+function mountHub(props = {}) {
+  return render(
+    <UiSurface density="comfortable">
+      <IntegrationsHubTab {...props} />
+    </UiSurface>,
+  );
+}
+
+beforeEach(() => {
+  overrides = {};
+  vi.stubGlobal("scrollTo", vi.fn());
+  vi.stubGlobal("localStorage", { getItem: () => "synthetic-token", removeItem: vi.fn() });
+  vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
+    const path = String(url).replace(/^\/api/, "");
+    if (overrides[path]) {
+      const custom = overrides[path](options);
+      if (custom) return custom;
+    }
+    if (path === "/admin/integrations/health") return jsonResp({ integrations: SAMPLE_INTEGRATIONS });
+    if (path === "/admin/gbp/locations") {
+      return jsonResp({
+        locations: [
+          { id: "lwr", name: "Lakewood Ranch", hasCredentials: true },
+          { id: "parrish", name: "Parrish", hasCredentials: true },
+          { id: "sarasota", name: "Sarasota", hasCredentials: true },
+          { id: "venice", name: "Venice", hasCredentials: true },
+        ],
+      });
+    }
+    if (path === "/admin/settings/linkedin/status") {
+      return jsonResp({
+        configured: true,
+        connected: true,
+        orgVerified: true,
+        hasRefreshToken: true,
+        tokenExpiresAt: "2026-12-01T03:00:00.000Z",
+      });
+    }
+    if (path === "/admin/token-health/check" && options.method === "POST") {
+      return jsonResp({ ok: true });
+    }
+    return jsonResp({});
+  }));
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("IntegrationsHubTab", () => {
+  it("merges the 3 Meta entries into one card, moves broken cards first, and filters by category + search", async () => {
+    mountHub();
+
+    expect(await screen.findByText("Meta Ads")).toBeInTheDocument();
+    expect(screen.getByText("3 of 3 checks")).toBeInTheDocument();
+    expect(screen.getByText("4 of 4 offices")).toBeInTheDocument();
+    expect(screen.getByText("Sign-in renews itself")).toBeInTheDocument();
+    expect(screen.getByText("4 connected. 1 needs attention.")).toBeInTheDocument();
+
+    // Broken card sorts to the top.
+    const cardButtons = screen.getAllByRole("button").filter((btn) => btn.className.includes("waves-integration-card"));
+    expect(cardButtons[0]).toHaveTextContent("Facebook");
+    expect(cardButtons[0]).toHaveTextContent("Facebook signed us out.");
+
+    // Category filter: Needs attention shows only Facebook.
+    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    expect(screen.getByText("Facebook")).toBeInTheDocument();
+    expect(screen.queryByText("Twilio")).not.toBeInTheDocument();
+
+    // Search finds by env key name even when key names are hidden on the card.
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    const search = screen.getByRole("searchbox", { name: "Search integrations" });
+    expect(search).not.toHaveAttribute("placeholder");
+    fireEvent.change(search, { target: { value: "TWILIO_AUTH_TOKEN" } });
+    expect(screen.getByText("Twilio")).toBeInTheDocument();
+    expect(screen.queryByText("Meta Ads")).not.toBeInTheDocument();
+
+    // Empty search state offers Clear search.
+    fireEvent.change(search, { target: { value: "does-not-exist" } });
+    expect(screen.getByText("No integrations match your search.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.getByText("Meta Ads")).toBeInTheDocument();
+  });
+
+  it("opens detail sheet with per-office GBP Reconnect, LinkedIn refresh copy + Eastern expiry, and Technical details", async () => {
+    const loc = { pathname: "/admin/settings", search: "?tab=integrations", hash: "", href: "http://localhost/admin/settings?tab=integrations" };
+    vi.stubGlobal("location", loc);
+    overrides["/admin/settings/google/auth-url?location=lwr"] = () => jsonResp({ url: "https://accounts.google.example/consent" });
+    overrides["/admin/settings/linkedin/auth-url"] = () => jsonResp({ url: "https://linkedin.example/consent" });
+
+    mountHub();
+    fireEvent.click(await screen.findByText("Google Business Profile"));
+    const dialog = screen.getByRole("dialog", { name: "Google Business Profile details" });
+    expect(within(dialog).getByText("Lakewood Ranch")).toBeInTheDocument();
+    expect(within(dialog).getByText("Venice")).toBeInTheDocument();
+
+    const reconnectButtons = within(dialog).getAllByRole("button", { name: "Reconnect" });
+    expect(reconnectButtons).toHaveLength(4);
+    fireEvent.click(reconnectButtons[0]);
+    await waitFor(() => expect(loc.href).toBe("https://accounts.google.example/consent"));
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    // LinkedIn sheet shows refresh copy, Eastern date under Technical details, and env key.
+    fireEvent.click(screen.getByText("LinkedIn"));
+    const liDialog = screen.getByRole("dialog", { name: "LinkedIn details" });
+    expect(within(liDialog).getByText("Sign-in renews itself")).toBeInTheDocument();
+    expect(within(liDialog).getByText("Current access token expires 11/30/2026.")).toBeInTheDocument();
+    expect(within(liDialog).getByText(/Present · LINKEDIN_CLIENT_ID/)).toBeInTheDocument();
+
+    fireEvent.click(within(liDialog).getByRole("button", { name: "Reconnect" }));
+    await waitFor(() => expect(loc.href).toBe("https://linkedin.example/consent"));
+  });
+
+  it("runs Check all via /admin/token-health/check and keeps cards visible if check fails", async () => {
+    mountHub();
+    expect(await screen.findByText("Twilio")).toBeInTheDocument();
+
+    overrides["/admin/token-health/check"] = () => jsonResp({ error: "Upstream unavailable" }, 503);
+    fireEvent.click(screen.getByRole("button", { name: "Check all" }));
+    const alert = await screen.findByText("Failed to refresh checks: Upstream unavailable");
+    expect(alert.closest('[role="alert"]')).not.toBeNull();
+    expect(screen.getByText("Twilio")).toBeInTheDocument();
+  });
+
+  it("surfaces GBP and LinkedIn load errors with retry and never says Not configured on failure", async () => {
+    let fail = true;
+    overrides["/admin/gbp/locations"] = () => (fail ? jsonResp({ error: "GBP read failed" }, 500) : undefined);
+    overrides["/admin/settings/linkedin/status"] = () => (fail ? jsonResp({ error: "LinkedIn read failed" }, 500) : undefined);
+
+    mountHub();
+    expect(await screen.findByText("Could not load the Google Business Profile locations. GBP read failed")).toBeInTheDocument();
+    expect(screen.getByText("Could not load the LinkedIn connection status. LinkedIn read failed")).toBeInTheDocument();
+    expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument();
+
+    fail = false;
+    screen.getAllByRole("button", { name: "Try again" }).forEach((btn) => fireEvent.click(btn));
+    await waitFor(() => expect(screen.queryByText(/GBP read failed/)).not.toBeInTheDocument());
+    expect(screen.queryByText(/LinkedIn read failed/)).not.toBeInTheDocument();
+  });
+
+  it("shows OAuth return banners and cleans OAuth query params before any sheet logic", async () => {
+    const replaceSpy = vi.spyOn(window.history, "replaceState");
+    window.history.pushState({}, "", "/admin/settings?tab=integrations&gbpOAuth=error&linkedinOAuth=success");
+    try {
+      mountHub();
+      expect(await screen.findByText(/Google Business Profile connection didn't complete/)).toBeInTheDocument();
+      expect(screen.getByText(/LinkedIn connected\./)).toBeInTheDocument();
+      expect(replaceSpy).toHaveBeenCalled();
+      expect(window.location.search).toBe("?tab=integrations");
+    } finally {
+      replaceSpy.mockRestore();
+      window.history.pushState({}, "", "/");
+    }
+  });
+
+  it("redirects to /admin/login preserving ?next= on 401", async () => {
+    const removeItem = vi.fn();
+    vi.stubGlobal("localStorage", { getItem: () => "expired-jwt", removeItem, length: 0, key: () => null });
+    const loc = { pathname: "/admin/settings", search: "?tab=integrations", hash: "", href: "" };
+    vi.stubGlobal("location", loc);
+    overrides["/admin/integrations/health"] = () => jsonResp({ error: "Expired" }, 401);
+
+    mountHub();
+    await waitFor(() => expect(removeItem).toHaveBeenCalledWith("waves_admin_token"));
+    expect(loc.href).toBe(`/admin/login?next=${encodeURIComponent("/admin/settings?tab=integrations")}`);
+  });
+});
