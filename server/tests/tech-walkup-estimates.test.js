@@ -2349,4 +2349,46 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       else process.env.GATE_ESTIMATE_SERVICE_OPT_OUT = prevOptOutGate;
     }
   });
+
+  test('R9-CI: walkup email-only validator runs zero DB queries on non-estimate SMS, orders after holds, and fails closed only when tied to a walkup intake', async () => {
+    const { checkWalkupEmailOnlySms } = jest.requireActual('../services/messaging/validators/walkup-email-only');
+    const throwingDb = jest.fn(() => { throw new Error('db unavailable'); });
+
+    // 1. Non-estimate SMS (appointment / conversational / card_request) runs zero DB queries.
+    const apptVerdict = await checkWalkupEmailOnlySms({
+      channel: 'sms',
+      audience: 'customer',
+      purpose: 'appointment',
+      customerId: CUST_ID,
+      to: '+19415550142',
+    }, null, null, throwingDb);
+    expect(apptVerdict).toEqual({ ok: true });
+    expect(throwingDb).not.toHaveBeenCalled();
+
+    // 2. Unrelated estimate SMS does not fail closed on a transient DB hiccup.
+    const unrelatedFollowup = await checkWalkupEmailOnlySms({
+      channel: 'sms',
+      audience: 'customer',
+      purpose: 'estimate_followup',
+      estimateId: '33333333-3333-4333-8333-333333333300',
+      customerId: CUST_ID,
+      to: '+19415550142',
+    }, null, null, throwingDb);
+    expect(unrelatedFollowup).toEqual({ ok: true });
+
+    // 3. Explicit walk-up send DOES fail closed on DB error.
+    const explicitWalkupErr = await checkWalkupEmailOnlySms({
+      channel: 'sms',
+      audience: 'customer',
+      purpose: 'estimate_followup',
+      entryPoint: 'tech_walkup_estimate_send',
+      estimateId: EST_ID,
+      to: '+19415550142',
+    }, null, null, throwingDb);
+    expect(explicitWalkupErr).toMatchObject({
+      ok: false,
+      code: 'WALKUP_EMAIL_ONLY_LOOKUP_FAILED',
+      retryable: true,
+    });
+  });
 });

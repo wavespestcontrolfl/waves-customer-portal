@@ -4,14 +4,11 @@
  * Messaging validator enforcing email-only delivery before acceptance for
  * technician-typed Quote QR walk-up estimates (`tech_walkup_intakes.typed_by_tech = true`).
  *
- * When a technician types a customer's contact details instead of handing the
- * phone to the customer, no on-device SMS consent was captured. Any customer-
- * or lead-facing SMS tied to that unaccepted walk-up estimate (or to a newly
- * created `typed_by_tech` walk-up customer/lead prior to accepting an estimate)
- * is refused here at the central `send_customer_message` pipeline + provider
- * boundary, regardless of which route initiates the send (primary send, manual
- * office follow-up, automated follow-up, quiet-hours replay, extension, or
- * pasted link).
+ * Cheap pre-guard: runs zero DB queries unless the send carries estimate or
+ * walk-up context (`estimateId`, `estimateIds`, `purpose === 'estimate_followup'`,
+ * an estimate/walkup `entryPoint`, or `walkupConsentExemption`). Ordered after
+ * visit/number holds in `sendCustomerMessage` so hold codes keep precedence, and
+ * fails closed on lookup errors ONLY when the send is tied to a walk-up intake.
  */
 
 const EMAIL_ONLY_WALKUP_CODE = 'EMAIL_ONLY_TYPED_BY_TECH';
@@ -49,6 +46,30 @@ function lookupFailedVerdict() {
     retryable: true,
     deliveryOutcome: 'not_sent',
   };
+}
+
+function hasExplicitEstimateRefs(input) {
+  if (input.estimateId || input.metadata?.estimateId || input.metadata?.estimate_id) return true;
+  return Array.isArray(input.estimateIds) && input.estimateIds.length > 0;
+}
+
+function isExplicitWalkupInput(input) {
+  if (!input) return false;
+  if (input.walkupConsentExemption || input.metadata?.walkupIntakeId) return true;
+  const ep = String(input.entryPoint || '').toLowerCase();
+  return ep.includes('walkup');
+}
+
+function hasWalkupEstimateContext(input) {
+  if (hasExplicitEstimateRefs(input) || isExplicitWalkupInput(input)) return true;
+  if (input.purpose === 'estimate_followup') return true;
+  const ep = String(input.entryPoint || '').toLowerCase();
+  return ep.includes('estimate');
+}
+
+function isEligibleWalkupCheckInput(input) {
+  if (!input || input.channel !== 'sms' || STAFF_AUDIENCES.has(input.audience)) return false;
+  return hasWalkupEstimateContext(input);
 }
 
 async function queryRowsIfSupported(conn, table, build) {
@@ -94,28 +115,17 @@ async function hasCustomerAcceptedAnyEstimate(conn, customerId) {
   ));
 }
 
-async function deriveBodyEstimateIds(conn, body) {
-  if (typeof body !== 'string' || (!body.includes('/estimate/') && !body.includes('/l/'))) return [];
-  const estProbe = typeof conn === 'function' ? conn('estimates') : null;
-  if (!estProbe || typeof estProbe.whereIn !== 'function') return [];
-  if (body.includes('/l/')) {
-    const scProbe = conn('short_codes');
-    if (!scProbe || typeof scProbe.whereIn !== 'function') return [];
-  }
-  const { estimateIdsFromContent } = require('../../estimate-annual-guard');
-  return estimateIdsFromContent(conn, [body]);
-}
-
-async function collectTargetEstimateIds(conn, input) {
-  const explicit = [
+function collectExplicitEstimateIds(input) {
+  const metaId = input.metadata?.estimateId || input.metadata?.estimate_id;
+  const raw = [
     ...(input.estimateId ? [input.estimateId] : []),
+    ...(metaId ? [metaId] : []),
     ...(Array.isArray(input.estimateIds) ? input.estimateIds : []),
   ].filter(Boolean).map(String);
-  const contentIds = await deriveBodyEstimateIds(conn, input.body);
-  return [...new Set([...explicit, ...contentIds.map(String)])];
+  return [...new Set(raw)];
 }
 
-async function isBlockedByEstimateIds(conn, estimateIds) {
+async function isBlockedByEstimateIds(conn, estimateIds, state) {
   for (const estId of estimateIds) {
     const intake = await queryFirstIfSupported(conn, 'tech_walkup_intakes', {
       estimate_id: estId,
@@ -124,12 +134,14 @@ async function isBlockedByEstimateIds(conn, estimateIds) {
     const matchesIntake = Boolean(
       intake && intake.typed_by_tech === true && String(intake.estimate_id || '') === String(estId),
     );
-    if (matchesIntake && !(await isEstimateAccepted(conn, estId))) return true;
+    if (!matchesIntake) continue;
+    state.matchedWalkupIntake = true;
+    if (!(await isEstimateAccepted(conn, estId))) return true;
   }
   return false;
 }
 
-async function isBlockedByLeadId(conn, leadId) {
+async function isBlockedByLeadId(conn, leadId, state) {
   if (!leadId) return false;
   const intake = await queryFirstIfSupported(conn, 'tech_walkup_intakes', {
     lead_id: leadId,
@@ -139,6 +151,7 @@ async function isBlockedByLeadId(conn, leadId) {
     intake && intake.typed_by_tech === true && String(intake.lead_id || '') === String(leadId),
   );
   if (!matchesLead) return false;
+  state.matchedWalkupIntake = true;
   if (!intake.estimate_id) return true;
   return !(await isEstimateAccepted(conn, intake.estimate_id));
 }
@@ -158,8 +171,9 @@ async function loadTypedIntakesForRecipient(conn, input) {
   return rows.filter((r) => r && r.typed_by_tech === true && toUsE164(r.consent_phone_normalized) === e164);
 }
 
-async function isBlockedByUnconsentedRecipient(conn, input, hasExplicitEstimateTarget) {
+async function isBlockedByUnconsentedRecipient(conn, input, hasExplicitEstimateTarget, state) {
   const intakes = await loadTypedIntakesForRecipient(conn, input);
+  if (intakes.length > 0) state.matchedWalkupIntake = true;
   for (const intake of intakes) {
     const estAccepted = intake.estimate_id ? await isEstimateAccepted(conn, intake.estimate_id) : false;
     if (estAccepted) continue;
@@ -173,37 +187,35 @@ async function isBlockedByUnconsentedRecipient(conn, input, hasExplicitEstimateT
   return false;
 }
 
-async function evaluateWalkupEmailOnlySms(conn, input) {
-  const estimateIds = await collectTargetEstimateIds(conn, input);
-  if (await isBlockedByEstimateIds(conn, estimateIds)) return blockedVerdict();
-  if (await isBlockedByLeadId(conn, input.leadId)) return blockedVerdict();
-  if (await isBlockedByUnconsentedRecipient(conn, input, estimateIds.length > 0)) return blockedVerdict();
+async function evaluateWalkupEmailOnlySms(conn, input, state) {
+  const estimateIds = collectExplicitEstimateIds(input);
+  if (await isBlockedByEstimateIds(conn, estimateIds, state)) return blockedVerdict();
+  if (await isBlockedByLeadId(conn, input.leadId, state)) return blockedVerdict();
+  if (await isBlockedByUnconsentedRecipient(conn, input, estimateIds.length > 0, state)) return blockedVerdict();
   return { ok: true };
 }
 
-function handleWalkupLookupError(err, dbh) {
+function handleWalkupLookupError(err, dbh, tiedToWalkup) {
   if (err?.code === '42P01') return { ok: true };
   if (dbh?.isTransaction) throw err;
-  return lookupFailedVerdict();
-}
-
-function isCustomerSmsInput(input) {
-  return Boolean(input && input.channel === 'sms' && !STAFF_AUDIENCES.has(input.audience));
+  return tiedToWalkup ? lookupFailedVerdict() : { ok: true };
 }
 
 async function checkWalkupEmailOnlySms(input, _policy, _contactState, dbh) {
-  if (!isCustomerSmsInput(input)) return { ok: true };
+  if (!isEligibleWalkupCheckInput(input)) return { ok: true };
   const conn = dbh || require('../../../models/db');
   if (typeof conn !== 'function') return { ok: true };
+  const state = { matchedWalkupIntake: isExplicitWalkupInput(input) };
   try {
-    return await evaluateWalkupEmailOnlySms(conn, input);
+    return await evaluateWalkupEmailOnlySms(conn, input, state);
   } catch (err) {
-    return handleWalkupLookupError(err, dbh);
+    return handleWalkupLookupError(err, dbh, state.matchedWalkupIntake);
   }
 }
 
 module.exports = {
   EMAIL_ONLY_WALKUP_CODE,
   EMAIL_ONLY_WALKUP_REASON,
+  hasWalkupEstimateContext,
   checkWalkupEmailOnlySms,
 };

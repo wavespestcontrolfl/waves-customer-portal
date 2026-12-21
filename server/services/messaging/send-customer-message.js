@@ -323,6 +323,52 @@ async function annualOfferGuardVerdict(input, trx) {
   }
 }
 
+async function postHoldSmsBlockFor(sendInput, policy, contactState) {
+  if (await callbackNumberHoldBlocksSend(sendInput)) {
+    return {
+      code: CALLBACK_NUMBER_HOLD_BLOCK.code,
+      reason: CALLBACK_NUMBER_HOLD_BLOCK.reason,
+      validator: 'callback_number_hold',
+      retryable: true,
+    };
+  }
+  const walkupVerdict = await checkWalkupEmailOnlySms(sendInput, policy, contactState);
+  if (!walkupVerdict.ok) {
+    return {
+      code: walkupVerdict.code,
+      reason: walkupVerdict.reason,
+      validator: 'check_walkup_email_only',
+      retryable: walkupVerdict.retryable === true,
+    };
+  }
+  return null;
+}
+
+async function auditAndFormatPostHoldBlock(postHoldBlock, { sendInput, policy, segmentMeta, validatorsPassed, resolvedTrust }) {
+  const blocked = { code: postHoldBlock.code, reason: postHoldBlock.reason };
+  const audit = await persistAudit({
+    input: sendInput,
+    policy,
+    segmentMeta,
+    validatorsPassed,
+    validatorsFailed: [postHoldBlock.validator],
+    blockedBy: blocked,
+    identityTrust: resolvedTrust,
+    providerOutcome: null,
+  });
+  return {
+    sent: false,
+    blocked: true,
+    deliveryOutcome: 'not_sent',
+    code: blocked.code,
+    reason: blocked.reason,
+    ...(postHoldBlock.retryable ? { retryable: true } : {}),
+    auditLogId: audit.id,
+    segmentCount: segmentMeta.segmentCount,
+    encoding: segmentMeta.encoding,
+  };
+}
+
 async function estimateSmsBoundaryVerdict(sendInput, policy, contactState, handoffDb) {
   const walkupVerdict = await checkWalkupEmailOnlySms(sendInput, policy, contactState, handoffDb);
   if (!walkupVerdict.ok) return { verdict: walkupVerdict, validator: 'check_walkup_email_only_boundary' };
@@ -614,7 +660,6 @@ function buildValidatorPipeline(sendInput, policy, contactState) {
     { name: 'check_autopay_sms_gate',     fn: () => checkAutopayCustomerSmsGate(sendInput) },
     { name: 'validate_identity_trust',    fn: () => validateIdentityTrust(sendInput, policy, contactState) },
     { name: 'check_payer_recipient',      fn: () => checkPayerRecipient(sendInput, policy) },
-    { name: 'check_walkup_email_only',    fn: () => checkWalkupEmailOnlySms(sendInput, policy, contactState) },
     { name: 'validate_no_customer_emoji', fn: () => validateNoCustomerEmoji(sendInput, policy) },
     { name: 'check_line_type',            fn: () => checkLineType(sendInput, policy, contactState) },
   ];
@@ -1199,32 +1244,11 @@ async function sendCustomerMessageCore(input) {
   }
 
   // 6.45 callback_number_needed hold (see callbackNumberHoldBlocksSend
-  //      above) — every SMS, keyed on `to`. Re-checked at the provider
-  //      boundary below (providerPreparationCheck) and in twilio.js's
-  //      dispatch().
-  if (await callbackNumberHoldBlocksSend(sendInput)) {
-    const blocked = { code: CALLBACK_NUMBER_HOLD_BLOCK.code, reason: CALLBACK_NUMBER_HOLD_BLOCK.reason };
-    const audit = await persistAudit({
-      input: sendInput,
-      policy,
-      segmentMeta,
-      validatorsPassed,
-      validatorsFailed: ['callback_number_hold'],
-      blockedBy: blocked,
-      identityTrust: resolvedTrust,
-      providerOutcome: null,
-    });
-    return {
-      sent: false,
-      blocked: true,
-      deliveryOutcome: 'not_sent',
-      code: blocked.code,
-      reason: blocked.reason,
-      retryable: true,
-      auditLogId: audit.id,
-      segmentCount: segmentMeta.segmentCount,
-      encoding: segmentMeta.encoding,
-    };
+  //      above) + walk-up email-only check (ordered after all visit/number
+  //      holds so hold codes win). Re-checked at providerPreparationCheck.
+  const postHoldBlock = await postHoldSmsBlockFor(sendInput, policy, contactState);
+  if (postHoldBlock) {
+    return auditAndFormatPostHoldBlock(postHoldBlock, { sendInput, policy, segmentMeta, validatorsPassed, resolvedTrust });
   }
 
   // 6.5 Caller-supplied recheck before provider preparation. Assigned lead

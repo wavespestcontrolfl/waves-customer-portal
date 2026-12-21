@@ -1493,9 +1493,13 @@ router.post('/property-lookup', async (req, res) => {
     // Scope decision: lookup-callers.js (admin_estimate_tool opts in; a
     // whole-property association job turns the suite leg off for this call).
     const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
-    const callerOptions = lookupOptionsFor('admin_estimate_tool', { refresh: refresh === true, prioritizeAccuracy: true, ...occupancyOption(req.body?.occupancy) });
+    const callerOptions = lookupOptionsFor('admin_estimate_tool', {
+      refresh: refresh === true,
+      prioritizeAccuracy: true,
+      ...occupancyOption(req.body?.occupancy),
+      ...(typeof req._onBeforeLiveLookup === 'function' ? { onBeforeLiveLookup: req._onBeforeLiveLookup } : {}),
+    });
     if (wholeProperty === true) callerOptions.commercialSuiteSizing = false;
-    if (typeof req._onBeforeLiveLookup === 'function') callerOptions.onBeforeLiveLookup = req._onBeforeLiveLookup;
     const result = await performPropertyLookup(address, callerOptions);
     result.meta.providerStatus ||= buildProviderStatus();
     const addressStatus = await finishAddressStatusAfterLookup(addressStatusPromise, address);
