@@ -235,10 +235,19 @@ function applyOpenToCloser(query, by) {
   return typeof openToCloser === 'function' ? openToCloser(query, by) : query.whereNull('done_at');
 }
 
-async function closeResolvedTierBadgeBells({ database = db, openRows = null, now = new Date(), dryRun = false } = {}) {
+function tierReconcilePatch(database, resolution, at) {
+  const doneColumns = require('./notification-service')._private?.doneColumns;
+  return typeof doneColumns === 'function'
+    ? doneColumns({ by: 'tier-badge-reconcile', resolution, at, keepExisting: true, conn: database })
+    : { done_at: at, read_at: at, done_by: 'tier-badge-reconcile', resolution };
+}
+
+async function closeResolvedTierBadgeBells(opts = {}) {
+  const database = opts.database || db;
+  const now = opts.now || new Date();
   const today = etDateString(now);
-  const rows = Array.isArray(openRows)
-    ? openRows
+  const rows = Array.isArray(opts.openRows)
+    ? opts.openRows
     : await applyOpenToCloser(
       database('notifications')
         .where({ recipient_type: 'admin' })
@@ -252,19 +261,15 @@ async function closeResolvedTierBadgeBells({ database = db, openRows = null, now
   const { custById, svcByCust } = await loadCustomersAndServices(database, customerIds, today);
   const resolvedCustomerIds = new Set();
   let closed = 0;
-  const doneColumns = require('./notification-service')._private?.doneColumns;
   for (const item of entries) {
     const resolution = tierBellResolution(item, custById.get(item.customerId), svcByCust.get(item.customerId) || [], today);
     if (!resolution) continue;
     resolvedCustomerIds.add(item.customerId);
-    if (dryRun) { closed += 1; continue; }
-    const patch = typeof doneColumns === 'function'
-      ? doneColumns({ by: 'tier-badge-reconcile', resolution, at: now, keepExisting: true, conn: database })
-      : { done_at: now, read_at: now, done_by: 'tier-badge-reconcile', resolution };
+    if (opts.dryRun) { closed += 1; continue; }
     const updated = await applyOpenToCloser(
       database('notifications').where({ id: item.id, recipient_type: 'admin' }),
       'tier-badge-reconcile',
-    ).update(patch);
+    ).update(tierReconcilePatch(database, resolution, now));
     if (updated) closed += Number(updated) || 1;
   }
   return { closed, resolvedCustomerIds };
