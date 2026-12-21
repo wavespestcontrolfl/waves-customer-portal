@@ -155,11 +155,9 @@ function DiscountsView({ onBack, onSecondaryNav }) {
     return amt ? String(amt) : "—";
   };
 
-  const found = rankDiscounts(
-    discounts.filter((d) => d.is_active !== false),
-    query,
-    formatAmount,
-  );
+  // A discount that is off is listed too, after those that are on, so it can be found and switched back on.
+  const ordered = [...discounts].sort((a, b) => (a.is_active === false) - (b.is_active === false));
+  const found = rankDiscounts(ordered, query, formatAmount);
   const list = withOpenRecord(discounts, found, expandedId);
 
   return (
@@ -227,6 +225,7 @@ function DiscountsView({ onBack, onSecondaryNav }) {
                     <div className="truncate text-16 font-medium text-ink-primary">
                       {d.name}
                     </div>{" "}
+                    {d.is_active === false && <div className="text-ui-body text-ink-secondary">Off</div>}
                   </div>{" "}
                   <div className="flex items-center gap-1 text-ui-body text-ink-primary">
                     <span className="u-nums font-medium">

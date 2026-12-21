@@ -1,16 +1,30 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { formatETTime } from "../../../lib/timezone";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { formatETDateOnly, formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
-import {
-  API_BASE, D, MONO, DAYS, STATUS_COLORS, TYPE_COLORS, tint,
-  adminFetch, sCard, sBtn, sBadge, fmtHrs,
-  paidMinutesOf, unpaidMinutesOf, thStyle, tdStyle, dayCellButton, LoadFailedNotice,
-} from "./staffShared";
+import { Badge, Button, Card, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
+import { API_BASE, DAYS, adminFetch, fmtHrs, paidMinutesOf, unpaidMinutesOf } from "./staffShared";
 
 // =============================================================================
 // TIMESHEET TAB
 // =============================================================================
 const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
+// Tag tones: amber waits for a person, red was refused or disputed.
+const STATUS_TONE = {
+  pending: "warn", edited: "warn", rejected: "alert", disputed: "alert", voided: "alert",
+  approved: "strong", exported: "strong", active: "strong",
+};
+// Hours of a day: dark once approved or exported, amber while they wait, red when refused or disputed.
+const HOURS_CLASS = { approved: "text-zinc-900", exported: "text-zinc-900", pending: "text-warn-fg", edited: "text-warn-fg" };
+// "admin_time" -> "Admin time"
+const words = (value) => {
+  const text = String(value || "").replace(/_/g, " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+const dayWords = (ymd) => formatETDateOnly(ymd, { weekday: "short", month: "short", day: "numeric" });
+const weekWords = (start, end) =>
+  `${formatETDateOnly(start, { month: "short", day: "numeric" })} to ${formatETDateOnly(end, { month: "short", day: "numeric", year: "numeric" })}`;
 
 export function TimesheetTab({ showToast, onOpenApprovals }) {
   const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
@@ -144,335 +158,138 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
     return Object.values(map);
   }, [dailies, techs]);
 
-  if (loading)
-    return (
-      <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-        Loading...
-      </div>
-    );
+  if (loading) return <p role="status" className="m-0 py-10 text-center text-ink-secondary">Loading…</p>;
 
+  const week = weekWords(weekStart, weekEnd);
   return (
-    <div>
-      {/* Week nav */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          marginBottom: 16,
-          flexWrap: "wrap",
-        }}
-      >
-        {" "}
-        <button
-          onClick={() => setWeekStart(addDays(weekStart, -7))}
-          style={sBtn(D.card, D.text)}
-        >
-          &#9664; Prev
-        </button>{" "}
-        <span
-          style={{
-            fontWeight: 500,
-            color: D.heading,
-            fontFamily: MONO,
-            fontSize: 14,
-          }}
-        >
-          {weekStart} to {weekEnd}
-        </span>{" "}
-        <button
-          onClick={() => setWeekStart(addDays(weekStart, 7))}
-          style={sBtn(D.card, D.text)}
-        >
-          Next &#9654;
-        </button>{" "}
-        <div style={{ flex: 1 }} />{" "}
-        <button onClick={() => onOpenApprovals(weekStart)} style={sBtn(D.green, D.white)}>
-          Review &amp; Approve Weeks
-        </button>{" "}
-        <button onClick={exportCSV} style={sBtn(D.teal, D.white)}>
-          Export Approved CSV
-        </button>{" "}
+    <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="grid gap-3 sm:flex sm:items-center sm:justify-between">
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" aria-label="Previous week" onClick={() => setWeekStart(addDays(weekStart, -7))}>
+            <ChevronLeft aria-hidden size={18} />
+          </Button>
+          <span className="u-nums font-medium">{week}</span>
+          <Button variant="ghost" aria-label="Next week" onClick={() => setWeekStart(addDays(weekStart, 7))}>
+            <ChevronRight aria-hidden size={18} />
+          </Button>
+        </div>
+        {/* Two actions on one row: it swipes sideways only when it is too narrow. */}
+        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+          <Button onClick={() => onOpenApprovals(weekStart)}>Approve week</Button>
+          <Button onClick={exportCSV}>Export CSV</Button>
+        </div>
       </div>
       {loadFailed && (
-        <LoadFailedNotice onRetry={load}>
-          Could not load the timesheet for {weekStart} to {weekEnd}.
-        </LoadFailedNotice>
+        <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
+          Could not load the timesheet for {week}.
+          <Button variant="ghost" onClick={load}>Retry</Button>
+        </p>
       )}
-      {/* Timesheet grid */}
-      <div style={{ overflowX: "auto" }}>
-        {" "}
-        <table
-          style={{ width: "100%", borderCollapse: "collapse", fontSize: 14 }}
-        >
-          {" "}
-          <thead>
-            {" "}
-            <tr style={{ background: D.card }}>
-              {" "}
-              <th style={thStyle}>Tech</th>
-              {DAYS.map((d, i) => (
-                <th key={d} style={thStyle}>
-                  {d}
-                  <br />
-                  <span style={{ fontSize: 14, color: D.muted }}>
-                    {addDays(weekStart, i).slice(5)}
-                  </span>
-                </th>
-              ))}
-              <th style={thStyle}>Total</th>{" "}
-              <th style={thStyle}>OT</th>{" "}
-              <th style={thStyle}>Status</th>{" "}
-            </tr>{" "}
-          </thead>{" "}
-          <tbody>
+      {/* A card for each tech up to 1100px, the week grid on wider screens. */}
+      <Card className="overflow-hidden">
+        <Table aria-label={`Timesheet, ${week}`} layout="records">
+          <THead>
+            <TR>
+              <TH>Tech</TH>
+              {DAYS.map((day, i) => <TH key={day}>{dayWords(addDays(weekStart, i))}</TH>)}
+              <TH align="right">Total</TH>
+              <TH align="right">OT</TH>
+              <TH>Status</TH>
+            </TR>
+          </THead>
+          <TBody>
             {byTech.map(({ tech, days }) => {
-              let totalMin = 0,
-                totalOT = 0;
-              const allStatuses = [];
-              DAYS.forEach((_, i) => {
-                const dt = addDays(weekStart, i);
-                const d = days[dt];
-                if (d) {
-                  totalMin += paidMinutesOf(d);
-                  totalOT += parseFloat(d.overtime_minutes || 0);
-                  allStatuses.push(d.status);
-                }
-              });
-              const weekStatus = allStatuses.includes("disputed")
+              const worked = DAYS.map((_, i) => days[addDays(weekStart, i)]).filter(Boolean);
+              const totalMin = worked.reduce((sum, d) => sum + paidMinutesOf(d), 0);
+              const totalOT = worked.reduce((sum, d) => sum + parseFloat(d.overtime_minutes || 0), 0);
+              const statuses = worked.map((d) => d.status);
+              // A pending or edited day leaves the week pending, like a week with no day at all.
+              const weekStatus = statuses.includes("disputed")
                 ? "disputed"
-                : allStatuses.includes("rejected")
+                : statuses.includes("rejected")
                   ? "rejected"
-                  : allStatuses.includes("pending") || allStatuses.includes("edited")
-                    ? "pending"
-                    : allStatuses.length > 0 &&
-                        allStatuses.every((s) => s === "approved" || s === "exported")
-                      ? "approved"
-                      : "pending";
-
+                  : statuses.length > 0 && statuses.every((s) => s === "approved" || s === "exported")
+                    ? "approved"
+                    : "pending";
               return (
-                <tr
-                  key={tech.id}
-                  style={{ borderBottom: `1px solid ${D.border}` }}
-                >
-                  {" "}
-                  <td style={{ ...tdStyle, fontWeight: 500, color: D.heading }}>
-                    {tech.name}
-                  </td>
-                  {DAYS.map((_, i) => {
+                <TR key={tech.id}>
+                  <TD className="font-medium">{tech.name}</TD>
+                  {DAYS.map((day, i) => {
                     const dt = addDays(weekStart, i);
                     const d = days[dt];
-                    const hrs = d
-                      ? (paidMinutesOf(d) / 60).toFixed(1)
-                      : "--";
+                    const hrs = d ? (paidMinutesOf(d) / 60).toFixed(1) : "--";
                     const lunchMin = d ? unpaidMinutesOf(d) : 0;
-                    const color = !d
-                      ? D.muted
-                      : d.status === "approved"
-                        ? D.green
-                        : d.status === "edited" || d.status === "pending"
-                          ? D.amber
-                          : D.red;
-                    const lunchNote = !d
-                      ? ""
-                      : lunchMin > 0
-                        ? `lunch -${(lunchMin / 60).toFixed(1)}`
-                        : d.no_lunch
-                          ? "no lunch"
-                          : "";
-                    const isExp =
-                      !!expanded &&
-                      expanded.techId === tech.id &&
-                      expanded.date === dt;
+                    const lunchNote = lunchMin > 0 ? `lunch -${(lunchMin / 60).toFixed(1)}` : d?.no_lunch ? "no lunch" : "";
+                    const isOpen = expanded?.techId === tech.id && expanded.date === dt;
                     return (
-                      <td
-                        key={dt}
-                        style={{
-                          ...tdStyle,
-                          background: isExp ? D.input : "transparent",
-                        }}
-                      >
+                      <TD key={dt} data-label={dayWords(dt)} className="items-baseline">
                         {/* A button, so the day opens from the keyboard too. */}
                         <button
                           type="button"
-                          aria-expanded={isExp}
-                          aria-label={`${tech.name}, ${DAYS[i]} ${dt}: ${d ? `${hrs} hours` : "no time"}${lunchNote ? `, ${lunchNote}` : ""}`}
+                          aria-expanded={isOpen}
+                          aria-label={`${tech.name}, ${day} ${dt}: ${d ? `${hrs} hours` : "no time"}${lunchNote ? `, ${lunchNote}` : ""}`}
                           onClick={() => expandCell(tech.id, dt)}
-                          style={dayCellButton}
+                          className={`-ml-2 grid min-h-11 w-[calc(100%+0.5rem)] content-start justify-items-start rounded-md px-2 text-left hover:bg-zinc-100 ${isOpen ? "bg-zinc-100" : ""}`}
                         >
-                          <span
-                            style={{ color, fontFamily: MONO, fontWeight: 500 }}
-                          >
-                            {hrs}
-                          </span>
-                          {lunchNote && (
-                            <span
-                              style={{
-                                display: "block",
-                                fontSize: 14,
-                                color: D.muted,
-                              }}
-                            >
-                              {lunchNote}
-                            </span>
-                          )}
+                          <span className={`u-nums font-medium ${d ? HOURS_CLASS[d.status] || "text-alert-fg" : "text-ink-secondary"}`}>{hrs}</span>
+                          {lunchNote && <span className="text-ui-caption text-ink-secondary">{lunchNote}</span>}
                         </button>
-                      </td>
+                      </TD>
                     );
                   })}
-                  <td
-                    style={{
-                      ...tdStyle,
-                      fontFamily: MONO,
-                      fontWeight: 700,
-                      color: D.heading,
-                    }}
-                  >
-                    {(totalMin / 60).toFixed(1)}
-                  </td>{" "}
-                  <td
-                    style={{
-                      ...tdStyle,
-                      fontFamily: MONO,
-                      fontWeight: 700,
-                      color: totalOT > 0 ? D.red : D.muted,
-                    }}
-                  >
-                    {(totalOT / 60).toFixed(1)}
-                  </td>{" "}
-                  <td style={tdStyle}>
-                    {" "}
-                    <span
-                      style={sBadge(
-                        tint(STATUS_COLORS[weekStatus] || D.muted),
-                        STATUS_COLORS[weekStatus] || D.muted,
-                      )}
-                    >
-                      {weekStatus.toUpperCase()}
-                    </span>{" "}
-                  </td>{" "}
-                </tr>
+                  <TD nums align="right" data-label="Total"><span className="font-semibold">{(totalMin / 60).toFixed(1)}</span></TD>
+                  <TD nums align="right" data-label="OT">
+                    <span className={totalOT > 0 ? "font-semibold text-alert-fg" : "text-ink-secondary"}>{(totalOT / 60).toFixed(1)}</span>
+                  </TD>
+                  <TD data-label="Status"><Badge tone={STATUS_TONE[weekStatus]}>{words(weekStatus)}</Badge></TD>
+                </TR>
               );
             })}
-          </tbody>{" "}
-        </table>{" "}
-      </div>
-      {/* Expanded cell entries */}
+          </TBody>
+        </Table>
+      </Card>
       {expanded && (
-        <div style={{ ...sCard, marginTop: 12 }}>
-          {" "}
-          <div
-            style={{
-              fontSize: 14,
-              fontWeight: 500,
-              color: D.heading,
-              marginBottom: 8,
-            }}
-          >
-            Entries for {expanded.date}
-          </div>
+        <Card className="grid gap-3 p-4">
+          <h3 className="m-0 text-ui-body font-medium">Entries for {dayWords(expanded.date)}</h3>
           {cellLoadFailed ? (
-            <div role="alert" style={{ color: D.red, fontSize: 14 }}>
-              Could not load this day's entries.{" "}
-              <button
-                type="button"
-                onClick={() => loadCellEntries(expanded.techId, expanded.date)}
-                style={sBtn(D.card, D.text)}
-              >
-                Retry
-              </button>
-            </div>
+            <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
+              Could not load this day&apos;s entries.
+              <Button variant="ghost" onClick={() => loadCellEntries(expanded.techId, expanded.date)}>Retry</Button>
+            </p>
           ) : cellEntries === null ? (
-            <div role="status" style={{ color: D.muted, fontSize: 14 }}>
-              Loading entries…
-            </div>
+            <p role="status" className="m-0 text-ink-secondary">Loading entries…</p>
           ) : cellEntries.length === 0 ? (
-            <div style={{ color: D.muted, fontSize: 14 }}>No entries</div>
+            <p className="m-0 text-ink-secondary">No entries</p>
           ) : (
-            <div style={{ overflowX: "auto" }}>
-            <table
-              style={{
-                width: "100%",
-                borderCollapse: "collapse",
-                fontSize: 14,
-              }}
-            >
-              {" "}
-              <thead>
-                {" "}
-                <tr>
-                  {[
-                    "Type",
-                    "Clock In",
-                    "Clock Out",
-                    "Duration",
-                    "Customer",
-                    "Status",
-                  ].map((h) => (
-                    <th key={h} style={{ ...thStyle, fontSize: 14 }}>
-                      {h}
-                    </th>
-                  ))}
-                </tr>{" "}
-              </thead>{" "}
-              <tbody>
+            <Table aria-label={`Entries for ${dayWords(expanded.date)}`} layout="records">
+              <THead>
+                <TR><TH>Type</TH><TH>Clock in</TH><TH>Clock out</TH><TH>Duration</TH><TH>Customer</TH><TH>Status</TH></TR>
+              </THead>
+              <TBody>
                 {cellEntries.map((e) => (
-                  <tr
-                    key={e.id}
-                    style={{ borderBottom: `1px solid ${D.border}` }}
-                  >
-                    {" "}
-                    <td style={tdStyle}>
-                      <span
-                        style={sBadge(
-                          tint(TYPE_COLORS[e.entry_type] || D.muted),
-                          TYPE_COLORS[e.entry_type] || D.muted,
+                  <TR key={e.id}>
+                    <TD>
+                      <span className="inline-flex flex-wrap gap-x-3">
+                        <Badge>{words(e.entry_type)}</Badge>
+                        {AUTO_CLOCK_IN_SOURCES.has(e.source) && (
+                          <Badge title="Clocked in automatically from truck GPS arrival" data-testid="auto-clock-in-badge">GPS in</Badge>
                         )}
-                      >
-                        {e.entry_type}
                       </span>
-                      {AUTO_CLOCK_IN_SOURCES.has(e.source) && (
-                        <span
-                          title="Clocked in automatically from truck GPS arrival"
-                          data-testid="auto-clock-in-badge"
-                          style={{ ...sBadge(tint(D.muted), D.muted), marginLeft: 4 }}
-                        >
-                          GPS in
-                        </span>
-                      )}
-                    </td>{" "}
-                    <td style={{ ...tdStyle, fontFamily: MONO, fontSize: 14 }}>
-                      {e.clock_in ? formatETTime(e.clock_in) : "--"}
-                    </td>{" "}
-                    <td style={{ ...tdStyle, fontFamily: MONO, fontSize: 14 }}>
-                      {e.clock_out ? formatETTime(e.clock_out) : "--"}
-                    </td>{" "}
-                    <td style={{ ...tdStyle, fontFamily: MONO }}>
-                      {e.duration_minutes ? fmtHrs(e.duration_minutes) : "--"}
-                    </td>{" "}
-                    <td style={tdStyle}>
-                      {e.customer_first_name
-                        ? `${e.customer_first_name} ${e.customer_last_name || ""}`.trim()
-                        : "--"}
-                    </td>{" "}
-                    <td style={tdStyle}>
-                      <span
-                        style={sBadge(
-                          tint(STATUS_COLORS[e.status] || D.muted),
-                          STATUS_COLORS[e.status] || D.muted,
-                        )}
-                      >
-                        {e.status}
-                      </span>
-                    </td>{" "}
-                  </tr>
+                    </TD>
+                    <TD nums data-label="Clock in">{e.clock_in ? formatETTime(e.clock_in) : "--"}</TD>
+                    <TD nums data-label="Clock out">{e.clock_out ? formatETTime(e.clock_out) : "--"}</TD>
+                    <TD nums data-label="Duration">{e.duration_minutes ? fmtHrs(e.duration_minutes) : "--"}</TD>
+                    <TD data-label="Customer">
+                      {e.customer_first_name ? `${e.customer_first_name} ${e.customer_last_name || ""}`.trim() : "--"}
+                    </TD>
+                    <TD data-label="Status"><Badge tone={STATUS_TONE[e.status] || "neutral"}>{words(e.status)}</Badge></TD>
+                  </TR>
                 ))}
-              </tbody>{" "}
-            </table>
-            </div>
+              </TBody>
+            </Table>
           )}
-        </div>
+        </Card>
       )}
-    </div>
+    </UiSurface>
   );
 }

@@ -105,7 +105,16 @@ const AVAILABILITY_WORDS = {
   scoreboard: "Checking scoreboard availability…",
 };
 
-const LEGACY_TABS = new Set(["dashboard", "timesheet", "approvals", "entries", "analytics", "team"]);
+const LEGACY_TABS = new Set(["dashboard", "approvals", "entries", "analytics", "team"]);
+// The tabs drawn with the new admin parts, outside the legacy styles. Each takes what it needs of the same props.
+const MODERN_TABS = {
+  timesheet: TimesheetTab,
+  "protocol-audit": ProtocolAudit,
+  "scoreboard-preview": ScoreboardPreview,
+  payroll: PayrollSettings,
+  "pay-stubs": TechPayStubs,
+  scoreboard: Scoreboard,
+};
 
 function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showToast, mobileActionTarget }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -162,7 +171,6 @@ function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, weekS
   return (
     <div className="staff-legacy">
       {tab === "dashboard" && <DashboardTab showToast={showToast} />}
-      {tab === "timesheet" && <TimesheetTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} />}
       {tab === "approvals" && <ApprovalsTab showToast={showToast} weekStartParam={weekStartParam} />}
       {tab === "entries" && <EntriesTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} mobileActionTarget={mobileActionTarget} />}
       {tab === "analytics" && <AnalyticsTab />}
@@ -224,6 +232,7 @@ export default function TimeTrackingPage() {
   const rawTab = STAFF_LEAF_BY_KEY[searchParams.get("tab")] ? searchParams.get("tab") : "dashboard";
   const payrollGateOpen = payrollAvailable === true && staffRole === "admin";
   const tab = resolveStaffTab(rawTab, staffRole, payrollAvailable, payStubs.status, scoreboard.status);
+  const ModernTab = MODERN_TABS[tab];
   const leafOpen = {
     payroll: payrollGateOpen,
     "pay-stubs": payStubs.status === "ready",
@@ -303,11 +312,7 @@ export default function TimeTrackingPage() {
           mobileActionTarget={mobileActionSlot}
         />
       )}
-      {tab === "protocol-audit" && <ProtocolAudit />}
-      {tab === "scoreboard-preview" && <ScoreboardPreview />}
-      {tab === "payroll" && <PayrollSettings />}
-      {tab === "pay-stubs" && <TechPayStubs stubs={payStubs} />}
-      {tab === "scoreboard" && <Scoreboard />}
+      {ModernTab && <ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} />}
       {tab === null && <p role="status" style={{ color: D.muted }}>{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
       <StaffToast toast={toast} />
     </div>

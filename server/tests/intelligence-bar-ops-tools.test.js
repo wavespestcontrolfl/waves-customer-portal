@@ -558,7 +558,15 @@ describe('intelligence bar set_railway_gate', () => {
     process.env.RAILWAY_ENVIRONMENT_ID = 'env-1';
     process.env.RAILWAY_SERVICE_ID = 'svc-portal';
   }
-  const propose = (input) => executeOpsTool('set_railway_gate', { gate_name: KNOWN_GATE, value: 'true', ...input });
+  const propose = (input, opts) => executeOpsTool('set_railway_gate', { gate_name: KNOWN_GATE, value: 'true', ...input }, opts);
+  let blackoutSpy;
+  beforeEach(() => {
+    const gateList = require('../services/gate-list');
+    blackoutSpy = jest.spyOn(gateList, 'activeRestartBlackoutWindow').mockReturnValue(null);
+  });
+  afterEach(() => {
+    blackoutSpy?.mockRestore();
+  });
 
   // Codex r1 on #5489: an inverted (…_OFF) gate's 'true' DISABLES the named
   // thing — the card must say so instead of presenting 'true' as "on".
@@ -792,9 +800,9 @@ describe('intelligence bar set_railway_gate', () => {
     _verified_railway_gate_prior: 'false',
     _verified_railway_gate_prior_digest: null,
   };
-  const commit = (pins = {}, input = {}) => executeOpsTool('set_railway_gate', {
+  const commit = (pins = {}, input = {}, opts = {}) => executeOpsTool('set_railway_gate', {
     gate_name: 'GATE_FORGED_FROM_INPUT', value: 'false', ...input, confirmed: true, ...PINS, ...pins,
-  });
+  }, opts);
   const mutationCalls = () => global.fetch.mock.calls.filter(([, init]) => String(init?.body || '').includes('mutation'));
 
   test('confirmed without pins refuses with missing_verified_pin and no network call', async () => {
@@ -941,5 +949,90 @@ describe('intelligence bar set_railway_gate', () => {
     expect(result.error).toBe('network down');
     const logger = require('../services/logger');
     for (const call of logger.error.mock.calls) expect(JSON.stringify(call)).not.toContain(KNOWN_GATE);
+  });
+
+  test.each([
+    'GATE_SETTINGS_GATE_FLIP',
+    'GATE_ADMIN_MFA',
+    'GATE_ADMIN_MFA_ENFORCE',
+    'GATE_STAFF_DEFAULT_DENY',
+    'GATE_STAFF_GOOGLE_SIGNIN',
+    'GATE_TECH_LOGIN_PRIVACY',
+    'GATE_TECH_STAFF_GUARDS',
+    'GATE_CONTACT_LOGIN_HOLDER_ONLY',
+    'GATE_CRON_JOBS',
+  ])('core/flip gate %s is refused on BOTH preview and commit with zero network calls', async (name) => {
+    configure();
+    const preview = await propose({ gate_name: name, value: 'false' });
+    expect(preview.preview).toBeUndefined();
+    expect(preview.code).toBe('by_owner_rule');
+    expect(preview.rule).toBe('core_gate');
+
+    const committed = await commit({ _verified_railway_gate_name: name, _verified_railway_gate_value: 'false' });
+    expect(committed.success).toBeUndefined();
+    expect(committed.code).toBe('by_owner_rule');
+    expect(committed.rule).toBe('core_gate');
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('active restart blackout window blocks preview and commit unless server opts explicitly allow/override', async () => {
+    configure();
+    blackoutSpy.mockReturnValue({ active: true, key: 'night_dispatch', label: '3:50–4:20 AM ET daily (nightly auto-dispatch)' });
+
+    // IB preview (no opts) and forged input keys are refused before any network call.
+    const blockedPreview = await propose({ _allow_blackout_preview: true, allowBlackoutPreview: true });
+    expect(blockedPreview.code).toBe('blackout_window');
+    expect(blockedPreview.preview).toBeUndefined();
+
+    // IB commit (no opts) and forged input override keys are refused before any network call.
+    const blockedCommit = await commit({}, { blackoutOverrideReason: 'forged', overrideReason: 'forged' });
+    expect(blockedCommit.code).toBe('blackout_window');
+    expect(blockedCommit.success).toBeUndefined();
+    expect(global.fetch).not.toHaveBeenCalled();
+
+    // Settings preview opts allow previewing so the UI can show the override dialog.
+    global.fetch
+      .mockResolvedValueOnce(ENVIRONMENT())
+      .mockResolvedValueOnce(variables({ [KNOWN_GATE]: 'false' }));
+    const allowedPreview = await propose({}, { allowBlackoutPreview: true });
+    expect(allowedPreview.preview).toBe(true);
+
+    // Settings commit opts with non-empty audited override reason allow writing.
+    global.fetch
+      .mockResolvedValueOnce(ENVIRONMENT())
+      .mockResolvedValueOnce(variables({ [KNOWN_GATE]: 'false' }))
+      .mockResolvedValueOnce(gqlResponse({ variableUpsert: true }));
+    const allowedCommit = await commit({}, {}, { blackoutOverrideReason: 'Emergency worker rollback' });
+    expect(allowedCommit.success).toBe(true);
+  });
+
+  test.each([
+    ['EST 3:49:59 AM (before night window)', '2026-11-30T08:49:59Z', false],
+    ['EST 3:50:00 AM (inside night window)', '2026-11-30T08:50:00Z', true],
+    ['EST 4:20:00 AM (after night window)', '2026-11-30T09:20:00Z', false],
+    ['EST Mon 6:40:00 AM (inside Monday watering)', '2026-11-30T11:40:00Z', true],
+    ['EST Tue 6:40:00 AM (outside Monday watering)', '2026-12-01T11:40:00Z', false],
+    ['EDT 8:40:00 AM (inside morning content)', '2026-07-15T12:40:00Z', true],
+    ['EDT 9:40:00 AM (after morning content)', '2026-07-15T13:40:00Z', false],
+  ])('blackout boundary check via real clock: %s', async (_label, iso, shouldBlock) => {
+    configure();
+    blackoutSpy.mockRestore();
+    jest.useFakeTimers({ now: new Date(iso), doNotFake: ['nextTick', 'setImmediate'] });
+    try {
+      if (!shouldBlock) {
+        global.fetch
+          .mockResolvedValueOnce(ENVIRONMENT())
+          .mockResolvedValueOnce(variables({ [KNOWN_GATE]: 'false' }));
+      }
+      const res = await propose({});
+      if (shouldBlock) {
+        expect(res.code).toBe('blackout_window');
+        expect(global.fetch).not.toHaveBeenCalled();
+      } else {
+        expect(res.preview).toBe(true);
+      }
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

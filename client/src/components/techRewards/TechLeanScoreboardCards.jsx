@@ -14,12 +14,16 @@ const MINI_CIRC = 2 * Math.PI * MINI_RADIUS;
 const PACE_LABELS = { above_bar: 'Above bar', on_pace: 'On pace', building: 'Building week', off_shift: 'No shifts yet', not_configured: 'Pace not set' };
 const PROOF_STATUS = { paid: 'Paid', offset_settled: 'Offset settled', refunded: 'Refund offset' };
 export const LADDER_RUNGS = [
-  { key: 'starter', label: 'Starter', range: '0–4', rate: '10%' },
-  { key: 'builder', label: 'Builder', range: '5–11', rate: '13%' },
-  { key: 'closer', label: 'Closer', range: '12–23', rate: '16%' },
-  { key: 'top_producer', label: 'Top Producer', range: '24+', rate: '20%' },
+  { key: 'starter', label: 'Starter', range: '1–2', rate: '5%' },
+  { key: 'builder', label: 'Builder', range: '3–5', rate: '7.5%' },
+  { key: 'pro', label: 'Pro', range: '6–11', rate: '10%' },
+  { key: 'closer', label: 'Closer', range: '12–23', rate: '12.5%' },
+  { key: 'top_producer', label: 'Top Producer', range: '24+', rate: '15%' },
 ];
-const fmtRate = (bps) => `${(Number(bps || 1000) / 100).toFixed(0)}%`;
+const fmtRate = (bps) => {
+  const pct = Number(bps ?? 500) / 100;
+  return `${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`;
+};
 
 function MiniRing({ label, ring, strokeClass, note }) {
   const pct = ring?.pct == null ? 0 : Math.max(0, Math.min(100, ring.pct));
@@ -94,9 +98,9 @@ function ladderBadgeText(s) {
 }
 
 function ladderSummaryLine(s) {
-  if (!s.gateEnabled && s.hasLadderEvents === false) return 'Shadow ladder activates when the Dynamic Sales Ladder pilot turns on; flat 10% currently pays.';
-  const parts = [`${s.activePlans90d} active`, s.earlyCancels90d > 0 ? `-${s.earlyCancels90d} early cancel` : '', s.exemptCancels90d > 0 ? `${s.exemptCancels90d} move/sale exempt` : ''].filter(Boolean);
-  const next = s.nextTierLabel ? `${s.plansToNextTier} more recurring ${s.plansToNextTier === 1 ? 'plan' : 'plans'} to ${s.nextTierLabel} (${fmtRate(s.nextTierRateBps)}).` : 'Top Producer tier (20%) reached on Pest & Mosquito plans.';
+  if (!s.gateEnabled && s.hasLadderEvents === false) return `Shadow ladder activates when the Dynamic Sales Ladder turns on; flat ${fmtRate(s.effectiveRateBps)} currently pays.`;
+  const parts = [`${s.activePlans90d} active`, s.earlyCancels90d > 0 ? `${s.earlyCancels90d} early cancel excluded` : '', s.exemptCancels90d > 0 ? `${s.exemptCancels90d} move/sale exempt` : ''].filter(Boolean);
+  const next = s.nextTierLabel ? `${s.plansToNextTier} more recurring ${s.plansToNextTier === 1 ? 'plan' : 'plans'} to ${s.nextTierLabel} (${fmtRate(s.nextTierRateBps)}).` : 'Top Producer tier (15%) reached on Pest, Mosquito, Termite & Rodent plans.';
   return `${s.effectivePlans90d} effective plans (${parts.join(', ')}) · ${next}`;
 }
 
@@ -116,15 +120,15 @@ export function SalesLadderCard({ salesLadder }) {
       <div><h3 className="m-0 text-ui-title font-semibold waves-heading">Dynamic sales ladder (rolling 90 days)</h3><p className="m-0 text-ui-caption text-ink-secondary">{ladderSummaryLine(salesLadder)}</p></div>
       <Badge tone={salesLadder.gateEnabled && salesLadder.pilotActive !== false ? 'strong' : 'neutral'}>{ladderBadgeText(salesLadder)}</Badge>
     </div>
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{LADDER_RUNGS.map((rung) => {
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{LADDER_RUNGS.map((rung) => {
       const active = salesLadder.tier === rung.key && !showShadowEmpty;
       return <div key={rung.key} className={`grid gap-0.5 rounded-lg px-3 py-2 ${active ? 'waves-pill-selected' : 'waves-surface-tile text-ink-primary'}`}>
         <span className="text-14 font-semibold">{rung.label} · {rung.rate}</span><span className={`text-14 ${active ? '' : 'text-ink-secondary'}`}>{rung.range} plans</span>
       </div>;
     })}</div>
-    {salesLadder.qualityGateMet === false && <p className="m-0 text-ui-caption font-medium text-alert-fg">Prior month scored below {salesLadder.qualityGateMinScore}: new sales earn the 10% Starter floor until monthly score returns to {salesLadder.qualityGateMinScore}+.</p>}
+    {salesLadder.qualityGateMet === false && <p className="m-0 text-ui-caption font-medium text-alert-fg">Prior month scored below {salesLadder.qualityGateMinScore}: new sales earn the 5% Starter floor until monthly score returns to {salesLadder.qualityGateMinScore}+.</p>}
     {prepayLine && <p className="m-0 text-ui-caption text-ink-secondary">{prepayLine}</p>}
-    <p className="m-0 text-ui-caption text-ink-secondary">Zero cliff from dollar 1 · Pest &amp; Mosquito up to 20% · Lawn and tree &amp; shrub max 13% · Commercial/one-time 10%.{!salesLadder.gateEnabled ? ' Flat 10% pays until pilot activation.' : ''}</p>
+    <p className="m-0 text-ui-caption text-ink-secondary">Zero cliff from dollar 1 · Pest, Mosquito, Termite &amp; Rodent up to 15% · Lawn, tree &amp; shrub, commercial &amp; one-time 5% flat.{!salesLadder.gateEnabled ? ` Flat ${fmtRate(salesLadder.effectiveRateBps)} pays until ladder activation.` : ''}</p>
   </Card>;
 }
 
@@ -148,10 +152,11 @@ export function FridayPayCard({ fridayPay }) {
     {lines.length > 0 && <div className="grid gap-2">
       <h4 className="m-0 text-ui-body font-medium">Your sold-plan commission proof</h4>
       <Table aria-label="Sold-plan commission proof">
-        <THead><TR><TH>Payment</TH><TH>Plan</TH><TH align="right">Rate</TH><TH align="right">Collected</TH><TH align="right">Commission</TH><TH>Status</TH></TR></THead>
+        <THead><TR><TH>Date</TH><TH>Plan</TH><TH align="right">Rate</TH><TH align="right">Basis</TH><TH align="right">Commission</TH><TH>Status</TH></TR></THead>
         <TBody>{lines.map((line) => <TR key={line.id}>
-          <TD>{dayLabel(line.paymentOn)}</TD><TD>{line.planLabel}</TD><TD nums align="right">{fmtRate(line.rateBps)}</TD>
-          <TD nums align="right">{centsToDollars(line.countedCents)}</TD><TD nums align="right">{centsToDollars(line.commissionCents)}</TD>
+          <TD>{dayLabel(line.paymentOn)}{line.basisType === 'milestone' ? ` · ${line.milestoneLabel || 'Milestone'}` : ''}</TD>
+          <TD>{line.planLabel}</TD><TD nums align="right">{fmtRate(line.rateBps)}</TD>
+          <TD nums align="right">{centsToDollars(line.countedCents)}{line.basisType === 'milestone' ? ' (plan)' : ''}</TD><TD nums align="right">{centsToDollars(line.commissionCents)}</TD>
           <TD><Badge tone={line.status === 'paid' || line.status === 'offset_settled' ? 'strong' : 'neutral'}>{PROOF_STATUS[line.status] || 'Open'}</Badge></TD>
         </TR>)}</TBody>
       </Table>

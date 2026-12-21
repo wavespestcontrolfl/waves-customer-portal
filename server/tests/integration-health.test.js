@@ -81,6 +81,27 @@ describe('integration health', () => {
     expect(gbp.health.reason).toContain('Missing required config');
   });
 
+  test('expiring-soon token status maps to expiring_soon with Expiring soon label instead of unknown', async () => {
+    process.env.SENDGRID_API_KEY = 'set';
+    process.env.SENDGRID_FROM_EMAIL = 'test@example.com';
+    tokenHealth.getAll.mockResolvedValue([
+      { platform: 'sendgrid', status: 'expiring-soon', last_verified_at: '2026-05-25T12:00:00.000Z' },
+      { platform: 'gbp_lwr', status: 'expiring-soon', last_verified_at: '2026-05-25T12:00:00.000Z' },
+    ]);
+
+    const result = await getIntegrationHealth();
+    const sendgrid = result.integrations.find((integration) => integration.id === 'sendgrid');
+    expect(sendgrid.health.status).toBe('expiring_soon');
+    expect(sendgrid.health.label).toBe('Expiring soon');
+    expect(sendgrid.health.reason).toContain('expiring soon');
+
+    const gbp = result.integrations.find((integration) => integration.id === 'google_business_profile');
+    const lwr = gbp.health.children.find((c) => c.id === 'gbp_lwr');
+    expect(lwr.status).toBe('expiring_soon');
+    expect(lwr.statusLabel).toBe('Expiring soon');
+    expect(gbp.health.status).toBe('expiring_soon');
+  });
+
   test('Beehiiv is not included in the admin integration registry', async () => {
     tokenHealth.getAll.mockResolvedValue([]);
 

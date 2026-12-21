@@ -74,12 +74,12 @@ describe("timesheet day entries", () => {
     render(<TimesheetTab showToast={() => {}} onOpenApprovals={() => {}} />);
 
     fireEvent.click(await screen.findByText("8.0"));
-    expect(await screen.findByText("Entries for 2026-10-26")).toBeInTheDocument();
+    expect(await screen.findByText("Entries for Mon, Oct 26")).toBeInTheDocument();
     fireEvent.click(screen.getByText("9.0"));
     expect(await screen.findByText("Tuesday customer")).toBeInTheDocument();
 
     await act(async () => { finishMonday(json({ entries: [entry("e-mon", "Monday customer")] })); });
-    expect(screen.getByText("Entries for 2026-10-27")).toBeInTheDocument();
+    expect(screen.getByText("Entries for Tue, Oct 27")).toBeInTheDocument();
     expect(screen.getByText("Tuesday customer")).toBeInTheDocument();
     expect(screen.queryByText("Monday customer")).not.toBeInTheDocument();
   });
@@ -125,10 +125,10 @@ describe("timesheet week switch", () => {
     }));
     render(<TimesheetTab showToast={() => {}} onOpenApprovals={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Field Tech, Mon 2026-10-26: 8.0 hours" }));
-    expect(await screen.findByText("Entries for 2026-10-26")).toBeInTheDocument();
+    expect(await screen.findByText("Entries for Mon, Oct 26")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));
-    expect(await screen.findByText("Could not load the timesheet for 2026-11-02 to 2026-11-08.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load the timesheet for Nov 2 to Nov 8, 2026.")).toBeInTheDocument();
     expect(screen.queryByText("Field Tech")).not.toBeInTheDocument();
     expect(screen.queryByText(/^Entries for /)).not.toBeInTheDocument();
 

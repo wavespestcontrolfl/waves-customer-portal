@@ -52,6 +52,10 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+// Codes from adminAuthenticate that the staff sign-in flow resolves. A staff
+// preview page sends these to the sign-in instead of showing a refusal.
+export const PREVIEW_SIGN_IN_CODES = new Set(['PASSWORD_CHANGE_REQUIRED', 'MFA_ENROLLMENT_REQUIRED', 'MFA_REQUIRED', 'TOKEN_REVOKED', 'TOKEN_EXPIRED']);
+
 export function adminLoginUrl({ pathname, search, hash }) {
   const next = `${pathname}${search}${hash}`;
   return pathname === '/admin/login' ? next : `/admin/login?next=${encodeURIComponent(next)}`;

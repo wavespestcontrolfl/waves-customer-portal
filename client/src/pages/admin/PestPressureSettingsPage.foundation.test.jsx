@@ -242,6 +242,29 @@ describe("Pest Pressure score actions and refreshes", () => {
     expect(alert).toHaveTextContent("weights: Must total 100");
     expect(alert.textContent).not.toContain("[{");
     expect(alert.textContent).not.toContain("invalid_input");
+
+    // overrides_disabled maps cleanly to a human-readable message instead of raw code.
+    fetch.mockImplementation(async (url, options = {}) => (
+      String(url) === "/api/admin/pest-pressure/config" && options?.method === "PUT"
+        ? response({ error: "overrides_disabled" }, 403)
+        : base(url, options)
+    ));
+    fireEvent.click(saveBtn);
+    const disabledAlert = await screen.findByRole("alert");
+    expect(disabledAlert).toHaveTextContent("Manual score overrides are disabled in General settings.");
+    expect(disabledAlert.textContent).not.toContain("overrides_disabled");
+  });
+
+  it("refuses a blank override score on the client without calling PUT", async () => {
+    mount();
+    const overrideButtons = await screen.findAllByRole("button", { name: "Override" });
+    fireEvent.click(overrideButtons[0]);
+    const scoreInput = await screen.findByLabelText("New displayed score (0–5)");
+    fireEvent.change(scoreInput, { target: { value: "" } });
+    fireEvent.change(screen.getByPlaceholderText(/Why are you overriding this score/), { target: { value: "Blank check" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save override" }));
+    expect(await screen.findByText("Score must be a number between 0 and 5.")).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url, opts]) => String(url).includes("/override") && opts?.method === "PUT")).toHaveLength(0);
   });
 
   it("clears token and redirects with ?next= on 401", async () => {

@@ -241,6 +241,7 @@ const PEST_PRESSURE_ERROR_MESSAGES = {
   invalid_config: "Settings could not be saved because one or more values are invalid.",
   reason_required: "A reason is required.",
   override_disabled: "Manual score overrides are disabled in General settings.",
+  overrides_disabled: "Manual score overrides are disabled in General settings.",
   score_out_of_range: "Score must be between 0 and 5.",
 };
 
@@ -271,6 +272,11 @@ function labelsCoverageError(labels) {
     if (sorted[i].min <= sorted[i - 1].max - 0.01) return `Overlap between “${sorted[i - 1].name}” and “${sorted[i].name}”.`;
   }
   return null;
+}
+
+function parseOverrideScoreInput(value) {
+  const raw = String(value ?? "").trim();
+  return /^\d(?:\.\d+)?$/.test(raw) ? Number(raw) : NaN;
 }
 
 export default function PestPressureSettingsPage() {
@@ -448,7 +454,7 @@ export default function PestPressureSettingsPage() {
 
   const submitOverride = async () => {
     if (!overrideTarget) return;
-    const num = Number(overrideScore);
+    const num = parseOverrideScoreInput(overrideScore);
     if (!Number.isFinite(num) || num < 0 || num > 5) {
       setOverrideError("Score must be a number between 0 and 5.");
       return;

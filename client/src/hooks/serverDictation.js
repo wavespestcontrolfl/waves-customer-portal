@@ -1,3 +1,4 @@
+import { showAdminDialog } from '../components/admin/showAdminDialog';
 // Server dictation (GATE_SERVER_DICTATION): every staff mic records a clip and
 // our server transcribes it (POST /api/tech/dictation) instead of the browser's
 // speech recognition. This module is the client half of that endpoint: the
@@ -254,7 +255,7 @@ export function transcribeClip(blob, durationSeconds, clip, token, options) {
 export const RESEND_QUESTION = `${UNSENT_MESSAGE} Send the recording again?`;
 
 // A hidden page (the app went to the background as the recording stopped) may not show a
-// question at all, and a suppressed confirm() reads as "no": ask only once the page is back.
+// question at all, so ask only once the page is back.
 // `signal` (the mic unmounted) ends the wait at once, so the recording is let go.
 function pageVisible(signal) {
   if (document.visibilityState !== "hidden" || signal?.aborted) return Promise.resolve();
@@ -287,7 +288,7 @@ export async function transcribeClipWithResend(blob, durationSeconds, clip, toke
       if (!e?.unsent || signal?.aborted || !canResend()) throw e;
       await pageVisible(signal);
       if (signal?.aborted || !canResend()) throw e;
-      if (!window.confirm(RESEND_QUESTION)) return null;
+      if (!(await showAdminDialog(RESEND_QUESTION, { confirmLabel: "Send again" }, signal))) return null;
       // Another tab can sign out or switch login while the question is open: check again.
       if (signal?.aborted || !canResend()) throw e;
     }
