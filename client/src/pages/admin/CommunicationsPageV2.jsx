@@ -115,7 +115,7 @@ import React, {
 import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES, reviewEmailNote } from "../../lib/composerLinks";
+import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES } from "../../lib/composerLinks";
 import {
   Bot,
   Loader2,
@@ -1180,10 +1180,8 @@ export const CUSTOMER_COMPOSER_LINKS = [
   { key: "reschedule", name: "Reschedule link", keywords: "appointment move change visit time", dynamic: true },
   { key: "reservice", name: "Re-service link", keywords: "free callback between visit retreat", dynamic: true },
   { key: "moving", name: "Moving link", keywords: "moving move relocating new address new home moved", dynamic: true },
-  // channels: picking the row asks Text / Email / Both (owner ruling
-  // 2026-09-03) — Text inserts the link, Email sends the review email now,
-  // Both inserts the link and emails when the text is sent.
-  { key: "review_request", name: "Review request", keywords: "rate rating feedback stars ask google email", dynamic: true, channels: true },
+  // Review requests send by SMS only (owner ruling 2026-12-21): 1-tap inserts the personal link.
+  { key: "review_request", name: "Review request", keywords: "rate rating feedback stars ask google", dynamic: true },
   { key: "pay_balance", name: "Pay balance link", keywords: "pay payment invoice bill billing owe money", dynamic: true },
   { key: "estimate", name: "Latest estimate link", keywords: "estimate proposal open pending price quote", dynamic: true },
   { key: "referral", name: "Referral link", keywords: "refer friend neighbor share reward", dynamic: true },
@@ -2714,8 +2712,6 @@ export function SmsTab({
             // The send that just left IS the review ask — the server marks
             // the inline review_requests row delivered (see /sms route).
             reviewRequestId: insertedCustomerLinks.review_request?.requestId || undefined,
-            // Both: email the same ask once the text has really sent.
-            reviewRequestEmail: insertedCustomerLinks.review_request?.emailToo ? true : undefined,
             // A freshly inserted contract signing link is unwritten until
             // this send activates it — the server needs the contract it names.
             contractId: insertedCustomerLinks.contract?.contractId || undefined,
@@ -2724,7 +2720,7 @@ export function SmsTab({
             linkedVisitIds: linkedVisitIds.length ? linkedVisitIds : undefined,
           }),
         });
-        setSendResult(smsSendResult(sent, msgBody.trim(), reviewEmailNote(sent?.reviewEmail)));
+        setSendResult(smsSendResult(sent, msgBody.trim()));
         if (sent.recruiting) applicantContext = replyContext;
         else partnerHeadsUp.recordAcceptedSend(msgBody, sent);
       }
@@ -3244,25 +3240,6 @@ export function SmsTab({
   // auto-sends), the customer's next insert reuses it, and only a claimed
   // /sms send delivers it.
 
-  // Email channel: the server sent the review email — nothing to insert,
-  // and a Text/Both review link still in the draft comes OUT: the email
-  // started the ask's cooldown, so the composer send would be refused for
-  // the stale reviewRequestId (GH Codex #3856 r2 P2).
-  const applyEmailedReviewAsk = (kind, d) => {
-    const staleUrl = insertedCustomerLinks[kind]?.url || null;
-    if (staleUrl) {
-      setMsgBody((b) => stripLinkLines(b, staleUrl));
-      setInsertedCustomerLinks((m) => {
-        const { [kind]: _dropped, ...rest } = m;
-        return rest;
-      });
-    }
-    setSendResult({
-      ok: true,
-      text: `Review request emailed${d.firstName ? ` to ${d.firstName}` : ""}.${staleUrl ? " The review link was removed from the text." : ""}`,
-    });
-  };
-
   // Owner-bound kinds (Auto Pay, prep guide, appointment page, service
   // report) hand back the resolved owner: adopt it as the selected customer
   // when none was picked, so the send carries customerId and the
@@ -3343,9 +3320,6 @@ export function SmsTab({
         leadId: d.leadId || null,
         // The appointment-page link's visit: carried through the send (see insertedResched).
         visitId: d.appointment?.id || null,
-        // Both: the send posts reviewRequestEmail so the same ask is
-        // emailed once the text has really gone out.
-        emailToo: channel === "both",
         // Expiring / immediate-only bearer links refuse scheduled and
         // draft sends (see the send boundary) — the server says which.
         expiresAt: d.expiresAt || null,
@@ -3378,25 +3352,20 @@ export function SmsTab({
     try {
       // POST body, never a query string — same request-log redaction reason
       // as the reschedule/re-service lookups.
+      const resolvedChannel = kind === "review_request" ? "sms" : channel;
       const d = await adminFetch("/admin/communications/customer-link", {
         method: "POST",
         body: JSON.stringify(buildCustomerLinkRequestBody({
           phone: requestRecipient,
           customerId: requestCustomerId,
           kind,
-          channel,
+          channel: resolvedChannel,
           extra,
         })),
       });
       if (contextChanged()) {
         // The mint landed after the operator moved on — just drop it. The
         // shared pending row stays reusable (see the withdrawal note above).
-        // (An Email-channel review ask has already been sent by the server;
-        // the toast is the only thing dropped.)
-        return;
-      }
-      if (d.sent && channel === "email") {
-        applyEmailedReviewAsk(kind, d);
         return;
       }
       if (d.autoSecured) {

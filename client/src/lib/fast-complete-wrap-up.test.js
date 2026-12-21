@@ -150,7 +150,7 @@ describe('wrapUpFooterStatus', () => {
       willInvoice: false,
       payerBanner: null,
       spotFlagEnabled: true,
-      composer: { reviewCustomNote: '', reviewDelayDays: '', reviewChannel: '', reviewFollowupCount: '', followups: [] },
+      composer: { reviewCustomNote: '', reviewDelayDays: '', reviewFollowupCount: '', followups: [] },
       ...view,
     },
   });

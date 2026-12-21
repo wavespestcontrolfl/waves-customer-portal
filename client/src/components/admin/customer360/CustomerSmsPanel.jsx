@@ -27,7 +27,7 @@ import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, removeLink, reviewEmailNote } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
 import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
@@ -157,32 +157,10 @@ function writeReviewAsk(identity, entry) {
   }
 }
 const liveReviewAsk = (entry, body) => (entry?.requestId && bodyHasLink(body, entry.url) ? entry : null);
-// The send names the review row only while its link is in the body; Both also asks for the email.
+// The send names the review row only while its link is in the body (SMS only; owner 2026-12-21).
 function reviewSendFields(entry, body) {
   const live = liveReviewAsk(entry, body);
-  if (!live) return {};
-  return live.emailToo ? { reviewRequestId: live.requestId, reviewRequestEmail: true } : { reviewRequestId: live.requestId };
-}
-
-// The Email channel sent the review request, so its cooldown has started and /sms would refuse a send that still
-// carries the menu's Text or Both link. That link comes out of the saved draft (the sheet is closed while the stop
-// menu is open, so storage holds the only copy): the greeted text whole if the menu started the draft and it is
-// unchanged, else the menu's line, then the address wherever bodyHasLink finds it, so the person's words stay. While
-// the link is somehow still there, its review row stays tracked (without the email), so a send names it and /sms
-// refuses it. Returns whether the link came out.
-export function dropEmailedReviewLink(identity) {
-  const entry = readReviewAsk(identity);
-  const draft = readDraft(identity);
-  if (!entry?.url || !bodyHasLink(draft, entry.url)) {
-    writeReviewAsk(identity, null);
-    return false;
-  }
-  const kept = draft.trim() === entry.prefill ? "" : draft.split(entry.line).join("");
-  const next = removeLink(kept, entry.url).replace(/\n{3,}/g, "\n\n").trim();
-  writeDraft(identity, next);
-  const out = !bodyHasLink(next, entry.url);
-  writeReviewAsk(identity, out ? null : { ...entry, emailToo: false });
-  return out;
+  return live ? { reviewRequestId: live.requestId } : {};
 }
 
 function stampLabel(iso) {
@@ -578,8 +556,6 @@ function CustomerSmsComposer({
   nameCheck,
   quickReplies,
   quickReplyResetKey,
-  review,
-  onDontEmail,
   onDraftChange,
   onQuickReplySelect,
   onComposerFocus,
@@ -615,14 +591,6 @@ function CustomerSmsComposer({
             disabled={sending}
           />
           <GreetingNameNote check={nameCheck} disabled={sending} />
-          {review?.emailToo ? (
-            <div role="status" className="flex items-center justify-between gap-3 mt-2 text-14 text-zinc-700">
-              <span>Review email also goes out when you send.</span>
-              <Button variant="ghost" onMouseDown={(e) => e.preventDefault()} onClick={onDontEmail} disabled={sending} className="shrink-0">
-                Don't email
-              </Button>
-            </div>
-          ) : null}
           <div className="flex flex-col gap-2 mt-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-14" aria-live="polite">
               {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
@@ -762,7 +730,7 @@ export default function CustomerSmsPanel({
       setDraft(next);
       writeDraft(identity, next);
       if (link.kind === "review_request") {
-        const entry = { url: link.url, line: link.line, requestId: link.requestId, emailToo: link.emailToo, prefill: current.trim() ? null : next };
+        const entry = { url: link.url, line: link.line, requestId: link.requestId, prefill: current.trim() ? null : next };
         setReviewAsk(entry);
         writeReviewAsk(identity, entry);
       }
@@ -861,12 +829,6 @@ export default function CustomerSmsPanel({
     setLiveNote(`${chip.label} reply inserted.`);
   };
 
-  const dontEmailReview = () => {
-    const entry = { ...reviewAsk, emailToo: false };
-    setReviewAsk(entry);
-    writeReviewAsk(identity, entry);
-  };
-
   const send = async () => {
     const body = draft.trim();
     if (sendingRef.current || !body || !phone || !identity) return;
@@ -890,7 +852,7 @@ export default function CustomerSmsPanel({
       if (customerRef.current === forCustomerId) {
         setDraft("");
         setReviewAsk(null);
-        setSentNote(`Provider accepted; delivery is not yet confirmed.${reviewEmailNote(result.reviewEmail)}`);
+        setSentNote("Provider accepted; delivery is not yet confirmed.");
       }
       writeDraft(forCustomerId, "");
       writeReviewAsk(forCustomerId, null);
@@ -978,7 +940,6 @@ export default function CustomerSmsPanel({
         sentNote={sentNote}
         nameCheck={nameCheck}
         quickReplies={quickReplies} quickReplyResetKey={identity}
-        review={liveReviewAsk(reviewAsk, draft)} onDontEmail={dontEmailReview}
         onDraftChange={onDraftChange} onQuickReplySelect={handleQuickReplyTap}
         onComposerFocus={composerFocus.onFocus} onComposerBlur={composerFocus.onBlur}
         onSend={send} sendOnEnter={!isMobile}
