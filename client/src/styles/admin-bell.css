@@ -313,6 +313,13 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   overflow-wrap: anywhere;
 }
 
+/* Show full text (More) lifts every clamp on the card. */
+.admin-bell-card--expanded :is(.admin-bell-card-title, .admin-bell-source > span, .admin-bell-body) {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
 .admin-bell-body {
   margin-top: 8px;
   font-size: 14px;
@@ -425,10 +432,10 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   background: var(--bell-surface-soft);
 }
 
-.admin-bell-btn--more {
+.admin-bell-card-head .admin-bell-btn--more {
   flex-shrink: 0;
-  min-height: 32px;
-  margin: -6px -8px 0 0;
+  /* Compact look, full 44px phone target: negative margins keep it from pushing the title row. */
+  margin: -12px -12px -12px 0;
   padding: 0;
   background: transparent;
   color: var(--bell-muted);

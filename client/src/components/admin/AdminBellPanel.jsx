@@ -80,6 +80,8 @@ function AdminBellRowContent({ n, isMobile, helpers, handlers }) {
 
 function AdminBellRow({ n, isMobile, helpers, handlers }) {
   const [moreOpen, setMoreOpen] = useState(false);
+  // Show full text unclamps the whole card (title, quote, body) and shows the stored detail.
+  const [expanded, setExpanded] = useState(false);
   const href = helpers.linkFor(n);
   const unread = !n.read_at;
   const canSendToClaude = Boolean(n.sendToClaude && handlers.sendRowToClaude);
@@ -88,7 +90,8 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
   const title = titleWithoutArea(helpers.displayTitle(n), area);
   const fullText = helpers.fullTextFor(n, 'admin');
   const reportLink = helpers.reportLinkFor(n);
-  const hasMore = rowHasMoreItems({ fullText, reportLink, canSendToClaude, canCopyToClaude });
+  const canExpand = Boolean(fullText || n.body || n.source_text || title);
+  const hasMore = rowHasMoreItems({ canExpand, reportLink, canSendToClaude, canCopyToClaude });
 
   const activateRow = async () => {
     if (unread) await handlers.markRead(n.id);
@@ -101,7 +104,7 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
     void activateRow();
   };
 
-  const cardClass = `admin-bell-card${unread ? ' admin-bell-card--unread' : ''}${href ? ' admin-bell-card--clickable waves-focus-ring' : ''}`;
+  const cardClass = `admin-bell-card${unread ? ' admin-bell-card--unread' : ''}${expanded ? ' admin-bell-card--expanded' : ''}${href ? ' admin-bell-card--clickable waves-focus-ring' : ''}`;
 
   return (
     <div
@@ -127,6 +130,9 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
         openHref={href}
         openLabel={/^review\b/i.test(title) ? 'Review' : 'Open'}
         fullText={fullText}
+        canExpand={canExpand}
+        detailOpen={expanded}
+        setDetailOpen={setExpanded}
         reportLink={reportLink}
         allowDone={helpers.canMarkDone(n, 'admin')}
         canSendToClaude={canSendToClaude}

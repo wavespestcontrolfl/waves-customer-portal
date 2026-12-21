@@ -16,8 +16,9 @@ const CLOSE_ACTION_IDS = new Set(['handled', 'called_back']);
 const SHORT_LABELS = { save: 'Save', one_visit: 'One visit' };
 const BTN = 'admin-bell-btn admin-bell-btn--primary waves-focus-ring';
 
-export function rowHasMoreItems({ fullText, reportLink, canSendToClaude, canCopyToClaude }) {
-  return Boolean(fullText || reportLink || canSendToClaude || canCopyToClaude);
+// canExpand: the row has text the card clamps (title, quote, body) or a stored full text (detail).
+export function rowHasMoreItems({ canExpand, reportLink, canSendToClaude, canCopyToClaude }) {
+  return Boolean(canExpand || reportLink || canSendToClaude || canCopyToClaude);
 }
 
 export function partitionAdminRowActions(actions = []) {
@@ -81,7 +82,7 @@ function ClaudeComposer({ n, copy, onSend, onClose }) {
 }
 
 function MoreMenuPanel({
-  n, fullText, detailOpen, onToggleDetail, reportLink, onOpenReport,
+  n, canExpand, detailOpen, onToggleDetail, reportLink, onOpenReport,
   canSendToClaude, canCopyToClaude, onSendToClaude, onSendCopyToClaude,
   claudeOpen, setClaudeOpen, onCloseAll,
 }) {
@@ -106,7 +107,7 @@ function MoreMenuPanel({
         />
       ) : (
         <div className="admin-bell-more-actions">
-          {fullText && (
+          {canExpand && (
             <button
               type="button"
               aria-expanded={detailOpen}
@@ -317,17 +318,16 @@ function anyTruthy(values) {
 
 export default function AdminBellActions(props) {
   const {
-    n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
-    canSendToClaude, canCopyToClaude, moreOpen, setMoreOpen,
+    n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, canExpand, reportLink, allowDone,
+    canSendToClaude, canCopyToClaude, moreOpen, setMoreOpen, detailOpen, setDetailOpen,
     onReply, onRunAction, onDone, onOpenReport, onOpen, onSendToClaude, onSendCopyToClaude,
   } = props;
-  const [detailOpen, setDetailOpen] = useState(false);
   const [claudeOpen, setClaudeOpen] = useState(false);
   const runner = useRowActionRunner(onRunAction);
 
   const confirming = runner.confirmId ? actions.find((a) => a.id === runner.confirmId) : null;
   const { mainActions, closeAction } = partitionAdminRowActions(actions);
-  const hasMoreItems = rowHasMoreItems({ fullText, reportLink, canSendToClaude, canCopyToClaude });
+  const hasMoreItems = rowHasMoreItems({ canExpand, reportLink, canSendToClaude, canCopyToClaude });
   const showBar = anyTruthy([replyHref, draftQuoteUrl, openHref, mainActions.length, hasMoreItems, closeAction, allowDone]);
 
   if (!showBar) return null;
@@ -368,7 +368,7 @@ export default function AdminBellActions(props) {
       </div>
       {moreOpen && hasMoreItems && (
         <MoreMenuPanel
-          n={n} fullText={fullText} detailOpen={detailOpen}
+          n={n} canExpand={canExpand} detailOpen={detailOpen}
           onToggleDetail={() => setDetailOpen((v) => !v)}
           reportLink={reportLink} onOpenReport={onOpenReport}
           canSendToClaude={canSendToClaude} canCopyToClaude={canCopyToClaude}

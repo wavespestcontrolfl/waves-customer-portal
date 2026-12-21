@@ -885,13 +885,14 @@ describe('NotificationBell admin "Show full text" (brevity guard detail)', () =>
     try {
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      // Two rows have More menus (f1 has full text, f2 has Full report); f3 has neither.
+      // Every row with text has More with Show full text: the card clamps its title, quote and body (owner 2026-12-21).
       const moreButtons = await screen.findAllByRole('button', { name: 'More actions' });
-      expect(moreButtons).toHaveLength(2);
+      expect(moreButtons).toHaveLength(3);
       for (const btn of moreButtons) fireEvent.click(btn);
-      const toggle = await screen.findByRole('button', { name: 'Show full text' });
-      // One toggle only: the digest row keeps "Full report", the short row has none.
-      expect(screen.getAllByRole('button', { name: 'Show full text' })).toHaveLength(1);
+      const toggles = await screen.findAllByRole('button', { name: 'Show full text' });
+      expect(toggles).toHaveLength(3);
+      // f1 (first) holds the stored detail; the digest row also keeps "Full report".
+      const toggle = toggles[0];
       expect(screen.getByRole('button', { name: 'Full report' })).toBeInTheDocument();
       Object.defineProperty(window, 'location', {
         configurable: true,
@@ -969,9 +970,9 @@ describe('NotificationBell admin customer line', () => {
       fireEvent.click(customerLink);
       document.removeEventListener('click', keepPage, true);
       const moreButtons = screen.getAllByRole('button', { name: 'More actions' });
-      expect(moreButtons).toHaveLength(2);
+      expect(moreButtons).toHaveLength(3);
       for (const btn of moreButtons) fireEvent.click(btn);
-      expect(screen.getAllByRole('button', { name: 'Show full text' })).toHaveLength(2);
+      expect(screen.getAllByRole('button', { name: 'Show full text' })).toHaveLength(3);
       expect(screen.queryByRole('button', { name: 'What to do' })).toBeNull();
       expect(hrefSpy).not.toHaveBeenCalled();
       expect(global.fetch.mock.calls.some(([url]) => /\/read$/.test(String(url)))).toBe(false);
@@ -1411,7 +1412,7 @@ describe('NotificationBell admin "Mark all read" failures', () => {
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
     await screen.findByText('Sendable alert');
 
-    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
     fireEvent.click(screen.getByRole('button', { name: 'Send to Claude' }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByText('Sent to Claude.')).toBeInTheDocument();
@@ -2837,6 +2838,26 @@ describe('NotificationBell admin card layout (owner 2026-12-21)', () => {
     expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'One visit' })).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Done' })).toHaveLength(2);
+  });
+
+  it('Show full text unclamps a card with no stored detail (customer quote and body)', async () => {
+    serve([row({ title: 'Comms \u2014 check a text note', areaChip: 'Comms', category: 'inbound_sms', source_text: 'A long customer message', detail: null })]);
+    renderInRouter();
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions' }));
+    const card = screen.getByText('Check a text note').closest('.admin-bell-card');
+    expect(card).not.toHaveClass('admin-bell-card--expanded');
+    fireEvent.click(screen.getByRole('button', { name: 'Show full text' }));
+    expect(card).toHaveClass('admin-bell-card--expanded');
+    fireEvent.click(screen.getByRole('button', { name: 'Hide full text' }));
+    expect(card).not.toHaveClass('admin-bell-card--expanded');
+  });
+
+  it('keeps a 44px More target in the card header and lifts the clamps when expanded', () => {
+    const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/admin-bell.css'), 'utf8');
+    const more = css.match(/\.admin-bell-card-head \.admin-bell-btn--more\s*\{[^}]*\}/)?.[0] || '';
+    expect(more).not.toMatch(/min-height|min-width|height:/);
+    expect(css).toMatch(/\.admin-bell-btn\s*\{[^}]*min-height:\s*44px[^}]*min-width:\s*44px/);
+    expect(css).toMatch(/\.admin-bell-card--expanded[^{]*\.admin-bell-body[^{]*\{[^}]*-webkit-line-clamp:\s*unset/);
   });
 
   it('opens More from the header without opening the row, and keeps Schedule follow-ups in the footer', async () => {
