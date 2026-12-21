@@ -241,17 +241,8 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
   const later = entries.filter(entry => entry.workDate > weekEnd);
   const ready = (editing || (form.technicianId && form.workDate)) && form.hours.trim();
 
-  return <section className="grid gap-3" aria-label="Time off">
-    <header>
-      <h3 className="m-0 text-ui-body font-medium">Time off</h3>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-        Paid time off and holidays are hours not worked. The pay run for that week pays them at the regular rate. They never count toward overtime.
-        Unpaid time off is unpaid, never drains the time-off bank, and lowers a technician&apos;s minimum paid week.
-        Once a week's pay run is final, void it before you change a day.
-        For an employee with a time-off bank, the pay run pays paid time off only from the bank. Hours past the bank are unpaid.
-        When an employee leaves and Waves owes the unused hours, press &quot;Pay out the bank&quot;: the pay run for that week pays every hour the bank holds.
-      </p>
-    </header>
+  return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Time off">
+    <h3 className="m-0 text-ui-body font-medium">Time off</h3>
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {warning && <p role="status" className="m-0 text-ui-caption text-warn-fg">{warning}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}

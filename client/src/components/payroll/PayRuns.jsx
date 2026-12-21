@@ -900,11 +900,8 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
     setBusy(false);
   }
 
-  return <section className="grid gap-3" aria-label="Pay runs">
-    <header>
-      <h2 className="m-0 text-18 font-medium tracking-tight text-zinc-900">Pay runs</h2>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">The portal works out each paycheck from the approved hours. You pay the tech and make the tax payments yourself.</p>
-    </header>
+  return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Pay runs">
+    <h2 className="m-0 text-18 font-medium tracking-tight text-zinc-900">Pay runs</h2>
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
 

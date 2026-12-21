@@ -493,17 +493,13 @@ export default function PayrollSettings() {
   // Present only when the server has GATE_PAYROLL_MERCURY_STATUS on.
   const showMercury = hasField(technicians, 'mercuryRecipientId');
 
-  return <UiSurface density="touch" className="grid gap-4">
-    <header>
-      <h1 className="m-0 text-22 font-medium tracking-tight text-zinc-900">Payroll</h1>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">W-4 elections and pay method for W-2 employees. The paper W-4 is the legal record. This page keeps the numbers typed from it.</p>
-    </header>
+  return <UiSurface density="touch" className="grid grid-cols-[minmax(0,1fr)] gap-4">
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
     {!technicians && !error && <p role="status">Loading payroll settings…</p>}
     {technicians && technicians.length === 0 && <p>No W-2 employees yet.</p>}
     {technicians && technicians.length > 0 && <Card>
-      <Table aria-label="W-2 employees">
+      <Table aria-label="W-2 employees" layout="records">
         <THead><TR>
           <TH>Employee</TH><TH>Pay rate</TH><TH>Pay method</TH><TH>Current W-4</TH><TH>SIMPLE IRA</TH>
           {showAllowance && <TH>Paid time off hours per year</TH>}
@@ -515,7 +511,7 @@ export default function PayrollSettings() {
         </TR></THead>
         <TBody>
           {technicians.map(tech => <TR key={tech.id}>
-            <TD>
+            <TD className="font-medium">
               {tech.name}
               {tech.employmentStatus === 'prospective' && <span className="block text-ui-caption text-ink-secondary">Not started</span>}
               {/* Listed while a minimum paid week is set, so it can be cleared after the last week is paid. */}
@@ -527,18 +523,18 @@ export default function PayrollSettings() {
                   </span>
                 )}
             </TD>
-            <TD nums>{tech.payRate != null ? `${dollars(tech.payRate)}/hr` : 'Not set'}</TD>
-            <TD>{payMethodLabel(tech)}</TD>
-            <TD><W4Summary w4={tech.currentW4} /></TD>
-            <TD><SimpleSummary election={tech.currentSimple} /></TD>
+            <TD nums data-label="Pay rate">{tech.payRate != null ? `${dollars(tech.payRate)}/hr` : 'Not set'}</TD>
+            <TD data-label="Pay method">{payMethodLabel(tech)}</TD>
+            <TD data-label="Current W-4"><W4Summary w4={tech.currentW4} /></TD>
+            <TD data-label="SIMPLE IRA"><SimpleSummary election={tech.currentSimple} /></TD>
             {/* A person who is not W-2 now is listed only to clear a minimum: no W-2 setting or action on the row. */}
-            {showAllowance && <TD>{!tech.notW2 && <AllowanceCell key={`${tech.id}:${tech.ptoHoursPerYear}`} technician={tech} onSaved={saved} />}</TD>}
-            {showAllowance && <TD><WeekMinimumCell key={`${tech.id}:${tech.paidWeekMinimumHours}:${tech.paidWeekMinimumLastDay}`} technician={tech} onSaved={saved} /></TD>}
-            {showCoverage && <TD>{!tech.notW2 && <CoverageCell key={`${tech.id}:${tech.flsaOvertimeCovered}`} technician={tech} onSaved={saved} />}</TD>}
-            {showFamily && <TD>{!tech.notW2 && <FamilyCell key={`${tech.id}:${JSON.stringify(tech.familyEmployment)}`} technician={tech} onSaved={saved} />}</TD>}
-            {showMercury && <TD>{!tech.notW2 && <MercuryRecipientCell key={`${tech.id}:${tech.mercuryRecipientId}`} technician={tech} onSaved={saved} />}</TD>}
+            {showAllowance && <TD data-label="Paid time off hours per year">{!tech.notW2 && <AllowanceCell key={`${tech.id}:${tech.ptoHoursPerYear}`} technician={tech} onSaved={saved} />}</TD>}
+            {showAllowance && <TD data-label="Minimum paid hours a week"><WeekMinimumCell key={`${tech.id}:${tech.paidWeekMinimumHours}:${tech.paidWeekMinimumLastDay}`} technician={tech} onSaved={saved} /></TD>}
+            {showCoverage && <TD data-label="Federal overtime law covers">{!tech.notW2 && <CoverageCell key={`${tech.id}:${tech.flsaOvertimeCovered}`} technician={tech} onSaved={saved} />}</TD>}
+            {showFamily && <TD data-label="Family employee">{!tech.notW2 && <FamilyCell key={`${tech.id}:${JSON.stringify(tech.familyEmployment)}`} technician={tech} onSaved={saved} />}</TD>}
+            {showMercury && <TD data-label="Mercury recipient id">{!tech.notW2 && <MercuryRecipientCell key={`${tech.id}:${tech.mercuryRecipientId}`} technician={tech} onSaved={saved} />}</TD>}
             <TD>
-              {!tech.notW2 && <div className="flex flex-wrap gap-2">
+              {!tech.notW2 && <div className="u-mobile-slider flex gap-2 md:flex-wrap">
                 <Button onClick={() => setDialog({ kind: 'w4', tech })}>Enter W-4</Button>
                 <Button onClick={() => setDialog({ kind: 'history', tech })}>History</Button>
                 <SimpleIraButton call={call} technician={tech} onSaved={saved} />

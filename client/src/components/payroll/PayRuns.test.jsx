@@ -81,11 +81,10 @@ async function startRun(patch) {
 }
 
 describe('Pay runs section', () => {
-  it('shows the plain copy, the finished weeks, and the Friday after as the default pay date', async () => {
+  it('shows the finished weeks and the Friday after as the default pay date', async () => {
     runs = [listItem({ status: 'finalized' }), listItem({ id: 'run-0', weekStart: '2026-10-05', payDate: '2026-10-16', status: 'voided' })];
     render(<PayrollSettings />);
     const section = await screen.findByRole('region', { name: 'Pay runs' });
-    expect(within(section).getByText('The portal works out each paycheck from the approved hours. You pay the tech and make the tax payments yourself.')).toBeInTheDocument();
     const week = within(section).getByLabelText('Week');
     expect(week).toHaveValue('2026-10-12');
     expect(Array.from(week.querySelectorAll('option'))[0].textContent).toBe('Oct 12, 2026 to Oct 18, 2026');

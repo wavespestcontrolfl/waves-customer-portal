@@ -158,15 +158,8 @@ export default function PayLinesPanel({ call, weekStart, refreshKey, onChanged }
     setBusy(false);
   }
 
-  return <section className="grid gap-3" aria-label="Pay lines">
-    <header>
-      <h3 className="m-0 text-ui-body font-medium">Pay lines</h3>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-        A review bonus, a commission, a health allowance or the HSA money Waves pays in. The next pay run that reaches the week pays it.
-        The bonus, commission and allowance are taxable wages. The HSA money is not wages. All four count toward overtime pay.
-        For pay that covers several weeks, give the dates it covers.
-      </p>
-    </header>
+  return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Pay lines">
+    <h3 className="m-0 text-ui-body font-medium">Pay lines</h3>
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
 
