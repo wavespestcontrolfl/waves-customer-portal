@@ -51,6 +51,7 @@ let briefStatus;
 let fetchMock;
 let followThrough;
 
+function InventoryDestination() { return <div data-testid="inventory-location">{useLocation().search}</div>; }
 function ReferenceDestination() {
   const { search } = useLocation();
   return <h1>Reference for {new URLSearchParams(search).get('visit')}</h1>;
@@ -66,6 +67,7 @@ function mount(path = '/admin/today', { role = 'technician', techRole = null } =
       <Route path="tools" element={<TechHomePage section="tools" />} />
       <Route path="more" element={<TechHomePage section="more" />} />
     </Route>
+    <Route path="/admin/inventory" element={<InventoryDestination />} />
   </Routes></MemoryRouter>);
 }
 
@@ -499,6 +501,12 @@ describe('Tech field workspace uses the existing route workflow', () => {
     expect(screen.queryByRole('button', { name: /Field Estimator/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Social Post/ })).not.toBeInTheDocument();
     expect(screen.queryByText('Messages')).not.toBeInTheDocument();
+  });
+
+  it('Order list in Tools opens the shared list, where a technician asks for a product (owner 2026-12-21)', async () => {
+    mount('/admin/today/tools');
+    fireEvent.click(await screen.findByRole('button', { name: /Order list/ }));
+    expect(await screen.findByTestId('inventory-location')).toHaveTextContent('?tab=restock');
   });
 
   it.each([

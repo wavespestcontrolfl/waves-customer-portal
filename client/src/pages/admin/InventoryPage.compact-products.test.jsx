@@ -106,7 +106,7 @@ describe('Inventory compact layout and products controls', () => {
     mount('tab=products', 'admin');
     const low = await screen.findByRole('button', { name: /Low Stock 2/ });
     expect(low.nextElementSibling).toHaveAccessibleName('0 Pending Approvals');
-    expect(low.nextElementSibling.nextElementSibling).toHaveAccessibleName('0 Restock');
+    expect(low.nextElementSibling.nextElementSibling).toHaveAccessibleName('0 Order');
   });
 
   it('puts Pending Approvals, Restock and pricing beside All and Low Stock in one Products row, and repeats no count on another tab', async () => {
@@ -120,14 +120,14 @@ describe('Inventory compact layout and products controls', () => {
     expect(screen.getAllByRole('button', { name: /All 12/ })).toHaveLength(1);
     expect(screen.getAllByRole('button', { name: /Low Stock 2/ })).toHaveLength(1);
     expect(row).toContainElement(screen.getByRole('button', { name: /2 Pending Approvals/ }));
-    expect(row).toContainElement(screen.getByRole('button', { name: /1 Restock/ }));
+    expect(row).toContainElement(screen.getByRole('button', { name: /1 Order/ }));
     expect(row).toContainElement(screen.getByRole('button', { name: /Priced 9/ }));
     expect(row).toContainElement(screen.getByRole('button', { name: /Needs Price 3/ }));
     expect(screen.queryByRole('button', { name: 'More counts' })).not.toBeInTheDocument();
 
     // A queue shortcut opens its tab. The tab names carry the two queue counts there.
-    fireEvent.click(screen.getByRole('button', { name: /1 Restock/ }));
-    const restock = await screen.findByRole('button', { name: 'Restock (1)' });
+    fireEvent.click(screen.getByRole('button', { name: /1 Order/ }));
+    const restock = await screen.findByRole('button', { name: 'Order (1)' });
     expect(restock).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByRole('button', { name: 'Counts' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /^2 Pending Approvals/ })).not.toBeInTheDocument();
@@ -234,10 +234,11 @@ describe('Inventory compact layout and products controls', () => {
       expect(addProductBtn.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
       expect(screen.getByRole('button', { name: 'Vendors' })).toBeInTheDocument();
 
-      // ArrowRight moves focus across the horizontal section strip.
+      // ArrowRight moves focus across the horizontal section strip. The Order list sits right after Products, so a
+      // phone shows it without a swipe (owner 2026-12-21).
       productsBtn.focus();
       fireEvent.keyDown(productsBtn, { key: 'ArrowRight' });
-      expect(pricesBtn).toHaveFocus();
+      expect(within(nav).getByRole('button', { name: /^Order/ })).toHaveFocus();
 
       // Selecting Prices moves aria-current and hides Add Product on non-Products tabs.
       scrollSpy.mockClear();
@@ -255,7 +256,7 @@ describe('Inventory compact layout and products controls', () => {
       expect(screen.queryByRole('button', { name: 'Vendors' })).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: /4 Vendors/ })).not.toBeInTheDocument();
       expect(screen.getByRole('button', { name: 'Forecast' })).toBeInTheDocument();
-      expect(screen.getByRole('button', { name: /1 Restock/ })).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /1 Order/ })).toBeInTheDocument();
     } finally {
       Element.prototype.scrollIntoView = origScrollIntoView;
       Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: origWidth });

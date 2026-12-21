@@ -18,21 +18,20 @@ const REQUEST = {
 };
 const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 let act;
-let policy;
+let usual;
 let request;
 const calls = (part) => fetch.mock.calls.filter(([url]) => String(url).includes(part));
 const sent = () => calls('/action').map(([, init]) => JSON.parse(init.body));
 
 beforeEach(() => {
   act = () => reply({ success: true });
-  policy = () => reply({});
+  usual = null;
   request = REQUEST;
   vi.stubGlobal('localStorage', { getItem: () => 'synthetic-test' });
   vi.stubGlobal('fetch', vi.fn((url) => {
     const path = String(url);
     if (path.includes('/action')) return Promise.resolve(act());
-    if (path.includes('/auto-order-policy')) return Promise.resolve(policy());
-    if (path.includes('/restock-requests?')) return Promise.resolve(reply({ requests: [request] }));
+    if (path.includes('/restock-requests?')) return Promise.resolve(reply({ requests: [request], usual }));
     return Promise.resolve(reply({}));
   }));
 });
@@ -45,6 +44,8 @@ async function open() {
   render(<MemoryRouter initialEntries={['/admin/inventory?tab=restock']}><Routes>
     <Route element={<Host />}><Route path="/admin/inventory" element={<InventoryPage />} /></Route>
   </Routes></MemoryRouter>);
+  // The rare actions open with a tap on the line.
+  fireEvent.click(await screen.findByRole('button', { name: /^Synthetic herbicide/ }));
   return screen.findByRole('button', { name: 'Receive' });
 }
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
@@ -76,7 +77,7 @@ it.each([['Amount received', ''], ['Amount received', '0'], ['Unit received', ''
 );
 
 it.each([
-  ['Cancel', 'Cancel the restock request for Synthetic herbicide? It cannot be reopened.', 'Cancel request', 'cancel'],
+  ['Not buying', 'Take Synthetic herbicide off the list? It cannot be reopened.', 'Not buying', 'cancel'],
   ['Close, already counted', 'Close the restock request for Synthetic herbicide as received? Stock does not change.', 'Close request', 'close_counted'],
 ])('"%s" asks first, then ends the request once, with a cleared amount too', async (button, question, yes, action) => {
   await open();
@@ -105,11 +106,11 @@ it('after an action the queue on screen is the one that is read again', async ()
   let finish;
   act = () => new Promise((resolve) => { finish = () => resolve(reply({ success: true })); });
   fireEvent.click(await open());
-  fireEvent.click(screen.getByRole('button', { name: 'Received' }));
-  await waitFor(() => expect(calls('status=received')).toHaveLength(1));
+  fireEvent.click(screen.getByRole('button', { name: 'All' }));
+  await waitFor(() => expect(calls('status=all')).toHaveLength(1));
   const before = calls('status=active').length;
   finish();
-  await waitFor(() => expect(calls('status=received')).toHaveLength(2));
+  await waitFor(() => expect(calls('status=all')).toHaveLength(2));
   expect(calls('status=active')).toHaveLength(before);
 });
 
@@ -122,31 +123,26 @@ it('a refused receive keeps what was typed and says why', async () => {
   expect(screen.getByLabelText('Amount received')).toHaveValue(2);
 });
 
-it('a received delivery updates the stock on the Sticker Mule card, and a limit being typed stays', async () => {
-  let inventoryOnHand = 254;
-  act = () => { inventoryOnHand = 754; return reply({ success: true }); };
-  policy = () => reply({
-    policy: { enabled: false, approvedItems: [], maxPerOrderCents: null, maxMonthlyCents: null, revision: 0 },
-    items: [{ itemKey: 'stickermule:1', name: 'Synthetic sticker', eligible: true, inventoryOnHand, inventoryUnit: 'each', lowStockThreshold: 50 }],
-    canEdit: true,
-  });
+it('a received delivery refreshes the stock beside the usual products', async () => {
+  const product = (left, low) => ({ id: REQUEST.productId, name: 'Synthetic spray', inventoryOnHand: left, inventoryUnit: 'gal', low,
+    orderSize: { key: 'unit:gal', label: 'gal' }, onList: null });
+  usual = [product(0.5, true)];
+  act = () => { usual = [product(4.5, false)]; return reply({ success: true }); };
   const receive = await open();
-  expect(await screen.findByText(/Stock 254/)).toBeInTheDocument();
-  type('Per-order limit ($)', '350');
+  expect(screen.getByText('Low: 0.5 gal left')).toBeInTheDocument();
   fireEvent.click(receive);
-  expect(await screen.findByText(/Stock 754/)).toBeInTheDocument();
-  expect(screen.getByLabelText('Per-order limit ($)')).toHaveValue('350');
+  expect(await screen.findByText('4.5 gal left')).toBeInTheDocument();
 });
 
 it('a request shows its days as days: the server sends timestamps, and a late evening is still that day', async () => {
-  request = { ...REQUEST, priority: 'high', neededBy: '2026-12-22T00:00:00.000Z', createdAt: '2026-12-19T01:30:00.000Z' };
+  request = { ...REQUEST, amountText: '1 \u00d7 4 gal', createdByName: 'Sam Fixture', neededBy: '2026-12-22T00:00:00.000Z', createdAt: '2026-12-19T01:30:00.000Z' };
   await open();
-  expect(screen.getByText('Needed 12/22/2026 · high')).toBeInTheDocument();
-  expect(screen.getByText('12/18/2026 · inventory')).toBeInTheDocument();
+  expect(screen.getByText('1 \u00d7 4 gal \u00b7 Sam \u00b7 Dec 18')).toBeInTheDocument();
+  expect(screen.getByText('Needed Dec 22')).toBeInTheDocument();
 });
 
 it('a request for a visit shows the visit day, not the day before', async () => {
   request = { ...REQUEST, scheduledDate: '2026-12-23T00:00:00.000Z', serviceType: 'Lawn care', createdAt: '2026-12-18T15:00:00.000Z' };
   await open();
-  expect(screen.getByText('12/23/2026 · Lawn care')).toBeInTheDocument();
+  expect(screen.getByText('Lawn care, Dec 23')).toBeInTheDocument();
 });

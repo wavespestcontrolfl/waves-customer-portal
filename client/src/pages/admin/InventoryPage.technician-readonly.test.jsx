@@ -128,19 +128,17 @@ describe('inventory forecast and restock queue', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/waveguard-forecast?days=14'))).toBe(false);
   });
 
-  it('shows a technician the restock queue without Mark Ordered, Receive or Cancel', async () => {
+  it('shows a technician their ask without Bought, Receive or Not buying', async () => {
     mount(`tab=restock&requestId=${requestId}`, 'technician');
     await screen.findByText('Synthetic stock product');
-    expect(screen.queryByRole('button', { name: 'Mark Ordered' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Receive' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(screen.getByText('Asked')).toBeInTheDocument();
+    for (const name of [/^Bought/, 'Receive', 'Not buying']) expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
   });
 
-  it('offers an admin Mark Ordered, Receive and Cancel', async () => {
+  it('offers an admin Bought, Receive and Not buying', async () => {
     mount(`tab=restock&requestId=${requestId}`, 'admin');
-    expect(await screen.findByRole('button', { name: 'Mark Ordered' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Receive' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /^Bought/ })).toBeInTheDocument();
+    for (const name of ['Receive', 'Not buying']) expect(screen.getByRole('button', { name })).toBeInTheDocument();
   });
 });
 

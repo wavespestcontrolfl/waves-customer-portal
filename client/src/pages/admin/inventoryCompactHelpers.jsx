@@ -144,7 +144,7 @@ function productFilters(products, canAuthor) {
 function queueShortcuts(stats, isAdminRole) {
   return [
     ...(isAdminRole ? [{ tab: "approvals", label: "Pending Approvals", value: stats.approvals?.pending }] : []),
-    { tab: "restock", label: "Restock", value: stats.restockRequests?.open },
+    { tab: "restock", label: "Order", value: stats.restockRequests?.open },
   ];
 }
 

@@ -70,7 +70,7 @@ test('a count the server could not read shows as unknown, never 0', async () => 
     : productsList(path)));
   mount('tab=products');
   expect(await screen.findByRole('button', { name: /— Pending Approvals/ })).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: /— Restock/ })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /— Order/ })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /^0 Pending Approvals/ })).not.toBeInTheDocument();
 });
 

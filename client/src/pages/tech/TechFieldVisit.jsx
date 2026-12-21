@@ -7,7 +7,7 @@ function RouteError({ error, busy, onRetry }) {
   return <div className="tf-alert tf-error" role="alert">{error}{busy && <p role="status">Current action is still in progress.</p>}<div><button type="button" className="tf-button" onClick={onRetry}>Retry route</button></div></div>;
 }
 
-// The visit job card (product checks, mix amounts, label limits, Order more)
+// The visit job card (product checks, mix amounts, label limits, order list)
 // opens from the Today visit (owner 2026-11-04); without a handler there is no button.
 // The card is per scheduled service, so a grouped stop (pest and lawn at one home)
 // gets one button for each member, named by its service.

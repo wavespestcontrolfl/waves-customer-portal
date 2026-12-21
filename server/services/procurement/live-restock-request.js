@@ -12,12 +12,14 @@
  */
 const LIVE_RESTOCK_STATUSES = ['open', 'ordered'];
 
-async function findLiveRestockRequest(conn, productId) {
-  return conn('product_restock_requests')
+async function findLiveRestockRequest(conn, productId, { preferActorId = null } = {}) {
+  let query = conn('product_restock_requests')
     .where({ product_id: productId })
-    .whereIn('status', LIVE_RESTOCK_STATUSES)
-    .orderBy('created_at', 'asc')
-    .first();
+    .whereIn('status', LIVE_RESTOCK_STATUSES);
+  if (preferActorId) {
+    query = query.orderByRaw('CASE WHEN created_by = ? THEN 0 ELSE 1 END', [preferActorId]);
+  }
+  return query.orderBy('created_at', 'asc').first();
 }
 
 module.exports = { findLiveRestockRequest, LIVE_RESTOCK_STATUSES };
