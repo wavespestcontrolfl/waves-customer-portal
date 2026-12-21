@@ -17,6 +17,7 @@ const INACTIVE_OBSOLETE_KINDS = new Set([
 ]);
 // 'rescheduled' is a pending rebooking request in Waves — never terminal, even past-dated.
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'completed', 'no_show', 'skipped'];
+const TERMINAL_REQUEST_STATUSES = ['resolved', 'closed', 'cancelled', 'canceled'];
 
 function sourceDateOf(row) {
   const raw = row?.sms_context?.source_at || row?.created_at || null;
@@ -36,6 +37,16 @@ async function hasUpcomingOrRescheduledVisits(conn, customerId, today) {
       .where((u) => u.where('scheduled_date', '>=', today)
         .where((sq) => sq.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES)))
       .orWhere({ status: 'rescheduled' }))
+    .first('id');
+  return Boolean(row);
+}
+
+// Streamlined portal reschedules (routes/schedule.js) keep the visit pending/confirmed
+// and persist an open schedule_change row in service_requests; check it regardless of date.
+async function hasOpenScheduleChangeRequest(conn, customerId) {
+  const row = await conn('service_requests')
+    .where({ customer_id: customerId, category: 'schedule_change' })
+    .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_REQUEST_STATUSES))
     .first('id');
   return Boolean(row);
 }
@@ -74,6 +85,7 @@ async function evaluateObsoleteCommitment(conn, {
   if (!cust || cust.active !== false) return null;
   if (!hasPostCommitmentChurn(cust, sourceDateOf(row))) return null;
   if (await hasUpcomingOrRescheduledVisits(conn, cid, etDateString(now))) return null;
+  if (await hasOpenScheduleChangeRequest(conn, cid)) return null;
   return {
     kind: 'obsolete_inactive_customer',
     basis: 'customer_inactive_no_upcoming_visits',

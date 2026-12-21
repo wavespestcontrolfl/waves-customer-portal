@@ -36,7 +36,7 @@ const schema = `sms_commitments_${randomUUID().replaceAll('-', '')}`;
 const TABLES = ['customers', 'customer_properties', 'property_preferences', 'sms_log', 'call_log',
   'call_commitments', 'data_hygiene_source_extractions', 'data_hygiene_proposals', 'data_hygiene_sensitive_vault',
   'conversations', 'messages', 'notifications', 'audit_log',
-  'emails', 'email_messages', 'estimates', 'estimate_deposits', 'invoices', 'payments', 'payment_methods', 'payers', 'setup_fee_claims', 'annual_prepay_terms', 'scheduled_services', 'job_status_history', 'reschedule_log', 'system_settings', 'leads', 'messaging_audit_log'];
+  'emails', 'email_messages', 'estimates', 'estimate_deposits', 'invoices', 'payments', 'payment_methods', 'payers', 'setup_fee_claims', 'annual_prepay_terms', 'scheduled_services', 'service_requests', 'job_status_history', 'reschedule_log', 'system_settings', 'leads', 'messaging_audit_log'];
 let mockPg;
 let admin;
 // A property the customer no longer has: with it on file their scoped asks
@@ -4983,6 +4983,100 @@ postgres('SMS commitments on PostgreSQL', () => {
         audits = await mockPg('audit_log').where({ action: 'sms_commitment.on_track.shadow' });
         expect(audits).toHaveLength(1);
       });
+    });
+  });
+
+  describe('obsolete pre-churn scheduling dismissal & merged-alert lifecycle', () => {
+    test('adopts and closes a former owner alert after customer merge, while keeping mixed-owner merge-undo alerts open', async () => {
+      const churnedAt = etDateString(new Date(message.created_at.getTime() + 3 * 86400000));
+      const now = new Date(message.created_at.getTime() + 5 * 86400000);
+      const otherCustomerId = randomUUID();
+      await mockPg('customers').insert({
+        id: otherCustomerId, first_name: 'Other', last_name: 'Owner',
+        phone: '+12025550177', active: true,
+      });
+
+      // Case 1: commitment created on otherCustomerId, alert keyed on otherCustomerId,
+      // then customer merged into message.customer_id (which is now inactive/churned).
+      const obsoleteId = randomUUID();
+      await mockPg('customers').where({ id: message.customer_id }).update({ active: false, churned_at: churnedAt });
+      await mockPg('call_commitments').insert({
+        id: obsoleteId,
+        sms_log_id: message.id,
+        party: 'waves',
+        kind: 'schedule_visit',
+        status: 'open',
+        commitment_key: `obsolete-merge-${obsoleteId}`,
+        description: 'Reschedule my spray',
+        evidence: JSON.stringify([{ quote: 'Reschedule my spray', sms_log_id: message.id }]),
+        sms_context: JSON.stringify({ basis: 'request', customer_id: otherCustomerId, source_at: message.created_at.toISOString() }),
+        due_at: new Date(message.created_at.getTime() + 3600000),
+      });
+      const [mergedAlert] = await mockPg('notifications').insert({
+        recipient_type: 'admin',
+        category: 'sms_commitment_overdue',
+        title: 'Overdue ask',
+        body: 'Reschedule my spray',
+        link: `/admin/customers?customerId=${otherCustomerId}`,
+        metadata: JSON.stringify({
+          dedupeKey: `sms-commitment-customer:${otherCustomerId}`,
+          customerId: otherCustomerId,
+          commitment_id: obsoleteId,
+          commitment_ids: [obsoleteId],
+          sms_log_id: message.id,
+        }),
+      }).returning('id');
+
+      const out = await refreshSmsCommitments({ conn: mockPg, now, verify: jest.fn() });
+      expect(out.dismissed).toBe(1);
+      expect((await mockPg('call_commitments').where({ id: obsoleteId }).first()).status).toBe('dismissed');
+      expect((await mockPg('notifications').where({ id: mergedAlert.id }).first()).done_at).not.toBeNull();
+
+      // Case 2: merge-undo mixed-owner alert (keyed on message.customer_id, listing both
+      // message.customer_id's obsolete commitment AND otherCustomerId's still-open commitment).
+      const obsoleteId2 = randomUUID();
+      const otherSmsId = randomUUID();
+      const otherPromiseId = randomUUID();
+      await mockPg('sms_log').insert({
+        ...message, id: otherSmsId, customer_id: otherCustomerId, from_phone: '+12025550177',
+        message_body: 'Please call me about ants',
+      });
+      await mockPg('call_commitments').insert([
+        {
+          id: obsoleteId2, sms_log_id: message.id, party: 'waves', kind: 'schedule_visit', status: 'open',
+          commitment_key: `obsolete-mixed-${obsoleteId2}`, description: 'Reschedule my spray',
+          evidence: JSON.stringify([{ quote: 'Reschedule my spray', sms_log_id: message.id }]),
+          sms_context: JSON.stringify({ basis: 'request', customer_id: message.customer_id, source_at: message.created_at.toISOString() }),
+          due_at: new Date(message.created_at.getTime() + 3600000),
+        },
+        {
+          id: otherPromiseId, sms_log_id: otherSmsId, party: 'waves', kind: 'callback', status: 'open',
+          commitment_key: `other-open-${otherPromiseId}`, description: 'Call me back',
+          evidence: JSON.stringify([{ quote: 'Please call me about ants', sms_log_id: otherSmsId }]),
+          sms_context: JSON.stringify({ basis: 'request', customer_id: otherCustomerId, source_at: message.created_at.toISOString() }),
+          due_at: new Date(now.getTime() + 86400000),
+        },
+      ]);
+      const [mixedAlert] = await mockPg('notifications').insert({
+        recipient_type: 'admin',
+        category: 'sms_commitment_overdue',
+        title: 'Mixed alert',
+        body: 'Two promises',
+        link: `/admin/customers?customerId=${message.customer_id}`,
+        metadata: JSON.stringify({
+          dedupeKey: `sms-commitment-customer:${message.customer_id}`,
+          customerId: message.customer_id,
+          commitment_id: obsoleteId2,
+          commitment_ids: [obsoleteId2, otherPromiseId],
+          sms_log_id: message.id,
+        }),
+      }).returning('id');
+
+      const out2 = await refreshSmsCommitments({ conn: mockPg, now, verify: jest.fn() });
+      expect(out2.dismissed).toBe(1);
+      expect((await mockPg('call_commitments').where({ id: obsoleteId2 }).first()).status).toBe('dismissed');
+      // Mixed-owner alert MUST remain open because otherCustomerId's promise is still open.
+      expect((await mockPg('notifications').where({ id: mixedAlert.id }).first()).done_at).toBeNull();
     });
   });
 

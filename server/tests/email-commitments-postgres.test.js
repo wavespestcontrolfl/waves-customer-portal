@@ -39,7 +39,7 @@ const TABLES = ['customers', 'customer_properties', 'property_preferences', 'sms
   'call_commitments', 'data_hygiene_source_extractions', 'data_hygiene_proposals', 'data_hygiene_sensitive_vault',
   'conversations', 'messages', 'notifications', 'audit_log',
   'emails', 'email_messages', 'estimates', 'estimate_deposits', 'invoices', 'payments', 'payment_methods',
-  'payers', 'setup_fee_claims', 'annual_prepay_terms', 'scheduled_services', 'job_status_history',
+  'payers', 'setup_fee_claims', 'annual_prepay_terms', 'scheduled_services', 'service_requests', 'job_status_history',
   'reschedule_log', 'system_settings', 'leads', 'messaging_audit_log'];
 let mockPg;
 let admin;

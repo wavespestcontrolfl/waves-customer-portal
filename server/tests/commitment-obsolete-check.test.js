@@ -17,6 +17,7 @@ const {
 describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
   const makeConn = ({
     upcomingVisits = false,
+    openScheduleRequest = false,
     customer = { id: 'c-1', active: false, churned_at: '2026-11-17' },
   } = {}) => {
     const calls = [];
@@ -39,6 +40,7 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
           calls.push(state);
           if (table === 'customers') return customer;
           if (table === 'scheduled_services') return upcomingVisits ? { id: 'ss-1' } : null;
+          if (table === 'service_requests') return openScheduleRequest ? { id: 'sr-1' } : null;
           return null;
         }),
       };
@@ -89,6 +91,13 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
 
     // Upcoming or rescheduled visit present.
     expect(await evaluateObsoleteCommitment(makeConn({ upcomingVisits: true }), {
+      row: { status: 'open', party: 'waves', human_state: null, kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
+      customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
+      direction: 'inbound',
+    })).toBeNull();
+
+    // Open portal schedule_change request blocks dismissal even if original visit date passed.
+    expect(await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false, openScheduleRequest: true }), {
       row: { status: 'open', party: 'waves', human_state: null, kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
       customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
       direction: 'inbound',

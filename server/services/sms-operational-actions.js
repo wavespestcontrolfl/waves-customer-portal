@@ -1394,7 +1394,10 @@ async function customerAlertsToClose(trx, { customerId, commitmentId, openOnly, 
   // settled (a settled promise's "kept late" must not stay on the alert).
   const remaining = await needingAlert(trx, known.filter((item) => item.id !== commitmentId), customerId, now);
   if (stands && remaining.length) await writeCustomerAlert(trx, { customerId, members: remaining, stands, verdict: { verdict: 'open' }, refreshOnly: true });
-  const closing = stands && !remaining.length ? [stands.id] : [];
+  // After a merge undo, a mixed-owner alert can still carry another customer's
+  // open promise — never close `stands` while another owner's promise is open.
+  const hasOtherOwnerOpen = Boolean(stands?.promises?.some((item) => item.id !== commitmentId && item.owner_id !== customerId));
+  const closing = stands && !remaining.length && !hasOtherOwnerOpen ? [stands.id] : [];
   if (openOnly) return closing;
   const done = await trx('notifications').where({ recipient_type: 'admin' }).whereNotNull('done_at')
     .whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[commitmentId], [commitmentId]]).select('id', 'metadata');
