@@ -83,7 +83,7 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     if (ids.customers.length) await db('customers').whereIn('id', ids.customers).del();
   });
 
-  test('counts open inbound voicemail, never outbound, old, done or dead air', async () => {
+  test('counts open inbound voicemail, never outbound, old, done, dead air or a sandbox test call', async () => {
     const before = await count();
     const [customer] = await db('customers').insert({ first_name: 'Pat', last_name: `Synthetic${RUN}`, phone: '+19415550199' }).returning('id');
     ids.customers.push(customer.id);
@@ -100,6 +100,7 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     await call({ voicemail_done_at: new Date() });
     await call({ answered_by: 'human' });
     await call({ transcription: '[NO SPEECH]' });
+    await call({ source: require('../services/voice-agent/relay-protocol').VOICE_RELAY_SANDBOX_SOURCE });
     await call({ transcription: '[Recording had no usable speech: silence]' });
     await call({ transcription: '  ', recording_url: null, created_at: ago(11 * 60 * 1000) });
     expect(await count()).toBe(before + 4);

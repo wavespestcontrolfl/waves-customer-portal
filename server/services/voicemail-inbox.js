@@ -57,6 +57,7 @@ function withCallerSince(q, t, peer = 'to_phone') {
 
 const calledBack = () => db('call_log as r')
   .where('r.direction', 'outbound')
+  .modify((q) => whereNotSandboxCall(q, 'r.source'))
   .whereRaw(personCallBackSql('r'))
   .modify(withCallerSince, 'r');
 
@@ -78,6 +79,7 @@ const RETURNS = [['call', calledBack, 'r'], ['text', textedBack, 's'],
 async function summary() {
   const row = await db('call_log')
     .where('direction', 'inbound')
+    .modify((q) => whereNotSandboxCall(q, 'source'))
     .modify(whereVoicemail)
     .whereNull('voicemail_done_at')
     .whereRaw(`created_at > now() - interval '${WINDOW_DAYS} days'`)
