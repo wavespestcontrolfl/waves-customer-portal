@@ -142,8 +142,10 @@ const {
   planStartSnapshotMatchesTotals,
   planRestartSnapshotMatchesTotals,
   resolveStoredPestPricingVersion,
+  withReconciledFallbackPerApplication,
 } = require('../services/estimate-pricing-bundle-utils');
 const {
+  estimateDataHasQuoteRequirement,
   estimateDataHasUnresolvedManagerApproval,
   commercialRiskTypeReviewNeeded,
   commercialLowConfidenceRange,
@@ -31305,6 +31307,36 @@ function cachedBundleServesAsIs(cached, estData, estimate, now = new Date()) {
     && !require('../services/pricing-engine/exclusion-pricing-v2').hasExpiredSameDayWholeHomeCredit(estData, estimate, now);
 }
 
+function fallbackPerAppRepairBlocked(estimate, estData) {
+  const lowConfidence = commercialLowConfidenceRange(estData);
+  return [
+    estimateDataHasRecurringLawn(estData),
+    estimateDataHasQuoteRequirement(estData),
+    estimateHasCommercialScope(estData),
+    isCommercialOneTimePricedEstimate(estimate),
+    lowConfidence.hasLowConfidence === true,
+    lowConfidence.forceSiteQuote === true,
+    Boolean(normalizeManualDiscountSummary(estData)),
+    Boolean(requestedBlockedManualDiscount(estData)),
+    Object.values(normalizePrefs(estData && estData.preferences)).some((v) => v === false),
+  ].some(Boolean);
+}
+
+function repairFallbackPerApplicationBundle(bundle, estimate, estData) {
+  if (!bundle || bundle.fallback !== 'no_engine_inputs') return bundle;
+  const acceptedRecurringKeys = acceptanceServiceLists(withSupplementedRecurringServices(estData) || estData)
+    .recurringSvcList
+    .map(recurringServiceKey)
+    .filter(Boolean);
+  return withReconciledFallbackPerApplication(bundle, estimate, estData, {
+    blocked: fallbackPerAppRepairBlocked(estimate, estData),
+    serviceKeyOf: recurringServiceKey,
+    displayNameOf: recurringServiceDisplayName,
+    tierDiscountEligibleOf: recurringServiceReceivesTierDiscount,
+    acceptedRecurringKeys,
+  });
+}
+
 async function buildPricingBundleInner(estimate, now = new Date()) {
   cleanupEstimatePricingCache();
   const expiredPricingCtx = await require('../services/pricing-engine/exclusion-pricing-v2').resolveExpiredSameDayPricingContext(normalizeStoredEstimateData(estimate.estimate_data), null, estimate, { now });
@@ -31419,7 +31451,7 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
     // would drop an earlier stamp. Never a price field, never written back;
     // a snapshot frozen before this lane or carrying a stale value is
     // corrected on every read.
-    return stampTreeShrubPalmCount(finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount({
+    return stampTreeShrubPalmCount(finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount(repairFallbackPerApplicationBundle({
       ...snapshotBundle,
       // A snapshot frozen before the misting install joined the previews carries no mistingInstallFee, yet the acceptance invoice
       // bills the install: attach it from the same frozen lines the fresh path uses. No misting: {} (the snapshot is untouched).
@@ -31427,7 +31459,7 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
       source: snapshotBundle.source || 'send_snapshot',
       ...palmLabTestFeeField,
       snapshotHit: true,
-    })), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData), { synthesizePalmsBasis: !estDataBlocksTreeShrubSnapshotBasis(estData) });
+    }, estimate, estData))), estimate, estData), anchoredTreeShrubPalmCount(snapshotBundle, estData), { synthesizePalmsBasis: !estDataBlocksTreeShrubSnapshotBasis(estData) });
   }
 
   // A sent snapshot above is a frozen customer promise. Recomputed engine
@@ -31452,7 +31484,7 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
     // Stamped after finalize for the same reason as the snapshot path; a
     // cache entry written before this deploy must never serve a stale count.
     return stampTreeShrubPalmCount(
-      finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount({ ...cached, cacheHit: true })), estimate, estData),
+      finalizePricingBundle(withChoiceOneTimePrice(withManualDiscount({ ...repairFallbackPerApplicationBundle(cached, estimate, estData), cacheHit: true })), estimate, estData),
       anchoredTreeShrubPalmCount(cached, estData),
     );
   }
@@ -31697,7 +31729,7 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
       storedOneTimeBreakdown,
       Number(PEST.initialFee || 99) || 99,
     );
-    const payload = stampTreeShrubPalmCount(finalizePricingBundle(withManualDiscount({
+    const payload = stampTreeShrubPalmCount(finalizePricingBundle(withManualDiscount(repairFallbackPerApplicationBundle({
       ...(legacyLawnRequote
         ? { quoteRequired: true, quoteRequiredReason: 'legacy_lawn_pricing_requote' }
         : {}),
@@ -31722,7 +31754,7 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
       ...palmLabTestFeeField,
       oneTimeBreakdown: storedOneTimeBreakdown,
       fallback: 'no_engine_inputs',
-    }), estimate, estData), treeShrubPalmCountForEstData(estData));
+    }, estimate, estData)), estimate, estData), treeShrubPalmCountForEstData(estData));
     setEstimatePricingCache(estimate, payload);
     return payload;
   }
@@ -31962,6 +31994,14 @@ const estimatePdfLimiter = rateLimit({
   message: { error: 'Too many download requests. Please try again shortly.' },
 });
 
+async function publicPdfBillingWithMode(documentEstimate, documentBilling) {
+  const { proposalRecurringMode } = require('../services/estimate-proposal-billing');
+  const recurringMode = typeof proposalRecurringMode === 'function'
+    ? await proposalRecurringMode(documentEstimate, documentBilling)
+    : undefined;
+  return recurringMode ? { ...documentBilling, recurringMode } : documentBilling;
+}
+
 router.get('/:token/pdf', estimatePdfLimiter, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -32038,7 +32078,7 @@ router.get('/:token/pdf', estimatePdfLimiter, async (req, res, next) => {
     // Lazy require: pdfkit only loads when a PDF is actually requested.
     const { generateEstimateProposalPDF } = require('../services/pdf/estimate-pdf');
     generateEstimateProposalPDF(documentEstimate, res, {
-      ...documentBilling,
+      ...(await publicPdfBillingWithMode(documentEstimate, documentBilling)),
       ...(withholdRateReviewTerms ? { withholdRateReviewTerms: true } : {}),
       // The recorded acceptance rides the fallback too (pre-push Codex P1):
       // a downloaded accepted document must never omit its record.
@@ -33494,12 +33534,12 @@ async function composeEstimateDataPayload(estimate, {
       try {
         const { normalizeProposal, computeProposalTotals } = require('../services/estimate-proposal');
         const {
-          proposalCarriesPlanTerms, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRowTermsScope,
+          proposalCarriesPlanTerms, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRecurringMode, proposalRowTermsScope,
           resolveProposalBillingContext,
         } = require('../services/estimate-proposal-billing');
         const proposalBilling = await resolveProposalBillingContext(estimate);
         const proposalForView = normalizeProposal(estimate, {
-          recurringMode: proposalBilling?.billsPerApplication === true ? 'per_application' : 'legacy',
+          recurringMode: await proposalRecurringMode(estimate, proposalBilling),
           livePricing: proposalBilling?.livePricing || null,
         });
         const proposalNoGuaranteeClaims = proposalMakesNoGuaranteeClaim(proposalForView, estimate.id);
@@ -34909,6 +34949,7 @@ module.exports.refuseFrozenRestartMutation = refuseFrozenRestartMutation;
 module.exports.frozenOfferRefusal = frozenOfferRefusal;
 module.exports.frozenOfferFrequencyRefusal = frozenOfferFrequencyRefusal;
 module.exports.acceptVisitEstimatedPrice = acceptVisitEstimatedPrice;
+module.exports.repairFallbackPerApplicationBundle = repairFallbackPerApplicationBundle;
 // GATE_ESTIMATE_DUE_FIRST_VISIT: the accept invoice's later due date, on its own line for the unit test.
 module.exports.acceptInvoiceVisitDueDate = acceptInvoiceVisitDueDate;
 module.exports.selectTierCeiling = selectTierCeiling;
