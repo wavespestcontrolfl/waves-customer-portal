@@ -194,7 +194,7 @@ export default function AdsResultsCard() {
         <h2 className="m-0 text-18 font-medium text-ink-primary">Ad results</h2>
         <div role="group" aria-label="Period" className="flex flex-wrap gap-2">
           {PERIODS.map((p) => (
-            <Button key={p} density="comfortable" variant="secondary" aria-pressed={p === period} onClick={() => setPeriod(p)} className="px-3">
+            <Button key={p} density="comfortable" aria-pressed={p === period} onClick={() => setPeriod(p)} className="px-3">
               {p.replace("d", " days")}
             </Button>
           ))}
