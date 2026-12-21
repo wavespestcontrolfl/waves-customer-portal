@@ -217,7 +217,6 @@ export default function DashboardPageV2() {
           crossSell={crossSell}
           opsMetrics={opsMetrics}
           revenueOverview={revenueOverview}
-          isMobile={isMobile}
           {...kpiStripProps}
         />
       )}

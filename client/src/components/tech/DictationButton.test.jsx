@@ -42,14 +42,16 @@ describe("DictationButton", () => {
     render(<DictationButton onAppend={onAppend} title="Dictate" />);
 
     const button = screen.getByRole("button", { name: "Dictate" });
+    expect(button).toHaveClass("ui-mic");
+    expect(button.style.getPropertyValue("--mic-size")).toBe("44px");
+    expect(button.querySelector('svg[aria-hidden="true"]')).toBeInTheDocument();
     fireEvent.click(button);
 
     const instance = FakeSpeechRecognition.instances[0];
     expect(instance.start).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("button", { name: "Stop dictation" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    const activeButton = screen.getByRole("button", { name: "Stop dictation" });
+    expect(activeButton).toHaveClass("ui-mic");
+    expect(activeButton).toHaveAttribute("aria-pressed", "true");
 
     // The browser ends the session on its own after a pause — it must restart.
     act(() => instance.onend());

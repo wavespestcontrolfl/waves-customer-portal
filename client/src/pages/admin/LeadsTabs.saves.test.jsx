@@ -276,10 +276,11 @@ describe('links and load errors', () => {
 
   it('Follow-Up does not report another tab failing to load', async () => {
     answers = [['/sources', () => refused('Sources are down', 500)]];
-    mount('/admin/pipeline?leadsTab=followup');
+    const followup = mount('/admin/pipeline?leadsTab=followup');
     await waitFor(() => expect(calls.some(({ path }) => path.endsWith('/sources'))).toBe(true));
     expect(screen.queryByText(/Pipeline data failed to load/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Sources' }));
+    followup.unmount();
+    mount('/admin/pipeline?leadsTab=sources');
     expect(await screen.findByText(/Sources are down/)).toBeVisible();
   });
 });

@@ -14,7 +14,6 @@ let posts;
 beforeEach(() => {
   posts = [];
   localStorage.setItem('waves_admin_token', 'test-token');
-  vi.stubGlobal('alert', vi.fn());
   vi.stubGlobal('fetch', vi.fn(async (input, options = {}) => {
     const path = new URL(String(input), 'http://localhost').pathname;
     const json = (data) => ({ ok: true, json: async () => data });
@@ -54,7 +53,7 @@ it('Sync from Bouncie sends no dates and reports the range the server synced', a
   render(<MileageTab />);
   await screen.findByText(/No mileage entries yet/);
   fireEvent.click(screen.getByRole('button', { name: /Sync from Bouncie/ }));
-  await waitFor(() => expect(alert).toHaveBeenCalled());
+  await screen.findByRole('dialog', { name: 'Confirmation' });
   expect(posts).toEqual([{ path: '/api/admin/tax/mileage/sync-bouncie', body: undefined }]);
-  expect(alert.mock.calls[0][0]).toMatch(/^Bouncie sync \(2026-10-25 to 2026-10-31\): 2 trips imported/);
+  expect(screen.getByRole('dialog')).toHaveTextContent(/^Bouncie sync \(2026-10-25 to 2026-10-31\): 2 trips imported/);
 });

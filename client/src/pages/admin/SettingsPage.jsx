@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { hasLeaveGuards } from "../../lib/navigation-guard";
 import React, { useState, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -20,7 +22,8 @@ import CostCardsSection from "./CostCardsSection";
 import TokensTab from "./knowledge-base/TokensTab";
 import { trackAdminPageView } from "../../lib/adminUsage";
 import { handleAdminUnauthorized } from "../../lib/adminAuth";
-import { confirmLeaveIfGuarded, registerLeaveGuard } from "../../lib/navigation-guard";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { formatETDate, formatETDateTime } from "../../lib/timezone";
 import { DEFAULT_KPI_TARGETS } from "@kpi-targets";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
@@ -78,24 +81,6 @@ function adminFetch(path, options = {}) {
     }
     return data;
   });
-}
-
-function useUnsavedLeaveGuard(isDirty) {
-  useEffect(() => {
-    if (!isDirty) return undefined;
-    const unregister = registerLeaveGuard(() =>
-      window.confirm("You have unsaved changes. Leave without saving?"),
-    );
-    const handleBeforeUnload = (event) => {
-      event.preventDefault();
-      event.returnValue = "";
-    };
-    window.addEventListener("beforeunload", handleBeforeUnload);
-    return () => {
-      unregister();
-      window.removeEventListener("beforeunload", handleBeforeUnload);
-    };
-  }, [isDirty]);
 }
 
 function useSnapshotLeaveGuard(value, savedSnapshot) {
@@ -247,10 +232,9 @@ export default function SettingsPage() {
   // Bumped by "Try again" when the profile read failed; reruns the reads below.
   const [profileAttempt, setProfileAttempt] = useState(0);
   // ?tab=X deep-links from the mobile Settings surface land on the right tab.
-  const initialTab = VALID_TABS.includes(searchParams.get("tab"))
-    ? searchParams.get("tab")
-    : "general";
+  const initialTab = VALID_TABS.includes(searchParams.get("tab")) ? searchParams.get("tab") : "general";
   const [tab, setTab] = useState(initialTab);
+  const { ask, dialog } = useAdminDialogs(tab);
 
   // Desktop sub-tab switches are state-only (no URL change), so the
   // AdminLayoutV2 route beacon can't see them — record the leaf visit
@@ -261,12 +245,12 @@ export default function SettingsPage() {
   // RENDERED leaf without depending on `tab` state.
   const tabRef = useRef(initialTab);
 
-  const selectTab = (leafKey, { force = false } = {}) => {
+  const selectTab = async (leafKey, { force = false } = {}) => {
     // Clicking the already-active leaf (or its parent group) changes
     // nothing rendered — record nothing, matching the shell's no-op
     // guards, or idle re-clicks inflate the leaf counts.
     if (leafKey === tab) return;
-    if (!force && !confirmLeaveIfGuarded()) return;
+    if (!force && hasLeaveGuards() && !(await ask("You have unsaved changes. Leave without saving?", { confirmLabel: "Discard changes" }))) return;
     setTab(leafKey);
     tabRef.current = leafKey;
     trackSettingsTab(leafKey);
@@ -358,11 +342,11 @@ export default function SettingsPage() {
   // and by then the leaf would have mounted and fired its owner-only read.
   const shownTab = !isAdminRole && OWNER_ONLY_SETTINGS_LEAVES.includes(tab) ? "general" : tab;
   const Panel = SETTINGS_PANELS[shownTab];
-  const activeGroup =
-    visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
+  const activeGroup = visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary staff-settings">
+      {dialog}
       <AdminCommandHeader
         variant="workspace"
         title="Settings"
@@ -1449,6 +1433,7 @@ const LINK_LIBRARY_CATEGORIES = [
 const LINK_LIBRARY_CATEGORY_LABELS = Object.fromEntries(LINK_LIBRARY_CATEGORIES);
 
 function LinkLibraryTab() {
+  const { ask, dialog } = useAdminDialogs();
   const [links, setLinks] = useState(null);
   const [partnerData, setPartnerData] = useState({ partners: [], notifyEnabled: false });
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
@@ -1482,14 +1467,10 @@ function LinkLibraryTab() {
     // A sync that would delete more than the shrinkage cap is refused (a
     // truncated sitemap must not erase the library). After a REAL site
     // restructure the owner confirms once and re-runs with force.
-    if (
-      force &&
-      !window.confirm(
-        "The sitemap now has far fewer pages than the library. Force-sync and delete every stored page no longer in it?",
-      )
-    ) {
-      return;
-    }
+    if (force && !(await ask(
+      "The sitemap now has far fewer pages than the library. Force-sync and delete every stored page no longer in it?",
+      { confirmLabel: "Force sync" },
+    ))) return;
     setSyncing(true);
     setNotice(null);
     try {
@@ -1554,6 +1535,7 @@ function LinkLibraryTab() {
 
   return (
     <div className="space-y-5">
+      {dialog}
       <Card>
         <CardHeader className="flex flex-wrap items-center justify-between gap-3">
           <CardTitle>Link library</CardTitle>

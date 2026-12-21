@@ -3,10 +3,8 @@ const rateLimit = require('express-rate-limit');
 const router = express.Router();
 const db = require('../models/db');
 const { publicSelectableService } = require('../services/public-services-menu');
-const PipelineManager = require('../services/pipeline-manager');
-const { createDefaultCustomerRows } = require('../services/customer-default-rows');
 const LeadScorer = require('../services/lead-scorer');
-const { resolveLocationFromCandidates, isOfficeCity, findGbpLocationByUtmContent } = require('../config/locations');
+const { findGbpLocationByUtmContent } = require('../config/locations');
 const logger = require('../services/logger');
 const { sendLeadAutoReplyOnce, sendCurrentCustomerQuoteText } = require('../services/lead-auto-reply');
 
@@ -35,7 +33,21 @@ const { properCase } = require('../utils/name-case');
 const { verifyTurnstileToken } = require('../utils/turnstile');
 const { isHoneypotTripped, resolveSubmitHost, isHoldableTokenlessPost } = require('../utils/lead-abuse');
 const { holdUnverifiedLead } = require('../services/lead-unverified-hold');
-const { rejectOutOfAreaLeadIfApplicable, inferredLeadZipCity } = require('../services/lead-service-area-guard');
+const { rejectOutOfAreaLeadIfApplicable } = require('../services/lead-service-area-guard');
+const {
+  normalizeLeadWebhookPhone,
+  buildSmsUnavailableNote,
+  formatSmsUnavailableSentence,
+  normalizeWalkupTechId,
+  resolveWalkupTech,
+  resolveWalkupLeadSourceId,
+  walkupBellSource,
+  resolveLeadCityAndLocation,
+  findExistingCustomerByPhone,
+  isRepeatFormFromLead,
+  buildExistingCustomerLeadUpdates,
+  createLeadCustomer,
+} = require('../services/lead-webhook-intake');
 const {
   blockIfAutomatedEstimateDuplicate,
   withAutomatedEstimatePhoneLock,
@@ -447,16 +459,7 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
     // the existing-customer update path, which fills from the submitted
     // address only (no marketing-page area).
     //
-    // Order: parsed city → a *routable* source area → ZIP city → raw area. A
-    // non-city source area ("SW Florida" for the brand-wide lawn domain, or
-    // arbitrary Google Ads utm_content) must lose to the ZIP city — storing it
-    // would mislabel the city and break downstream city-based routing.
-    const zipCity = inferredLeadZipCity(normalizedAddress.zip);
-    const resolvedCity = normalizedAddress.city
-      || (isOfficeCity(leadSource.area) ? leadSource.area : '')
-      || zipCity
-      || leadSource.area
-      || '';
+    const { zipCity, resolvedCity, location } = resolveLeadCityAndLocation({ normalizedAddress, leadSource });
 
     const normalizedPhone = normalizeLeadWebhookPhone(rawPhone);
     if (!normalizedPhone) {
@@ -475,12 +478,8 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       fallbackId: baseLeadSourceId,
     });
 
-    // Check for existing customer. Archived (soft-deleted) rows keep their
-    // phone, so they must not match: an archived customer's submission has to
-    // take the new-lead path (lead row, bell) instead of writing a note onto a
-    // row no admin list shows. Same filter as findAccountByContact and
-    // attachOpenCallLeadByPhone.
-    const existing = await db('customers').where({ phone: phoneFormatted }).whereNull('deleted_at').first();
+    // Check for existing customer (non-deleted only).
+    const existing = await findExistingCustomerByPhone(phoneFormatted);
 
     // Dedup: if this customer already submitted a form within the last 5 minutes,
     // skip the heavy notification work below. Protects against accidental
@@ -507,13 +506,6 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
 
     let customer;
     let isNewCustomer = false;
-    // Resolve the office from the best routable signal: the structured city,
-    // then the source area, then the ZIP-derived city — skipping any that
-    // aren't a known office city. This recovers location for a ZIP-derived
-    // city (34219 -> Parrish on a main-site lead with no area) without letting
-    // a real-but-unmapped Places city (e.g. "Rotonda West") shadow a known
-    // source area (e.g. a Venice spoke). Falls back to the Bradenton default.
-    const location = resolveLocationFromCandidates([normalizedAddress.city, leadSource.area, zipCity]);
 
     if (existing) {
       customer = existing;
@@ -552,59 +544,28 @@ router.post('/', leadWebhookIpLimiter, leadWebhookPhoneLimiter, async (req, res)
       logger.info(`Lead webhook: existing customer ${existing.id} submitted form${isDuplicateSubmission ? ' (duplicate within 5min — skipping notifications)' : ''}`);
     } else {
       isNewCustomer = true;
-      // Create new customer
-      const code = 'WAVES-' + Array.from({ length: 4 }, () => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 32)]).join('');
-
-      // Account layer: attach-or-create so the new lead profile is
-      // login-complete (portal refresh sessions FK customer_accounts).
-      // Lazy require: admin-customers is a route module (load-cycle risk).
-      const { ensureCustomerAccount } = require('./admin-customers');
-      const account = await ensureCustomerAccount(db, {
+      const created = await createLeadCustomer({
         firstName,
         lastName,
-        phone: phoneFormatted,
+        phoneFormatted,
         email: email || null,
-        exactUsPhone: true,
-      });
-      const [newCust] = await db('customers').insert({
-        account_id: account.accountId,
-        is_primary_profile: !account.existingCustomer,
-        profile_label: account.existingCustomer ? 'Additional property' : 'Primary',
-        first_name: firstName, last_name: lastName,
-        phone: phoneFormatted, email: email || null,
-        address_line1: address || '',
-        address_line2: normalizedAddress.line2 || null,
+        addressLine1: address || '',
+        addressLine2: normalizedAddress.line2 || null,
         city: resolvedCity,
         state: normalizedAddress.state || 'FL',
         zip: normalizedAddress.zip || '',
-        referral_code: code,
-        lead_source: leadSource.source,
-        lead_source_detail: leadSource.detail,
-        lead_source_channel: leadSource.channel,
-        lead_source_area: leadSource.area,
-        utm_data: JSON.stringify({ source: utmSource, medium: utmMedium, campaign: utmCampaign, term: utmTerm, content: utmContent, pageUrl, landingUrl, formId, formName }),
-        landing_page_url: landingUrl || pageUrl,
-        form_id: formId,
-        nearest_location_id: location.id,
-        pipeline_stage: 'new_lead',
-        pipeline_stage_changed_at: new Date(),
-        last_contact_date: new Date(),
-        last_contact_type: 'form_submission',
-        member_since: etDateString(),
-        waveguard_tier: null,
-      }).returning('*');
-      customer = newCust;
-
-      await createDefaultCustomerRows(db, customer.id);
-
-      await db('customer_interactions').insert({
-        customer_id: customer.id, interaction_type: 'note',
-        subject: `New lead from ${leadSource.detail || leadSource.source}`,
-        body: `${signHostNote ? `${signHostNote}. ` : ''}${quizNote ? `${quizNote}. ` : ''}Form: ${formName || formId || 'unknown'}. Page: ${pageUrl || 'unknown'}. Address: ${fullAddress || 'not provided'}.${additionalPropertiesNote ? ` ${additionalPropertiesNote}.` : ''}${walkupTechNote ? ` ${walkupTechNote}.` : ''}`,
-        metadata: JSON.stringify({ leadSource, formId, address: normalizedAddress }),
+        leadSource,
+        utmData: { source: utmSource, medium: utmMedium, campaign: utmCampaign, term: utmTerm, content: utmContent, pageUrl, landingUrl, formId, formName },
+        landingPageUrl: landingUrl || pageUrl,
+        formId,
+        locationId: location.id,
+        interactionNote: {
+          subject: `New lead from ${leadSource.detail || leadSource.source}`,
+          body: `${signHostNote ? `${signHostNote}. ` : ''}${quizNote ? `${quizNote}. ` : ''}Form: ${formName || formId || 'unknown'}. Page: ${pageUrl || 'unknown'}. Address: ${fullAddress || 'not provided'}.${additionalPropertiesNote ? ` ${additionalPropertiesNote}.` : ''}${walkupTechNote ? ` ${walkupTechNote}.` : ''}`,
+          metadata: { leadSource, formId, address: normalizedAddress },
+        },
       });
-
-      await PipelineManager.onEvent(customer.id, 'lead_created');
+      customer = created.customer;
     }
 
     estimateAutomationReadiness = applyLeadEstimateAutomationGate(evaluateLeadEstimateAutomationReadiness({
@@ -1823,46 +1784,6 @@ function normalizeSignHost(value) {
   return Array.from(cleaned).slice(0, SIGN_HOST_MAX_LENGTH).join('').trim();
 }
 
-const WALKUP_TECH_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const WALKUP_PRESERVE_NON_PRINT_SOURCES = new Set([
-  'google_ads', 'facebook', 'google_business',
-]);
-
-function normalizeWalkupTechId(value) {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return WALKUP_TECH_UUID_RE.test(trimmed) ? trimmed.toLowerCase() : null;
-}
-
-async function resolveWalkupTech(techId) {
-  if (!techId) return null;
-  try {
-    const row = await db('technicians')
-      .where({ id: techId, active: true })
-      .first('id', 'name');
-    return row ? { id: row.id, name: row.name } : null;
-  } catch (err) {
-    logger.warn(`[lead-webhook] walkup tech lookup failed: ${err.message}`);
-    return null;
-  }
-}
-
-async function resolveWalkupLeadSourceId({ walkupTech, utmSource, leadSource, fallbackId }) {
-  const isWalkup = Boolean(walkupTech) || String(utmSource || '').trim().toLowerCase() === 'tech_walkup';
-  const sourceKey = leadSource?.source;
-  const preserveExisting = WALKUP_PRESERVE_NON_PRINT_SOURCES.has(sourceKey) || Boolean(printSourceByKey(sourceKey));
-  if (!isWalkup || preserveExisting) return fallbackId;
-  try {
-    const row = await db('lead_sources')
-      .where({ channel: 'field_observation', is_active: true })
-      .first('id');
-    return row?.id || fallbackId;
-  } catch (err) {
-    logger.warn(`[lead-webhook] walkup lead source lookup failed: ${err.message}`);
-    return fallbackId;
-  }
-}
-
 async function resolveUnverifiedHoldAttribution(heldIntake) {
   const walkupTech = await resolveWalkupTech(heldIntake.walkupTechId);
   const baseLeadSourceId = await resolveLeadSourceId(heldIntake.leadSource, heldIntake.utmContent);
@@ -1873,16 +1794,6 @@ async function resolveUnverifiedHoldAttribution(heldIntake) {
     fallbackId: baseLeadSourceId,
   });
   return { walkupTech, leadSourceId };
-}
-
-function walkupBellSource({ walkupTech, quiz, leadSource }) {
-  const qName = quizName(quiz);
-  if (qName) return qName;
-  if (walkupTech) {
-    const first = String(walkupTech.name || '').trim().split(/\s+/)[0] || 'tech';
-    return `Walk-up QR (${first})`;
-  }
-  return leadSource.detail || leadSource.source;
 }
 
 // Keys of a lead's extracted_data that the intake owns. The AI triage may
@@ -2371,123 +2282,9 @@ async function settleLeadResponseAgentRun({ agentConfigured, smsEligible = true,
 // Agent's personalized SMS can share the same once-per-phone claim
 // (claimLeadFirstTouch, owner ruling 2026-09-26 — see lead-response-tools.js).
 
-// Normalize a website lead phone without blindly forcing non-US numbers into
-// "+1". Overseas vacation-home owners submit numbers in "+44 7700 900123",
-// "0044 7700 900123", "44 7700 900123", or trunk-zero ("07700 900123") form.
-// Taking the last 10 digits and prepending "+1" turns those into impossible US
-// numbers that fail Twilio with 21211. Store them cleanly, accept the lead,
-// and set isSmsEligible=false so US 10DLC automation skips SMS and falls back
-// to email + admin alert.
-function normalizeLeadWebhookPhone(rawValue) {
-  const trimmed = String(rawValue || '').trim();
-  const digits = trimmed.replace(/\D/g, '');
-  if (!digits) return null;
-
-  if (trimmed.startsWith('+')) {
-    if (digits.length < 8 || digits.length > 15) return null;
-    const phoneFormatted = `+${digits}`;
-    const isUsNanp = /^1\d{10}$/.test(digits);
-    return {
-      phoneFormatted,
-      isSmsEligible: isUsNanp && isValidNanpNumber(phoneFormatted),
-      isInternational: !isUsNanp,
-    };
-  }
-
-  if (trimmed.startsWith('00') && /^00[1-9]\d{7,14}$/.test(digits)) {
-    const intlDigits = digits.slice(2);
-    const phoneFormatted = `+${intlDigits}`;
-    const isUsNanp = /^1\d{10}$/.test(intlDigits);
-    return {
-      phoneFormatted,
-      isSmsEligible: isUsNanp && isValidNanpNumber(phoneFormatted),
-      isInternational: !isUsNanp,
-    };
-  }
-
-  if (digits.length === 10 && digits[0] !== '0') {
-    const phoneFormatted = `+1${digits}`;
-    return {
-      phoneFormatted,
-      isSmsEligible: isValidNanpNumber(phoneFormatted),
-      isInternational: false,
-    };
-  }
-  if (digits.length === 11 && digits[0] === '1') {
-    const phoneFormatted = `+${digits}`;
-    return {
-      phoneFormatted,
-      isSmsEligible: isValidNanpNumber(phoneFormatted),
-      isInternational: false,
-    };
-  }
-  if (digits.length >= 11 && digits.length <= 15 && /^[2-9]/.test(digits)) {
-    return {
-      phoneFormatted: `+${digits}`,
-      isSmsEligible: false,
-      isInternational: true,
-    };
-  }
-  if (digits.length >= 10 && digits.length <= 15) {
-    return {
-      phoneFormatted: digits,
-      isSmsEligible: false,
-      isInternational: digits[0] === '0',
-    };
-  }
-  return null;
-}
-
-function buildSmsUnavailableNote({ isSmsEligible, isInternational, email }) {
-  if (isSmsEligible) return null;
-  const reason = isInternational ? 'Non-US phone (SMS skipped)' : 'Invalid US phone for SMS (SMS skipped)';
-  const action = email ? 'follow up by email on lead record' : 'check phone on lead record';
-  return `${reason} — ${action}`;
-}
-
-function formatSmsUnavailableSentence(note) {
-  return note ? ` ${note}.` : '';
-}
-
-// determineLeadSource lives in services/lead-source-classify.js (extracted
-// verbatim — see the import above). Re-exported through `_test` below so the
-// existing test surface and callers are unchanged.
-
-// Updates for an EXISTING customers row matched by the public lead webhook.
-// The match is by submitted phone alone from an unauthenticated form — NO
-// proven identity — so contact and location fields (email, address lines,
-// city/state/zip) are never backfilled here: anyone who knows a customer's
-// phone could otherwise point that customer's email at their own inbox and
-// receive invoices, pay links and reports. Only attribution / last-contact /
-// intake-status fields land. Existing customers return before the leads
-// insert, so the submitted contact details reach staff via the 'Form
-// submission (existing customer)' interaction note's metadata instead.
-// Same rule as /public/quote/calculate.
-function buildExistingCustomerLeadUpdates({ existing, leadSource }) {
-  const updates = { last_contact_date: new Date(), last_contact_type: 'form_submission' };
-  if (!existing.lead_source) updates.lead_source = leadSource.source;
-  if (!existing.lead_source_detail) updates.lead_source_detail = leadSource.detail;
-  // A repeat form from a lead keeps an open intake state: clearing it dropped
-  // the lead's next CALL / TEXT note and its draft quote (2026-10-15: a lead
-  // sent the form again 29 s before replying TEXT).
-  const keepsIntake = isRepeatFormFromLead(existing) && OPEN_INTAKE_STATUSES.includes(existing.lead_intake_status);
-  if (existing.lead_intake_status && !keepsIntake) updates.lead_intake_status = null;
-  return updates;
-}
-
-// Pipeline stages a row holds before it is a customer (the stageMap in
-// services/pipeline-manager.js). Any other stage, or none, is a customer.
-const LEAD_PIPELINE_STAGES = ['new_lead', 'contacted', 'estimate_sent', 'estimate_viewed', 'follow_up', 'lost'];
-// The intake states our lead text opens; lead-intake.js answers the lead's
-// next text from them.
-const OPEN_INTAKE_STATUSES = ['awaiting_service', 'awaiting_address'];
-
-// Owner 2026-10-24, "A: both parts": a form whose phone matches a row that is
-// still a lead comes from that same lead, whose texts still answer our lead
-// text.
-function isRepeatFormFromLead(existing) {
-  return LEAD_PIPELINE_STAGES.includes(existing?.pipeline_stage);
-}
+// Phone normalization, walk-up attribution, existing-customer updates, and
+// new-lead customer creation live in services/lead-webhook-intake.js (re-exported
+// through `_test` below so existing tests stay unchanged).
 
 // One Leads alert for a form from a row that is still a lead. Before, such a
 // form wrote only a note: from Aug 17 to Oct 18 five leads sent the form again

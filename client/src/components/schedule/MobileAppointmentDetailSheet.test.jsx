@@ -129,10 +129,8 @@ describe('MobileAppointmentDetailSheet modal behavior', () => {
       if (options.method === 'PATCH' && String(url).endsWith('/note')) return noteResponse;
       return { ok: true, json: async () => ({}) };
     });
-    const alertMock = vi.fn();
     const onClose = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('alert', alertMock);
     render(
       <MobileAppointmentDetailSheet
         service={{ ...baseService, status: 'completed' }}
@@ -152,7 +150,9 @@ describe('MobileAppointmentDetailSheet modal behavior', () => {
       resolveNote({ ok: false, json: async () => ({ error: 'offline' }) });
       await noteResponse;
     });
-    await waitFor(() => expect(alertMock).toHaveBeenCalledWith('Failed to save note: offline'));
+    await screen.findByText('Failed to save note: offline');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByText('Failed to save note: offline')).toBeNull());
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog', { name: 'Appointment details' })).toBeTruthy();
     vi.unstubAllGlobals();
@@ -489,7 +489,6 @@ describe('mobile access to appointment availability', () => {
       return { ok: true, json: async () => ({ success: true }) };
     });
     vi.stubGlobal('fetch', fetchMock);
-    vi.stubGlobal('alert', vi.fn());
     try {
       render(<MobileAppointmentDetailSheet service={{ ...baseService, status: 'confirmed' }} onBillingChanged={vi.fn()} onClose={vi.fn()} />);
       fireEvent.change(screen.getByRole('textbox', { name: 'Appointment note' }), { target: { value: 'Gate unlocked by owner' } });
@@ -499,7 +498,8 @@ describe('mobile access to appointment availability', () => {
       if (noteSaves) {
         expect(await screen.findByRole('button', { name: 'Complete visit' })).toBeTruthy();
       } else {
-        await waitFor(() => expect(globalThis.alert).toHaveBeenCalled());
+        await screen.findByText('Failed to save note: offline');
+        await act(async () => fireEvent.click(screen.getByRole('button', { name: 'OK' })));
         expect(screen.queryByRole('button', { name: 'Complete visit' })).toBeNull();
         expect(screen.getByRole('textbox', { name: 'Appointment note' }).value).toBe('Gate unlocked by owner');
       }
@@ -708,11 +708,11 @@ describe('Customer row navigation', () => {
   });
 
   it('keeps the appointment and note open when saving fails', async () => {
-    vi.stubGlobal('alert', vi.fn());
     const row = renderCustomerRow({ save: () => ({ ok: false, status: 500, json: async () => ({ error: 'offline' }) }) });
     fireEvent.change(screen.getByLabelText('Appointment note'), { target: { value: 'Gate jammed' } });
     fireEvent.click(row);
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Failed to save note: offline'));
+    await screen.findByText('Failed to save note: offline');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'OK' })));
     expect(screen.getByTestId('location-spy').textContent).toBe('/admin/dispatch');
     expect(screen.getByLabelText('Appointment note').value).toBe('Gate jammed');
   });

@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from 'react';
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { Button } from '../ui/Button';
 
 // Pre-visit agreement heads-up for the appointment detail sheet.
@@ -67,12 +69,22 @@ function ResendNotice({ notice }) {
   );
 }
 
-function ResendButton({ contract, busy, onResend }) {
-  return (
-    <Button density="touch" className="mt-3 w-full" disabled={busy} onClick={() => onResend(contract)}>
+function ResendButton({ contract, busy, onResend, needsConfirmation }) {
+  const { ask, dialog } = useAdminDialogs(contract.id);
+  async function requestResend() {
+    const label = contract.title || 'this service agreement';
+    if (needsConfirmation && !(await ask(
+      `Email a fresh signing link for "${label}" to ${contract.recipientEmailHint || 'the customer on file'}?`,
+      { title: 'Resend signing link?', confirmLabel: 'Email link' },
+    ))) return;
+    onResend(contract);
+  }
+  return <>
+    <Button density="touch" className="mt-3 w-full" disabled={busy || Boolean(dialog)} onClick={requestResend}>
       {busy ? 'Sending signing link…' : 'Resend signing link'}
     </Button>
-  );
+    {dialog}
+  </>;
 }
 
 function useVisitAgreementState({ serviceId, adminFetch, externalInfo }) {
@@ -93,8 +105,6 @@ function useVisitAgreementState({ serviceId, adminFetch, externalInfo }) {
 
   const sendResend = async (contract) => {
     if (!contract?.id || !serviceId || !adminFetch) return;
-    const label = contract.title || 'this service agreement';
-    if (!window.confirm(`Email a fresh signing link for "${label}" to ${contract.recipientEmailHint || 'the customer on file'}?`)) return;
     setResendingId(contract.id);
     setNotice(null);
     try {
@@ -133,6 +143,10 @@ function resolveBannerProps(props, state) {
 }
 
 export default function VisitAgreementBanner(props) {
+  return <AgreementBanner key={props.serviceId} {...props} />;
+}
+
+function AgreementBanner(props) {
   const state = useVisitAgreementState({ serviceId: props.serviceId, adminFetch: props.adminFetch, externalInfo: props.agreementInfo });
   if (!state.agreementInfo || state.agreementInfo.status === 'ok') return null;
   const { contracts, primary, resendHandler, resendingId, resendNotice, canResend } = resolveBannerProps(props, state);
@@ -153,7 +167,8 @@ export default function VisitAgreementBanner(props) {
           Recipient: {primary.recipientEmailHint}
         </div>
       )}
-      {canResend && <ResendButton contract={primary} busy={resendingId === primary.id} onResend={resendHandler} />}
+      {canResend && <ResendButton key={JSON.stringify([primary.id, primary.recipientEmailHint, primary.title, !!props.onResend])}
+        needsConfirmation={!props.onResend} contract={primary} busy={resendingId === primary.id} onResend={resendHandler} />}
       <ResendNotice notice={resendNotice} />
     </div>
   );

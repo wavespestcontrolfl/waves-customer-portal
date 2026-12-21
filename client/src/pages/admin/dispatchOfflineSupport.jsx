@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect } from 'react';
 import {
   etDateString,
@@ -119,11 +120,9 @@ export async function fetchScheduleWithOfflineFallback({ date, staffId, role, lo
   }
 }
 
-export function blockOfflineEnRoute() {
+export function blockOfflineEnRoute(notify) {
   if (!isBrowserOffline()) return false;
-  if (typeof window !== 'undefined' && typeof window.alert === 'function') {
-    window.alert(offlineBlockMessage('en_route'));
-  }
+  notify(offlineBlockMessage('en_route'), { title: 'Offline', confirmLabel: 'OK', cancelLabel: null });
   return true;
 }
 

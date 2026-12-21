@@ -72,6 +72,7 @@ describe('AdsResultsCard', () => {
     await screen.findByText('Test Campaign A');
     expect(globalThis.fetch.mock.calls[0][0]).toContain('/admin/ads/results?period=90d');
     expect(screen.queryByText('Oct 1, 2026')).toBeNull();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show days for Test Campaign A' }));
     expect(screen.getByText('Oct 1, 2026')).toBeInTheDocument();
   });
@@ -152,26 +153,26 @@ describe('AdsResultsCard', () => {
     expect(screen.getByText(/net payments and deposits after refunds, from lead day through day 90/i)).toBeInTheDocument();
     expect(screen.getByText(/First staff contact excludes automation/i)).toBeInTheDocument();
 
-    const searchRow = screen.getByRole('button', { name: 'Show days for Search Local' }).closest('tr');
+    const searchRow = screen.getByRole('button', { name: 'Show days for Search Local' }).parentElement;
     expect(within(searchRow).getByText('$450.00')).toBeInTheDocument();
     expect(within(searchRow).getByText('Within 15m: 2 · Later: 1')).toBeInTheDocument();
     expect(within(searchRow).getByText('None verified: 1 · Unknown: 2')).toBeInTheDocument();
 
-    const lsaRow = screen.getByRole('button', { name: 'Show days for (no campaign) · Google LSA' }).closest('tr');
+    const lsaRow = screen.getByRole('button', { name: 'Show days for (no campaign) · Google LSA' }).parentElement;
     expect(within(lsaRow).getByText('$90.00')).toBeInTheDocument();
     expect(within(lsaRow).getByText('Within 15m: 0 · Later: 0')).toBeInTheDocument();
     expect(within(lsaRow).getByText('None verified: 2 · Unknown: 0')).toBeInTheDocument();
 
-    const fbRow = screen.getByRole('button', { name: 'Show days for (no campaign) · Facebook' }).closest('tr');
+    const fbRow = screen.getByRole('button', { name: 'Show days for (no campaign) · Facebook' }).parentElement;
     expect(within(fbRow).getByText('No leads')).toBeInTheDocument();
 
-    const totalsRow = screen.getByText('All campaigns').closest('tr');
+    const totalsRow = screen.getByText('All campaigns').parentElement;
     expect(within(totalsRow).getByText('$540.00')).toBeInTheDocument();
     expect(within(totalsRow).getByText('Within 15m: 2 · Later: 1')).toBeInTheDocument();
     expect(within(totalsRow).getByText('None verified: 3 · Unknown: 2')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show days for Search Local' }));
-    const oct2Row = screen.getByText('Oct 2, 2026').closest('tr');
+    const oct2Row = screen.getByText('Oct 2, 2026').parentElement;
     expect(within(oct2Row).getByText('$125.00')).toBeInTheDocument();
     expect(within(oct2Row).getByText('Within 15m: 0 · Later: 0')).toBeInTheDocument();
     expect(within(oct2Row).getByText('None verified: 1 · Unknown: 1')).toBeInTheDocument();
@@ -196,17 +197,17 @@ describe('AdsResultsCard', () => {
     render(<AdsResultsCard />);
     await screen.findByText('Partial Timing');
 
-    const campaignRow = screen.getByRole('button', { name: 'Show days for Partial Timing' }).closest('tr');
+    const campaignRow = screen.getByRole('button', { name: 'Show days for Partial Timing' }).parentElement;
     expect(within(campaignRow).getByText('Timing unavailable')).toBeInTheDocument();
     expect(within(campaignRow).queryByText(/Within 15m:/)).toBeNull();
 
-    const totalsRow = screen.getByText('All campaigns').closest('tr');
+    const totalsRow = screen.getByText('All campaigns').parentElement;
     expect(within(totalsRow).getByText('Timing unavailable')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Show days for Partial Timing' }));
-    const oct1Row = screen.getByText('Oct 1, 2026').closest('tr');
+    const oct1Row = screen.getByText('Oct 1, 2026').parentElement;
     expect(within(oct1Row).getByText('Within 15m: 2 · Later: 0')).toBeInTheDocument();
-    const oct2Row = screen.getByText('Oct 2, 2026').closest('tr');
+    const oct2Row = screen.getByText('Oct 2, 2026').parentElement;
     expect(within(oct2Row).getByText('Timing unavailable')).toBeInTheDocument();
   });
 });

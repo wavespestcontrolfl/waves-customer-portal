@@ -28,6 +28,7 @@ import useRecords from "../../pages/admin/service-library/useRecords";
 import { cleanSearchInput } from "@search-query";
 import { filterAndRankServices } from "@service-search";
 import { rankDiscounts } from "../../lib/catalog-search";
+import MobileListFilters from "./MobileListFilters";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -419,7 +420,7 @@ function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel
 
 // ── All Services view ───────────────────────────────────────────────────
 // Lists only the categories the shown services use, each with its count.
-function CategoryFilter({ services, value, onChange }) {
+function CategoryFilter({ id, services, value, onChange, ...rest }) {
   const counts = {};
   for (const s of services) {
     const key = s.category || "other";
@@ -432,10 +433,11 @@ function CategoryFilter({ services, value, onChange }) {
   ];
   return (
     <Select
+      id={id}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label="Category"
-      className="mb-3"
+      {...rest}
     >
       <option value="">All Categories ({services.length})</option>
       {keys.map((key) => (
@@ -462,11 +464,58 @@ function useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setEx
   return onAdd;
 }
 
-const STATUS_PARAMS = {
-  active: { is_active: "true" },
-  inactive: { is_active: "false" },
-  archived: { is_archived: "true" },
+// Each status button: what it reads, and which rows fit it. The latest copy of an open service may not.
+const STATUSES = {
+  active: { label: "Active", params: { is_active: "true" }, fits: (s) => s.is_active !== false && !s.is_archived },
+  inactive: { label: "Inactive", params: { is_active: "false" }, fits: (s) => s.is_active === false && !s.is_archived },
+  all: { label: "All", fits: (s) => !s.is_archived },
+  archived: { label: "Archived", params: { is_archived: "true" }, fits: (s) => s.is_archived },
 };
+
+function ServiceListFilters({
+  query, onQueryChange, services, category, onCategoryChange,
+  status, onStatusChange, disabled,
+}) {
+  const activeFilterCount = Number(Boolean(category)) + Number(status !== "active");
+  return (
+    <MobileListFilters
+      className="mb-3"
+      search={query}
+      onSearchChange={onQueryChange}
+      searchLabel="Search All Services"
+      activeFilterCount={activeFilterCount}
+      onClearFilters={() => {
+        onCategoryChange("");
+        if (status !== "active") onStatusChange("active");
+      }}
+      disabled={disabled}
+    >
+      <Field label="Category">
+        <CategoryFilter services={services} value={category} onChange={onCategoryChange} />
+      </Field>
+      <div className="space-y-1.5">
+        <div className="ui-label">Status</div>
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Service status">
+          {Object.entries(STATUSES).map(([key, { label }]) => (
+            <Button
+              key={key}
+              variant="secondary"
+              aria-pressed={status === key}
+              onClick={() => onStatusChange(key)}
+              className={
+                status === key
+                  ? "w-full px-2 waves-pill-selected underline underline-offset-4"
+                  : "w-full px-2"
+              }
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </MobileListFilters>
+  );
+}
 
 function AllServicesView({ onSecondaryNav }) {
   const [query, setQuery] = useState("");
@@ -478,7 +527,8 @@ function AllServicesView({ onSecondaryNav }) {
   const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-service", "Add Service");
   // The list is hidden while it is read, and only the newest read counts, so no editor opens on a
   // copy about to be replaced.
-  const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
+  const { params, fits } = STATUSES[status];
+  const fetchShown = useCallback(() => fetchAllServices(params), [params]);
   const { records: services, loading, error: loadError, reload: load, showSaved } = useRecords(fetchShown);
   const loadLatest = () => {
     setSaving(true);
@@ -504,11 +554,12 @@ function AllServicesView({ onSecondaryNav }) {
   };
 
   const cleanedQuery = cleanSearchInput(query);
+  const shown = services.filter(fits);
   const found = cleanedQuery
-    ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
-    : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    ? filterAndRankServices(shown, cleanedQuery, { includeDescription: true })
+    : shown.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
   // A category none of the shown services has is no filter, so the list always matches the dropdown.
-  const shownCategory = services.some((s) => (s.category || "other") === category) ? category : "";
+  const shownCategory = shown.some((s) => (s.category || "other") === category) ? category : "";
   const inCategory = found.filter((s) => !shownCategory || (s.category || "other") === shownCategory);
   const list = withOpenRecord(services, inCategory, expandedId);
 
@@ -535,37 +586,19 @@ function AllServicesView({ onSecondaryNav }) {
           />{" "}
         </div>
       )}
-      <SearchBar
-        value={query}
-        onChange={setQuery}
-        label="Search All Services"
+      <ServiceListFilters
+        query={query}
+        onQueryChange={setQuery}
+        services={shown}
+        category={shownCategory}
+        onCategoryChange={setCategory}
+        status={status}
+        onStatusChange={(key) => {
+          setStatus(key);
+          setExpandedId(null);
+        }}
+        disabled={saving}
       />
-      <CategoryFilter services={services} value={shownCategory} onChange={setCategory} />
-      <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">
-        {[
-          ["active", "Active"],
-          ["inactive", "Inactive"],
-          ["all", "All"],
-          ["archived", "Archived"],
-        ].map(([key, label]) => (
-          <Button
-            key={key}
-            variant="secondary"
-            aria-pressed={status === key}
-            onClick={() => {
-              setStatus(key);
-              setExpandedId(null);
-            }}
-            className={
-              status === key
-                ? "w-full px-1 waves-pill-selected underline underline-offset-4"
-                : "w-full px-1"
-            }
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
       {loadError ? (
         <div
           role="alert"

@@ -2,11 +2,9 @@ import React from "react";
 import { Sparkline } from "../../../components/dashboard/charts";
 
 // The lane card's activity line: calls per ET bucket (hourly for Today,
-// daily for 7D / 30D) from the server's zero-filled spark series. Zinc
-// stroke — the card's attention state is carried by its stripe and badge,
-// never by the chart.
-
-const ZINC_500 = "#71717A";
+// daily for 7 / 30 days) from the server's zero-filled spark series. The
+// stroke follows the text colour so it reads in light and dark; the lane's
+// attention state is carried by its badge, never by the chart.
 
 export default function LaneSparkline({ spark = [], width = 112, height = 22 }) {
   const series = spark.map((b) => ({ value: b?.calls ?? 0 }));
@@ -14,5 +12,5 @@ export default function LaneSparkline({ spark = [], width = 112, height = 22 }) 
   if (series.length < 2 || total === 0) {
     return <div className="h-[22px] w-[112px] border-b border-dashed border-zinc-200" aria-label="No activity in this window" />;
   }
-  return <Sparkline series={series} width={width} height={height} stroke={ZINC_500} />;
+  return <span className="text-ink-secondary"><Sparkline series={series} width={width} height={height} stroke="currentColor" /></span>;
 }

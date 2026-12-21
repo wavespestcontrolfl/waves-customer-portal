@@ -507,9 +507,9 @@
   }
 }
 
-/* Match native date and time controls to both appointment dialogs. */
+/* Match native date and time controls to the schedule forms. */
 @media not print {
-  html.admin-app[data-admin-theme="dark"] :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"]) {
+  html.admin-app[data-admin-theme="dark"] :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"], [aria-labelledby="schedule-block-modal-title"], .schedule-reminder-form) {
     color-scheme: dark;
   }
 }

@@ -17,14 +17,31 @@ const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
   'components/admin/AccessCodePanels.jsx',
+  'components/admin/ActionSlider.jsx',
+  'components/admin/AdminBellActions.jsx',
+  'components/admin/AdminBellPanel.jsx',
+  'components/admin/AdminCustomerFinder.jsx',
+  'components/admin/AdminFollowThroughCards.jsx',
+  'components/admin/AdminMobileActionSlot.jsx',
+  'components/admin/AdminPageFinder.jsx',
+  'components/admin/AdminSectionNav.jsx',
+  'components/admin/AdminWorkspaceNavigation.jsx',
+  'components/admin/AdsHealthCard.jsx',
+  'components/admin/AdsNegativeKeywordsCard.jsx',
+  'components/admin/AdsResultsCard.jsx',
   'components/admin/CommunityGatesPanel.jsx',
   'components/admin/LeadFollowUpPanel.jsx',
+  'components/admin/PhoneInboxControls.jsx',
   'components/schedule/CalendarViewsV2.jsx',
   'components/schedule/MobileDayStrip.jsx',
   'components/schedule/OpenTimesBox.jsx',
+  'components/schedule/QuickActionMenu.jsx',
   'components/schedule/ServiceSearchResults.jsx',
+  'components/schedule/TimePromiseChoice.jsx',
   'components/techRewards/Scoreboard.jsx',
   'components/techRewards/TechLeanScoreboardCards.jsx',
+  'components/ui/SearchInput.jsx',
+  'components/ui/TableControls.jsx',
   'pages/admin/NeighborhoodGateCodesPage.jsx',
   'pages/admin/PhotoAssessmentDetailSheet.jsx',
   'pages/admin/PhotoAssessmentsPage.jsx',
@@ -33,6 +50,7 @@ const MIGRATED_ADMIN_FILES = [
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');
 const DARK_CSS = readSrc('styles/admin-dark.css');
 const WAVES_CSS = readSrc('styles/admin-waves.css');
+const WORKSPACE_CSS = readSrc('styles/ui-workspace.css');
 
 function codeLines(src) {
   return src
@@ -100,5 +118,10 @@ describe('Waves Admin V2 theme & dark-mode guard (2026-12-19)', () => {
     expect(WAVES_CSS).toContain('.admin-shell-v2 .tech-field .waves-ring-ink');
     expect(WAVES_CSS).toMatch(/@media not print\s*\{[\s\S]*data-admin-theme="dark"/);
     expect(WAVES_CSS).toContain(':not(.tech-field, .tech-field *');
+  });
+
+  it('keeps the shared yellow/ice talk-to-text mic contract in ui-workspace.css', () => {
+    expect(WORKSPACE_CSS).toMatch(/button\.ui-mic\s*\{[^}]*background-color:\s*var\(--waves-gold,[^}]*color:\s*var\(--waves-gold-ink,/);
+    expect(WORKSPACE_CSS).toMatch(/button\.ui-mic\[aria-pressed="true"\]\s*\{[^}]*background-color:\s*var\(--waves-ice,[^}]*color:\s*var\(--waves-ocean,/);
   });
 });

@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { Button, Input, Select, Switch, Textarea, Badge, Card, CardHeader, CardTitle, CardBody } from '../../components/ui';
@@ -391,6 +393,7 @@ function CommercialProposalEditor() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [estimate, setEstimate] = useState(null);
+  const { ask, dialog, inform } = useAdminDialogs(estimate);
   const [saving, setSaving] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [sending, setSending] = useState(false);
@@ -1370,9 +1373,7 @@ function CommercialProposalEditor() {
         // Unpriced rows would be FILTERED from the payload and silently
         // deleted by the reload — surface the server's minimum-price rule
         // instead (codex 1A-ii r3).
-        const incompleteProgram = formRef.current.programsState.find(
-          (row) => !programRowIsPriced(row),
-        );
+        const incompleteProgram = formRef.current.programsState.find((row) => !programRowIsPriced(row));
         if (incompleteProgram) {
           setError(`Program “${incompleteProgram.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52) — fix or remove it.`);
           return false;
@@ -1509,7 +1510,7 @@ function CommercialProposalEditor() {
     const confirmMsg = invoiceMode
       ? `Mark ${estimate?.customerName || 'this proposal'} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. No invoice is created now: each visit is billed once when it is completed, including any one-time work booked on it. The customer is NOT texted and NOT auto-scheduled.`
       : `Mark ${estimate?.customerName || 'this proposal'} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created — bill it from the proposal when ready.`;
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await ask(confirmMsg, { confirmLabel: "Mark won" }))) return;
     setMarkingWon(true);
     try {
       if (dirty) {
@@ -1523,7 +1524,7 @@ function CommercialProposalEditor() {
       const notes = [];
       if (result?.createdCustomer?.id) notes.push('A new customer record was created from the proposal.');
       if (result?.warnings?.length) notes.push(...result.warnings);
-      if (notes.length) window.alert(`Marked won:\n\n${notes.join('\n')}`);
+      if (notes.length) await inform(`Marked won:\n\n${notes.join('\n')}`);
       await reload();
     } catch (e) {
       setError(e.message);
@@ -1568,6 +1569,7 @@ function CommercialProposalEditor() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-5">
+      {dialog}
       {/* Header */}
       <AdminCommandHeader
         title={`Commercial proposal — ${estimate?.customerName || 'Estimate'}`}
@@ -1579,8 +1581,8 @@ function CommercialProposalEditor() {
             size: 'sm',
             variant: 'ghost',
             icon: ArrowLeft,
-            onClick: () => {
-              if (!dirty || window.confirm('Leave this proposal with unsaved changes?')) {
+            onClick: async () => {
+              if (!dirty || (await ask('Leave this proposal with unsaved changes?', { confirmLabel: 'Discard changes' }))) {
                 navigate('/admin/estimates');
               }
             },

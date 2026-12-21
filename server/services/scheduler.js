@@ -8556,7 +8556,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Late-sent bill check failed: ${err.message}`);
     }
-    await require('./card-pause-truncation-check').runScheduledTick(runExclusive);
+    await require('./card-pause-truncation-check').runScheduledTick(runExclusive).finally(() => require('./lawn-report-photo-check').runScheduledTick(runExclusive));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

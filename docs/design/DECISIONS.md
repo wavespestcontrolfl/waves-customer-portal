@@ -3672,3 +3672,23 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 **Known cost** Schedule's five admin sections are about 49px wider than a 390px phone at 16px, so that row scrolls sideways; the selected section is kept in view.
 **Also in this change** The unused `Icon:` entries were removed from the section lists. Social media, Newsletter and Reviews use the shared second row instead of their own yellow icon buttons. The money pages (Recovery, Banking, Taxes) follow the same rule. A short main row spreads across the full width; a second row is centred when it fits.
 **Revisit if** staff miss sections that start off screen on Schedule.
+
+## 2026-12-20 — One current staff admin layout reference
+
+The [admin UI contract](admin-ui-consistency-contract.md) governs new work and refreshes. The older monochrome styling and December 1 typography restrictions remain historical. The [slider rules](admin-ui-consistency-contract.md#sliders) incorporate #9969 and #9974. Section navigation and action rows serve different purposes.
+
+The contract also records the single mobile title (#9787), create placement (#9967, #9973), search and retained filters (#9920, #9971) and shared dictation mic (#9968). Keep the existing workflow when applying these rules. A list that already handles every filter through search or sections needs no extra Filters button.
+
+## 2026-12-20 — Agents: Models back in the section row, "Change model" on each lane card
+
+**Decision** The owner asked for a place to change the model a lane runs on. The Models section already does this (search, provider check, env lines to paste into Railway), but had been direct-link-only since 2026-12-01. It is now the third section in the Agents row (Overview, Runs, Models). Each Overview lane card carries a **Change model** link to `/admin/agents?tab=models&lane=<id>`; the Models section scrolls to that lane, opens its picker once and drops `?lane=`. A locked or fixed-in-code lane opens no picker; its card says why.
+**Supersedes** The 2026-12-01 ruling only where it hid Models from the row. Drafts, Shadow and Dispatch stay direct-link-only.
+**Retained** The Models section never writes: a switch is still a Railway variable change plus restart. Data, endpoints and the picker's provider rules are unchanged.
+**Revisit if** switching from the screen without Railway (a saved setting read at call time) is approved; that is scoped separately.
+
+## 2026-12-21 — Agents Overview: compact lane cards, details in a sheet
+
+**Decision** The owner found the Overview lane cards too wordy on a phone. Each lane is now a compact card (name, status, attention reason, three numbers: Calls, Speed, Errors, and the model name) under the phone-first standard. Tapping a card opens `LaneDetailSheet` with the description, the full metrics, the trend, the model and backup, and two yellow actions: Runs and Change model. Status chips and the time window are 44px Waves-blue selections; the window is three buttons instead of a phone dropdown.
+**Removed** The "Corrections" and "Verified" cells (always a dash, "arrives with verification"), the Cost cell while cost tracking is off, the "N lanes · window" summary line, and the separate "Needs attention" list on the attention filter (each card already shows its reason).
+**Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on chips, dash-with-reason for a metric that has nothing behind it (now in the sheet), and red only for attention.
+**Revisit if** the owner wants cost or verification on the card once those phases send data.
