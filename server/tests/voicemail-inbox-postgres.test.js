@@ -1,7 +1,8 @@
 /**
  * Communications -> Voicemail tab against live Postgres: the open count
- * (inbound voicemail, last 30 days, not Done, not dead air) and Mark done /
- * Undo through the HTTP routes. Every row is synthetic, tagged with this run's
+ * (inbound voicemail, last 30 days, not Done, not returned, not dead air),
+ * a call back or text back counting as done, and Mark done / Undo / Reopen
+ * through the HTTP routes. Every row is synthetic, tagged with this run's
  * id, and removed afterwards. It refuses any database but a private QA one or CI's.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'voicemail-inbox-postgres-only';
@@ -24,7 +25,7 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
   const RUN = randomUUID().slice(0, 8);
   const DAY = 24 * 60 * 60 * 1000;
   const ago = (ms) => new Date(Date.now() - ms);
-  const ids = { calls: [], customers: [] };
+  const ids = { calls: [], customers: [], sms: [] };
   let db;
   let server;
   let base;
@@ -41,6 +42,21 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     ids.calls.push(row.id);
     return row.id;
   }
+
+  const phone = () => `+1941555${String(Math.floor(Math.random() * 9000) + 1000)}`;
+  // A staff call back that reached the person (staff-contact.js personCallBack).
+  const reachedCall = (to, fields = {}) => call({
+    direction: 'outbound', answered_by: 'human', to_phone: to, from_phone: '+19412975749', source: 'admin-callback',
+    v2_extraction_status: 'valid', ai_extraction_enriched: { meta: { is_voicemail: false } }, ...fields,
+  });
+  async function text(to, fields = {}) {
+    const [row] = await db('sms_log').insert({
+      direction: 'outbound', from_phone: '+19412975749', to_phone: to, message_body: `Returning your call (${RUN})`,
+      status: 'delivered', metadata: { human_authored: 'true' }, ...fields,
+    }).returning('id');
+    ids.sms.push(row.id);
+  }
+  const returnedFor = async (list) => (await (await fetch(`${base}/returned?ids=${list.join(',')}`)).json()).returned;
 
   // The count is company-wide; compare against the count before this run's rows.
   const count = async () => (await (await fetch(`${base}/summary`)).json()).count;
@@ -63,6 +79,7 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
   afterAll(async () => {
     if (server) await new Promise((resolve) => server.close(resolve));
     if (ids.calls.length) await db('call_log').whereIn('id', ids.calls).del();
+    if (ids.sms.length) await db('sms_log').whereIn('id', ids.sms).del();
     if (ids.customers.length) await db('customers').whereIn('id', ids.customers).del();
   });
 
@@ -106,11 +123,42 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
     expect(await count()).toBe(before);
   });
 
+  test('a call back that reached the caller, or a delivered staff text, counts as done', async () => {
+    const before = await count();
+    const [calledPhone, textedPhone, rangOutPhone, botPhone, earlyPhone] = [phone(), phone(), phone(), phone(), phone()];
+    const called = await call({ from_phone: calledPhone, created_at: ago(60 * 60 * 1000) });
+    const texted = await call({ from_phone: textedPhone, created_at: ago(60 * 60 * 1000) });
+    const rangOut = await call({ from_phone: rangOutPhone, created_at: ago(60 * 60 * 1000) });
+    const bot = await call({ from_phone: botPhone, created_at: ago(60 * 60 * 1000) });
+    const early = await call({ from_phone: earlyPhone, created_at: ago(60 * 60 * 1000) });
+    expect(await count()).toBe(before + 5);
+
+    await reachedCall(calledPhone.replace('+1', ''));
+    await text(textedPhone);
+    // Not a return: a call that hit their voicemail, an automated text, outreach before the voicemail.
+    await reachedCall(rangOutPhone, { ai_extraction_enriched: { meta: { is_voicemail: true } } });
+    await text(botPhone, { metadata: {} });
+    await reachedCall(earlyPhone, { created_at: ago(2 * 60 * 60 * 1000) });
+
+    expect(await count()).toBe(before + 3);
+    const answered = await returnedFor([called, texted, rangOut, bot, early]);
+    expect(answered.map(({ id, via }) => ({ id, via })).sort((a, b) => a.via.localeCompare(b.via)))
+      .toEqual([{ id: called, via: 'call' }, { id: texted, via: 'text' }]);
+
+    // Reopen: the earlier return no longer counts; a new one does.
+    expect((await fetch(`${base}/${called}/done`, { method: 'DELETE' })).status).toBe(200);
+    expect(await count()).toBe(before + 4);
+    expect(await returnedFor([called])).toEqual([]);
+    await reachedCall(calledPhone);
+    expect(await count()).toBe(before + 3);
+  });
+
   test('refuses a call that is not a voicemail, an unknown id and a bad id', async () => {
     const answered = await call({ answered_by: 'human' });
     expect((await fetch(`${base}/${answered}/done`, { method: 'POST' })).status).toBe(404);
     expect((await db('call_log').where('id', answered).first()).voicemail_done_at).toBeNull();
     expect((await fetch(`${base}/${randomUUID()}/done`, { method: 'POST' })).status).toBe(404);
     expect((await fetch(`${base}/not-a-uuid/done`, { method: 'POST' })).status).toBe(400);
+    expect((await fetch(`${base}/returned?ids=not-a-uuid`)).status).toBe(400);
   });
 });

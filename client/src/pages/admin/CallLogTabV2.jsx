@@ -144,6 +144,7 @@ const historyGrid = "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap
 
 const CALL_PAGE = 200;
 const DIRECTION_TONE = { outbound: "strong", inbound: "neutral" };
+const DIRECTION_LABEL = { outbound: "Outbound", inbound: "Inbound" };
 const recordingLength = (s) => (s ? ` (${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")})` : "");
 const CALL_GONE = "The linked call is not in the call log.";
 
@@ -1146,6 +1147,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
           onToggleDeadAir={() => setShowDeadAir((v) => !v)}
           displayName={getCallDisplayName}
           onChanged={onVoicemailChange}
+          refreshKey={calls}
           renderRow={(c, doneControl) => {
             const target = getCallBackTarget(c);
             const transcriptText = displayTranscript(c);
@@ -1156,7 +1158,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
                   <div className="min-w-0">
                     <div className="flex min-w-0 items-center gap-2">
                       <CallCallerLabel customerId={c.customer_id} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
-                      <Badge tone={DIRECTION_TONE[c.direction]} className="capitalize">{c.direction}</Badge>
+                      <Badge tone={DIRECTION_TONE[c.direction]}>{DIRECTION_LABEL[c.direction]}</Badge>
                       {isDeadAirVm(c) && <Badge tone="neutral">Dead air</Badge>}
                     </div>
                     <div className="text-14 text-ink-tertiary">{getCallPartyLine(c)} · {timeAgo(c.created_at)}</div>

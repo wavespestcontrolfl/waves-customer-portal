@@ -1,19 +1,40 @@
 // Communications -> Voicemail tab (owner 2026-12-21): every voicemail, Open or
 // Done. Mark done stamps call_log.voicemail_done_at (POST/DELETE
-// /admin/voicemail/:id/done) and sends nothing to a customer. The tab's count
-// is the server's open count (/admin/voicemail/summary); onChanged re-reads it.
-import React, { useState } from "react";
+// /admin/voicemail/:id/done) and sends nothing to a customer. A call back that
+// reached the caller or a delivered text back also counts as done
+// (/admin/voicemail/returned, from any screen). The tab's count is the server's
+// open count (/admin/voicemail/summary); onChanged re-reads it.
+import React, { useEffect, useState } from "react";
 import { ActionFeedback, Button, Card, CardBody } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
 
 const PAGE = 25;
+const RETURNED_MAX = 200;
+const RETURN_LABEL = { call: "Called back", text: "Texted back" };
 
-function useVoicemailDone(onChanged) {
+// Open inbound voicemails a call back or text back answered: id -> { via, at }.
+// Re-read whenever the call list reloads (refreshKey), which it does on a poll.
+function useReturned(voicemails, refreshKey) {
+  const [returned, setReturned] = useState({});
+  const ids = voicemails.filter((c) => c.direction === "inbound" && !c.voicemail_done_at)
+    .slice(0, RETURNED_MAX).map((c) => c.id).join(",");
+  useEffect(() => {
+    if (!ids) return undefined;
+    let live = true;
+    adminFetch(`/admin/voicemail/returned?ids=${ids}`)
+      .then((d) => { if (live) setReturned(Object.fromEntries((d?.returned || []).map((r) => [r.id, r]))); })
+      .catch(() => { /* returns show on the next reload */ });
+    return () => { live = false; };
+  }, [ids, refreshKey]);
+  return returned;
+}
+
+function useVoicemailDone(onChanged, returned) {
   // id -> done stamp (string) or null, over what the call list last loaded.
   const [overrides, setOverrides] = useState({});
   const [savingId, setSavingId] = useState(null);
   const [notice, setNotice] = useState(null);
-  const doneAt = (c) => (c.id in overrides ? overrides[c.id] : c.voicemail_done_at || null);
+  const doneAt = (c) => (c.id in overrides ? overrides[c.id] : c.voicemail_done_at || returned[c.id]?.at || null);
   const setDone = async (c, done, name) => {
     setSavingId(c.id);
     setNotice(null);
@@ -32,11 +53,14 @@ function useVoicemailDone(onChanged) {
 }
 
 export default function VoicemailQueue({
-  voicemails, awaitingTranscript, deadAirCount, showDeadAir, onToggleDeadAir, displayName, renderRow, onChanged,
+  voicemails, awaitingTranscript, deadAirCount, showDeadAir, onToggleDeadAir, displayName, renderRow, onChanged, refreshKey,
 }) {
   const [showDone, setShowDone] = useState(false);
   const [limit, setLimit] = useState(PAGE);
-  const { doneAt, setDone, savingId, notice } = useVoicemailDone(onChanged);
+  const returned = useReturned(voicemails, refreshKey);
+  const { doneAt, setDone, savingId, notice } = useVoicemailDone(onChanged, returned);
+  // A return shows only while it is what makes the row done (not after Reopen or a manual stamp).
+  const returnLabel = (c) => (doneAt(c) === returned[c.id]?.at ? RETURN_LABEL[returned[c.id]?.via] : null);
   const open = voicemails.filter((c) => !doneAt(c));
   const done = voicemails.filter((c) => doneAt(c));
   const shown = showDone ? done : open;
@@ -89,7 +113,12 @@ export default function VoicemailQueue({
           </div>
         ) : (
           <div className="divide-y divide-zinc-200">
-            {shown.slice(0, limit).map((c) => renderRow(c, doneControl(c)))}
+            {shown.slice(0, limit).map((c) => (
+              <div key={c.id} className="py-3 first:pt-0 last:pb-0">
+                {renderRow(c, doneControl(c))}
+                {returnLabel(c) && <div className="text-14 text-ink-tertiary">{returnLabel(c)}: counted as done</div>}
+              </div>
+            ))}
           </div>
         )}
         {shown.length > limit && (

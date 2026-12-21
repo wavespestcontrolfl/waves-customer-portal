@@ -17,9 +17,12 @@ const CALLS = [
     customer_id: "cust-3", first_name: "Hank", last_name: "Answered", created_at: now },
 ];
 
-function stubFetch(writes) {
+const ok = (body) => ({ ok: true, status: 200, headers: new Headers(), json: async () => body });
+
+function stubFetch(writes, returned = []) {
   vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
     const path = String(url);
+    if (path.includes("/admin/voicemail/returned")) return ok({ returned });
     if (path.includes("/admin/voicemail/")) {
       writes.push(`${opts.method} ${path}`);
       const id = path.split("/admin/voicemail/")[1].split("/")[0];
@@ -44,6 +47,7 @@ describe("CallLogTabV2 voicemail view", () => {
 
     expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
     expect(screen.getByText("Nora Open")).toBeInTheDocument();
+    expect(screen.getByText("Inbound")).toBeInTheDocument();
     expect(screen.queryByText("Dana Done")).not.toBeInTheDocument();
     expect(screen.queryByText("Hank Answered")).not.toBeInTheDocument();
     expect(screen.queryByText("Call History")).not.toBeInTheDocument();
@@ -62,6 +66,17 @@ describe("CallLogTabV2 voicemail view", () => {
     fireEvent.click(within(screen.getByRole("group", { name: "Filter voicemail" })).getByRole("button", { name: /Done/ }));
     expect(screen.getByText("Dana Done")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Reopen" })).toBeInTheDocument();
+  });
+
+  it("counts a voicemail a text back answered as done, and says so", async () => {
+    stubFetch([], [{ id: CALLS[0].id, via: "text", at: now }]);
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
+    expect(fetch.mock.calls.map(([u]) => String(u)).find((u) => u.includes("/returned")))
+      .toBe(`/api/admin/voicemail/returned?ids=${CALLS[0].id}`);
+    fireEvent.click(within(screen.getByRole("group", { name: "Filter voicemail" })).getByRole("button", { name: /Done/ }));
+    expect(screen.getByText("Texted back: counted as done")).toBeInTheDocument();
+    expect(screen.getAllByText(/: counted as done/)).toHaveLength(1);
   });
 
   it("keeps voicemail out of the Calls view: no voicemail card and no Voicemail filter", async () => {
