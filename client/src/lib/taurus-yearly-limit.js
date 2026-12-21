@@ -96,7 +96,7 @@ export const UNKNOWN_SELECTED_WARNING = "This year's Taurus count is unavailable
 export function taurusLeftOutLine(taurusYearly) {
   if (!known(taurusYearly)) return UNKNOWN_LINE;
   return exhausted(taurusYearly)
-    ? `Taurus left out: this home reached the label's yearly limit (${taurusYearly.count} this year).`
+    ? `Skip Taurus: yearly label limit reached (${taurusYearly.count} this year).`
     : null;
 }
 

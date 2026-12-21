@@ -54,7 +54,7 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
     await open(FULL);
     expect(taurusTile()).toBeNull();
     expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant/ })).toBeTruthy();
-    expect(screen.getByText("Taurus left out: this home reached the label's yearly limit (4 this year).")).toBeTruthy();
+    expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
   });
 
   test('the house Taurus row starts at the house mix (0.4 fl oz/gal), not a 0.8 catalog rate: no 0.06% warning after three 0.03% visits', async () => {
@@ -95,7 +95,7 @@ describe('FastCompleteSheet Taurus yearly limit', () => {
   test('two 0.06% applications also use the year up: no Taurus on the mix', async () => {
     await open({ high: 2, low: 0, count: 2, eligible: false, year: 2026 });
     expect(taurusTile()).toBeNull();
-    expect(screen.getByText("Taurus left out: this home reached the label's yearly limit (2 this year).")).toBeTruthy();
+    expect(screen.getByText("Skip Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
   });
 
   test('adding Taurus back from the picker when none fits warns, and the warning replaces the left-out line', async () => {

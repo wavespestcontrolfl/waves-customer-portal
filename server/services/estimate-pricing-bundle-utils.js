@@ -170,6 +170,173 @@ function resolveStoredPestPricingVersion(estimateData) {
   return storedPestLine.pricingVersion === 'v2' ? 'v2' : 'v1';
 }
 
+const FALLBACK_PER_APP_SERVICES = new Set(['pest_control', 'foam_recurring', 'rodent_bait']);
+const FALLBACK_RECURRING_ENGINE_KEYS = new Set([
+  'pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'mosquito_misting',
+  'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring',
+  'commercial_lawn', 'commercial_tree_shrub', 'commercial_pest',
+  'commercial_mosquito', 'commercial_termite_bait', 'commercial_rodent_bait',
+  'termite_bond', 'termite_station_rental',
+]);
+
+function isRecurringEngineLine(item, serviceKeyOf) {
+  if (!item || typeof item !== 'object') return false;
+  if (FALLBACK_RECURRING_ENGINE_KEYS.has(serviceKeyOf(item))) return true;
+  return Number(item.monthly) > 0 || Number(item.annual) > 0;
+}
+
+function lineHasNonQuarterlyCadence(line) {
+  for (const raw of [line?.frequency, line?.cadence]) {
+    if (raw == null || raw === '') continue;
+    const token = String(raw).toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (token && token !== 'quarterly' && token !== '4') return true;
+  }
+  return false;
+}
+
+function fallbackLineNeedsReview(line) {
+  return [
+    line?.quoteRequired === true,
+    line?.requiresManualReview === true,
+    line?.requiresMeasurement === true,
+    Array.isArray(line?.manualReviewReasons) && line.manualReviewReasons.length > 0,
+  ].some(Boolean);
+}
+
+function firstFiniteNumber(values) {
+  for (const raw of values) {
+    const num = Number(raw);
+    if (Number.isFinite(num) && num > 0) return num;
+  }
+  return null;
+}
+
+function reconciledFallbackMoney(line, estimate) {
+  if (!line || !estimate) return null;
+  const visits = firstFiniteNumber([line.visitsPerYear, line.visits, line.appsPerYear]);
+  if (visits !== 4) return null;
+  const perAppCents = moneyCents(firstFiniteNumber([line.perApp, line.perVisit]));
+  const lineAnnualCents = moneyCents(line.annual);
+  const rowAnnualCents = moneyCents(estimate.annual_total);
+  const lineMonthlyCents = moneyCents(line.monthly);
+  const rowMonthlyCents = moneyCents(estimate.monthly_total);
+  const amounts = [perAppCents, lineAnnualCents, rowAnnualCents, lineMonthlyCents, rowMonthlyCents];
+  if (!amounts.every((c) => c > 0)) return null;
+  if (perAppCents * visits !== lineAnnualCents || lineAnnualCents !== rowAnnualCents) return null;
+  if (lineMonthlyCents !== rowMonthlyCents) return null;
+  if (Math.abs(Math.round(rowAnnualCents / 12) - rowMonthlyCents) > 1) return null;
+  return { perApp: perAppCents / 100, monthly: rowMonthlyCents / 100, visitsPerYear: visits };
+}
+
+function entryHasExistingPerApp(entry) {
+  const fields = [entry.perVisit, entry.perTreatment, entry.visitsPerYear, entry.sameDayTreatmentTotal];
+  if (fields.some((value) => value != null)) return true;
+  return Array.isArray(entry.perServiceTreatments) && entry.perServiceTreatments.length > 0;
+}
+
+function fallbackEntryEligibleForRepair(bundle, estimate) {
+  if (!bundle || !estimate || bundle.fallback !== 'no_engine_inputs' || bundle.quoteRequired === true) return null;
+  const freqs = Array.isArray(bundle.frequencies) ? bundle.frequencies : [];
+  if (freqs.length !== 1 || Number(bundle.manualDiscount && bundle.manualDiscount.amount) > 0) return null;
+  const entry = freqs[0];
+  if (!entry || entry.key !== 'quarterly' || entryHasExistingPerApp(entry)) return null;
+  const entryBlocked = [
+    entry.quoteRequired === true,
+    Number(entry.lowConfidenceRangePct) > 0,
+    Number(entry.manualDiscount && entry.manualDiscount.amount) > 0,
+    moneyCents(entry.monthly) !== moneyCents(estimate.monthly_total),
+    moneyCents(entry.annual) !== moneyCents(estimate.annual_total),
+  ].some(Boolean);
+  return entryBlocked ? null : entry;
+}
+
+function acceptedRecurringMatchesKey(acceptedRecurringKeys, serviceKey) {
+  if (!Array.isArray(acceptedRecurringKeys)) return true;
+  return acceptedRecurringKeys.length === 1 && acceptedRecurringKeys[0] === serviceKey;
+}
+
+function singleEligibleFallbackLine(estData, serviceKeyOf, acceptedRecurringKeys) {
+  const engineLines = estData && estData.engineResult && estData.engineResult.lineItems;
+  const resultLines = estData && estData.result && estData.result.lineItems;
+  if (!Array.isArray(engineLines) || (Array.isArray(resultLines) && resultLines.length > 0)) return null;
+  const recurring = engineLines.filter((li) => isRecurringEngineLine(li, serviceKeyOf));
+  if (recurring.length !== 1) return null;
+  const line = recurring[0];
+  const serviceKey = serviceKeyOf(line);
+  if (!FALLBACK_PER_APP_SERVICES.has(serviceKey)) return null;
+  if (serviceKey === 'rodent_bait' && line.perApplicationBilled !== true) return null;
+  if (!acceptedRecurringMatchesKey(acceptedRecurringKeys, serviceKey)) return null;
+  if (fallbackLineNeedsReview(line) || lineHasNonQuarterlyCadence(line)) return null;
+  return { line, serviceKey };
+}
+
+function buildFallbackTreatmentRow(match, money, ctx) {
+  const { line, serviceKey } = match;
+  const duration = firstFiniteNumber([line.estimatedDurationMinutes, line.estimated_duration_minutes]);
+  const named = ctx.displayNameOf ? ctx.displayNameOf(serviceKey) : null;
+  const label = named || line.name || line.displayName || serviceKey;
+  return {
+    service: serviceKey,
+    label,
+    perTreatment: money.perApp,
+    displayPrice: money.perApp,
+    visitsPerYear: money.visitsPerYear,
+    monthlyBase: money.monthly,
+    monthly: money.monthly,
+    waveGuardDiscountEligible: Boolean(ctx.tierDiscountEligibleOf && ctx.tierDiscountEligibleOf(line)),
+    ...(line.pricingVersion ? { pricingVersion: line.pricingVersion } : {}),
+    ...(duration ? { estimatedDurationMinutes: duration } : {}),
+  };
+}
+
+function fallbackDataHasDisqualifyingFlag(estimate, estData) {
+  if (!estimate || !estData) return true;
+  if (estimate.quote_required === true || estimate.is_one_time_only === true) return true;
+  if (String(estimate.category || '').toUpperCase() === 'COMMERCIAL') return true;
+  if (estData.quoteRequired === true || estData.isOneTimeOnly === true) return true;
+  if (estData.proposal && estData.proposal.enabled === true) return true;
+  return Array.isArray(estData.manualQuoteLines) && estData.manualQuoteLines.length > 0;
+}
+
+function fallbackDataHasDiscountOrOptOut(estData) {
+  const summaryManual = estData.engineResult && estData.engineResult.summary
+    && estData.engineResult.summary.manualDiscount;
+  if (Number(estData.manualDiscount && estData.manualDiscount.amount) > 0) return true;
+  if (Number(summaryManual && summaryManual.amount) > 0) return true;
+  if (Number(estData.operatorPriceAdjustment && estData.operatorPriceAdjustment.value) > 0) return true;
+  const optOut = estData.serviceOptOut;
+  if (!optOut || typeof optOut !== 'object') return false;
+  return Array.isArray(optOut.events) ? optOut.events.length > 0 : Object.keys(optOut).length > 0;
+}
+
+// Reconcile per-application fields for a no_engine_inputs fallback bundle (and
+// read-time repair of already-sent snapshots with that shape) from a single
+// stored quarterly engineResult.lineItems row. Fails closed on any ambiguity,
+// discount, review flag, commercial scope, or cent mismatch.
+function withReconciledFallbackPerApplication(bundle, estimate, estData, ctx = {}) {
+  if (ctx.blocked || fallbackDataHasDisqualifyingFlag(estimate, estData)) return bundle;
+  if (fallbackDataHasDiscountOrOptOut(estData)) return bundle;
+  const entry = fallbackEntryEligibleForRepair(bundle, estimate);
+  if (!entry) return bundle;
+  const serviceKeyOf = ctx.serviceKeyOf || ((li) => String((li && li.service) || '').toLowerCase());
+  const match = singleEligibleFallbackLine(estData, serviceKeyOf, ctx.acceptedRecurringKeys);
+  if (!match) return bundle;
+  const money = reconciledFallbackMoney(match.line, estimate);
+  if (!money) return bundle;
+  const treatmentRow = buildFallbackTreatmentRow(match, money, ctx);
+  return {
+    ...bundle,
+    frequencies: [{
+      ...entry,
+      perVisit: money.perApp,
+      perTreatment: money.perApp,
+      visitsPerYear: money.visitsPerYear,
+      sameDayTreatmentTotal: money.perApp,
+      perServiceTreatments: [treatmentRow],
+    }],
+  };
+}
+
 module.exports = {
   moneyCents,
   moneyMatches,
@@ -179,4 +346,5 @@ module.exports = {
   planStartSnapshotMatchesTotals,
   planRestartSnapshotMatchesTotals,
   resolveStoredPestPricingVersion,
+  withReconciledFallbackPerApplication,
 };

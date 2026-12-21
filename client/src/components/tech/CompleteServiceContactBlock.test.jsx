@@ -60,6 +60,7 @@ describe('Admin Complete Service', () => {
     expect(Object.fromEntries(text.searchParams)).toEqual({ phone: service.customerPhone, action: 'sms', customerId: service.customerId });
     expect(text.hash).toBe('#tab=sms');
     const call = screen.getByRole('button', { name: /Call .* via Waves/ });
+    expect(call.textContent).toBe('Call');
     fireEvent.click(call);
     const question = () => screen.getByRole('dialog', { name: 'Confirmation' });
     expect(question().textContent).toContain('Waves will call your phone first');

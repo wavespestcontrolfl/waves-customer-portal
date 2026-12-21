@@ -203,11 +203,13 @@ describe('GET pest-recap/context rechecks tech ownership after reading recentCus
     service: { id: 'visit-1', customerId: 'cust-1', scheduledDate: today, serviceType: 'Quarterly Pest Control' },
     products: [],
   };
+  const MESSAGES = { reported: [], messages: [{ source: 'Text', day: '2026-12-17', text: 'Ants by kitchen sink.' }] };
   let handoffSpy;
   beforeEach(() => {
     PestRecap.buildRecapContext.mockReset().mockResolvedValue(CONTEXT);
     handoffSpy = jest.spyOn(closeoutHandoff, 'handoffContextField').mockResolvedValue({
       recentCustomerComms: ['Customer text 2026-12-17: Ants by kitchen sink.'],
+      customerMessages: MESSAGES,
     });
   });
   afterEach(() => {
@@ -231,6 +233,30 @@ describe('GET pest-recap/context rechecks tech ownership after reading recentCus
     const res = await invoke('get', CONTEXT_PATH, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
     expect(res.statusCode).toBe(200);
     expect(res.body.recentCustomerComms).toBeUndefined();
+    expect(res.body.customerMessages).toBeUndefined();
+  });
+
+  test('GET customer-messages: the assigned tech reads them, another tech is refused, and a mid-read reassignment drops them', async () => {
+    const spy = jest.spyOn(closeoutHandoff, 'customerMessagesForVisit').mockResolvedValue({ customerMessages: MESSAGES });
+    const read = () => invoke('get', '/:serviceId/customer-messages', { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
+    const visitOwnedBy = (ownerAt) => {
+      let reads = 0;
+      return () => {
+        const chain = { where: () => chain };
+        chain.first = async () => { reads += 1; return { id: 'visit-1', customer_id: 'cust-1', technician_id: ownerAt(reads), status: 'confirmed', scheduled_date: today, service_type: 'Lawn Assessment' }; };
+        return chain;
+      };
+    };
+    mockDbCurrent = visitOwnedBy(() => 'tech-1');
+    expect((await read()).body).toEqual({ customerMessages: MESSAGES });
+    expect(spy.mock.calls[0][1]).toEqual({ id: 'visit-1', customerId: 'cust-1', scheduledDate: today, serviceType: 'Lawn Assessment' });
+    mockDbCurrent = visitOwnedBy((n) => (n < 3 ? 'tech-1' : 'tech-2'));
+    expect((await read()).body).toEqual({});
+    spy.mockClear();
+    mockDbCurrent = visitOwnedBy(() => 'tech-2');
+    expect((await read()).statusCode).toBe(403);
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
   });
 
   test('keeps recentCustomerComms when visit ownership, customer, and date still match', async () => {

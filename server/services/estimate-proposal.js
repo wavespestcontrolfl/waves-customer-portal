@@ -476,6 +476,111 @@ function sectionKeyForRow(row = {}, candidate = {}) {
 // Returns { lines, candidate } or null: the lines AND the candidate cadence (a top-level frequency or a service-cadence
 // combo) they were quoted from, so a caller that must describe the SAME plan (the
 // monthly average's credit) reads the candidate the document used, never a guess.
+const FLAT_MONTHLY_SECTION_KEYS = new Set(['termite_bait', 'termite_bond', 'mosquito_misting']);
+
+function isFlatMonthlySection(section) {
+  return Boolean(section) && (FLAT_MONTHLY_SECTION_KEYS.has(section) || section.startsWith('termite_bond'));
+}
+
+function syntheticFallbackBundleForEstimate(estimate) {
+  return {
+    fallback: 'no_engine_inputs',
+    frequencies: [{
+      key: 'quarterly',
+      label: 'Quarterly',
+      monthly: num(estimate.monthly_total) || null,
+      annual: num(estimate.annual_total) || null,
+      perVisit: null,
+    }],
+  };
+}
+
+function repairedFallbackBundleForProposal(bundle, estimate, estimateData) {
+  let repairFallbackPerApplicationBundle;
+  try {
+    ({ repairFallbackPerApplicationBundle } = require('../routes/estimate-public'));
+  } catch {
+    return bundle;
+  }
+  if (typeof repairFallbackPerApplicationBundle !== 'function') return bundle;
+  if (bundle && bundle.fallback === 'no_engine_inputs') {
+    return repairFallbackPerApplicationBundle(bundle, estimate, estimateData);
+  }
+  if (bundle || !Array.isArray(estimateData?.engineResult?.lineItems)) return bundle;
+  const repaired = repairFallbackPerApplicationBundle(syntheticFallbackBundleForEstimate(estimate), estimate, estimateData);
+  const rows = repaired?.frequencies?.[0]?.perServiceTreatments;
+  return Array.isArray(rows) && rows.length > 0 ? repaired : null;
+}
+
+function lineHasNonMonthlyCadence(line) {
+  if (!line || !(Number(line.annual) > 0 || Number(line.monthly) > 0)) return false;
+  const visits = Number(line.visitsPerYear ?? line.visits ?? line.appsPerYear);
+  if (Number.isFinite(visits) && visits > 0 && visits !== 12) return true;
+  const freq = String(line.frequency ?? line.cadence ?? '').trim().toLowerCase();
+  return Boolean(freq) && freq !== 'monthly' && freq !== '12';
+}
+
+function isQuarterlyFallbackSnapshot(snap) {
+  if (!snap || snap.fallback !== 'no_engine_inputs') return false;
+  return Array.isArray(snap.frequencies) && snap.frequencies[0]?.key === 'quarterly';
+}
+
+function lineIsExplicitMonthlyCadence(line) {
+  if (!line || !(Number(line.annual) > 0 || Number(line.monthly) > 0)) return false;
+  const visits = Number(line.visitsPerYear ?? line.visits ?? line.appsPerYear);
+  if (Number.isFinite(visits) && visits === 12) return true;
+  const freq = String(line.frequency ?? line.cadence ?? '').trim().toLowerCase();
+  return freq === 'monthly' || freq === '12';
+}
+
+function hasNonMonthlyRecurringCadence(estimateData) {
+  if (!estimateData || typeof estimateData !== 'object') return false;
+  const lines = Array.isArray(estimateData.engineResult?.lineItems) ? estimateData.engineResult.lineItems : [];
+  if (lines.some(lineHasNonMonthlyCadence)) return true;
+  const pestFreq = String(estimateData.services?.pest?.frequency || '').trim().toLowerCase();
+  if (Boolean(pestFreq) && pestFreq !== 'monthly') return true;
+  if (lines.some(lineIsExplicitMonthlyCadence) || pestFreq === 'monthly') return false;
+  return isQuarterlyFallbackSnapshot(estimateData.sendSnapshot?.pricingBundle);
+}
+
+function preservesMonthlyMembershipLine(estimateData, recurringMode) {
+  if (recurringMode === 'monthly_membership') return true;
+  const snap = estimateData && estimateData.membershipSnapshot;
+  return Boolean(snap && snap.isExistingCustomer === true && snap.billingMode !== 'per_application');
+}
+
+function legacyFallbackRecurringLine(estimate, estimateData, recurringMode = 'legacy') {
+  if (!preservesMonthlyMembershipLine(estimateData, recurringMode)) {
+    const reconciled = reconciledLegacyQuarterlyLine(estimate, estimateData);
+    if (reconciled) return reconciled;
+    if (hasNonMonthlyRecurringCadence(estimateData)) return null;
+  }
+  const monthly = num(estimate.monthly_total);
+  return monthly > 0
+    ? normalizeLineItem({ description: 'Recurring service plan', unitPrice: monthly, frequency: 'monthly' })
+    : null;
+}
+
+function reconciledLegacyQuarterlyLine(estimate, estimateData) {
+  const snap = estimateData && estimateData.sendSnapshot ? estimateData.sendSnapshot.pricingBundle : null;
+  const repaired = repairedFallbackBundleForProposal(snap, estimate, estimateData);
+  if (!repaired || repaired.fallback !== 'no_engine_inputs') return null;
+  const first = Array.isArray(repaired.frequencies) ? repaired.frequencies[0] : null;
+  const rows = first && Array.isArray(first.perServiceTreatments) ? first.perServiceTreatments : [];
+  if (rows.length !== 1) return null;
+  const row = rows[0];
+  const price = num(row.displayPrice);
+  const annualTotal = num(estimate.annual_total);
+  if (!(price > 0) || Math.round(num(row.visitsPerYear)) !== 4) return null;
+  if (annualTotal > 0 && Math.abs(roundMoney(price * 4) - annualTotal) >= 0.01) return null;
+  return normalizeLineItem({
+    description: `${row.label || row.service || 'Recurring service'} — 4 applications/yr`,
+    unitPrice: price,
+    frequency: 'quarterly',
+    taxable: false,
+  });
+}
+
 function perApplicationRecurringResolution(estimate = {}, estimateData = {}, livePricing = null) {
   // An UNLOCKED estimate whose rebuild failed must not silently fall back to
   // the send snapshot — that snapshot may be exactly the retired / below-floor
@@ -483,7 +588,8 @@ function perApplicationRecurringResolution(estimate = {}, estimateData = {}, liv
   // live pricing means "frozen"; unresolved means "unknown", and unknown
   // renders the legacy document (#3120 r8).
   if (livePricing?.unresolved === true) return null;
-  const bundle = livePricing?.bundle || estimateData?.sendSnapshot?.pricingBundle;
+  const rawBundle = livePricing?.bundle || estimateData?.sendSnapshot?.pricingBundle;
+  const bundle = repairedFallbackBundleForProposal(rawBundle, estimate, estimateData);
   if (!bundle || typeof bundle !== 'object') return null;
 
   const frequencies = (Array.isArray(bundle.frequencies) ? bundle.frequencies : [])
@@ -540,6 +646,43 @@ function perApplicationRecurringResolution(estimate = {}, estimateData = {}, liv
 }
 
 
+function candidateRowName(row, hasRows, rowlessName) {
+  if (!hasRows) return rowlessName;
+  return row.label || row.service || 'Recurring service';
+}
+
+function candidateRowDraft(row, candidate, hasRows, rowlessName) {
+  const visits = Math.round(num(row.visitsPerYear ?? candidate.visitsPerYear));
+  const perApplication = num(row.displayPrice ?? row.perTreatment);
+  const monthly = num(row.monthly);
+  const section = sectionKeyForRow(row, candidate);
+  // A per-visit price and a visit count describe per-application billing
+  // once the caller's lane says so — EXCEPT on the sections where legacy
+  // flat-monthly payloads look identical, which need THIS ROW's own flag
+  // (an entry-level flag describes the entry, not its termite rider).
+  // Combo rows never carry the flag (the backfill walks only frequencies)
+  // and every real combo carries a mandatory pest row, so inferring from
+  // the row alone is what makes combos describable at all (codex #3120 r2).
+  const hasPerApp = perApplication > 0 && visits > 0;
+  const provable = !AMBIGUOUS_CADENCE_SECTION_KEYS.has(section) || row.billedPerApplication === true;
+  if (hasPerApp && provable) {
+    const name = candidateRowName(row, hasRows, rowlessName);
+    return { draft: { name, visits, perApplication, annual: roundMoney(perApplication * visits) } };
+  }
+  if (monthly > 0 && hasRows && isFlatMonthlySection(section)) {
+    // Flat-monthly rows (termite bait monitoring) genuinely charge a
+    // monthly amount on accept — keep the honest label, even when an unflagged
+    // legacy row also carries derived per-treatment fields. Never turn a
+    // rowless/unitemized fallback billing month into a monthly cadence.
+    const name = candidateRowName(row, hasRows, rowlessName);
+    return { draft: { name, monthly, annual: roundMoney(monthly * 12) } };
+  }
+  // Priced, but missing a provable per-application or flat-monthly cadence.
+  // Rows with neither price are display-only; dropping one that DID carry
+  // dollars fails the reconcile below.
+  return (hasPerApp || monthly > 0) ? null : { skip: true };
+}
+
 // One candidate cadence (a top-level frequency or a serviceCadenceCombo) →
 // its per-application lines, or null if it can't be described or priced.
 function perApplicationLinesForCandidate(candidate, estimate, { annualTotal, bundleCredit = 0 }) {
@@ -552,34 +695,9 @@ function perApplicationLinesForCandidate(candidate, estimate, { annualTotal, bun
   const rowlessName = String(estimate.service_interest || '').trim() || 'Recurring service plan';
   const drafts = [];
   for (const row of rows) {
-    const visits = Math.round(num(row.visitsPerYear ?? candidate.visitsPerYear));
-    const perApplication = num(row.displayPrice ?? row.perTreatment);
-    const monthly = num(row.monthly);
-    const name = hasRows ? (row.label || row.service || 'Recurring service') : rowlessName;
-    const section = sectionKeyForRow(row, candidate);
-    // A per-visit price and a visit count describe per-application billing
-    // once the caller's lane says so — EXCEPT on the sections where legacy
-    // flat-monthly payloads look identical, which need THIS ROW's own flag
-    // (an entry-level flag describes the entry, not its termite rider).
-    // Combo rows never carry the flag (the backfill walks only frequencies)
-    // and every real combo carries a mandatory pest row, so inferring from
-    // the row alone is what makes combos describable at all (codex #3120 r2).
-    const cadenceIsProvable = AMBIGUOUS_CADENCE_SECTION_KEYS.has(section)
-      ? row.billedPerApplication === true
-      : true;
-    if (perApplication > 0 && visits > 0 && cadenceIsProvable) {
-      drafts.push({ name, visits, perApplication, annual: roundMoney(perApplication * visits) });
-    } else if (monthly > 0) {
-      // Flat-monthly rows (termite bait monitoring) genuinely charge a
-      // monthly amount on accept — keep the honest label.
-      drafts.push({ name, monthly, annual: roundMoney(monthly * 12) });
-    } else if (perApplication > 0 && visits > 0) {
-      // Priced, but on a section whose cadence we cannot prove.
-      return null;
-    }
-    // Rows with neither price are display-only (the estimate page filters
-    // them the same way); dropping one that DID carry dollars fails the
-    // reconcile below.
+    const resolved = candidateRowDraft(row, candidate, hasRows, rowlessName);
+    if (!resolved) return null;
+    if (resolved.draft) drafts.push(resolved.draft);
   }
   if (drafts.length === 0) return null;
 
@@ -735,12 +853,11 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
   }
 
   // Last-ditch: fill whichever side is still missing from the stored totals
-  // so the PDF still shows a number rather than an empty table.
+  // so the PDF still shows a number rather than an empty table. Never print a
+  // billing month as a treatment cadence on a known non-monthly recurring plan.
   if (!suppressRecurringPricing && !lineItems.some((item) => item.frequency !== 'one_time')) {
-    const monthly = num(estimate.monthly_total);
-    if (monthly > 0) {
-      lineItems.push(normalizeLineItem({ description: 'Recurring service plan', unitPrice: monthly, frequency: 'monthly' }));
-    }
+    const fallbackLine = legacyFallbackRecurringLine(estimate, estimateData, recurringMode);
+    if (fallbackLine) lineItems.push(fallbackLine);
   }
   if (!lineItems.some((item) => item.frequency === 'one_time')) {
     const oneTime = num(estimate.onetime_total);
