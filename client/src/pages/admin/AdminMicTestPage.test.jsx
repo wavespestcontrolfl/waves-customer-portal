@@ -123,4 +123,43 @@ describe("AdminMicTestPage", () => {
     expect(postCall[1].headers["X-Dictation-Audio-Ns"]).toBe("0");
     expect(postCall[1].headers["X-Dictation-Audio-Agc"]).toBe("0");
   });
+
+  it("preserves failed clip uploads for 1-tap retry and keeps session ID when delete fails", async () => {
+    let failUpload = true;
+    global.fetch = vi.fn(async (url, opts = {}) => {
+      if (String(url).endsWith("/admin/mic-test/lines")) {
+        return { ok: true, json: async () => ({ lines: SAMPLE_LINES, storageConfigured: true }) };
+      }
+      if (String(url).endsWith("/admin/mic-test/sessions") && opts.method === "POST") {
+        return { ok: true, json: async () => ({ sessionId: "11111111-2222-3333-4444-555555555555" }) };
+      }
+      if (String(url).includes("/clips") && opts.method === "POST") {
+        if (failUpload) throw new Error("offline");
+        return { ok: true, json: async () => ({ clip: { sessionId: "11111111-2222-3333-4444-555555555555", speaker: "owner", pass: "filters_on", lineNumber: 1 } }) };
+      }
+      if (String(url).includes("/sessions/11111111") && opts.method === "DELETE") {
+        return { ok: false, status: 502, json: async () => ({ error: "Storage unavailable" }) };
+      }
+      return { ok: true, json: async () => ({ clips: [] }) };
+    });
+
+    renderAtMicTest("admin");
+    await waitFor(() => expect(screen.getByTestId("mic-test-prompt")).toBeTruthy());
+
+    await mockHookState.lastOptions.clipHandler(new Blob(["audio"], { type: "audio/webm" }), 5.1, null);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy());
+
+    failUpload = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
+
+    // Delete session fails -> old session ID stays, no second POST /sessions call.
+    fireEvent.click(screen.getByRole("button", { name: /Delete session/i }));
+    const confirmBtns = await screen.findAllByRole("button", { name: /^Delete session$/i });
+    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
+    await waitFor(() => expect(screen.getByText(/Storage unavailable/)).toBeTruthy());
+    expect(screen.getByTestId("mic-test-session-id").textContent).toBe("11111111-2222-3333-4444-555555555555");
+    const sessionPosts = global.fetch.mock.calls.filter(([u, o]) => String(u).endsWith("/admin/mic-test/sessions") && o?.method === "POST");
+    expect(sessionPosts).toHaveLength(1);
+  });
 });
