@@ -236,7 +236,7 @@ router.post('/tidy', (req, res, next) => (gateOn() && tidyGateOn() ? next() : re
       const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
       const base = moneyChanged ? raw : cleanupRes.text;
       const { text: respelled } = respellRecordName(base, recordName || {});
-      const channelFormatted = channel === 'sms' ? normalizeSmsPunctuation(formatSmsNumbers(respelled)) : respelled;
+      const channelFormatted = channel === 'sms' ? normalizeSmsPunctuation(formatSmsNumbers(normalizeSmsPunctuation(respelled))) : respelled;
       const finalText = scrubPansDetailed(channelFormatted).text.trim();
       const cleaned = !moneyChanged && cleanupRes.cleaned && finalText !== raw;
       const suggestions = suggestionsForChannel(channel, finalText, recordName, cleanupContext);

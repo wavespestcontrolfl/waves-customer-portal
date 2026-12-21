@@ -120,6 +120,10 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('We can return in 2 days.', 'We can return in two weeks.')).toBe(false);
     expect(validateProtectedFacts('2 visits in 3 weeks.', '3 visits in 2 weeks.')).toBe(false);
     expect(validateProtectedFacts('Total is $2.', 'Total is two.')).toBe(false);
+    // Protected hyphenated codes and product analyses must never accept number-word substitutions.
+    expect(validateProtectedFacts('The gate code is 20-5-1.', 'The gate code is twenty-five one.')).toBe(false);
+    expect(validateProtectedFacts('Applied 16-4-8 fertilizer.', 'Applied sixteen four eight fertilizer.')).toBe(false);
+    expect(validateProtectedFacts('Check Unit 4 tomorrow.', 'Check Unit four tomorrow.')).toBe(false);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
     expect(validateProtectedFacts('Possibly ghost ants near kitchen.', 'Ghost ants near kitchen.')).toBe(false);
     expect(validateProtectedFacts('Appears to be chinch bug damage.', 'Chinch bug damage.')).toBe(false);
@@ -140,7 +144,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
       ['Service runs every 3 months.', 'Service runs every three months.'],
       ['Follow up in six to eight weeks.', 'Follow up in six to eight weeks.'],
       ['Follow up in 6-8 weeks.', 'Follow up in six to eight weeks.'],
+      ['In 6\u20138 weeks we return.', 'In six to eight weeks we return.'],
       ['Follow up in six to twelve weeks.', 'Follow up in 6 to 12 weeks.'],
+      ['Treated twenty-five thousand square feet.', 'Treated 25,000 square feet.'],
       ['Allow ten to fifteen minutes to dry.', 'Allow 10 to 15 minutes to dry.'],
       ['We reduced activity by fifty percent.', 'We reduced activity by 50 percent.'],
       ['Used 0.06% mix on perimeter.', 'Used 0.06 percent mix on perimeter.'],
@@ -195,6 +201,10 @@ describe('dictation-format (deterministic $0 layer)', () => {
       '1. Check the gate latch.',
       'About two to three hundred ants near the porch.',
       'Last 4 of card 4242 is on file.',
+      'Treated twenty five hundred square feet.',
+      'Allow 1/2 to 3 hours to dry.',
+      'Used 16-4-8 bags on the front lawn.',
+      'I arrived at nine twelve PM.',
     ];
     for (const line of immutable) {
       expect(formatDictationDeterministic(line, { channel: 'sms' }).text).toBe(line);

@@ -14,6 +14,7 @@ const {
   formatSpokenLargeMeasurements,
   formatSmsNumbers,
   canonicalCountToken,
+  COUNT_UNIT_WORD_SET,
 } = require('./dictation-sms-numbers');
 
 const DIGIT_WORDS = {
@@ -253,23 +254,28 @@ const normalizeSigns = (text) => String(text || '').replace(/\u2212/g, '-').repl
 const cleanWordToken = (tok) => tok.replace(/^[^A-Za-z0-9$#*.-]+/, '').replace(/^-+(?![$\d]|\.\d)/, '').replace(/^\.+(?=\D|$)/, '').replace(/[^A-Za-z0-9%#*]+$/, '');
 
 function tokenizeWithBreaks(text, keepCase = false) {
-  const parts = normalizeSigns(keepCase ? text : String(text || '').toLowerCase())
+  const rawParts = normalizeSigns(keepCase ? text : String(text || '').toLowerCase())
     .replace(/[\u2018\u2019]/g, "'")
-    .split(/[\s—–]+/)
-    .flatMap((part) => part.split(/(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])/));
+    .split(/[\s—–]+/);
   const tokens = [];
   const sentenceBreakBefore = new Set();
   const commaAfter = new Set();
+  const hyphenPart = new Set();
   let endedSentence = false;
-  for (const part of parts) {
-    const clean = cleanWordToken(part);
-    if (!clean) continue;
-    if (endedSentence) sentenceBreakBefore.add(tokens.length);
-    if (/,$/.test(part)) commaAfter.add(tokens.length);
-    tokens.push(clean);
-    endedSentence = /[.!?]["')\]]*$/.test(part);
+  for (const rawPart of rawParts) {
+    const subParts = rawPart.split(/(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])/);
+    const isHyphenGroup = subParts.length > 1;
+    for (const part of subParts) {
+      const clean = cleanWordToken(part);
+      if (!clean) continue;
+      if (endedSentence) sentenceBreakBefore.add(tokens.length);
+      if (/,$/.test(part)) commaAfter.add(tokens.length);
+      if (isHyphenGroup) hyphenPart.add(tokens.length);
+      tokens.push(clean);
+      endedSentence = /[.!?]["')\]]*$/.test(part);
+    }
   }
-  return { tokens, sentenceBreakBefore, commaAfter };
+  return { tokens, sentenceBreakBefore, commaAfter, hyphenPart };
 }
 
 const tokenizeWords = (text) => tokenizeWithBreaks(text, false).tokens;
@@ -330,19 +336,24 @@ function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
  * with close spelling distance), explicit filler words, and explicit typed
  * self-corrections. Any reordered or substituted content word is rejected.
  */
-function tokensEquivalent(beforeTok, afterTok) {
-  if (beforeTok === afterTok) return true;
-  const bNum = canonicalCountToken(beforeTok);
-  const aNum = canonicalCountToken(afterTok);
+function isCountEquivalence(b, bi, a, ai, bHyphen, aHyphen) {
+  if (bHyphen.has(bi) || aHyphen.has(ai)) return false;
+  const nextB = b[bi + 1];
+  const nextA = a[ai + 1];
+  if (!nextB || nextB !== nextA || !COUNT_UNIT_WORD_SET.has(nextB)) return false;
+  const bNum = canonicalCountToken(b[bi]);
+  const aNum = canonicalCountToken(a[ai]);
   return bNum !== null && aNum !== null && bNum === aNum;
 }
 
-function preservesWordOrder(b, a, spans, verifiedNames, commaAfter) {
+function preservesWordOrder(b, a, spans, verifiedNames, commaAfter, bHyphen = new Set(), aHyphen = new Set()) {
   if (!a.length) return false;
   const correctionByStart = new Map(spans.map((s) => [s.start, s.end]));
   const nameSet = buildNameSet(verifiedNames);
   const failed = new Set();
-  const tokenMatches = (bi, tok) => tokensEquivalent(b[bi], tok) || isVerifiedNameReplacement(b, bi, tok, nameSet);
+  const tokenMatches = (bi, ai) => b[bi] === a[ai]
+    || isCountEquivalence(b, bi, a, ai, bHyphen, aHyphen)
+    || isVerifiedNameReplacement(b, bi, a[ai], nameSet);
   const skipTarget = (bi) => {
     if (FILLER_WORDS.has(b[bi])) return bi + 1;
     if (b[bi] === 'you' && b[bi + 1] === 'know' && commaAfter.has(bi - 1) && commaAfter.has(bi + 1)) return bi + 2;
@@ -356,20 +367,22 @@ function preservesWordOrder(b, a, spans, verifiedNames, commaAfter) {
     if (spanEnd != null && match(ai, spanEnd)) return true;
     const nextSkip = skipTarget(bi);
     if (nextSkip >= 0 && match(ai, nextSkip)) return true;
-    if (ai < a.length && tokenMatches(bi, a[ai]) && match(ai + 1, bi + 1)) return true;
+    if (ai < a.length && tokenMatches(bi, ai) && match(ai + 1, bi + 1)) return true;
     failed.add(key);
     return false;
   };
   return match(0, 0);
 }
 
-function extractProtectedNums(tokens, skipSpans = []) {
+function extractProtectedNums(tokens, skipSpans = [], hyphenPart = new Set()) {
   const skipped = new Set();
   for (const s of skipSpans) for (let idx = s.start; idx < s.end; idx += 1) skipped.add(idx);
   return tokens.flatMap((tok, i) => {
     if (skipped.has(i)) return [];
-    const canon = canonicalCountToken(tok);
-    if (canon !== null) return [canon];
+    if (!hyphenPart.has(i) && COUNT_UNIT_WORD_SET.has(tokens[i + 1])) {
+      const canon = canonicalCountToken(tok);
+      if (canon !== null) return [canon];
+    }
     return tok.match(PROTECTED_NUM_RE) || [];
   });
 }
@@ -379,23 +392,24 @@ function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
   const b = normalizeSigns(before);
   const a = normalizeSigns(after);
   if (!a.trim()) return false;
-  const { tokens: beforeTokens, sentenceBreakBefore, commaAfter } = tokenizeWithBreaks(b, false);
-  const afterTokens = tokenizeWords(a);
+  const { tokens: beforeTokens, sentenceBreakBefore, commaAfter, hyphenPart: beforeHyphen } = tokenizeWithBreaks(b, false);
+  const { tokens: afterTokens, hyphenPart: afterHyphen } = tokenizeWithBreaks(a, false);
   const correctionSpans = findSelfCorrectionSpans(beforeTokens, sentenceBreakBefore);
   const afterCounts = new Map();
-  for (const tok of extractProtectedNums(afterTokens)) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
-  for (const tok of extractProtectedNums(beforeTokens, correctionSpans)) {
+  for (const tok of extractProtectedNums(afterTokens, [], afterHyphen)) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
+  for (const tok of extractProtectedNums(beforeTokens, correctionSpans, beforeHyphen)) {
     const n = afterCounts.get(tok) || 0;
     if (n <= 0) return false;
     afterCounts.set(tok, n - 1);
   }
   if (countFactualNegations(afterTokens) < countFactualNegations(beforeTokens, correctionSpans)) return false;
-  return preservesWordOrder(beforeTokens, afterTokens, correctionSpans, verifiedNames, commaAfter);
+  return preservesWordOrder(beforeTokens, afterTokens, correctionSpans, verifiedNames, commaAfter, beforeHyphen, afterHyphen);
 }
 
 function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {
   const { text: afterCmds, commands } = extractVoiceCommands(rawText);
-  let text = formatDictationNumbers(afterCmds, { channel });
+  const preNormalized = channel === 'sms' ? normalizeSmsPunctuation(afterCmds) : afterCmds;
+  let text = formatDictationNumbers(preNormalized, { channel });
   if (channel === 'sms') text = normalizeSmsPunctuation(text);
   return { text, commands };
 }
