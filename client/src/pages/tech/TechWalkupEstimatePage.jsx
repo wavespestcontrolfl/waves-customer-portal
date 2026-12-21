@@ -124,7 +124,7 @@ function WalkupSendDialog({ open, intake, onClose, onSent }) {
 
 function useWalkupIntakeLoader(intakeId) {
   const [intake, setIntake] = useState(null);
-  const [initialEditEstimateId, setInitialEditEstimateId] = useState('');
+  const [initialEdit, setInitialEdit] = useState({ intakeId: '', estimateId: '' });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -141,7 +141,11 @@ function useWalkupIntakeLoader(intakeId) {
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error || 'Walk-up intake unavailable.');
       setIntake(data);
-      setInitialEditEstimateId((prev) => prev || data.estimateId || '');
+      setInitialEdit((prev) => (
+        prev.intakeId === intakeId && prev.estimateId
+          ? prev
+          : { intakeId, estimateId: data.estimateId || '' }
+      ));
     } catch (err) {
       setError(err?.message || 'Walk-up intake unavailable.');
     } finally {
@@ -149,7 +153,13 @@ function useWalkupIntakeLoader(intakeId) {
     }
   }, [intakeId]);
 
-  useEffect(() => { void loadIntake(); }, [loadIntake]);
+  useEffect(() => {
+    setIntake(null);
+    setInitialEdit({ intakeId: intakeId || '', estimateId: '' });
+    void loadIntake();
+  }, [intakeId, loadIntake]);
+
+  const initialEditEstimateId = initialEdit.intakeId === intakeId ? initialEdit.estimateId : '';
   return { intake, setIntake, initialEditEstimateId, loading, error, loadIntake };
 }
 
@@ -177,6 +187,7 @@ export default function TechWalkupEstimatePage() {
   return (
     <>
       <EstimateToolViewV2
+        key={intake.intakeId}
         initialAddress={intake.address}
         initialCustomerName={intake.customerName}
         initialCustomerPhone={intake.phone}

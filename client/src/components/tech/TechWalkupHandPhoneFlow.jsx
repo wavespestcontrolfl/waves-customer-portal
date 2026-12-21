@@ -4,11 +4,33 @@ import { createPortal } from 'react-dom';
 import AddressAutocomplete from '../AddressAutocomplete';
 import { ActionFeedback, Button, Checkbox, Field, Input } from '../ui';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
-import { getAdminAuthToken } from '../../lib/adminAuth';
+import { WALKUP_INTAKE_DRAFT_PREFIX, getAdminAuthToken } from '../../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 export const WALKUP_DRAFT_KEY = 'waves_walkup_intake_draft_v1';
 export const WALKUP_DRAFT_TTL_MS = 15 * 60 * 1000;
+
+function resolveStaffDraftScope(staffId) {
+  const direct = typeof staffId === 'string' ? staffId.trim() : '';
+  if (direct) return direct;
+  try {
+    const token = getAdminAuthToken();
+    const parts = String(token || '').split('.');
+    if (parts.length === 3 && parts[1]) {
+      const seg = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const parsed = JSON.parse(atob(seg.padEnd(Math.ceil(seg.length / 4) * 4, '=')));
+      const fromJwt = String(parsed?.technicianId || parsed?.id || parsed?.sub || '').trim();
+      if (fromJwt) return fromJwt;
+    }
+  } catch {
+    // Fall back to unauthenticated/sessionless scope.
+  }
+  return 'default';
+}
+
+export function walkupDraftStorageKey(staffId = '') {
+  return `${WALKUP_INTAKE_DRAFT_PREFIX}${resolveStaffDraftScope(staffId)}`;
+}
 
 export const DEFAULT_WALKUP_CONSENT_VERSION = 'walkup_device_v1';
 export const DEFAULT_WALKUP_CONSENT_TEXT =
@@ -37,13 +59,17 @@ function emptyDraft() {
   };
 }
 
-export function loadWalkupDraft(nowMs = Date.now()) {
+export function loadWalkupDraft(nowMs = Date.now(), staffId = '') {
+  const scope = resolveStaffDraftScope(staffId);
+  const key = `${WALKUP_INTAKE_DRAFT_PREFIX}${scope}`;
   try {
-    const raw = localStorage.getItem(WALKUP_DRAFT_KEY);
+    const raw = localStorage.getItem(key);
     if (!raw) return emptyDraft();
     const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || nowMs - Number(parsed.savedAt || 0) > WALKUP_DRAFT_TTL_MS) {
-      localStorage.removeItem(WALKUP_DRAFT_KEY);
+    const expired = !parsed || typeof parsed !== 'object' || nowMs - Number(parsed.savedAt || 0) > WALKUP_DRAFT_TTL_MS;
+    const wrongStaff = parsed?.staffId && parsed.staffId !== scope;
+    if (expired || wrongStaff) {
+      localStorage.removeItem(key);
       return emptyDraft();
     }
     return {
@@ -56,17 +82,22 @@ export function loadWalkupDraft(nowMs = Date.now()) {
   }
 }
 
-export function clearWalkupDraft() {
+export function clearWalkupDraft(staffId = '') {
   try {
+    localStorage.removeItem(walkupDraftStorageKey(staffId));
     localStorage.removeItem(WALKUP_DRAFT_KEY);
   } catch {
     // Ignore storage unavailability.
   }
 }
 
-function saveWalkupDraft(fields) {
+function saveWalkupDraft(fields, staffId = '') {
+  const scope = resolveStaffDraftScope(staffId);
   try {
-    localStorage.setItem(WALKUP_DRAFT_KEY, JSON.stringify({ savedAt: Date.now(), fields }));
+    localStorage.setItem(
+      `${WALKUP_INTAKE_DRAFT_PREFIX}${scope}`,
+      JSON.stringify({ savedAt: Date.now(), staffId: scope, fields }),
+    );
   } catch {
     // Ignore quota errors on restricted devices.
   }
@@ -324,8 +355,8 @@ function WalkupIntakeFormBody({
   );
 }
 
-function useWalkupIntakeState(open, consentVersion) {
-  const [draft, setDraft] = useState(() => loadWalkupDraft());
+function useWalkupIntakeState(open, consentVersion, staffId) {
+  const [draft, setDraft] = useState(() => loadWalkupDraft(Date.now(), staffId));
   const [step, setStep] = useState('form');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -339,17 +370,17 @@ function useWalkupIntakeState(open, consentVersion) {
 
   useEffect(() => {
     if (!open) return;
-    setDraft(loadWalkupDraft());
+    setDraft(loadWalkupDraft(Date.now(), staffId));
     setStep('form');
     setError('');
     setSubmittedIntakeId(null);
-  }, [open]);
+  }, [open, staffId]);
 
   const setField = (key, value) => {
     setError('');
     setDraft((prev) => {
       const next = { ...prev, [key]: value };
-      saveWalkupDraft(next);
+      saveWalkupDraft(next, staffId);
       return next;
     });
   };
@@ -365,7 +396,7 @@ function useWalkupIntakeState(open, consentVersion) {
         state: parts.state || prev.state || 'FL',
         zip: parts.zip || prev.zip,
       };
-      saveWalkupDraft(next);
+      saveWalkupDraft(next, staffId);
       return next;
     });
   };
@@ -377,7 +408,7 @@ function useWalkupIntakeState(open, consentVersion) {
     setError('');
     try {
       const intakeId = await submitWalkupIntake(buildWalkupIntakePayload(draft, consentVersion));
-      clearWalkupDraft();
+      clearWalkupDraft(staffId);
       if (!mountedRef.current) return;
       setSubmittedIntakeId(intakeId);
       setStep('handback');
@@ -396,12 +427,13 @@ function useWalkupIntakeState(open, consentVersion) {
 export default function TechWalkupHandPhoneFlow({
   open,
   setup = null,
+  staffId = '',
   onClose,
   onProceedToEstimate,
 }) {
   const consentVersion = setup?.consentVersion || DEFAULT_WALKUP_CONSENT_VERSION;
   const consentText = setup?.consentText || DEFAULT_WALKUP_CONSENT_TEXT;
-  const state = useWalkupIntakeState(open, consentVersion);
+  const state = useWalkupIntakeState(open, consentVersion, staffId);
 
   useLockBodyScroll(open);
   useBlockBackNavigation(open);
@@ -410,7 +442,7 @@ export default function TechWalkupHandPhoneFlow({
 
   const handleCancel = () => {
     if (state.submitting) return;
-    clearWalkupDraft();
+    clearWalkupDraft(staffId);
     onClose?.();
   };
 

@@ -188,6 +188,7 @@ export default function TechWalkupQrDrawer({ open, onClose, staffProfile = null 
       <TechWalkupHandPhoneFlow
         open={handPhoneOpen}
         setup={walkupSetup}
+        staffId={hasValidTechId ? rawId.toLowerCase() : ''}
         onClose={() => { setHandPhoneOpen(false); onClose?.(); }}
         onProceedToEstimate={(intakeId) => {
           setHandPhoneOpen(false);

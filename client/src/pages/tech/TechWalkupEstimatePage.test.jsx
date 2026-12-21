@@ -2,15 +2,16 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../admin/EstimateToolViewV2', () => ({
-  default: ({ initialCustomerName, initialAddress, walkupScope, onBack }) => (
+  default: ({ initialCustomerName, initialAddress, editEstimateId, walkupScope, onBack }) => (
     <div data-testid="mock-estimator">
       <div>{initialCustomerName}</div>
       <div>{initialAddress}</div>
       <div>scope:{walkupScope?.intakeId}</div>
+      <div>edit:{editEstimateId || 'none'}</div>
       <button type="button" onClick={() => walkupScope?.onOpenWalkupSend?.()}>
         Open Walkup Send
       </button>
@@ -109,5 +110,65 @@ describe('TechWalkupEstimatePage', () => {
     await waitFor(() => {
       expect(screen.getByText(/previously opted out of SMS \(STOP\), so Waves emailed the estimate/i)).toBeInTheDocument();
     });
+  });
+
+  it('resets editEstimateId when navigating from an existing intake to a fresh intake', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          intakeId: 'intake-a',
+          estimateId: 'est-a',
+          customerName: 'First Customer',
+          phone: '(941) 555-0101',
+          email: 'a@example.com',
+          address: '100 First St, Bradenton, FL 34209',
+          typedByTech: false,
+          smsAllowed: true,
+          emailAllowed: true,
+          sendCount: 0,
+          maxSends: 3,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          intakeId: 'intake-b',
+          estimateId: null,
+          customerName: 'Second Customer',
+          phone: '(941) 555-0102',
+          email: 'b@example.com',
+          address: '200 Second St, Bradenton, FL 34209',
+          typedByTech: false,
+          smsAllowed: true,
+          emailAllowed: true,
+          sendCount: 0,
+          maxSends: 3,
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    function Switcher() {
+      const navigate = useNavigate();
+      return (
+        <button type="button" onClick={() => navigate('/admin/today/walkup-estimate/intake-b')}>
+          Switch intake
+        </button>
+      );
+    }
+
+    render(
+      <MemoryRouter initialEntries={['/admin/today/walkup-estimate/intake-a']}>
+        <Switcher />
+        <Routes>
+          <Route path="/admin/today/walkup-estimate/:intakeId" element={<TechWalkupEstimatePage />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => expect(screen.getByText('edit:est-a')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Switch intake' }));
+    await waitFor(() => expect(screen.getByText('scope:intake-b')).toBeInTheDocument());
+    expect(screen.getByText('edit:none')).toBeInTheDocument();
   });
 });

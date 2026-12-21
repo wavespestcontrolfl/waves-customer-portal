@@ -23,10 +23,11 @@ vi.mock('../AddressAutocomplete', () => ({
 }));
 
 import TechWalkupHandPhoneFlow, {
-  WALKUP_DRAFT_KEY,
   WALKUP_DRAFT_TTL_MS,
   loadWalkupDraft,
+  walkupDraftStorageKey,
 } from './TechWalkupHandPhoneFlow';
+import { clearStaffDeviceData } from '../../lib/adminAuth';
 
 beforeEach(() => {
   localStorage.clear();
@@ -40,21 +41,33 @@ afterEach(() => {
 });
 
 describe('TechWalkupHandPhoneFlow', () => {
-  it('restores a fresh draft within 15 minutes and drops an expired draft', () => {
+  it('restores a fresh draft within 15 minutes, drops expired drafts, scopes per staff, and clears on clearStaffDeviceData()', () => {
     const now = 1_700_000_000_000;
-    localStorage.setItem(WALKUP_DRAFT_KEY, JSON.stringify({
+    const keyA = walkupDraftStorageKey('staff-a');
+    localStorage.setItem(keyA, JSON.stringify({
       savedAt: now - 5 * 60 * 1000,
+      staffId: 'staff-a',
       fields: { firstName: 'Jane', idempotencyKey: 'key-fresh' },
     }));
-    const fresh = loadWalkupDraft(now);
+    const fresh = loadWalkupDraft(now, 'staff-a');
     expect(fresh.firstName).toBe('Jane');
     expect(fresh.idempotencyKey).toBe('key-fresh');
 
-    localStorage.setItem(WALKUP_DRAFT_KEY, JSON.stringify({
+    // Different staff account never sees staff-a's draft.
+    const otherStaff = loadWalkupDraft(now, 'staff-b');
+    expect(otherStaff.firstName).toBe('');
+    expect(otherStaff.idempotencyKey).not.toBe('key-fresh');
+
+    // clearStaffDeviceData() wipes walk-up drafts on sign-out / 401.
+    clearStaffDeviceData();
+    expect(localStorage.getItem(keyA)).toBeNull();
+
+    localStorage.setItem(keyA, JSON.stringify({
       savedAt: now - WALKUP_DRAFT_TTL_MS - 1000,
+      staffId: 'staff-a',
       fields: { firstName: 'Stale', idempotencyKey: 'key-stale' },
     }));
-    const expired = loadWalkupDraft(now);
+    const expired = loadWalkupDraft(now, 'staff-a');
     expect(expired.firstName).toBe('');
     expect(expired.idempotencyKey).not.toBe('key-stale');
   });
@@ -85,25 +98,26 @@ describe('TechWalkupHandPhoneFlow', () => {
     vi.stubGlobal('fetch', fetchMock);
 
     const onProceed = vi.fn();
-    render(<TechWalkupHandPhoneFlow open onClose={() => {}} onProceedToEstimate={onProceed} />);
+    const draftKey = walkupDraftStorageKey('staff-1');
+    render(<TechWalkupHandPhoneFlow open staffId="staff-1" onClose={() => {}} onProceedToEstimate={onProceed} />);
 
     fireEvent.change(screen.getByLabelText(/First name/i), { target: { value: 'Alex' } });
     fireEvent.change(screen.getByLabelText(/Last name/i), { target: { value: 'Rivera' } });
     fireEvent.change(screen.getByLabelText(/Mobile phone/i), { target: { value: '9415550199' } });
     fireEvent.change(screen.getByLabelText(/Home address/i), { target: { value: '123 Palm Ave, Bradenton, FL 34209' } });
 
-    expect(localStorage.getItem(WALKUP_DRAFT_KEY)).toContain('Alex');
+    expect(localStorage.getItem(draftKey)).toContain('Alex');
 
     fireEvent.click(screen.getByRole('button', { name: 'Get my quote' }));
     await waitFor(() => expect(screen.getByText(/Network error/i)).toBeInTheDocument());
-    expect(localStorage.getItem(WALKUP_DRAFT_KEY)).toContain('Alex');
+    expect(localStorage.getItem(draftKey)).toContain('Alex');
 
     fireEvent.click(screen.getByRole('button', { name: 'Get my quote' }));
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Hand the phone back' })).toBeInTheDocument());
 
     expect(sentBodies).toHaveLength(2);
     expect(sentBodies[0].idempotencyKey).toBe(sentBodies[1].idempotencyKey);
-    expect(localStorage.getItem(WALKUP_DRAFT_KEY)).toBeNull();
+    expect(localStorage.getItem(draftKey)).toBeNull();
 
     fireEvent.click(screen.getByRole('button', { name: 'Build estimate' }));
     expect(onProceed).toHaveBeenCalledWith('intake-42');
@@ -111,13 +125,14 @@ describe('TechWalkupHandPhoneFlow', () => {
 
   it('clears the saved draft on Cancel', () => {
     const onClose = vi.fn();
-    render(<TechWalkupHandPhoneFlow open onClose={onClose} onProceedToEstimate={() => {}} />);
+    const draftKey = walkupDraftStorageKey('staff-1');
+    render(<TechWalkupHandPhoneFlow open staffId="staff-1" onClose={onClose} onProceedToEstimate={() => {}} />);
 
     fireEvent.change(screen.getByLabelText(/First name/i), { target: { value: 'Sam' } });
-    expect(localStorage.getItem(WALKUP_DRAFT_KEY)).toContain('Sam');
+    expect(localStorage.getItem(draftKey)).toContain('Sam');
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(localStorage.getItem(WALKUP_DRAFT_KEY)).toBeNull();
+    expect(localStorage.getItem(draftKey)).toBeNull();
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 });
