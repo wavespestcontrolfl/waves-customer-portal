@@ -111,7 +111,7 @@ test('configured devices only skips unavailable providers before reserving a pus
   try {
     primeSubs([IOS('a'), { id: 'w', platform: 'web', subscription_data: '{}' }]);
     const beforeHandoff = jest.fn(async () => true);
-    await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { configuredOnly: true, beforeHandoff });
+    await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff });
     expect(beforeHandoff).not.toHaveBeenCalled();
     expect(mockApnsSend).not.toHaveBeenCalled();
   } finally { apns.mockRestore(); }
@@ -120,7 +120,7 @@ test('configured devices only skips unavailable providers before reserving a pus
 test('the last guard receives the actual device for a configured staff push', async () => {
   primeSubs([IOS('one')]);
   const beforeHandoff = jest.fn(async () => true);
-  await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { configuredOnly: true, beforeHandoff });
+  await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff });
   expect(beforeHandoff).toHaveBeenCalledWith(IOS('one'));
 });
 
@@ -128,9 +128,17 @@ test('an unverified device cannot suppress a push-only win on a later verified d
   primeSubs([IOS('other'), IOS('verified')]);
   const beforeHandoff = jest.fn(async (sub) => sub?.id === 'verified');
   await Push.sendToAdminUser('tech-1', { title: 'Estimate accepted' }, {
-    configuredOnly: true, permittedDevices: new Set(['verified']), beforeHandoff,
+    staffMilestone: true, permittedDevices: new Set(['verified']), beforeHandoff,
   });
   expect(beforeHandoff).toHaveBeenCalledTimes(1);
   expect(beforeHandoff).toHaveBeenCalledWith(IOS('verified'));
   expect(mockApnsSend).toHaveBeenCalledTimes(1);
+});
+
+test('staff milestones never route through customer Android channels or spend their slot there', async () => {
+  primeSubs([ANDROID('customer-app')]);
+  const beforeHandoff = jest.fn(async () => true);
+  await Push.sendToAdminUser('tech-1', { title: 'New activity', silent: true }, { staffMilestone: true, beforeHandoff });
+  expect(mockFcmSend).not.toHaveBeenCalled();
+  expect(beforeHandoff).not.toHaveBeenCalled();
 });

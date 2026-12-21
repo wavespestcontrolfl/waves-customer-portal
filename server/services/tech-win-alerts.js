@@ -144,7 +144,7 @@ async function notify(conn, id, push, clock) {
   const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
   const content = forDevice(details, () => verified, generic);
   const permittedDevices = row.payload.pushOnly ? await namedDevices(id, conn) : null;
-  await push.sendToAdminUser(id, content, { beforeHandoff, configuredOnly: true, permittedDevices });
+  await push.sendToAdminUser(id, content, { beforeHandoff, staffMilestone: true, permittedDevices });
 }
 
 async function dispatchTechWins({ conn = db, push = pushService, clock = () => new Date() } = {}) {

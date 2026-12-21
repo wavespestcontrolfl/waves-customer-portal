@@ -102,10 +102,11 @@ function androidChannelDisabled(sub, notification) {
   return disabled.includes(fcm.channelIdForNotification(notification));
 }
 
-function providerReady(sub, opts) {
+function milestoneDeviceReady(sub, opts) {
   if (opts.permittedDevices && !opts.permittedDevices.has(String(sub.id))) return false;
   if (sub.platform === 'ios') return Boolean(sub.device_token && apns.status().configured);
-  if (sub.platform === 'android') return Boolean(sub.device_token && fcm.status().configured);
+  // Staff register through APNs or the browser. Native Android channels belong to the customer app.
+  if (sub.platform === 'android') return false;
   return Boolean(webpush && vapidConfigured && sub.subscription_data);
 }
 
@@ -458,7 +459,7 @@ class PushNotificationService {
       .whereIn('t.role', ['admin', 'technician']))
       .select('ps.*');
     // Milestones reserve a daily slot at handoff, only for a usable transport.
-    const subs = opts.configuredOnly ? registered.filter((sub) => providerReady(sub, opts)) : registered;
+    const subs = opts.staffMilestone ? registered.filter((sub) => milestoneDeviceReady(sub, opts)) : registered;
     if (subs.length && typeof beforeDispatch === 'function' && (await beforeDispatch()) === false) {
       return { ...summarize([], subs.length), superseded: true };
     }

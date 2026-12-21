@@ -120,7 +120,7 @@ function buildFcmMessage(deviceToken, notification = {}) {
   const android = {
     priority: 'high',
     notification: {
-      ...(notification.silent === true ? {} : { sound: 'default' }),
+      sound: 'default',
       channel_id: channelIdForNotification(notification),
       color: ANDROID_NOTIFICATION_COLOR,
       icon: ANDROID_NOTIFICATION_ICON,
