@@ -119,9 +119,9 @@ export default function TechMyHoursCard() {
           {data && (
             <>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
-                <button type="button" disabled={loading} onClick={() => load(data.prevWeekStart)} style={{ ...actionStyle(loading), flex: '0 0 auto' }}>Earlier week</button>
+                <button type="button" disabled={loading} onClick={() => load(data.prevWeekStart)} style={{ ...actionStyle(loading), flex: '0 0 112px' }}>Earlier week</button>
                 <div style={{ flex: 1, textAlign: 'center', color: P.text, fontSize: 14, fontWeight: 500 }}>{weekLabel(data.weekStart, data.weekEnd)}</div>
-                <button type="button" disabled={loading || !data.nextWeekStart} onClick={() => load(data.nextWeekStart)} style={{ ...actionStyle(loading || !data.nextWeekStart), flex: '0 0 auto' }}>Later week</button>
+                <button type="button" disabled={loading || !data.nextWeekStart} onClick={() => load(data.nextWeekStart)} style={{ ...actionStyle(loading || !data.nextWeekStart), flex: '0 0 112px' }}>Later week</button>
               </div>
               <div style={{ color: P.text, fontSize: 14, marginBottom: 4 }}>
                 Week total: {hoursLabel(data.totals.shiftMinutes)} on shift · {data.totals.jobCount} jobs
