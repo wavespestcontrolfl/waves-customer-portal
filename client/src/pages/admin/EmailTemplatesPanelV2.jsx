@@ -318,7 +318,7 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
                     <td className="py-3 pr-4 whitespace-nowrap">
                       <button
                         type="button"
-                        className="inline-flex min-h-11 items-center text-left text-zinc-900 hover:text-sky-700 sm:min-h-0"
+                        className="inline-flex min-h-11 items-center text-left text-zinc-900 hover:text-sky-700"
                         onClick={() => onOpenTemplate(issue.template_key)}
                       >
                         {issue.template_key || "-"}
@@ -482,7 +482,7 @@ function SuppressionsPanel({
                           <div>
                             <a
                               href={`/admin/customers?customerId=${encodeURIComponent(s.customer.id)}`}
-                              className="inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500 sm:min-h-0"
+                              className="inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500"
                             >
                               {[s.customer.first_name, s.customer.last_name].filter(Boolean).join(" ") || "Unnamed customer"}
                             </a>

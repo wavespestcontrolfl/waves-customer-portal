@@ -59,7 +59,7 @@ function CallCallerLabel({ customerId, displayName, className, onOpenCustomer })
       type="button"
       onClick={() => onOpenCustomer(customerId)}
       title="Open customer profile"
-      className={cn("appearance-none border-0 bg-transparent p-0 min-h-11 md:min-h-0 text-left text-ink-primary hover:underline cursor-pointer u-focus-ring", className)}
+      className={cn("appearance-none border-0 bg-transparent p-0 min-h-11 text-left text-ink-primary hover:underline cursor-pointer u-focus-ring", className)}
     >
       {displayName}
     </button>
@@ -153,7 +153,7 @@ function CallSortHeading({ field, label, sort, onChange }) {
   const next = active && sort.endsWith("asc") ? "desc" : active ? "asc" : field === "source" ? "asc" : "desc";
   const Icon = active ? (sort.endsWith("asc") ? ArrowUp : ArrowDown) : ArrowUpDown;
   return (
-    <button type="button" onClick={() => onChange(`${field}_${next}`)} className="flex w-fit cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-left font-sans text-14 font-medium text-ink-secondary u-focus-ring"
+    <button type="button" onClick={() => onChange(`${field}_${next}`)} className="flex min-h-11 w-fit cursor-pointer items-center gap-1 rounded-sm border-0 bg-transparent p-0 text-left font-sans text-14 font-medium text-ink-secondary u-focus-ring"
       aria-label={`Sort by ${label.toLowerCase()}, ${next === "asc" ? "ascending" : "descending"}`}>
       {label}<Icon aria-hidden="true" size={14} />
     </button>
@@ -164,7 +164,7 @@ function CallSourceDetails({ call }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="group min-w-0 text-14" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-sm py-1 u-focus-ring md:min-h-0 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-sm py-1 u-focus-ring [&::-webkit-details-marker]:hidden">
         <LeadSourceCell evidence={call.source_evidence} />
         <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-zinc-500 group-open:rotate-180" />
       </summary>
@@ -172,7 +172,7 @@ function CallSourceDetails({ call }) {
         <p className="m-0">{call.source_evidence?.basis || "No acquisition evidence was recorded for this call."}</p>
         {call.to_phone && <p className="m-0">Dialed line · {NUMBER_LABEL_MAP[call.to_phone] || call.to_phone}</p>}
         {call.related_lead?.id && (
-          <Link to={`/admin/leads?lead=${encodeURIComponent(call.related_lead.id)}`} className="flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring sm:min-h-0">
+          <Link to={`/admin/leads?lead=${encodeURIComponent(call.related_lead.id)}`} className="flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring">
             Open linked lead{call.related_lead.status ? ` · ${call.related_lead.status.replace(/_/g, " ")}` : ""}
           </Link>
         )}
@@ -1202,14 +1202,14 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                       </div>
                       {target && (
                         <div className="grid grid-cols-2 gap-2 md:flex">
-                          <Button variant="primary" size="sm" className="min-h-[44px] md:min-h-0"
+                          <Button variant="primary" size="sm" className="min-h-[44px]"
                             onClick={() => handleCallBack(c, true)}
                             disabled={!!callbackCallingId}
                             title="Call via Waves: rings your phone first, press 1 to connect"
                           >
                             {callbackCallingId === c.id ? "Calling…" : "Call back"}
                           </Button>
-                          <Button variant="primary" size="sm" className="min-h-[44px] md:min-h-0"
+                          <Button variant="primary" size="sm" className="min-h-[44px]"
                             onClick={() => handleTextBack(c)}
                             title="Open SMS composer for this caller"
                           >
@@ -1465,7 +1465,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                           );
                           setCallToResults([]);
                         }}
-                        className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 disabled:opacity-60 disabled:cursor-not-allowed text-14"
+                        className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] border-b border-zinc-200 last:border-0 hover:bg-zinc-50 disabled:opacity-60 disabled:cursor-not-allowed text-14"
                       >
                         {" "}
                         <span className="font-medium text-ink-primary">
