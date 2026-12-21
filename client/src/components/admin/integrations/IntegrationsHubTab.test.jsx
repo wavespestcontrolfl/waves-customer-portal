@@ -487,7 +487,7 @@ describe("IntegrationsHubTab", () => {
     fireEvent.click(screen.getByText("Bank feed"));
     const bankDialog = screen.getByRole("dialog", { name: "Bank feed details" });
     const bankLink = within(bankDialog).getByRole("link", { name: "Open Banking" });
-    expect(bankLink).toHaveAttribute("href", "/admin/tax");
+    expect(bankLink).toHaveAttribute("href", "/admin/tax?tab=bankimport");
     fireEvent.click(within(bankDialog).getByRole("button", { name: "Close" }));
 
     fireEvent.click(screen.getByText("Gmail"));

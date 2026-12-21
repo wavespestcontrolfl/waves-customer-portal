@@ -204,4 +204,23 @@ describe('integration health', () => {
     expect(byId.youtube.gates).toEqual([{ key: 'youtubeAutoPost', label: 'YouTube auto-post', enabled: true }]);
     expect(byId.github.health.status).toBe('connected');
   });
+
+  test('Meta Ads surfaces failed or stale ingestion jobs even when token health is healthy', async () => {
+    process.env.META_ADS_ACCESS_TOKEN = 'tok';
+    process.env.META_ADS_ACCOUNT_ID = 'act_1';
+    const staleIso = new Date(Date.now() - 48 * 3600_000).toISOString();
+    tokenHealth.getAll.mockResolvedValue([
+      { platform: 'meta_ads', status: 'healthy', last_verified_at: new Date().toISOString() },
+    ]);
+    mockDbState.jobRows = [
+      { job_name: 'meta-ads-campaigns', last_status: 'success', last_success_at: new Date().toISOString(), consecutive_failures: 0, last_error: null },
+      { job_name: 'meta-ads-performance', last_status: 'failed', last_success_at: staleIso, consecutive_failures: 2, last_error: 'Rate limit reached' },
+    ];
+
+    const result = await getIntegrationHealth();
+    const metaAds = result.integrations.find((i) => i.id === 'meta_ads');
+
+    expect(metaAds.health.status).toBe('error');
+    expect(metaAds.health.reason).toContain('Rate limit reached');
+  });
 });

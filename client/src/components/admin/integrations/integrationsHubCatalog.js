@@ -102,7 +102,7 @@ const HUB_META = {
     description: "Read-only bank and card sync via Plaid.",
     tags: ["Bank sync"],
     usedBy: ["Banking", "Taxes"],
-    externalRoute: { to: "/admin/tax", label: "Open Banking" },
+    externalRoute: { to: "/admin/tax?tab=bankimport", label: "Open Banking" },
     connectionHint: "Bank sign-in stays on the Banking screen so Plaid can resume after bank login.",
   },
   google_ads: {

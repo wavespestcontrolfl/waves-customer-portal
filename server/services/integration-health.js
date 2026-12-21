@@ -205,6 +205,14 @@ function baseHealth(fields) {
   };
 }
 
+const AD_SYNC_JOB_NAMES = [
+  'google-ads-sync',
+  'google-lsa-sync',
+  'meta-ads-campaigns',
+  'meta-ads-performance',
+];
+const META_ADS_SYNC_JOBS = ['meta-ads-campaigns', 'meta-ads-performance'];
+
 async function readAuxHealthSnapshots() {
   const readSafe = async (label, fn, fallback) => {
     try { return await fn(); } catch (err) {
@@ -214,7 +222,7 @@ async function readAuxHealthSnapshots() {
   };
   const [adJobs, plaidStatus, gscSummary, gmailState] = await Promise.all([
     readSafe('job_health', async () => {
-      const rows = await db('job_health').whereIn('job_name', ['google-ads-sync', 'google-lsa-sync']);
+      const rows = await db('job_health').whereIn('job_name', AD_SYNC_JOB_NAMES);
       return { byJob: new Map((rows || []).map((r) => [r.job_name, r])) };
     }, { byJob: new Map() }),
     readSafe('plaid', async () => plaidSync.getStatus(), { configured: false, tokenKey: false, items: [] }),
@@ -384,6 +392,25 @@ function composeGmail(integration, aux, present) {
   return baseHealth({ status: 'connected', label: statusLabel('connected'), reason: 'Shared Gmail inbox is connected.', lastCheckedAt: aux.gmailState.lastSyncAt, env: envSummary.rows, checkMode: 'sync' });
 }
 
+function overlayMetaAdsSync(single, aux) {
+  if (single.status !== 'connected' || aux.adJobs.__error) return single;
+  const rows = META_ADS_SYNC_JOBS.map((name) => aux.adJobs.byJob.get(name)).filter(Boolean);
+  if (!rows.length) return single;
+  const checks = rows.map((row) => evaluateAdSyncRow(row, false));
+  const issue = checks.find((c) => c.status === 'error')
+    || checks.find((c) => c.status === 'degraded')
+    || checks.find((c) => c.status === 'unknown');
+  if (!issue) return single;
+  const status = issue.status === 'unknown' ? 'degraded' : issue.status;
+  return {
+    ...single,
+    status,
+    label: statusLabel(status),
+    reason: issue.reason,
+    connectedChecks: 0,
+  };
+}
+
 function composeIntegrationHealth(integration, credByPlatform, present, aux) {
   const type = integration.health?.type;
   if (type === 'grouped') return composeGrouped(integration, credByPlatform, present);
@@ -392,7 +419,8 @@ function composeIntegrationHealth(integration, credByPlatform, present, aux) {
   if (type === 'youtube') return composeYouTube(integration, present);
   if (type === 'gsc') return composeGsc(integration, aux, present);
   if (type === 'gmail') return composeGmail(integration, aux, present);
-  return composeSingle(integration, credByPlatform, present);
+  const single = composeSingle(integration, credByPlatform, present);
+  return integration.id === 'meta_ads' ? overlayMetaAdsSync(single, aux) : single;
 }
 
 async function getIntegrationHealth() {
