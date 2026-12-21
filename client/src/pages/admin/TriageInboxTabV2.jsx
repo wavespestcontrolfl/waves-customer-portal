@@ -1935,7 +1935,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                         </div>
                         <AuthenticatedCallAudio
                           recordingId={recId}
-                          className="w-full h-8"
+                          className="w-full"
                         />
                       </div>
                     )}

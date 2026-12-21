@@ -160,6 +160,88 @@ postgres('Inventory products (live Postgres)', () => {
       return trx('vendor_pricing').where({ product_id: product.id, vendor_id: vendorId }).first();
     }
 
+    const branch = { branch_id: 'S1', branch_name: 'Downtown', branch_location: 'Sarasota' };
+    const stock = {
+      availability: 'Limited', availability_status: 'limited', available_quantity: '2.0000',
+      last_checked_at: new Date('2026-01-02T12:00:00Z'),
+    };
+
+    test('price-only edits keep branch and stock age without recording a fresh stock check', async () => {
+      const product = await addProduct();
+      const price = await addOffer(product, {}, { ...saved, ...branch, ...stock });
+      const first = await reprice(product, price.vendor_id);
+      const second = await reprice(product, price.vendor_id, { price: 105, branchLocation: 'Sarasota' });
+      for (const row of [first, second]) {
+        expect(row).toMatchObject({ ...branch, ...stock });
+        const snapshot = await trx('price_snapshots').where({ id: row.latest_snapshot_id }).first();
+        expect(snapshot).toMatchObject({
+          ...branch, price_amount: row.price_amount, availability: null, availability_status: 'unknown', available_quantity: null,
+        });
+        expect(snapshot.captured_at.getTime()).toBeGreaterThan(stock.last_checked_at.getTime());
+      }
+      const result = await call('get', '/', { query: { search: product.name } });
+      const listed = result.body.products.find((item) => item.id === product.id);
+      expect(listed.vendorPricing).toContainEqual(expect.objectContaining({
+        vendorId: price.vendor_id, price: 105, branchLocation: 'Sarasota', availability: 'Limited', lastChecked: stock.last_checked_at,
+      }));
+    });
+
+    test.each([
+      { availability_status: 'backorder' }, { available_quantity: '0.0000' }, { availability: 'Ask at counter' },
+    ])('price-only edits keep undated stock evidence undated (%j)', async (evidence) => {
+      const product = await addProduct();
+      const price = await addOffer(product, {}, { ...saved, ...evidence, last_checked_at: null });
+      expect(await reprice(product, price.vendor_id)).toMatchObject({ ...evidence, last_checked_at: null });
+    });
+
+    test.each([['In stock', 'in_stock'], [null, 'unknown'], ['', 'unknown']])(
+      'explicit stock %p replaces the observation and clears its old quantity', async (availability, status) => {
+        const product = await addProduct();
+        const price = await addOffer(product, {}, { ...saved, ...branch, ...stock });
+        const row = await reprice(product, price.vendor_id, { availability });
+        const details = { ...branch, availability: availability || null, availability_status: status, available_quantity: null };
+        expect(row).toMatchObject(details);
+        expect(row.last_checked_at.getTime()).toBeGreaterThan(stock.last_checked_at.getTime());
+        expect(await trx('price_snapshots').where({ id: row.latest_snapshot_id }).first()).toMatchObject(details);
+      },
+    );
+
+    test.each([
+      [{ branchLocation: 'Venice' }, 'Venice'], [{ branchLocation: null }, null], [{ branchLocation: '' }, null],
+      [{ vendorSku: 'B' }, null], [{ url: 'https://example.com/replacement' }, null],
+    ])('changing the location or listing cannot import branch stock (%j)', async (fields, location) => {
+      const product = await addProduct();
+      const price = await addOffer(product, {}, { ...saved, ...branch, ...stock });
+      const row = await reprice(product, price.vendor_id, fields);
+      expect(row).toMatchObject({
+        branch_id: null, branch_name: location, branch_location: location,
+        availability: null, availability_status: 'unknown', available_quantity: null,
+      });
+    });
+
+    test('a new branch can report its own stock without taking the old branch ID or count', async () => {
+      const product = await addProduct();
+      const price = await addOffer(product, {}, { ...saved, ...branch, ...stock });
+      const row = await reprice(product, price.vendor_id, { branchLocation: 'Venice', availability: 'Backorder' });
+      const details = {
+        branch_id: null, branch_name: 'Venice', branch_location: 'Venice', available_quantity: null,
+        availability: 'Backorder', availability_status: 'backorder',
+      };
+      expect(row).toMatchObject(details);
+      expect(await trx('price_snapshots').where({ id: row.latest_snapshot_id }).first()).toMatchObject(details);
+    });
+
+    test.each([{ is_active: false }, { approval_status: 'pending' }, { expires_at: new Date('2020-01-01') }])(
+      'ineligible listings do not supply branch or stock (%j)', async (fields) => {
+        const product = await addProduct();
+        const price = await addOffer(product, {}, { ...saved, ...branch, ...stock, ...fields });
+        expect(await reprice(product, price.vendor_id)).toMatchObject({
+          branch_id: null, branch_name: null, branch_location: null, availability: null,
+          availability_status: 'unknown', available_quantity: null,
+        });
+      },
+    );
+
     test.each([
       [{ price: 13 }, '10.00', '0.0650', '24.50'],
       [{ price: 10.075, shippingCost: 0, taxRate: 0 }, '0.00', '0.0000', '10.08'],

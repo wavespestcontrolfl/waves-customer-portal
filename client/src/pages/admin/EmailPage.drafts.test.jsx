@@ -160,7 +160,11 @@ describe("Email draft and navigation preservation", () => {
     mount();
     await compose();
     for (let i = 0; i < 2; i++) {
-      fireEvent.click(screen.getByRole("button", { name: "Quick Links", exact: true }));
+      const trigger = screen.getByRole("button", { name: "Quick Links", exact: true });
+      expect(trigger).toHaveClass("ui-btn-primary");
+      expect(trigger).toHaveAttribute("aria-haspopup", "dialog");
+      expect(trigger).not.toHaveAttribute("aria-expanded");
+      fireEvent.click(trigger);
       const picker = await screen.findByRole("dialog", { name: "Quick Links" });
       expect(picker).toHaveStyle({ zIndex: 1100 });
       expect(within(picker).queryByRole("button", { name: /Card request|Pay balance|Contract signing/ })).not.toBeInTheDocument();

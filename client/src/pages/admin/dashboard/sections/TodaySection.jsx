@@ -12,6 +12,7 @@ import OpsScoreboardCard from "../OpsScoreboardCard";
 import WeeklyBiCard from "../WeeklyBiCard";
 import PaidCallbacksCard from "../PaidCallbacksCard";
 import AdvisorPrioritiesCard from "../AdvisorPrioritiesCard";
+import OwnerScorecard from "../OwnerScorecard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import { RowLink } from "../RowLink";
 import FoldCard from "../FoldCard";
@@ -178,9 +179,8 @@ export default function TodaySection({
   buyerView,
   opsScoreboard,
   weeklyBi,
-  kpis, kpisLoading, kpisError,
-  kpiTargets,
-  kpiHistory,
+  recurringPlansBridge, capAlloc, opsMetrics,
+  kpis, kpisLoading, kpisError, kpiTargets, kpiHistory,
 }) {
   return (
     <DashboardSection id="today" title="Today">
@@ -197,6 +197,7 @@ export default function TodaySection({
         pending={pending}
         onRetry={onRetry}
       />
+      <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <AdvisorPrioritiesCard
         data={weeklyBi?.advisorPriorities ?? null}

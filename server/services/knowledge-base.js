@@ -734,7 +734,10 @@ const KnowledgeBaseService = {
   },
 
   async getTokenStatus() {
-    return db('token_credentials').orderBy('platform', 'asc');
+    const { KNOWN_PLATFORMS } = require('./token-health');
+    return db('token_credentials')
+      .whereIn('platform', [...KNOWN_PLATFORMS])
+      .orderBy('platform', 'asc');
   },
 
   // ══════════════════════════════════════════════════════════════

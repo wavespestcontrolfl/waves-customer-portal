@@ -91,6 +91,14 @@ describe('pestPressureVisibilitySignature', () => {
     expect(sig1).not.toBe(sig2);
   });
 
+  test('changes when active label names or bands are edited', () => {
+    const sig1 = pestPressureVisibilitySignature(DEFAULT_CONFIG);
+    const renamed = DEFAULT_CONFIG.labels.map((l, idx) => (idx === 0 ? { ...l, name: 'Minimal' } : l));
+    const sig2 = pestPressureVisibilitySignature({ ...DEFAULT_CONFIG, labels: renamed });
+    expect(sig2).toMatch(/^[0-9a-f]{12}$/);
+    expect(sig1).not.toBe(sig2);
+  });
+
   test('VISIBILITY_AFFECTING_FIELDS lists all customer-facing visibility controls', () => {
     expect(VISIBILITY_AFFECTING_FIELDS).toEqual([
       'enabled',
@@ -100,6 +108,7 @@ describe('pestPressureVisibilitySignature', () => {
       'showHowCalculated',
       'customerExplanationText',
       'showComponentBreakdownToCustomer',
+      'labels',
     ]);
   });
 });

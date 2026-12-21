@@ -46,6 +46,7 @@
  */
 
 const logger = require('../logger');
+const gateList = require('../gate-list');
 
 const RAILWAY_GRAPHQL_URL = process.env.RAILWAY_GRAPHQL_URL || 'https://backboard.railway.com/graphql/v2';
 const REQUEST_TIMEOUT_MS = 15000;
@@ -616,6 +617,8 @@ function knownGateOrRefusal(rawName) {
 // only one with a description on file, so the card can say what it does
 // (Codex r2 on #5514: no approving a money or messaging gate blind).
 function gateNotFlippable(entry) {
+  const coreRefusal = gateList.coreGateRefusal(entry.name);
+  if (coreRefusal) return coreRefusal;
   if (!entry.boolean) {
     return {
       error: entry.kind === 'mode'
@@ -634,15 +637,35 @@ function gateNotFlippable(entry) {
   return null;
 }
 
-async function setRailwayGate(input) {
-  if (input.confirmed === true) return commitRailwayGate(input);
+// Shared production restart blackout guard (owner 2026-10-26/11-02/11-03):
+// flipping any Railway gate triggers a service restart. Only server-side opts
+// (never model tool inputs) may allow previewing during blackout or pass an
+// audited override reason from Settings → Features.
+function blackoutWindowRefusal(opts, mode) {
+  if (mode === 'preview' && opts && opts.allowBlackoutPreview === true) return null;
+  const blackoutWindow = gateList.activeRestartBlackoutWindow();
+  if (!blackoutWindow) return null;
+  if (mode === 'commit' && opts && typeof opts.blackoutOverrideReason === 'string' && opts.blackoutOverrideReason.trim().length > 0) return null;
+  return {
+    error: `Production restart blackout window active (${blackoutWindow.label}). Wait until the window ends before changing Railway gates.`,
+    code: 'blackout_window',
+    blackout_window: blackoutWindow,
+  };
+}
+
+function gateFlipRefusal(entry, opts, mode) {
+  return gateNotFlippable(entry) || blackoutWindowRefusal(opts, mode);
+}
+
+async function setRailwayGate(input, opts) {
+  if (input.confirmed === true) return commitRailwayGate(input, opts);
   const known = knownGateOrRefusal(input.gate_name);
   if (known.refusal) return known.refusal;
   const { entry } = known;
   if (input.value !== 'true' && input.value !== 'false') {
     return { error: "value must be exactly 'true' or 'false'.", code: 'invalid_value' };
   }
-  const refusal = gateNotFlippable(entry);
+  const refusal = gateFlipRefusal(entry, opts, 'preview');
   if (refusal) return refusal;
 
   const target = await resolvePortalProductionTarget();
@@ -699,7 +722,7 @@ const GATE_CHANGED_MESSAGE = 'The gate changed after the card was shown (its val
 // Confirmed set_railway_gate: acts ONLY on the pins /confirm-action derived
 // from the fingerprint-verified live preview — never on gate_name / value
 // from this call's own input (untrusted here).
-async function commitRailwayGate(input) {
+async function commitRailwayGate(input, opts) {
   const name = input._verified_railway_gate_name;
   const value = input._verified_railway_gate_value;
   const serviceId = input._verified_railway_service_id;
@@ -713,7 +736,9 @@ async function commitRailwayGate(input) {
   // The gate must still be a known, described, plain on/off gate (a later
   // deploy could have retired it, shown it takes a mode, or dropped its doc).
   const entry = require('../../config/feature-gates').knownGateCatalog().get(name);
-  const refusal = entry ? gateNotFlippable(entry) : { error: `${name} is no longer a gate this portal knows, so nothing was written.`, code: 'unknown_gate' };
+  const refusal = entry
+    ? gateFlipRefusal(entry, opts, 'commit')
+    : { error: `${name} is no longer a gate this portal knows, so nothing was written.`, code: 'unknown_gate' };
   if (refusal) return refusal;
   const target = await resolvePortalProductionTarget();
   // Compare-and-swap (best effort): the same service + environment, and the
@@ -791,7 +816,7 @@ async function recordGateFlipAudit({ via, actorId = null, gate, value, priorKind
   }  return outcome;
 }
 
-async function executeOpsTool(toolName, input = {}) {
+async function executeOpsTool(toolName, input = {}, opts = {}) {
   // "Not configured" is the expected DARK state (no token yet), not a
   // failure. Returning an { error } result here would count against the
   // SHARED admin circuit breaker (the /query loop records any result.error as
@@ -810,7 +835,7 @@ async function executeOpsTool(toolName, input = {}) {
       case 'redeploy_railway_service':
       case 'restart_railway_service':
         return await writeRailwayService(toolName, input);
-      case 'set_railway_gate': return await setRailwayGate(input);
+      case 'set_railway_gate': return await setRailwayGate(input, opts);
       default: return { error: `Unknown tool: ${toolName}` };
     }
   } catch (err) {

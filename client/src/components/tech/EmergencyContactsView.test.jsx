@@ -35,6 +35,9 @@ describe('EmergencyContactsView', () => {
     }
     expect(screen.getAllByText(/Freestanding ER · 24 hr · Transfer may be needed/i).length).toBeGreaterThanOrEqual(4);
     expect(screen.queryByText(/JB351547/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/eyewash bottles|call office first/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/call Adam and tap Alert office/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/fresh-water tank or nearest hose spigot/i).length).toBeGreaterThanOrEqual(1);
 
     // Hard isolation: zero sms: links anywhere in the emergency contact book.
     const links = [...container.querySelectorAll('a[href]')];

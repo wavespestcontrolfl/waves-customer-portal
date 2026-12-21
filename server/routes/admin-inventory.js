@@ -2290,6 +2290,37 @@ async function priceListing(trx, existing, skuColumn, url, manualCosts) {
   return { columns: { ...identity, hazmat_fee_estimate: null, rebate_estimate: null }, previous: null };
 }
 
+// Keep the observation and its timestamp together. Quantity zero and
+// status-only rows are stock evidence even if the vendor supplied no text.
+function hasSavedStock(row) {
+  return row.availability || row.available_quantity != null
+    || (row.availability_status && row.availability_status !== 'unknown');
+}
+
+function manualVendorDetails({ branchLocation, availability }, previous, now, manualCosts) {
+  const branch = cleanString(branchLocation);
+  const location = { branch_name: branch, branch_location: branch };
+  const stock = {
+    availability: availability || null,
+    availability_status: normalizeAvailabilityStatus(availability) || 'unknown',
+  };
+  if (!manualCosts) return { location, stock, update: { ...stock, last_checked_at: now } };
+
+  const sameBranch = previous && (branchLocation === undefined
+    || (branch && branch === (cleanString(previous.branch_location) || cleanString(previous.branch_name))));
+  location.branch_id = null;
+  if (sameBranch) {
+    location.branch_id = previous.branch_id;
+    location.branch_name = previous.branch_name || branch;
+    location.branch_location = previous.branch_location || branch;
+  }
+  // A fresh price snapshot records only submitted stock. Omitting stock on
+  // the same listing leaves the existing observation untouched on the row.
+  const keepStock = sameBranch && availability === undefined && hasSavedStock(previous);
+  const update = keepStock ? {} : { ...stock, available_quantity: null, last_checked_at: now };
+  return { location, stock, update };
+}
+
 function manualLandedPerOz(manualCosts, sizeOz, perOz, landed, shipping, tax) {
   if (!sizeOz) return null;
   // No delivery quote: keep the sticker unit price. Rounding the pack to
@@ -2366,7 +2397,6 @@ router.put('/:productId/pricing', async (req, res, next) => {
     const price = manualCosts ? manualPrice(req.body.price) : req.body.price;
     if (!(numberOrNull(price) > 0)) return res.status(400).json({ error: 'price must be greater than 0' });
     const confidence = numberOrNull(req.body.confidenceScore);
-    const branch = req.body.branchLocation || null;
     const offer = {
       price,
       price_amount: price,
@@ -2375,10 +2405,6 @@ router.put('/:productId/pricing', async (req, res, next) => {
       source_confidence: 0.75,
       confidence_score: confidence,
       price_confidence: confidence ?? 0.80,
-      availability_status: normalizeAvailabilityStatus(req.body.availability) || 'unknown',
-      availability: req.body.availability || null,
-      branch_name: branch,
-      branch_location: branch,
       expires_at: req.body.expiresAt || null,
     };
     const saved = await db.transaction(async (trx) => {
@@ -2394,11 +2420,13 @@ router.put('/:productId/pricing', async (req, res, next) => {
       const delivery = manualCosts ? manualDelivery(req.body, previous) : req.body;
       if (!delivery) return false;
       const fields = manualPriceCosts(price, delivery, manualCosts);
+      const { location, stock, update } = manualVendorDetails(req.body, previous, trx.fn.now(), manualCosts);
       const priceColumns = {
         ...columns,
         ...offer,
         ...fields,
-        last_checked_at: trx.fn.now(),
+        ...location,
+        ...update,
         approval_status: 'approved',
         currency: 'USD',
         is_active: true,
@@ -2422,7 +2450,8 @@ router.put('/:productId/pricing', async (req, res, next) => {
       // Keep the snapshot and its pointer under the product lock. A savepoint
       // isolates older installs without the optional snapshot table.
       try {
-        await trx.transaction((tx) => recordManualPriceSnapshot(tx, productId, vendorId, offer, fields, url, req.adminUser));
+        const snapshot = { ...offer, ...location, ...stock };
+        await trx.transaction((tx) => recordManualPriceSnapshot(tx, productId, vendorId, snapshot, fields, url, req.adminUser));
       } catch (err) {
         logger.warn('[inventory] manual price snapshot unavailable', { productId, vendorId, code: err.code });
       }

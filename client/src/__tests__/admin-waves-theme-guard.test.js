@@ -16,6 +16,10 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC_ROOT = resolve(HERE, '..');
 
 const MIGRATED_ADMIN_FILES = [
+  'pages/admin/EquipmentCalibrationPanel.jsx',
+  'pages/admin/EquipmentListFilters.jsx',
+  'pages/admin/EquipmentMaintenancePage.jsx',
+  'pages/admin/EquipmentPage.jsx',
   'components/admin/AccessCodePanels.jsx',
   'components/admin/ActionSlider.jsx',
   'components/admin/AdminBellActions.jsx',
@@ -33,6 +37,10 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/AdsRouteFillTab.jsx',
   'components/admin/CommunityGatesPanel.jsx',
   'components/admin/FocusedBoxMic.jsx',
+  'components/admin/integrations/IntegrationCard.jsx',
+  'components/admin/integrations/IntegrationDetailSheet.jsx',
+  'components/admin/integrations/IntegrationsHubTab.jsx',
+  'components/admin/integrations/integrationsHubCatalog.js',
   'components/admin/LeadFollowUpPanel.jsx',
   'components/admin/SmsDictationAssist.jsx',
   'components/admin/SmsInboxTriageControls.jsx',

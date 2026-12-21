@@ -1,3 +1,4 @@
+import { showAdminDialog } from '../components/admin/showAdminDialog';
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   classifyAudioRoute, createAudioRecorder, dictationTarget, guardRecording, openRecorderSlot, pickMode, pickRecorderMime, requestMicStream,
@@ -6,6 +7,10 @@ import {
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
 import useMicMeter from "./useMicMeter";
 import { isGlassesBridgeAvailable, isGlassesMicReadySync, startGlassesDictationSession, warmGlassesCapability } from "../native/wavesAdminGlasses";
+
+function showDictationError(message) {
+  void showAdminDialog(message, { confirmLabel: "OK", cancelLabel: null });
+}
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -28,7 +33,7 @@ export const CLIP_MAX_MS = 3 * 60 * 1000;
  *     setNotes((b) => (b ? `${b} ${text}` : text)));
  *
  * `onTranscript(text)` fires with each FINAL transcript chunk (trimmed); the
- * caller decides how to append. Falls back to an alert on browsers without
+ * caller decides how to append. Falls back to a dialog on browsers without
  * support (Firefox); iOS Safari ships `webkitSpeechRecognition`.
  *
  * Keep-listening (SPEECH path only): the browser ends a recognition session
@@ -191,7 +196,7 @@ function attachMeterSummary(clip, readMeterSummary) {
 function reportCaptureError({ inlineRetry, mountedRef, targetRef, saveFailedClip, clip, message }) {
   if (!mountedRef.current || targetRef.current.key !== clip.key || readToken() !== clip.token) return;
   if (inlineRetry) saveFailedClip(null, 0, clip, { message, kind: "mic" }, false);
-  else alert(message);
+  else showDictationError(message);
 }
 
 function handleClipUploadError(e, {
@@ -203,7 +208,7 @@ function handleClipUploadError(e, {
     saveFailedClip(blob, durationSeconds, clip, e, resendWantedRef.current ? resendWantedRef.current() === true : true);
     return;
   }
-  if (mountedRef.current) alert(`Dictation error: ${e.message}`);
+  if (mountedRef.current) showDictationError(`Dictation error: ${e.message}`);
 }
 
 async function performClipTranscription({
@@ -620,45 +625,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     setListening(true);
   }, [cancelOpening, uploadClip, uploading, maybeBeginLive, stopLive, clearLive, clipMaxMs, inlineRetry, saveFailedClip]);
 
-  const toggle = useCallback((event) => {
-    const SR =
-      typeof window !== "undefined"
-        ? window.SpeechRecognition || window.webkitSpeechRecognition
-        : null;
-    // Second tap stops an in-progress session; onend sees stopRequestedRef
-    // and finishes instead of restarting. First, so a session that started
-    // before the server's answer arrived (mode flipped to upload under it) is
-    // still stopped by its own tap.
-    if (recognitionRef.current) {
-      stopRequestedRef.current = true;
-      recognitionRef.current.stop();
-      return;
-    }
-    if (mode === "upload") {
-      toggleUpload();
-      return;
-    }
-    if (!SR) {
-      alert(
-        "Voice dictation isn't supported in this browser. Use the keyboard mic on your phone, or try Chrome/Safari.",
-      );
-      return;
-    }
-    const rec = new SR();
-    // Idle cutoff as a real timer, not only an onend check: stop() ends the
-    // session through onend, which sees stopRequestedRef and finishes.
-    const armIdleTimer = () => {
-      clearTimeout(idleTimerRef.current);
-      idleTimerRef.current = setTimeout(() => {
-        if (recognitionRef.current !== rec) return;
-        stopRequestedRef.current = true;
-        try {
-          rec.stop();
-        } catch {
-          /* already ending */
-        }
-      }, IDLE_STOP_MS);
-    };
+  const configureRecognition = useCallback((rec, armIdleTimer) => {
     rec.continuous = true;
     rec.interimResults = false;
     rec.lang = "en-US";
@@ -679,7 +646,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     rec.onerror = (e) => {
       if (e.error === "not-allowed" || e.error === "service-not-allowed") {
         fatalErrorRef.current = true;
-        alert(
+        showDictationError(
           "Microphone access is blocked. Allow mic permission for this site, or use the keyboard mic on your phone.",
         );
       } else if (e.error === "no-speech") {
@@ -688,9 +655,45 @@ export default function useSpeechDictation(onTranscript, options = {}) {
         // Includes "aborted": ends the session, but (like the prior behavior)
         // never alerts for it.
         fatalErrorRef.current = true;
-        if (e.error !== "aborted") alert(`Dictation error: ${e.error}`);
+        if (e.error !== "aborted") showDictationError(`Dictation error: ${e.error}`);
       }
     };
+  }, []);
+
+  const toggle = useCallback((event) => {
+    // Stop the active recognizer even if the server has since switched modes.
+    if (recognitionRef.current) {
+      stopRequestedRef.current = true;
+      recognitionRef.current.stop();
+      return;
+    }
+    if (mode === "upload") {
+      toggleUpload();
+      return;
+    }
+    const SR = globalThis.SpeechRecognition || globalThis.webkitSpeechRecognition;
+    if (!SR) {
+      showDictationError(
+        "Voice dictation isn't supported in this browser. Use the keyboard mic on your phone, or try Chrome/Safari.",
+      );
+      return;
+    }
+    const rec = new SR();
+    // Idle cutoff as a real timer, not only an onend check: stop() ends the
+    // session through onend, which sees stopRequestedRef and finishes.
+    const armIdleTimer = () => {
+      clearTimeout(idleTimerRef.current);
+      idleTimerRef.current = setTimeout(() => {
+        if (recognitionRef.current !== rec) return;
+        stopRequestedRef.current = true;
+        try {
+          rec.stop();
+        } catch {
+          /* already ending */
+        }
+      }, IDLE_STOP_MS);
+    };
+    configureRecognition(rec, armIdleTimer);
     rec.onend = () => {
       const now = Date.now();
       const sessionDurationMs = now - sessionStartedAtRef.current;
@@ -740,12 +743,12 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       // start() can throw synchronously (state / device errors). Never keep
       // a session that never started: the next tap would only stop() it.
       recognitionRef.current = null;
-      alert(`Dictation error: ${e?.message || "could not start dictation"}`);
+      showDictationError(`Dictation error: ${e?.message || "could not start dictation"}`);
       return;
     }
     armIdleTimer();
     setListening(true);
-  }, [mode, toggleUpload]);
+  }, [mode, toggleUpload, configureRecognition]);
 
   // A live speech session ends the moment the user moves on, the way a pause
   // used to end it before keep-listening:

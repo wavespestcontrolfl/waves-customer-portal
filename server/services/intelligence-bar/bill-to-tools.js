@@ -25,7 +25,7 @@
  * card line true by construction.) Changing or removing a payer stays on the customer page.
  *
  * A new payer is written on Confirm only, after the card's re-check and before the Bill-To save, outside that save's
- * transaction (the page does the same two calls). If the save then refuses, the payer stays in Finance -> Payers and
+ * transaction (the page does the same two calls). If the save then refuses, the payer stays in Money -> Payers and
  * the result says so; asking again finds it by name or AP email instead of adding another.
  *
  * Always a confirm card (write-gates.js two-step), admin only, never owner-direct, platform path only,
@@ -110,7 +110,7 @@ async function resolveNewPayer(input) {
   const { emailHolders, sameName } = await existingPayers(fields);
   const active = emailHolders.find((p) => p.active !== false);
   if (active) return { payer: active, matchedEmail: fields.ap_email };
-  if (emailHolders.length) return refusal(`A deactivated payer already uses ${fields.ap_email}, so nothing was offered. Reactivate or edit it in Finance → Payers.`, 'payer_inactive');
+  if (emailHolders.length) return refusal(`A deactivated payer already uses ${fields.ap_email}, so nothing was offered. Reactivate or edit it in Money → Payers.`, 'payer_inactive');
   if (sameName.length) {
     return refusal(`An active payer named ${payerLabel(sameName[0])} already exists. Ask whether to use it (or which one, if candidates lists more), then pass its payer_id.`, 'payer_exists', {
       candidates: sameName.slice(0, 5).map((p) => ({ payer_id: String(p.id), name: payerLabel(p) })),
@@ -203,7 +203,7 @@ function planEffects({ name, payer, payerName, pinned, isNew, matchedEmail }) {
   return [
     isNew ? { kind: 'billing', text: `Adds a new payer: ${payerName}. Invoice email: ${payer.ap_email || 'none'}${payer.ap_phone ? `. Phone: ${payer.ap_phone}` : ''}.` } : null,
     isNew && !payer.ap_email
-      ? { kind: 'billing', text: `${payerName} has no invoice email, so its invoices cannot be delivered until one is added in Finance → Payers.` }
+      ? { kind: 'billing', text: `${payerName} has no invoice email, so its invoices cannot be delivered until one is added in Money → Payers.` }
       : null,
     matchedEmail ? { kind: 'billing', text: `No new payer is added: ${matchedEmail} already belongs to the payer ${payerName}, so this card uses it.` } : null,
     { kind: 'billing', text: `New invoices for ${name || 'this customer'} bill to ${payerName}${payer.payment_terms ? ` (terms: ${String(payer.payment_terms).replace(/_/g, ' ')})` : ''}.` },
@@ -212,7 +212,7 @@ function planEffects({ name, payer, payerName, pinned, isNew, matchedEmail }) {
       ? { kind: 'billing', text: `${pinned} upcoming ${plural(pinned, 'visit keeps its', 'visits keep their')} own Bill-To (a payer of ${plural(pinned, 'its', 'their')} own, or pinned to the customer).` }
       : null,
     { kind: 'billing', text: 'No existing invoice changes hands: the customer has no unpaid invoice billed to them and no open checkout. Nothing is charged, refunded or cancelled.' },
-    { kind: 'billing', text: `To undo, set Bill-To back to the customer on the customer page.${isNew ? ' The new payer stays in Finance → Payers.' : ''}` },
+    { kind: 'billing', text: `To undo, set Bill-To back to the customer on the customer page.${isNew ? ' The new payer stays in Money → Payers.' : ''}` },
     { kind: 'comms', text: 'Nothing is sent: no text, email or call goes to the customer or the payer.' },
   ].filter(Boolean);
 }
@@ -374,7 +374,7 @@ function withAddedPayer(result, plan) {
     return { ...result, payer_created: true, note: result.warning ? `Added the payer ${plan.payer_name}. ${result.note}`
       : `Added the payer ${plan.payer_name}, and ${plan.customer_name || 'the customer'} now bills to it. No existing invoice moved. Nothing was sent to anyone.` };
   }
-  return { ...result, payer_created: true, error: `${result.error} The payer ${plan.payer_name} was added (payer_id ${plan.payer_id}) and stays in Finance → Payers; ask again with that payer_id to set it.` };
+  return { ...result, payer_created: true, error: `${result.error} The payer ${plan.payer_name} was added (payer_id ${plan.payer_id}) and stays in Money → Payers; ask again with that payer_id to set it.` };
 }
 
 async function commitBillTo(input, actionContext) {
@@ -390,7 +390,7 @@ async function commitBillTo(input, actionContext) {
     pinned = addedPayerVersion(shown._version, payer);
     if (!pinned) {
       return withAddedPayer({ customer_id: plan.customer_id, payer_id: plan.payer_id, failed: true, code: 'preview_changed', preview_changed: true,
-        error: 'The added payer does not read as the card showed, so the Bill-To was not changed. Check Finance → Payers.' }, plan);
+        error: 'The added payer does not read as the card showed, so the Bill-To was not changed. Check Money → Payers.' }, plan);
     }
   }
   const base = { customer_id: plan.customer_id, payer_id: plan.payer_id };
