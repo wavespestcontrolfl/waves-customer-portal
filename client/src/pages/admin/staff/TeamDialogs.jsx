@@ -2,8 +2,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, UiSurface } from "../../../components/ui";
 
-// Hire a person who signs in with Google: confirm their details, then hire. The parent sends the
-// request; a refusal shows here and keeps the dialog open.
+// Hire turns a prospective placeholder into an active staff account that signs in with its linked
+// company Google address and nothing else: no password and no email. Email and first day are
+// required; the rest is prefilled from the row. The parent sends the request; a refusal shows here
+// and keeps the dialog open.
 export function HireStaffDialog({ tech, error, submitting, onCancel, onConfirm }) {
   const [form, setForm] = useState(() => ({
     name: tech.name || "", email: tech.email || "", phone: tech.phone || "",

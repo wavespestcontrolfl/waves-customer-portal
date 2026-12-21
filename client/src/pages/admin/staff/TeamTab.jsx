@@ -1824,9 +1824,6 @@ function TeamTechRow({
   );
 }
 
-// One click turns a prospective placeholder into an active staff account that
-// signs in with its linked company Google address and nothing else: no password
-// and no email. Email and first day are required; the rest is prefilled from the row.
 // Roster sublabel for the Team table: "5 qualified", "2 need review · 1 off",
 // or "Capabilities not set" when the row predates the editor.
 function summarizeCapabilityCounts(summary) {
