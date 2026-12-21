@@ -53,7 +53,7 @@ describe('TeamTab work days', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(screen.queryByRole('group', { name: 'Work days' })).not.toBeInTheDocument();
     expect(screen.queryByText(/^Works /)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body).not.toHaveProperty('workDays');
   });
@@ -81,7 +81,7 @@ describe('TeamTab work days', () => {
     const { writes } = setup({ ...BASE_TECH, work_days: null });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     for (const day of ['Fri', 'Sat', 'Sun']) fireEvent.click(toggle(day));
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.workDays).toEqual(MON_THU);
   });
@@ -90,7 +90,7 @@ describe('TeamTab work days', () => {
     const { writes } = setup({ ...BASE_TECH, work_days: MON_THU });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     for (const day of ['Mon', 'Tue', 'Wed', 'Thu', 'Sat', 'Sun']) fireEvent.click(toggle(day));
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.workDays).toEqual([0, 6]);
   });
@@ -99,7 +99,7 @@ describe('TeamTab work days', () => {
     const { writes } = setup({ ...BASE_TECH, work_days: MON_THU });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     for (const day of ['Fri', 'Sat', 'Sun']) fireEvent.click(toggle(day));
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.workDays).toBeNull();
   });
@@ -109,7 +109,7 @@ describe('TeamTab work days', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     for (const day of ['Mon', 'Tue', 'Wed', 'Thu']) fireEvent.click(toggle(day));
     expect(screen.getByRole('alert')).toHaveTextContent('Pick at least one work day');
-    const update = screen.getByRole('button', { name: 'Update' });
+    const update = screen.getByRole('button', { name: 'Save' });
     expect(update).toBeDisabled();
     fireEvent.click(update);
     expect(writes).toHaveLength(0);
@@ -119,7 +119,7 @@ describe('TeamTab work days', () => {
     const { writes } = setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
     for (const day of DAYS) expect(toggle(day)).toHaveAttribute('aria-pressed', 'true');
-    fireEvent.change(screen.getByPlaceholderText("e.g. John D."), { target: { value: 'New Tech' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'New Tech' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].method).toBe('POST');

@@ -35,13 +35,13 @@ describe('TeamTab Can create estimates', () => {
   });
   afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
-  it('shows the saved switch and sends the change on Update', async () => {
+  it('shows the saved switch and sends the change on Save', async () => {
     const puts = setup({ ...BASE_TECH, can_create_estimates: false });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const box = screen.getByRole('checkbox', { name: /Can create estimates/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canCreateEstimates).toBe(true);
   });
@@ -50,7 +50,7 @@ describe('TeamTab Can create estimates', () => {
     const puts = setup({ ...BASE_TECH, can_create_estimates: true });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('checkbox', { name: /Can create estimates/ })).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canCreateEstimates).toBe(true);
   });
@@ -58,7 +58,7 @@ describe('TeamTab Can create estimates', () => {
   it('a row without the switch saves without it, so an edit never turns it off', async () => {
     const puts = setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).not.toHaveProperty('canCreateEstimates');
   });
@@ -76,7 +76,7 @@ describe('TeamTab Can create estimates', () => {
     const box = screen.getByRole('checkbox', { name: /Can raise estimate prices/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canRaiseEstimatePrices).toBe(true);
   });
