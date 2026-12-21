@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Suspense, useEffect, useId, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
@@ -674,7 +675,6 @@ function DetailPane({
             <Badge>Archived</Badge>
           ) : (
             <Button
-              variant="secondary"
               aria-pressed={!!svc.is_active}
               onClick={handleToggleActive}
               title="Toggle active status"

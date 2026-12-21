@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Button } from "../../../components/ui";
 
 // The buttons under an edit form. When someone else has saved the record since it was opened,
