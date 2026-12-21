@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import PPCDashboardPage from "./PPCDashboardPage";
 
@@ -107,4 +107,21 @@ it("suppresses distorted CPL/CPA when an LSA campaign has performance_max_presen
   expect(await screen.findByText("unavailable — LSA includes PMax")).toBeInTheDocument();
   expect(screen.queryByText("$20.00")).not.toBeInTheDocument();
   expect(screen.queryByText("$--")).not.toBeInTheDocument();
+});
+
+it("keeps 30-day city-level metrics collapsed by default and opens as stacked rows without a table", async () => {
+  mount([
+    campaign({ id: 1, target_area: "Bradenton", last30d: { spend: 100, conversionValue: 400, conversions: 4 } }),
+    campaign({ id: 2, target_area: "Sarasota", performanceMaxPresent: true, last30d: { spend: 200, conversionValue: 300, conversions: 5 } }),
+  ]);
+  const toggle = await screen.findByRole("button", { name: "Show 2 cities" });
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByText("Bradenton")).not.toBeInTheDocument();
+
+  fireEvent.click(toggle);
+  expect(screen.getByText("Bradenton")).toBeInTheDocument();
+  expect(screen.getByText("Sarasota")).toBeInTheDocument();
+  expect(screen.getByText("$25.00")).toBeInTheDocument();
+  expect(screen.queryByText("$40.00")).not.toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
