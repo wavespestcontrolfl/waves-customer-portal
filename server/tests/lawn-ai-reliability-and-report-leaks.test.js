@@ -12,6 +12,7 @@ const {
   NO_OBSERVATIONS,
   customerObservations,
   sanitizeCustomerPhotoSummary,
+  resolveCustomerPhotoSummary,
   isInternalObservationText,
 } = require('../services/lawn-visit-customer-copy');
 const { buildLawnReportV2 } = require('../services/service-report/lawn-report-v2');
@@ -113,6 +114,38 @@ describe('Lawn AI reliability & customer report leak guards', () => {
           },
         });
         expect(reportV2.photoSummary).toBe(sample);
+      }
+    });
+
+    test('falls back to safety-screened aiSummary when observations holds internal comparison or missing-shot coaching', () => {
+      const internalObs = 'Compared to 2026-11-20: Worse — an increase in diffuse tan thinning patches is visible across the front turf area. Missing back/side overviews and a blade-crown detail shot limit definitive diagnosis.';
+      const cleanAiSummary = 'Jordan, your St. Augustine lawn still has good color and coverage with broadleaf weeds largely in check, but the tan, thinning patches in the front have increased since the last visit.';
+      expect(resolveCustomerPhotoSummary({ observations: internalObs, aiSummary: cleanAiSummary })).toBe(cleanAiSummary);
+
+      const reportV2 = buildLawnReportV2({
+        lawnAssessment: {
+          assessmentDate: '2026-12-18',
+          scores: { overallScore: 80, turfDensity: 80, weedSuppression: 76, colorHealth: 87, stressDamage: 77 },
+          observations: internalObs,
+          aiSummary: cleanAiSummary,
+          photos: [{ url: 'https://img.test/front.jpg', zone: 'front', isBest: true, qualityScore: 85 }],
+          turfProfile: { grassType: 'st_augustine' },
+        },
+      });
+      expect(reportV2.photoSummary).toBe(cleanAiSummary);
+    });
+
+    test('fails closed to null when fallback aiSummary contains unconfirmed disease claims, access codes, or banned copy', () => {
+      const internalObs = 'Compared to 2026-11-20: Same. Missing back/side shots limit evaluation.';
+      const unsafeSummaries = [
+        'Confirmed chinch bug infestation across the front yard.',
+        'Large patch fungal disease is active near the driveway.',
+        'Gate code 4821 worked fine and lawn looks good.',
+        'Treatment is pet-safe and guaranteed to eliminate weeds.',
+        'Visual analysis unavailable',
+      ];
+      for (const bad of unsafeSummaries) {
+        expect(resolveCustomerPhotoSummary({ observations: internalObs, aiSummary: bad })).toBeNull();
       }
     });
   });

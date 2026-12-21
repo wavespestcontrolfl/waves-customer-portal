@@ -24,6 +24,25 @@ function sanitizeCustomerPhotoSummary(text) {
   return s;
 }
 
+// Customer-safe fallback screen for aiSummary / customerSummary when observations
+// holds internal tech coaching (e.g. "Compared to YYYY-MM-DD:" or missing-shot notes).
+// Fail-closed: blocks internal coaching, banned copy, access codes, re-entry safety
+// claims, definitive unconfirmed causes, and unpublished governed causes.
+function sanitizeCustomerAiFallback(text) {
+  const base = sanitizeCustomerPhotoSummary(text);
+  if (!base || unpublishableCustomerCopy(base)) return null;
+  const scrubbed = scrubCustomerText(base);
+  if (!scrubbed || unpublishableCustomerCopy(scrubbed) || residualDefinitiveClaim(scrubbed)) return null;
+  if (namesUnpublishedCause(scrubbed, [])) return null;
+  return publishableSlice(scrubbed, 600, []) ?? null;
+}
+
+function resolveCustomerPhotoSummary({ observations, aiSummary, customerSummary } = {}) {
+  const direct = sanitizeCustomerPhotoSummary(observations);
+  if (direct) return direct;
+  return sanitizeCustomerAiFallback(aiSummary) || sanitizeCustomerAiFallback(customerSummary) || null;
+}
+
 // Free-form notes can contain private phrases and names that no name heuristic
 // can enumerate. When notes informed the model, keep all generated prose in
 // raw_response for staff and publish only the reviewed labels/fallback copy.
@@ -228,6 +247,7 @@ module.exports = {
   NO_OBSERVATIONS,
   isInternalObservationText,
   sanitizeCustomerPhotoSummary,
+  resolveCustomerPhotoSummary,
   withoutNoteInfluencedProse,
   customerObservations,
   namesUnpublishedCause,

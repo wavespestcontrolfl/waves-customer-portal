@@ -24,7 +24,7 @@ const { photoZoneLabel } = require('../lawn-visit-input');
 const { waterPolishFields, snapshotForCard } = require('./lawn-report-polish');
 const { withCappedRain, rainCardAllowed, applyRainCard, waterStatusFor, deficitRootCause } = require('./lawn-water-rain');
 const { filterByCardStatus } = require('./lawn-photo-findings');
-const { NO_OBSERVATIONS, sanitizeCustomerPhotoSummary } = require('../lawn-visit-customer-copy');
+const { resolveCustomerPhotoSummary, sanitizeCustomerPhotoSummary } = require('../lawn-visit-customer-copy');
 const cleanup1020 = require('./report-cleanup-1020');
 const {
   LEGACY_WATER_IN_COPY,
@@ -771,13 +771,10 @@ function buildLawnReportV2({ lawnAssessment: assessmentIn, mowingHeight = null, 
     // Label = WHERE the photo was taken (zone) — "Best view" told the
     // customer nothing (owner 2026-07-21); isBest still drives ordering.
     .map((p) => ({ url: p.url, label: p.labelPicked || photoZoneLabel(p.zone) }));
-  // The stock "No additional observations from the photo review." placeholder
-  // is not a summary: it would print as a visible sentence under the photos
-  // (web strip and PDF), so it collapses to null like an empty summary.
-  const photoSummaryText = String(
-    lawnAssessment.observations || lawnAssessment.aiSummary || lawnAssessment.customerSummary || '',
-  ).trim();
-  const photoSummary = photoSummaryText && photoSummaryText !== NO_OBSERVATIONS ? photoSummaryText : null;
+  // Resolve customer-safe photo summary: prefer clean observations; when observations
+  // carries internal tech coaching (comparison / missing-shot notes), fall back to the
+  // safety-screened customer aiSummary / customerSummary already saved with the assessment.
+  const photoSummary = resolveCustomerPhotoSummary(lawnAssessment);
   const heroPhoto = photoList[0] || null;
 
   const overallScore = num(scores.overallScore);
