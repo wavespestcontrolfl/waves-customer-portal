@@ -17,12 +17,14 @@ const TOKEN_STATUS_ICONS = {
   healthy: "OK",
   expired: "X",
   "expiring-soon": "!",
+  expiring_soon: "!",
   error: "X",
+  not_configured: "-",
   unknown: "?",
 };
 
 function tokenTone(status) {
-  return ["expired", "expiring-soon", "error"].includes(status) ? "alert" : "neutral";
+  return ["expired", "expiring-soon", "expiring_soon", "error"].includes(status) ? "alert" : "neutral";
 }
 
 export default function TokensTab({ showFeedback } = {}) {
@@ -108,7 +110,7 @@ export default function TokensTab({ showFeedback } = {}) {
         <div className="grid gap-3">
           {tokens.map((token) => {
             const metadata = parseObject(token.metadata);
-            const attention = ["expired", "expiring-soon", "error"].includes(token.status);
+            const attention = ["expired", "expiring-soon", "expiring_soon", "error"].includes(token.status);
             return (
               <Card key={token.id} className={attention ? "border-alert-fg" : undefined}>
                 <CardHeader className="flex flex-wrap items-start justify-between gap-3">
@@ -119,7 +121,7 @@ export default function TokensTab({ showFeedback } = {}) {
                     </div>
                   </div>
                   <Badge tone={tokenTone(token.status)}>
-                    {TOKEN_STATUS_ICONS[token.status]} {token.status}
+                    {TOKEN_STATUS_ICONS[token.status] || "?"} {token.status}
                   </Badge>
                 </CardHeader>
                 <CardBody>

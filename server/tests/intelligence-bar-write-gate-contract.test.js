@@ -1267,6 +1267,8 @@ const UNCONFIRMED_CALLS = [
     // "deliverable". Eligibility and the saved-card finder stay real, on the seeded rows.
     const autopayPreflight = toolName === 'send_autopay_setup_link'
       ? jest.spyOn(require('../services/autopay-setup-link'), 'autopayDeliveryPreflight').mockResolvedValue({ ok: true }) : null;
+    const gateBlackoutSpy = toolName === 'set_railway_gate'
+      ? jest.spyOn(require('../services/gate-list'), 'activeRestartBlackoutWindow').mockReturnValue(null) : null;
     // Outside-write previews call a real third-party API (fetch), never the
     // DB — install this row's token env vars + a fetch mock that answers its
     // calls in order, and restore both afterward so nothing leaks to the
@@ -1311,6 +1313,7 @@ const UNCONFIRMED_CALLS = [
       closeoutStatus?.mockRestore();
       receiptResolvers.forEach((spy) => spy.mockRestore());
       autopayPreflight?.mockRestore();
+      gateBlackoutSpy?.mockRestore();
       invoiceActionSpies.forEach((spy) => spy.mockRestore());
       reminderPlanSpies.forEach((spy) => spy.mockRestore());
       recordPaymentSpies.forEach((spy) => spy.mockRestore());

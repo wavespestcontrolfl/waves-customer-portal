@@ -63,8 +63,8 @@ function Sales({ ladder, commission, revealed }) {
         {LADDER_RUNGS.map(rung => <div key={rung.key} className="personal-row">
           <span>{rung.label} · {rung.range} plans</span><strong>{rung.rate}</strong>
         </div>)}
-        <span className="text-ink-secondary">Only verified recurring plans you sold count. Lawn and tree &amp; shrub plans cap at 13%. Commercial and one-time sales stay at 10%.</span>
-        {!pending && ladder.activePlans90d != null && <span>{ladder.activePlans90d} active · {ladder.earlyCancels90d} early cancellations deducted</span>}
+        <span className="text-ink-secondary">Only verified recurring plans you sold count. Lawn, tree &amp; shrub, commercial, and one-time sales pay 5% flat.</span>
+        {!pending && ladder.activePlans90d != null && <span>{ladder.activePlans90d} active · {ladder.earlyCancels90d} early cancellations excluded</span>}
       </Card>
     </> : <Card className="p-4">Sales tier data is unavailable for this month.</Card>}
     {revealed && <>
@@ -98,7 +98,7 @@ function Reviews({ reviews, revealed, notice }) {
       <Track value={countedCount} goal={monthlyCapCount} />
       <span>{paidCount} paid{monthlyCapCount > 0 && (countedCount >= monthlyCapCount ? ' · Monthly cap reached' : ` · Monthly cap of ${monthlyCapCount}`)}</span>
       <strong className="personal-row">Quality score</strong>
-      <span>4 reviews earn full quality points.</span>
+      <span>Google reviews pay separately and do not change your monthly quality score.</span>
       <span className="text-ink-secondary">{stepped && `The bonus rate changes separately at ${stepThresholdCount}. `}No star rating is required.</span>
       {revealed && <>
         <strong className="personal-row">{centsToDollars(reviews.earnedCents)} in review bonuses</strong>
@@ -124,8 +124,7 @@ function SeasonProgress({ busySeason, revealed }) {
     <span>{busySeason.requiredGoldMonths} Gold months needed · {status}</span>
     {revealed && <span>
       {busySeason.paidCents != null ? `${centsToDollars(busySeason.paidCents)} paid`
-        : busySeason.choice === 'paid_days_off' ? 'Paid days off selected'
-          : busySeason.prizeCents > 0 ? `Potential prize · ${centsToDollars(busySeason.prizeCents)} or ${busySeason.altPaidDaysOff} paid days off` : null}
+        : busySeason.prizeCents > 0 ? `Potential prize · ${centsToDollars(busySeason.prizeCents)}${busySeason.altPaidDaysOff > 0 ? ` or ${busySeason.altPaidDaysOff} paid days off` : ''}` : null}
     </span>}
   </>;
 }

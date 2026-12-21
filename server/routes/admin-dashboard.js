@@ -1168,8 +1168,8 @@ async function queryEbitdaOverhead() {
   const c = await db('customers').where({ active: true }).whereNull('deleted_at')
     .modify(whereRealCustomer).count('* as count').first();
   const activeCustomers = parseInt(c?.count || 0, 10);
-  const ovhKeys = ['ovh_office_payroll', 'ovh_rent', 'ovh_insurance', 'ovh_software', 'ovh_vehicle_fixed', 'ovh_other_ga'];
-  const hasEntered = finRow.overhead_entered_at != null && ovhKeys.some((k) => finRow[k] != null);
+  const { hasAllOverheadEntered } = require('../services/ebitda-bridge');
+  const hasEntered = hasAllOverheadEntered(finRow);
   return hasEntered
     ? {
       basis: 'entered',
@@ -2424,14 +2424,6 @@ router.get('/recurring-plans-bridge', dashboardCache, async (req, res, next) => 
     const { computeRecurringPlansBridge } = require('../services/recurring-plans-bridge');
     const months = Math.max(1, Math.min(24, parseInt(req.query.months, 10) || 12));
     res.json(await computeRecurringPlansBridge(months));
-  } catch (err) { next(err); }
-});
-
-// GET /api/admin/dashboard/organic-traffic — GSC + GA4 trailing 30d vs prior 30d ($0 read-only)
-router.get('/organic-traffic', dashboardCache, async (_req, res, next) => {
-  try {
-    const { computeOrganicTraffic } = require('../services/dashboard-organic-traffic');
-    res.json(await computeOrganicTraffic());
   } catch (err) { next(err); }
 });
 

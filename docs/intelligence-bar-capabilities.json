@@ -13,6 +13,17 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {"id":"09aa9996cb2892970dc2f5bc","module":"shared admin","ui":{"file":"client/src/pages/tech/TechWalkupEstimatePage.jsx","line":318,"handler":"TechWalkupEstimatePage"},"operation":{"method":"GET","endpoint":"/admin/today","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lgG5RST81iri7KCi9sT5zxSZBCbrS8lZKNjYAe_Fqbk","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
+    {"id":"38484356479e3ff5e430bf62","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4572,"handler":"fetchRow"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"pdVjcloAlbmL0Azle1yDfANnRbut0pDiVXgQRZLY9FE","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"3fb7cb0ce230a705ec28828d","module":"shared admin","ui":{"file":"client/src/components/tech/TechWalkupQrDrawer.jsx","line":180,"handler":"TechWalkupQrDrawer"},"operation":{"method":"GET","endpoint":"/admin/walkup-estimate/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"hZ7q-pRr3aO_0lTYpp8lmU9AIhvxFGiM0IJEZOtu3eI","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
+    {"id":"6447951f80645ba1a2f0bcfd","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4639,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"hzmQNfTp8bAvG7pQehcdEK3B82E67izsFxGQMfKi1-8","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"78ee2edb614df53312961646","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4545,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"3sUKaLm7v1DcZAkJKi5uzZKsstLc2yrWu3JndEru4VU","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"90059fca1f2662af78b82546","module":"shared admin","ui":{"file":"client/src/pages/tech/TechWalkupEstimatePage.jsx","line":296,"handler":"TechWalkupEstimatePage"},"operation":{"method":"GET","endpoint":"/admin/today","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lgG5RST81iri7KCi9sT5zxSZBCbrS8lZKNjYAe_Fqbk","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
+    {"id":"9b05873cc651fceae3572253","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4459,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"6T8p7Mm3H88nKeQeVmY54t9z1HHcRofEtVhw3NFuBzs","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"abb83b954a76fdb2bcdf6481","module":"shared admin","ui":{"file":"client/src/pages/tech/walkupEstimateHelpers.js","line":78,"handler":"rewriteWalkupInit"},"operation":{"method":"GET","endpoint":"/admin/estimates/","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ne-gpy701KU9e9BrnLfi0SMhorudSsq_04yZVJ0KXuI","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"d9bba2ef79671cb58831fa59","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4618,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"Djf7uN-M24506TcC_JXj_eM-LCMNVM1StK3qW84JHI8","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"edfe5a8f56317a13dcc3ba80","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4656,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"L9ijksweejbqrSKeAq-oP-ushggkWBEburDrHloS8WI","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"fbe3f31e6e7489130d380356","module":"shared admin","ui":{"file":"client/src/pages/tech/walkupEstimateHelpers.js","line":69,"handler":"rewriteWalkupUrl"},"operation":{"method":"GET","endpoint":"/admin/estimates/","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ne-gpy701KU9e9BrnLfi0SMhorudSsq_04yZVJ0KXuI","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
     {"id":"a5d67970bb6922a2e393a8f1","module":"AdsRouteFillTab.jsx","ui":{"file":"client/src/components/admin/AdsRouteFillTab.jsx","line":252,"handler":"AdsRouteFillTab"},"operation":{"method":"GET","endpoint":"/admin/ads/route-fill","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IhWCZqkpeAcEOZDWNGg6EbHBc-iJavoL5dzAiyfblbA","tools":[],"evidence":["client/src/components/admin/AdsRouteFillTab.test.jsx","server/tests/admin-ads-route-fill-status.test.js"],"exception":{"review":"Read-only Ad Route Fill tab (owner 2026-12-20 build): source review, server Jest (#10004) + client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Read-only GET /admin/ads/route-fill status snapshot (requireAdmin); zero mutations, zero Google/Meta writes, and no Intelligence Bar chat parity claim."}},
     {"id":"03db26d59bec7a43b378a402","module":"AdsFunnelAttributionCard.jsx","ui":{"file":"client/src/components/admin/AdsFunnelAttributionCard.jsx","line":108,"handler":"AdsFunnelAttributionCard"},"operation":{"method":"GET","endpoint":"/admin/ads/funnel","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BWZUEPRf42Nz1iINhxHjzjuH5NB_BLq712SXs3VcVY0","tools":[],"evidence":["client/src/components/admin/AdsFunnelAttributionCard.test.jsx"],"exception":{"review":"PPC Dashboard Waves Admin V2 redesign (owner 2026-12-20 build): source review, client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Reuses existing read-only GET /admin/ads/funnel and /admin/ads/revenue-attribution endpoints moved into the collapsed Funnel & sources card; zero mutations and no new Intelligence Bar action."}},
     {"id":"97240b797e6181b09b609b8a","module":"AdsFunnelAttributionCard.jsx","ui":{"file":"client/src/components/admin/AdsFunnelAttributionCard.jsx","line":111,"handler":"AdsFunnelAttributionCard"},"operation":{"method":"GET","endpoint":"/admin/ads/revenue-attribution","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RjTc1qFNtmvJhRwGiS5hmaIIbWOc9jOwODB7wsdogj8","tools":[],"evidence":["client/src/components/admin/AdsFunnelAttributionCard.test.jsx"],"exception":{"review":"PPC Dashboard Waves Admin V2 redesign (owner 2026-12-20 build): source review, client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Reuses existing read-only GET /admin/ads/funnel and /admin/ads/revenue-attribution endpoints moved into the collapsed Funnel & sources card; zero mutations and no new Intelligence Bar action."}},
@@ -75,6 +86,25 @@
     {"id":"d171ebe0b3160c558cbb383e","module":"CustomerDocumentsSection.jsx","ui":{"file":"client/src/components/admin/CustomerDocumentsSection.jsx","line":117,"handler":"handleSubmit"},"operation":{"method":"POST","endpoint":"/admin/customers/:param/documents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"GuGKUA7KLr7uksBdhE6Q6r7RndDmNwVPDpSf77NAi-w","evidence":["server/tests/customer-documents.test.js","client/src/components/admin/CustomerDocumentsSection.test.jsx"],"exception":{"review":"Customer document upload + dark-gated email UI (owner 2026-12-15 EMAIL TOO): source review plus backend route/service guard tests (PR #9474) and client RTL interaction tests.","reason":"Multipart binary file upload (PDF/JPG/PNG up to 7 MB) from local disk inside Customer 360 Contracts tab; saves silently with zero customer comms and hard-excludes WDO/reports/invoices. Binary file upload is outside Intelligence Bar text tool scope."}},
     {"id":"da0efe02e53be8e27a2d1c98","module":"CustomerDocumentsSection.jsx","ui":{"file":"client/src/components/admin/CustomerDocumentsSection.jsx","line":262,"handler":"useCustomerDocuments"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/documents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BdCFwqRyC42kEN_didJi2bY56ZiogGWMWAvbzuxzmNA","evidence":["server/tests/customer-documents.test.js","client/src/components/admin/CustomerDocumentsSection.test.jsx"],"exception":{"review":"Customer document upload + dark-gated email UI (owner 2026-12-15 EMAIL TOO): source review plus backend route/service guard tests (PR #9474) and client RTL interaction tests.","reason":"Read-only admin lookup listing a customer’s uploaded documents and GATE_CUSTOMER_DOC_UPLOAD_EMAIL status on the Customer 360 Contracts tab; zero mutations. Intelligence Bar parity remains unsupported and unverified."}},
     {"id":"69e3a30975f495aba37ab885","module":"AdminBellPanel.jsx","ui":{"file":"client/src/components/admin/AdminBellPanel.jsx","line":311,"handler":"AdminBellPanel"},"operation":{"method":"GET","endpoint":"/admin/dispatch","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"HrLQIsrDh9pAgDI9rdS7VbfRAawf8pm10T-3F_x_83w","exception":{"review":"PR #9811. AdminBellPanel opens Schedule follow-ups for admins through the existing bell navigation handler.","reason":"This control navigates within the admin app. The destination uses existing separately tracked read and hold actions. The shortcut performs no API operation."}},
+    {
+      "id": "3960612517bcb3c374b81ec7",
+      "module": "DiscountsTabs.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/DiscountsTabs.jsx",
+        "line": 181,
+        "handler": "DiscountStats"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/discounts/stats",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "Brx423juQp8EkI2BRoGTOerL0rNGcBOA9AKtlXZFh-g",
+      "status": "unmapped",
+      "baselineSource": "b3ec520103d986d0a9cb38fbdc68e092703e0721",
+      "relocatedFrom": "a4d1fe70659ee61b6db6d1c3",
+      "relocationReview": "Unchanged statistics GET moved from the Discounts screen into its own Stats section, read each time that section opens. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+    },
     {
       "id": "ee542f4900aa942100ee6ed4",
       "module": "HouseholdLinkStrip.jsx",
@@ -823,25 +853,6 @@
         "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (6097ed7fd2bc7744bb7e4af8) to client/src/pages/admin/staff/ApprovalsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
         "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
       }
-    },
-    {
-      "id": "04e3fbf1feecac57ab496a47",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 257,
-        "handler": "DiscountsSection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/discounts/stats",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Brx423juQp8EkI2BRoGTOerL0rNGcBOA9AKtlXZFh-g",
-      "status": "unmapped",
-      "baselineSource": "b3ec520103d986d0a9cb38fbdc68e092703e0721",
-      "relocatedFrom": "a4d1fe70659ee61b6db6d1c3",
-      "relocationReview": "Unchanged statistics GET moved from loadStats to the tab effect for cancellation and retry. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
       "id": "04e91caf11ca0df501909c4f",
@@ -3513,7 +3524,7 @@
       },
       "baselineFingerprint": "5Oo2p_wRu_6rjeKDBX8_7NB7REpM-RwCx_a6e4uAB2U",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Yh16yB7NPl9G_Dk05r3Mdlvyb_XF06dGs2lbEqIWxmo",
+      "reviewedFingerprint": "P-EONSybTXqH3czNZQ78OP8PYMcDqd1LlS9PD4hyMaQ",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/EstimateToolViewV2.move-estimate.test.jsx",
@@ -4981,6 +4992,30 @@
       "status": "unmapped"
     },
     {
+      "id": "460ffcfd826c3ee288e59f66",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/hooks/usePhotoReport.js",
+        "line": 45,
+        "handler": "usePhotoReport"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YR8EWKb38ADzoZi9Z4pysXPhXIv-uXKhdUQzdj0rOEQ",
+      "evidence": [
+        "client/src/pages/photoReportPreview.test.jsx",
+        "server/tests/admin-photo-assessments.test.js"
+      ],
+      "exception": {
+        "review": "PR #10046, 2026-12-20. Staff preview of the lawn and pest report pages (?adminPreview=1): traced from usePhotoReport to the existing GET /admin/photo-assessments/:type/:id (adminAuthenticate + requireAdmin).",
+        "reason": "Read-only request. The preview page reads the assessment detail and renders its customer_preview. It never calls the customer's token route and posts nothing. No assistant tool is added."
+      }
+    },
+    {
       "id": "1d54400ec38eb41add8bf468",
       "module": "SEOPage.jsx",
       "ui": {
@@ -6299,6 +6334,30 @@
       "exception": {
         "review": "Fast Complete voice fill on the report flow (GATE_FAST_COMPLETE_VOICE_FILL; owner 2026-10-03 \"extend to recurring pest\"): when the report is written on any pest visit's report-flow sheet, POST /admin/dispatch/:id/fast-complete/voice-fill/products reads the products the note names (services/fast-complete-voice-fill.js voiceProductsFromNote) and the sheet lands them as unconfirmed rows the technician confirms one by one, with Checks for what it could not settle. The route stores nothing and completes nothing. Tests: server admin-dispatch-fast-complete-voice-fill-report-flow.test.js, client FastCompleteSheet.report-voice-products.test.jsx.",
         "reason": "A read-only helper inside the completion sheet: it proposes values for the form and the person confirms and completes it. Not an operator action for the Intelligence Bar to map."
+      }
+    },
+    {
+      "id": "25d8e20a3c0bd0da7fee6a7e",
+      "module": "PhotoAssessmentReportEdits.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/PhotoAssessmentReportEdits.jsx",
+        "line": 19,
+        "handler": "post"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "sAhoQdLDZIvRMR-48SDl1YZAd5CM8VSD-3mLh6oGV7M",
+      "evidence": [
+        "client/src/pages/admin/PhotoAssessmentReportEdits.test.jsx",
+        "server/tests/admin-photo-assessments.test.js"
+      ],
+      "exception": {
+        "review": "Report edit controls, 2026-12-21. Edit report and Update link in the assessment sheet's Report tab: traced from post() to POST /admin/photo-assessments/:type/:id/edits (adminAuthenticate + requireAdmin; refused 409 unless the report is releasable, 400 for an edit outside the owner's list or a summary the customer-copy screen refuses) and the existing POST /admin/photo-assessments/:type/:id/generate-link (same guards).",
+        "reason": "Staff-only edits to the working draft of the customer report, and a refresh of the link already issued. Neither call sends anything to a customer. No assistant tool is added."
       }
     },
     {
@@ -8079,22 +8138,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "OB5Mu5BMCYL0-7ROgG3SnKntjMAs7BX1cmWoAxVFTVo",
-      "status": "unmapped"
-    },
-    {
-      "id": "2ee263c3b99dfab30be11e5d",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 280,
-        "handler": "searchCustomers"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/customers",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "8rW54WZ3JqbwupdCPqsPp3UABFUOnchnDVX5CUrK0AY",
       "status": "unmapped"
     },
     {
@@ -15773,7 +15816,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "qryBhCHS2LULZVuvC55W87fUdsbb2pem8Q5kKZnUsBI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "hffDwt32zBhaB8RZpONWO3FcSRjC2O58dZzdLl-1SEM",
+      "exception": {
+        "review": "PR #10038 routes EstimateToolViewV2 estimator requests through transport.fetch for tech walk-up scope; admin path is unchanged.",
+        "reason": "Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."
+      }
     },
     {
       "id": "5cb0d1d4ab98dfb3f15c8f8f",
@@ -18750,7 +18798,7 @@
       },
       "baselineFingerprint": "bs5u9JfPHfkLaavxZMFRo1oyydKmJpuXIBMZ0As7kMM",
       "status": "partially_verified",
-      "reviewedFingerprint": "bs5u9JfPHfkLaavxZMFRo1oyydKmJpuXIBMZ0As7kMM",
+      "reviewedFingerprint": "cJ6Pi05hXDc6b7k_ySaS1cFlguDL-Gdgl-tEv8AgIns",
       "tools": [
         "get_customer_estimate_context",
         "save_customer_estimate"
@@ -25366,30 +25414,6 @@
       }
     },
     {
-      "id": "96d50d7f4643687e9d2e6fa2",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 245,
-        "handler": "toggleActive"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/discounts/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "-wt2q1Tq81nM3ovxA4EGxkl8XRZEBRRuMsT2WGGGqSQ",
-      "evidence": [
-        "client/src/pages/admin/DiscountsTabs.test.jsx",
-        "server/tests/admin-discounts-validation.test.js"
-      ],
-      "exception": {
-        "review": "Services -> Discounts: the same admin On/Off switch; the request now also names the copy it was clicked on (expected_updated_at), so the server refuses it when the discount changed since.",
-        "reason": "Operator-only switch on the existing admin route. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "96dacbbda069d1f2ffbd4134",
       "module": "CommunicationsPageV2.jsx",
       "ui": {
@@ -30035,7 +30059,7 @@
       },
       "baselineFingerprint": "MltIGr06GsEWiVkLlTi23M8f-T03rjO9CUi7E9p1sBk",
       "status": "partially_verified",
-      "reviewedFingerprint": "MltIGr06GsEWiVkLlTi23M8f-T03rjO9CUi7E9p1sBk",
+      "reviewedFingerprint": "FzpLALEhAjnmb9FCm0uzTH78RnCvId8G9t5WeRCihXI",
       "tools": [
         "get_customer_estimate_context",
         "save_customer_estimate"
@@ -34411,7 +34435,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "qDCfnqXAXYl-YgiZQMsYs9utF4jbP-dN1PbgsjmKvKQ",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "3EQy16qTl61nEHuCcE5T663XN_Huqpdf16QErSZAeqI",
+      "exception": {
+        "review": "PR #10038 routes EstimateToolViewV2 estimator requests through transport.fetch for tech walk-up scope; admin path is unchanged.",
+        "reason": "Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."
+      }
     },
     {
       "id": "cb163a6c7a76fcbf3ed32b43",
@@ -35192,7 +35221,7 @@
       "status": "reviewed_exception",
       "previousBaselineFingerprint": "BHFb7Lv5wqs-ypTKLWt7IUejN1PgTmrGIrrwr7OFbt4",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "Iz_zl5RVyDyRDaNKJb2wDJJLIOC3D6pKGkjbus61bpQ",
+      "reviewedFingerprint": "bg0MgO-F2x4S5sEMcQ8pL8ldxG3Pgn6TvEzxwl9zr3w",
       "exception": {
         "review": "PR #4840 commercial suite sizing, 2026-09-26: request and route traced in-session; commercial-suite-size-pricing-e2e route test plus 1,246 lookup/commercial server tests. Address-match PR 5, 2026-10-03: occupancy body field traced to property-lookup-v2.js POST /property-lookup (occupancyOption) and the estimate tool scope-question test.",
         "reason": "Existing staff property lookup adds an optional wholeProperty flag, sent only for an HOA or multifamily business type or subtype, so the admin lookup sizes the whole property instead of one suite, and an optional occupancy flag (suite or building), sent only after the CSR answers the dark GATE_LOOKUP_BUSINESS_IDENTITY scope question, so the lookup decides one suite or the whole building. Read-only lookup; no new side effect, write, or customer contact. Not an Intelligence Bar capability."
@@ -39860,7 +39889,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "c64TGQwPtxCuSF7Cs3wG6YjcDO06noN2QnI1evD0Ja0",
-      "status": "unmapped",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "rcY6D6yrc-3_5QjSqnQZiWftBefc5SgExjFXqprqlOI",
+      "exception": {
+        "review": "PR #10038 routes EstimateToolViewV2 estimator requests through transport.fetch for tech walk-up scope; admin path is unchanged.",
+        "reason": "Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."
+      },
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
     },
     {
@@ -43584,22 +43618,6 @@
       "status": "unmapped"
     },
     {
-      "id": "ffc708d97bf55157ebe6bc97",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 260,
-        "handler": "runPreview"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/discounts/calculate",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "EYkMgmFiSvbPWJT1cNHG1QlHF5nVJFaYvxeN9i2IOiM",
-      "status": "unmapped"
-    },
-    {
       "id": "ffe80d283d73d55fd73c639c",
       "module": "shared admin",
       "ui": {
@@ -44138,7 +44156,16 @@
     {"id":"93444dbcf06c9b02d5f20659","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":140,"handler":"useMicTestSession"},"operation":{"method":"POST","endpoint":"/admin/mic-test/sessions","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"H43ALfkJS6CoCEtmxfo_HtpoM-mSUcrjBFf0wemBmwY","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
     {"id":"c93a35daaac4ecb6c3912213","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":77,"handler":"postMicTestClip"},"operation":{"method":"POST","endpoint":"/admin/mic-test/sessions/:param/clips","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"v1JG9TjRhTSThvvff-mv5svDD2kBM1k50QUkpi4fa2E","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
     {"id":"e7cadc331b5a1aea61325c48","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":119,"handler":"fetchMicTestSessionClips"},"operation":{"method":"GET","endpoint":"/admin/mic-test/sessions/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"F7Qz4YldV74Of7mKPsgjY7xe8hJRZMAN6hvKPJ9VxSA","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
-    {"id":"f8d2a93fbf1d1ef6b3682e70","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":92,"handler":"deleteMicTestClip"},"operation":{"method":"DELETE","endpoint":"/admin/mic-test/sessions/:param/clips/:param/:param/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"H_W_TtvsuotVX4zr2TADSXS0swfAuk3sbAaOUnwcDzs","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}}
+    {"id":"f8d2a93fbf1d1ef6b3682e70","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":92,"handler":"deleteMicTestClip"},"operation":{"method":"DELETE","endpoint":"/admin/mic-test/sessions/:param/clips/:param/:param/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"H_W_TtvsuotVX4zr2TADSXS0swfAuk3sbAaOUnwcDzs","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
+    {"id":"0e19610603b9cc4ac4ed4b11","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":93,"handler":"useIntegrationsData"},"operation":{"method":"GET","endpoint":"/admin/gbp/locations","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ejIVuIU2aJnKn_UCxfdUk9n0vkBgM1sYO_dOTLBe7mE","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Integrations hub Step 1 GBP per-office OAuth status read (moved from SettingsPage GbpConnectSection); verified in Vitest and Playwright checks.","reason":"Feeds interactive browser OAuth reconnect rows in Settings; reconnecting an integration stays in /admin/settings and is excluded from IB."}},
+    {"id":"22d3873572ff0b17aaa14c44","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":21,"handler":"fetchAdminJson"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"3I47dSQce2gGGHRcpbS5E4BC9saJ3wU_wrlOzlM6pYs","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Internal fetchAdminJson adapter in IntegrationsHubTab.jsx called only by the reviewed Settings integrations endpoints.","reason":"Shared internal fetch helper with no independent endpoint; callers are individually reviewed."}},
+    {"id":"4386d10643a91a8e13869fb4","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":85,"handler":"useIntegrationsData"},"operation":{"method":"GET","endpoint":"/admin/integrations/health","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"za00erGguRVGh_IipQNYE11PEsOqf9LphTeH2u6XHtw","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Integrations hub Step 1 read (replaces IntegrationHealthSection); verified in Vitest and Playwright 390px/1440px light and dark checks.","reason":"Read-only Settings hub view; Intelligence Bar already exposes persisted credential health via get_integration_token_health."}},
+    {"id":"45d107f7998258e559d1e335","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":143,"handler":"runCheckAll"},"operation":{"method":"POST","endpoint":"/admin/token-health/check","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"M7ZGDkFKOARvygxwl4HKHdBpRfGUC-ZTt5tkkHrah0M","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Integrations hub Step 1 manual Check all probe trigger (replaces IntegrationHealthSection Refresh checks); verified in Vitest and Playwright checks.","reason":"Explicit operator-triggered live credential probe in Settings; IB reads persisted daily checks via get_integration_token_health without live outbound probes."}},
+    {"id":"53388369fbbad1c9279e4eca","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":176,"handler":"connectLinkedin"},"operation":{"method":"GET","endpoint":"/admin/settings/linkedin/auth-url","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Q9z0UqUJzdcU6xU9-xfpoBgD_tOyZs0ZqG_uP-q14k0","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Integrations hub Step 1 LinkedIn OAuth start (moved from SettingsPage LinkedInConnectSection); verified in Vitest and Playwright checks.","reason":"Starts interactive browser OAuth consent redirect to LinkedIn; cannot execute inside the Intelligence Bar."}},
+    {"id":"94ed3632369a426c72560a4d","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":103,"handler":"useIntegrationsData"},"operation":{"method":"GET","endpoint":"/admin/settings/linkedin/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BfdmZ0YXpbp30FBUX5-CQ3xdUh0mhLCmRVYM9OPWYcM","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Integrations hub Step 1 LinkedIn OAuth status read (moved from SettingsPage LinkedInConnectSection); verified in Vitest and Playwright checks.","reason":"Feeds interactive browser OAuth reconnect row in Settings; reconnecting an integration stays in /admin/settings and is excluded from IB."}},
+    {"id":"fa0cc89aa34f9a28aa690afd","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":170,"handler":"connectGbp"},"operation":{"method":"GET","endpoint":"/admin/settings/google/auth-url","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"QvqVql8EiNvolg5HygzWfB3RQNZk3FCbDsFuSCV3PSM","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Integrations hub Step 1 Google Business Profile OAuth start (moved from SettingsPage GbpConnectSection); verified in Vitest and Playwright checks.","reason":"Starts interactive browser OAuth consent redirect to Google; cannot execute inside the Intelligence Bar."}},
+    {"id":"79127e44253fd48da243b925","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":115,"handler":"useIntegrationsData"},"operation":{"method":"GET","endpoint":"/admin/kb/tokens/status","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"DCh2kXwjHzdj7KUyxp7oiFLCO9k_40GVdJ8zSNg2KwQ","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Integrations hub Step 1 persisted token-status read (replaces TokensTab read so non-registry credentials like GitHub stay visible); verified in Vitest.","reason":"Read-only Settings hub view; Intelligence Bar already exposes persisted credential health via get_integration_token_health."}},
+    {"id":"85246bdd4fd90bcf9b9df4d0","module":"integrations","ui":{"file":"client/src/components/admin/integrations/IntegrationsHubTab.jsx","line":158,"handler":"runCheckAll"},"operation":{"method":"POST","endpoint":"/admin/kb/tokens/check","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"SNFji4TiphcFB5a5qzLbbpXH40renKNfljDgtKsZMqY","evidence":["client/src/components/admin/integrations/IntegrationsHubTab.test.jsx","client/src/pages/admin/SettingsPage.foundation.test.jsx"],"exception":{"review":"Integrations hub Step 1 Check all live LinkedIn org verification and 7-day expiry check (replaces TokensTab Run health check); verified in Vitest.","reason":"Explicit operator-triggered live credential probe in Settings; IB reads persisted daily checks via get_integration_token_health without live outbound probes."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

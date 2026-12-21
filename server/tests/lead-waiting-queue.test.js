@@ -1,4 +1,29 @@
-const { countWaitingPeople } = require('../services/lead-waiting-queue');
+const kx = require('knex')({ client: 'pg' });
+const {
+  applyLeadsAwaitingContactFilter,
+  applySpeedToLeadBacklogFilter,
+  countWaitingPeople,
+} = require('../services/lead-waiting-queue');
+const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
+
+describe('applySpeedToLeadBacklogFilter', () => {
+  test('the Speed-to-Lead backlog leaves out internal / test leads, as the waiting queue does', () => {
+    const { sql, bindings } = applySpeedToLeadBacklogFilter(kx('leads'), kx).toSQL();
+    expect(sql).toContain('"status" = ?');
+    expect(sql).toContain('"response_time_minutes" is null');
+    expect(sql).toContain('"first_contact_at" >= ?');
+    expect(sql).toContain("LOWER(COALESCE(first_name, '') || ' ' || COALESCE(last_name, '')) not in");
+    expect(bindings).toEqual(expect.arrayContaining(['new', ...INTERNAL_TEST_CUSTOMERS]));
+    expect(sql).not.toContain('INTERVAL');
+  });
+
+  test('the waiting queue is that same backlog less the 30-minute wait', () => {
+    const backlog = applySpeedToLeadBacklogFilter(kx('leads'), kx).toSQL().sql;
+    const queue = applyLeadsAwaitingContactFilter(kx('leads'), kx).toSQL().sql;
+    expect(queue.startsWith(backlog)).toBe(true);
+    expect(queue).toContain("first_contact_at <= NOW() - INTERVAL '30 minutes'");
+  });
+});
 
 describe('countWaitingPeople', () => {
   test('leads on one phone line are one person, whatever the format', () => {

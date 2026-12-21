@@ -65,10 +65,10 @@ export default function DashboardPageV2() {
   );
   const {
     data, kpis, compare, salesCapture, funnel, aging, mrrTrend, cohort, capAlloc,
-    callsBySource, leadsBySource, channelMix, leadFunnel, channelRoi, serviceLines, mix,
+    callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines, mix,
     revenueByCity, reviewTrend, today, billing, alerts, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
     mrrBridge, recurringPlansBridge, revenueOverview, churnReasons, staleVisits, buyerView,
-    opsScoreboard, weeklyBi, organicTraffic, reportEngagement, cashForecast,
+    opsScoreboard, weeklyBi, reportEngagement, cashForecast,
   } = values;
   const kpiTargets = useMemo(() => Object.fromEntries(
     (values.kpiTargets?.targets || []).map((row) => [row.metric, row]),
@@ -152,7 +152,7 @@ export default function DashboardPageV2() {
       {sectionVisible("today") && (
         <TodaySection alerts={alerts?.alerts ?? null} alertFailures={alerts?.failures}
           alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
-          buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi}
+          buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
 
@@ -185,13 +185,11 @@ export default function DashboardPageV2() {
           salesCapture={salesCapture}
           funnel={funnel}
           revenueByCity={revenueByCity}
-          organicTraffic={organicTraffic}
           capAlloc={capAlloc}
           callsBySource={callsBySource}
           leadsBySource={leadsBySource}
           channelMix={channelMix}
           leadFunnel={leadFunnel}
-          channelRoi={channelRoi}
           attributionLoading={attributionLoading}
           attributionError={attributionError}
           serviceLines={serviceLines}

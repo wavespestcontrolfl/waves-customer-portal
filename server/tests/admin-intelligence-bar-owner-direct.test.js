@@ -296,7 +296,7 @@ describe('/confirm-action still answers as before the commit path was extracted'
         expect([error, res.status]).toEqual([error, status]);
         expect(await res.json()).toEqual({ error: message });
       }
-      expect(mockClaimForConfirm).toHaveBeenLastCalledWith(PENDING_ID, 'admin-1', { contractHash: 'abc' });
+      expect(mockClaimForConfirm).toHaveBeenLastCalledWith(PENDING_ID, 'admin-1', { contractHash: 'abc', excludeContexts: ['settings_gate_flip'] });
     });
   });
 

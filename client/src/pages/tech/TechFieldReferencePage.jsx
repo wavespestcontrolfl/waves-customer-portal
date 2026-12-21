@@ -6,6 +6,7 @@ import { SPRAYERS } from '../../lib/protocol-mix-amounts';
 import { formatGenericTag } from '../../lib/approved-product-generics';
 import TechMixSafetySection from '../../components/tech/TechMixSafetySection';
 import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
+import SafeMarkdown from '../../components/SafeMarkdown';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -298,11 +299,22 @@ function SpeciesBody({ item }) {
   );
 }
 
+const TECH_ARTICLE_THEME = {
+  '--safe-md-navy': 'var(--tf-ink)',
+  '--safe-md-ink': 'var(--tf-body)',
+  '--safe-md-soft': 'var(--tf-subtle)',
+  '--safe-md-rule': 'var(--tf-line)',
+  '--safe-md-accent': 'var(--tf-ocean)',
+  '--safe-md-link-rule': 'var(--tf-ocean)',
+};
+
 function ArticleBody({ article }) {
   return (
-    <div style={{ marginTop: 10, fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-      {article.content}
-    </div>
+    <SafeMarkdown
+      markdown={article.content}
+      className="mt-2.5"
+      style={TECH_ARTICLE_THEME}
+    />
   );
 }
 

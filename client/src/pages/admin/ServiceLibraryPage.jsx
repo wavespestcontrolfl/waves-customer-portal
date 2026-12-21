@@ -4,7 +4,6 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
 import { Library, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import MobileServiceLibrary from "../../components/admin/MobileServiceLibrary";
 import {
   ActionFeedback,
   Badge,
@@ -18,7 +17,6 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import useIsMobile from "../../hooks/useIsMobile";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { SERVICE_CATEGORIES as CATEGORIES } from "../../constants/serviceCategories";
 import { changedFields, keepEdits } from "../../lib/formChanges";
@@ -720,7 +718,7 @@ function DetailPane({
   );
 }
 
-function ServiceSecondaryPanes({ isMobile, tab, onBackToCatalog, onSecondaryNav }) {
+function ServiceSecondaryPanes({ tab }) {
   const TreatmentScreen = ownValue(TREATMENT_SCREENS, tab);
   if (TreatmentScreen) {
     return (
@@ -729,20 +727,16 @@ function ServiceSecondaryPanes({ isMobile, tab, onBackToCatalog, onSecondaryNav 
       </Suspense>
     );
   }
-  if (tab !== "discounts") return null;
-  if (isMobile) return <MobileServiceLibrary onBackToCatalog={onBackToCatalog} onSecondaryNav={onSecondaryNav} />;
-  return <DiscountsSection />;
+  return null;
 }
 
 export default function ServiceLibraryPage() {
-  const isMobile = useIsMobile(768);
-  const [secondary, setSecondary] = useState(null);
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromUrl(searchParams);
   const opened = useOpenService();
-  const { openId, open } = opened;
+  const openedDiscount = useOpenService("discount");
   // A write locks the whole section, the tabs and Add Service included: its answer finds the screen it left.
   const [saving, setSaving] = useState(false);
 
@@ -751,15 +745,16 @@ export default function ServiceLibraryPage() {
 
   const setTab = (nextTab) => {
     if (saving) return;
-    // The tab that shows already. Catalog, tapped beside an open service, is that service's Back.
+    // The tab that shows already. Catalog or Discounts, tapped beside its open record, is that record's Back.
     if (nextTab === tab) {
-      if (openId) opened.close();
+      const shown = tab === "discounts" ? openedDiscount : opened;
+      if (shown.openId) shown.close();
       return;
     }
     // Unsaved edits to the open service are asked about before another tab takes its place.
     if (!confirmLeaveIfGuarded()) return;
     const next = new URLSearchParams(searchParams);
-    for (const key of ["tab", "protocolTab", "service"]) next.delete(key);
+    for (const key of ["tab", "protocolTab", "service", "discount"]) next.delete(key);
     if (nextTab !== "catalog") next.set("tab", nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -769,9 +764,9 @@ export default function ServiceLibraryPage() {
     setToast(message);
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
-  const { actions: secondaryActions } = secondary ?? {};
-  // The list has the one way to add a service. An open service has Back.
-  const headerAction = tab === "catalog" && !openId && { label: "Add Service", icon: Plus, onClick: () => open(NEW), disabled: saving };
+  // A list has the one way to add a service or a discount. An open record has Back.
+  const [addLabel, list] = { catalog: ["Add Service", opened], discounts: ["Add Discount", openedDiscount] }[tab] ?? [];
+  const headerAction = list && !list.openId && { label: addLabel, icon: Plus, onClick: () => list.open(NEW), disabled: saving };
 
   return (
     <UiSurface
@@ -786,7 +781,6 @@ export default function ServiceLibraryPage() {
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Services section"
-        actions={secondaryActions}
         action={headerAction}
       />
 
@@ -796,11 +790,9 @@ export default function ServiceLibraryPage() {
         </ActionFeedback>
       )}
 
-      <ServiceSecondaryPanes
-        isMobile={isMobile} tab={tab}
-        onBackToCatalog={() => setTab("catalog")} onSecondaryNav={setSecondary}
-      />
+      <ServiceSecondaryPanes tab={tab} />
       {tab === "catalog" && <CatalogTab opened={opened} saving={saving} setSaving={setSaving} onNotice={showToast} DetailPane={DetailPane} />}
+      {tab === "discounts" && <DiscountsSection opened={openedDiscount} saving={saving} setSaving={setSaving} onNotice={showToast} />}
     </UiSurface>
   );
 }

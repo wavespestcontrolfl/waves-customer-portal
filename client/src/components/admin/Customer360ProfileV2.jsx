@@ -3597,12 +3597,12 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
       setDirection("add");
       setFundKind("prepayment");
       setMethod("cash");
-      load();
-      if (onChanged) onChanged();
+      if (onChanged) onChanged(); // the record's after-save refresh: success only
     } catch (e) {
       setErr(e.message || "Failed to update credit");
     } finally {
       setSaving(false);
+      load(); // after a refusal too: a repeat save then shows the credit it booked
     }
   };
 
@@ -8261,7 +8261,7 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
               {field.key === "apEmail" && (
                 <div className="text-14 text-ink-secondary mb-2">
                   Without an email, invoices to this payer can’t be delivered
-                  until one is added in Finance → Payers.
+                  until one is added in Money → Payers.
                 </div>
               )}
             </div>

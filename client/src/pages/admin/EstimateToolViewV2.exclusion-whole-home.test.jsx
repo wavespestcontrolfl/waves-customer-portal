@@ -86,6 +86,8 @@ describe("Whole-home rodent seal choice", () => {
     const { container, findByTestId } = await openExclusion({ data: {}, exclusionWholeHome: true });
     await waitFor(() => expect(container.querySelector("#estimate-exclSealScope")).toBeTruthy());
     fireEvent.change(document.getElementById("estimate-isCommercial"), { target: { value: "YES" } });
+    // The retired small-commercial pilot choice is gone: nothing read it.
+    expect(document.getElementById("estimate-commercialPricingMode")).toBeNull();
     fireEvent.change(container.querySelector("#estimate-exclSealScope"), { target: { value: "whole_home" } });
     expect(await findByTestId("exclusion-commercial-note")).toHaveTextContent("Commercial: manual quote");
     expect(container.querySelector('[data-testid="exclusion-guarantee-note"]')).toBeNull();

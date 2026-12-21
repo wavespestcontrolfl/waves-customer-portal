@@ -6,7 +6,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import OpsScoreboardCard from "./OpsScoreboardCard";
 import WeeklyBiCard from "./WeeklyBiCard";
-import OrganicTrafficCard from "./OrganicTrafficCard";
 import CashRunwayCard from "./CashRunwayCard";
 
 afterEach(cleanup);
@@ -74,26 +73,6 @@ describe("WeeklyBiCard", () => {
     fireEvent.click(screen.getByRole("button", { name: /Show 2 action items/ }));
     expect(screen.getByText("Follow up on 4 unpaid invoices")).toBeInTheDocument();
     expect(screen.getByText(/Tuesday voicemail rate spiked to 35%\./)).toBeInTheDocument();
-  });
-});
-
-describe("OrganicTrafficCard", () => {
-  it("renders GSC + GA4 metrics, deltas, and link to /admin/seo", () => {
-    render(
-      <MemoryRouter>
-        <OrganicTrafficCard
-          data={{
-            gsc: { clicks: 412, impressions: 18500, avgPosition: 14.2, nonbrandClicks: 290, clicksDeltaPct: 18.5, latestDate: "2026-11-24" },
-            ga4: { sessions: 980, users: 740, conversions: 24, pageviews: 2150, sessionsDeltaPct: -20, latestDate: "2026-11-26" },
-          }}
-        />
-      </MemoryRouter>,
-    );
-    expect(screen.getByText("412 clicks")).toBeInTheDocument();
-    expect(screen.getByText("+18.5% vs prior 30d")).toBeInTheDocument();
-    expect(screen.getByText("980 sessions")).toBeInTheDocument();
-    expect(screen.getByText("-20% vs prior 30d").className).toContain("text-alert-fg");
-    expect(screen.getByRole("link", { name: /Open SEO/ })).toHaveAttribute("href", "/admin/seo");
   });
 });
 

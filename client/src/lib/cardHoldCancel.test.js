@@ -6,17 +6,22 @@ vi.mock('./adminAuth', () => ({
   getAdminUser: () => ({ role: 'admin' }),
 }));
 
+vi.mock('../components/admin/showAdminDialog', () => ({
+  showAdminDialog: vi.fn(),
+  captureDialogSession: () => () => true,
+}));
+import { showAdminDialog } from '../components/admin/showAdminDialog';
 import { confirmCardHoldFeeChoice } from './cardHoldCancel';
 
 // Undetermined verdicts (willCharge null) and the admin waiver — Codex #3806
-// r2 / r5 P1s. The preview fetch is stubbed; window.confirm answers are
+// r2 / r5 P1s. The preview fetch is stubbed; dialog answers are
 // queued in prompt order.
 function stubPreview(rule) {
   global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ held: false, feeApplies: false, unresolved: true, rule }) }));
 }
 function queueConfirms(...answers) {
   const prompts = [];
-  window.confirm = vi.fn((text) => { prompts.push(text); return answers.shift(); });
+  showAdminDialog.mockImplementation(async (text) => { prompts.push(text); return answers.shift(); });
   return prompts;
 }
 
@@ -47,9 +52,9 @@ describe('confirmCardHoldFeeChoice — undetermined verdicts', () => {
     expect(prompts[1]).toMatch(/^If the fee turns out to apply when you confirm, waive it\?/);
   });
 
-  it('retryable unresolved verdict: backing out of the waiver prompt charges (never silently waives)', async () => {
+  it('retryable unresolved verdict: only an explicit charge choice proceeds without a waiver', async () => {
     stubPreview({ code: 'unresolved', willCharge: null, text: "Couldn't verify the fee terms right now." });
-    queueConfirms(true, false);
+    queueConfirms(true, 'alternate');
     await expect(confirmCardHoldFeeChoice('svc-1')).resolves.toEqual({ proceed: true, waiveCardHoldFee: false });
   });
 
@@ -82,4 +87,12 @@ describe('unavailable cancellation preview', () => {
     queueConfirms(false);
     await expect(confirmCardHoldFeeChoice('svc-1')).resolves.toEqual({ proceed: false, waiveCardHoldFee: false });
   });
+});
+
+it.each(['this_only', 'following'])('dismissal never authorizes a fee for %s', async (scope) => {
+  global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ feeApplies: true, feeAmount: 50 }) }));
+  queueConfirms(true, false);
+  try {
+    await expect(confirmCardHoldFeeChoice('svc-1', { scope })).resolves.toEqual({ proceed: false, waiveCardHoldFee: false });
+  } finally { delete global.fetch; }
 });

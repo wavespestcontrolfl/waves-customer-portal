@@ -1,3 +1,4 @@
+import { showAdminDialog } from '../components/admin/showAdminDialog';
 // client/src/lib/visit-closeout-packet.js
 //
 // The visit-closeout packet's client half, used by the long closeout form (VisitCloseoutSheet): the load of a stop and
@@ -98,9 +99,9 @@ const confirms = () => [
  *   { reopened, message } the tech declined a changed promise: that member's form is put back to be marked again,
  *   { declined: true }    the tech declined another prompt: nothing is sent and nothing is shown (the form stays as it is),
  *   null                  not a prompt (or already confirmed): the caller shows the error.
- * `ask` (window.confirm) is injectable for tests.
+ * `ask` is injectable for tests.
  */
-export async function packetConfirm({ err, candidate, packet, visitId, scope, ask = (text) => window.confirm(text) }) {
+export async function packetConfirm({ err, candidate, packet, visitId, scope, ask = (text) => showAdminDialog(text, { confirmLabel: 'Resubmit' }) }) {
   const form = candidate.forms[err.details?.serviceId];
   if (packet || !form) return null;
   const withFlag = (flag) => ({ ...candidate, forms: { ...candidate.forms, [err.details.serviceId]: {
@@ -109,7 +110,7 @@ export async function packetConfirm({ err, candidate, packet, visitId, scope, as
   for (const { flag, prompt } of confirms()) {
     const text = !form.body[flag] ? prompt(err) : null;
     if (!text) continue;
-    if (ask(text)) return { resend: withFlag(flag) };
+    if (await ask(text)) return { resend: withFlag(flag) };
     // A promise changed after the report was written: declining puts that form back to be marked again.
     if (flag !== 'promiseMarksConfirmed') return { declined: true };
     const reopened = { ...candidate, forms: { ...candidate.forms, [err.details.serviceId]: { ...form, body: null } } };

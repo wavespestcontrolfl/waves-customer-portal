@@ -21,8 +21,8 @@ jest.mock('../services/intelligence-bar/pending-actions', () => {
   let seq = 0;
   return {
     _rows: rows,
-    createPendingAction: jest.fn(async ({ toolName, params, requestedBy }) => {
-      const row = { id: `pa-${++seq}`, tool_name: toolName, params, requested_by: String(requestedBy), status: 'pending' };
+    createPendingAction: jest.fn(async ({ toolName, params, requestedBy, context = null }) => {
+      const row = { id: `pa-${++seq}`, tool_name: toolName, params, requested_by: String(requestedBy), context, status: 'pending' };
       rows.set(row.id, row);
       return row;
     }),
@@ -30,11 +30,12 @@ jest.mock('../services/intelligence-bar/pending-actions', () => {
       const row = rows.get(id);
       return row && row.requested_by === String(requestedBy) ? { ...row } : null;
     }),
-    claimForConfirm: jest.fn(async (id, requestedBy) => {
+    claimForConfirm: jest.fn(async (id, requestedBy, { requiredContext = null } = {}) => {
       const row = rows.get(id);
       if (!row) return { error: 'not_found' };
       if (row.requested_by !== String(requestedBy)) return { error: 'actor_mismatch' };
       if (row.status !== 'pending') return { error: 'already_used' };
+      if (requiredContext && row.context !== requiredContext) return { error: 'context_mismatch' };
       row.status = 'confirmed';
       return { action: { ...row } };
     }),
@@ -264,7 +265,7 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
     const name = FLIPPABLE();
     ops.executeOpsTool.mockResolvedValueOnce(previewResult(name, 'true'));
     const preview = await (await post(`/gates/${name}/preview`, { value: 'true' })).json();
-    expect(ops.executeOpsTool).toHaveBeenLastCalledWith('set_railway_gate', { gate_name: name, value: 'true' });
+    expect(ops.executeOpsTool).toHaveBeenLastCalledWith('set_railway_gate', { gate_name: name, value: 'true' }, { allowBlackoutPreview: true });
     expect(preview).toMatchObject({ gate: name, newValue: 'true', requireTypedName: true });
 
     const noName = await post(`/gates/${name}/commit`, { pendingActionId: preview.pendingActionId, confirmName: 'GATE_WRONG' });
@@ -280,7 +281,7 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
       _verified_railway_service_id: 'svc',
       _verified_railway_environment_id: 'env',
       _verified_railway_gate_prior_kind: 'unset',
-    }));
+    }), { blackoutOverrideReason: null });
     expect(ops.recordGateFlipAudit).toHaveBeenCalledWith(expect.objectContaining({ via: 'settings_page', gate: name, value: 'true', actorId: 'tech-1' }));
   });
 
@@ -321,6 +322,21 @@ describe('flip a gate from Settings → Features (GATE_SETTINGS_GATE_FLIP)', () 
     // None of those used the card up: the right admin can still confirm it.
     ops.executeOpsTool.mockResolvedValueOnce({ success: true, gate: name, value: 'false' });
     expect((await post(`/gates/${name}/commit`, { pendingActionId })).status).toBe(200);
+  });
+
+  test('refuses an IB-created gate card (wrong context) without consuming it', async () => {
+    const PendingActions = require('../services/intelligence-bar/pending-actions');
+    const name = FLIPPABLE();
+    const ibCard = await PendingActions.createPendingAction({
+      toolName: 'set_railway_gate',
+      params: { _verified_railway_gate_name: name, _verified_railway_gate_value: 'false', _verified_railway_service_id: 'svc', _verified_railway_environment_id: 'env', _verified_railway_gate_prior_kind: 'unset' },
+      requestedBy: 'tech-1',
+      context: 'dashboard',
+    });
+    const res = await post(`/gates/${name}/commit`, { pendingActionId: ibCard.id });
+    expect(res.status).toBe(409);
+    expect(PendingActions._rows.get(ibCard.id).status).toBe('pending');
+    expect(ops.executeOpsTool).not.toHaveBeenCalled();
   });
 
   test('refuses core security gates on /preview before creating a pending card', async () => {

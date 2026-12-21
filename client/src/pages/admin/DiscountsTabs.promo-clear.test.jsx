@@ -2,8 +2,23 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DiscountsSection } from "./DiscountsTabs";
+import useOpenService from "./service-library/useOpenService";
+
+// The page's part: the open discount lives in the link, and a save locks the screen.
+function Screen() {
+  const opened = useOpenService("discount");
+  const [saving, setSaving] = React.useState(false);
+  return <DiscountsSection opened={opened} saving={saving} setSaving={setSaving} onNotice={() => {}} />;
+}
+const renderScreen = () =>
+  render(
+    <MemoryRouter initialEntries={["/admin/service-library?tab=discounts"]}>
+      <Screen />
+    </MemoryRouter>,
+  );
 
 afterEach(() => {
   cleanup();
@@ -21,7 +36,7 @@ function stubDiscounts(rows) {
 }
 
 async function openEdit() {
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Summer/ }));
   return screen.findByRole("textbox", { name: "Code" });
 }
 
@@ -38,7 +53,7 @@ describe("DiscountsSection promo code", () => {
     stubDiscounts([
       { id: 7, discount_key: "summer", name: "Summer", discount_type: "percentage", amount: 10, promo_code: "SUMMER25", is_active: true },
     ]);
-    render(<DiscountsSection />);
+    renderScreen();
     const code = await openEdit();
     expect(code).toHaveValue("SUMMER25");
     fireEvent.change(code, { target: { value: "" } });
@@ -53,7 +68,7 @@ describe("DiscountsSection promo code", () => {
     stubDiscounts([
       { id: 7, discount_key: "summer", name: "Summer", discount_type: "percentage", amount: 10, promo_code: "SUMMER25", is_active: true },
     ]);
-    render(<DiscountsSection />);
+    renderScreen();
     await openEdit();
     expect(screen.getByRole("button", { name: "Update" })).toBeDisabled();
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Summer sale" } });

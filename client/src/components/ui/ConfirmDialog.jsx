@@ -14,6 +14,7 @@ import { Input } from './Input';
 // `input: 'Reason'` adds a text box and resolves what was typed. It must be
 // filled in unless `optional: true`; `value` fills it in beforehand and
 // `inputMode: 'decimal'` opens the number keys.
+// An optional alternateLabel returns the string "alternate" only on an explicit click.
 // Cancel, Escape, a tap outside, a second question and leaving the screen all
 // answer false (null when there is a text box).
 export function useConfirmDialog() {
@@ -56,6 +57,7 @@ export function useConfirmDialog() {
         </DialogBody>
         <DialogFooter>
           {pending.cancelLabel !== null && <Button variant="ghost" onClick={cancel}>{pending.cancelLabel || 'Cancel'}</Button>}
+          {pending.alternateLabel && <Button type="button" onClick={() => settle('alternate')}>{pending.alternateLabel}</Button>}
           <Button type="submit" disabled={Boolean(pending.input) && !pending.optional && !text.trim()}>{pending.confirmLabel || 'Confirm'}</Button>
         </DialogFooter>
       </form>

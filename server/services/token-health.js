@@ -33,7 +33,7 @@ const KNOWN_PLATFORMS = new Set([
   'facebook', 'instagram', 'linkedin',
   'meta_ads', 'meta_capi', 'meta_audiences',
   'gbp_lwr', 'gbp_parrish', 'gbp_sarasota', 'gbp_venice',
-  'bouncie', 'beehiiv', 'dataforseo',
+  'bouncie', 'dataforseo',
   'stripe', 'twilio', 'anthropic', 'openai', 'gemini', 'typesafe', 'cloudflare_workers_ai', 'google',
   'sendgrid',
   'github',
@@ -568,42 +568,6 @@ async function checkBouncie() {
   }
 }
 
-async function checkBeehiiv() {
-  const platform = 'beehiiv';
-  const pubId = process.env.BEEHIIV_PUB_ID;
-  const apiKey = process.env.BEEHIIV_API_KEY;
-
-  if (!pubId || !apiKey) {
-    const missing = [];
-    if (!pubId) missing.push('BEEHIIV_PUB_ID');
-    if (!apiKey) missing.push('BEEHIIV_API_KEY');
-    const result = { platform, status: 'not_configured', lastError: `Missing: ${missing.join(', ')}`, expiresAt: null };
-    await upsertResult({ ...result, tokenType: 'api_key', envVarName: 'BEEHIIV_API_KEY' });
-    return result;
-  }
-
-  try {
-    const res = await fetch(`https://api.beehiiv.com/v2/publications/${pubId}`, {
-      headers: { Authorization: `Bearer ${apiKey}` },
-    });
-
-    if (res.ok) {
-      const result = { platform, status: 'healthy', lastError: null, expiresAt: null };
-      await upsertResult({ ...result, tokenType: 'api_key', envVarName: 'BEEHIIV_API_KEY' });
-      return result;
-    }
-
-    const status = (res.status === 401 || res.status === 403) ? 'expired' : 'error';
-    const result = { platform, status, lastError: `HTTP ${res.status}`, expiresAt: null };
-    await upsertResult({ ...result, tokenType: 'api_key', envVarName: 'BEEHIIV_API_KEY' });
-    return result;
-  } catch (err) {
-    const result = { platform, status: 'error', lastError: err.message, expiresAt: null };
-    await upsertResult({ ...result, tokenType: 'api_key', envVarName: 'BEEHIIV_API_KEY' });
-    return result;
-  }
-}
-
 async function checkDataForSEO() {
   const platform = 'dataforseo';
   const login = process.env.DATAFORSEO_LOGIN;
@@ -1103,38 +1067,43 @@ async function closeUnkeyedRows(episodes, platforms, reason, resolution) {
 
 // ── Public API ──
 
+const PLATFORM_CHECKERS = {
+  facebook: checkFacebook,
+  instagram: checkInstagram,
+  linkedin: checkLinkedIn,
+  meta_ads: checkMetaAds,
+  meta_capi: checkMetaCapi,
+  meta_audiences: checkMetaAudiences,
+  gbp_lwr: () => checkGBP('LWR'),
+  gbp_parrish: () => checkGBP('PARRISH'),
+  gbp_sarasota: () => checkGBP('SARASOTA'),
+  gbp_venice: () => checkGBP('VENICE'),
+  bouncie: checkBouncie,
+  dataforseo: checkDataForSEO,
+  stripe: checkStripe,
+  twilio: checkTwilio,
+  anthropic: checkAnthropic,
+  openai: checkOpenAI,
+  gemini: checkGemini,
+  typesafe: checkTypeSafe,
+  cloudflare_workers_ai: checkCloudflareWorkersAI,
+  google: checkGoogle,
+  sendgrid: checkSendGrid,
+  github: checkGitHub,
+};
+
 const TokenHealthService = {
   /**
    * Check a single platform by name.
    */
   async checkSingle(platform) {
-    switch (platform) {
-      case 'facebook': return checkFacebook();
-      case 'instagram': return checkInstagram();
-      case 'linkedin': return checkLinkedIn();
-      case 'meta_ads': return checkMetaAds();
-      case 'meta_capi': return checkMetaCapi();
-      case 'meta_audiences': return checkMetaAudiences();
-      case 'gbp_lwr': return checkGBP('LWR');
-      case 'gbp_parrish': return checkGBP('PARRISH');
-      case 'gbp_sarasota': return checkGBP('SARASOTA');
-      case 'gbp_venice': return checkGBP('VENICE');
-      case 'bouncie': return checkBouncie();
-      case 'beehiiv': return checkBeehiiv();
-      case 'dataforseo': return checkDataForSEO();
-      case 'stripe': return checkStripe();
-      case 'twilio': return checkTwilio();
-      case 'anthropic': return checkAnthropic();
-      case 'openai': return checkOpenAI();
-      case 'gemini': return checkGemini();
-      case 'typesafe': return checkTypeSafe();
-      case 'cloudflare_workers_ai': return checkCloudflareWorkersAI();
-      case 'google': return checkGoogle();
-      case 'sendgrid': return checkSendGrid();
-      case 'github': return checkGitHub();
-      default:
-        return { platform, status: 'error', lastError: `Unknown platform: ${platform}`, expiresAt: null };
+    const checker = Object.prototype.hasOwnProperty.call(PLATFORM_CHECKERS, platform)
+      ? PLATFORM_CHECKERS[platform]
+      : null;
+    if (!checker) {
+      return { platform, status: 'error', lastError: `Unknown platform: ${platform}`, expiresAt: null };
     }
+    return checker();
   },
 
   /**
@@ -1160,7 +1129,6 @@ const TokenHealthService = {
     }
 
     results.push(await checkBouncie());
-    results.push(await checkBeehiiv());
     results.push(await checkDataForSEO());
     results.push(await checkStripe());
     results.push(await checkTwilio());
@@ -1267,4 +1235,5 @@ const TokenHealthService = {
 };
 
 module.exports = TokenHealthService;
+module.exports.KNOWN_PLATFORMS = KNOWN_PLATFORMS;
 module.exports._private = { recheckErrors, settleTokenAlerts, RECHECK_DELAY_MS };

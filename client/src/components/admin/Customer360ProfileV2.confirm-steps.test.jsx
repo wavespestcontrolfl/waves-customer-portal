@@ -152,6 +152,24 @@ describe('Customer record confirm steps', () => {
     expect(calls).toEqual(['POST /credits']);
   });
 
+  it('shows a credit the server refused as a repeat, and reloads the credits it already booked', async () => {
+    creditReply = response({ error: 'This same credit was booked less than 2 minutes ago, so it was not booked again.' }, 409);
+    installFetch();
+    await openRecord('billing');
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Issue credit' })).toBeEnabled());
+    const creditReads = () => fetch.mock.calls.filter(([url, init = {}]) => (
+      String(url).split('?')[0].endsWith('/credits') && (init.method || 'GET').toUpperCase() === 'GET'
+    )).length;
+    const readsBefore = creditReads();
+    await tap('Issue credit');
+    fireEvent.change(screen.getByRole('spinbutton', { name: 'Amount' }), { target: { value: '25' } });
+    await tap('Add credit to Avery Customer');
+    expect(await screen.findByText(/booked less than 2 minutes ago/)).toBeInTheDocument();
+    await waitFor(() => expect(creditReads()).toBeGreaterThan(readsBefore));
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+    expect(calls).toEqual(['POST /credits']);
+  });
+
   it('closes only the question on Escape: the form and the record stay open', async () => {
     installFetch();
     const onClose = await openRecord('overview');

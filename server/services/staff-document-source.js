@@ -27,7 +27,15 @@ const sourceSchema = Joi.object({
 });
 // Unresolved author placeholders (closed or unterminated) that must be resolved before issuing.
 const UNRESOLVED_MARKER_RE = /\[(?:DECISION|OWNER|CPA|LAWYER(?:\/CPA)?|ATTORNEY|TO WRITE|TBD)\s*:(?:[^\]]*\]|[^\n]*)|\[(?:DECISION|OWNER|CPA|LAWYER(?:\/CPA)?|ATTORNEY|TO WRITE|TBD|BAR)\]/gi;
-const ORDERED_ITEM_RE = /^(\d{1,9})[.)]\s+(.*)$/;
+const SUBHEADING_RE = /^###\s+(.+?)(?:\s+\{#[^}]*\})?\s*$/;
+const RULE_RE = /^\s*([-*_])(\s*\1){2,}\s*$/;
+const TOP_BULLET_RE = /^[-*]\s+(.*)$/;
+const NESTED_BULLET_RE = /^(?: {2,}|\t+)[-*]\s+(.*)$/;
+const TOP_ORDERED_RE = /^(\d{1,9})[.)]\s+(.*)$/;
+const NESTED_ORDERED_RE = /^(?: {2,}|\t+)(\d{1,9})[.)]\s+(.*)$/;
+const INLINE_RE = /`([^`\n]+)`|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)|\*\*([^*\n]+)\*\*|\*(?!\s)([^*\n]*[^\s*])\*/g;
+const EMPHASIS_INNER_RE = /`([^`\n]+)`|\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/g;
+const TABLE_BR_TOKEN_RE = /`[^`\n]+`|<br\s*\/?>/gi;
 const TABLE_SEP_RE = /^\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?$/;
 const MAX_TABLE_COLS = 12;
 const MAX_TABLE_ROWS = 200;
@@ -101,14 +109,43 @@ function escapeHtml(value) {
   return escapeEntities(String(value));
 }
 
-// Deliberately bounded Markdown: clauses, paragraphs, bullet/numbered lists,
-// pipe tables, emphasis and HTTPS links. No raw HTML, executable MDX, images,
-// embeds or remote resources.
-function inline(value) {
-  return escapeHtml(value)
-    .replace(/\[([^\]\n]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" rel="noopener noreferrer">$1</a>')
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\*([^*\n]+)\*/g, '<em>$1</em>');
+// Deliberately bounded Markdown: clauses, ### subheadings, paragraphs,
+// bullet/numbered lists (with one nested level), pipe tables (with <br> line
+// breaks in cells), inline code, emphasis and HTTPS links. No raw HTML,
+// executable MDX, images, embeds or remote resources.
+function inline(value, allowEmphasis = true) {
+  const text = String(value);
+  const re = allowEmphasis ? INLINE_RE : EMPHASIS_INNER_RE;
+  let out = '';
+  let last = 0;
+  re.lastIndex = 0;
+  for (let match = re.exec(text); match; match = re.exec(text)) {
+    out += escapeHtml(text.slice(last, match.index));
+    if (match[1] !== undefined) out += `<code>${escapeHtml(match[1])}</code>`;
+    else if (match[2] !== undefined) out += `<a href="${escapeHtml(match[3])}" rel="noopener noreferrer">${escapeHtml(match[2])}</a>`;
+    else if (match[4] !== undefined) out += `<strong>${inline(match[4], false)}</strong>`;
+    else out += `<em>${inline(match[5], false)}</em>`;
+    last = match.index + match[0].length;
+  }
+  return out + escapeHtml(text.slice(last));
+}
+
+function splitTableCellBreaks(value) {
+  const text = String(value);
+  const parts = [];
+  let last = 0;
+  TABLE_BR_TOKEN_RE.lastIndex = 0;
+  for (let match = TABLE_BR_TOKEN_RE.exec(text); match; match = TABLE_BR_TOKEN_RE.exec(text)) {
+    if (match[0][0] === '`') continue;
+    parts.push(text.slice(last, match.index));
+    last = match.index + match[0].length;
+  }
+  parts.push(text.slice(last));
+  return parts;
+}
+
+function inlineTableCell(value) {
+  return splitTableCellBreaks(value).map(part => inline(part)).join('<br>');
 }
 
 function splitTableCells(line) {
@@ -162,14 +199,64 @@ function renderTable(lines, startIndex, budget) {
   const issue = tableIssue(headers, rows, budget.cells);
   if (issue) {
     budget.issues.push(issue);
-    return { html: `<p>${lines.slice(startIndex, cursor).map(inline).join('<br>')}</p>`, nextIndex: cursor };
+    return { html: `<p>${lines.slice(startIndex, cursor).map(line => inline(line)).join('<br>')}</p>`, nextIndex: cursor };
   }
   budget.cells += headers.length * (rows.length + 1);
-  const headHtml = `<thead><tr>${headers.map(cell => `<th>${inline(cell)}</th>`).join('')}</tr></thead>`;
+  const headHtml = `<thead><tr>${headers.map(cell => `<th>${inlineTableCell(cell)}</th>`).join('')}</tr></thead>`;
   const bodyHtml = rows.length
-    ? `<tbody>${rows.map(row => `<tr>${headers.map((_, idx) => `<td>${inline(row[idx] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`
+    ? `<tbody>${rows.map(row => `<tr>${headers.map((_, idx) => `<td>${inlineTableCell(row[idx] ?? '')}</td>`).join('')}</tr>`).join('')}</tbody>`
     : '';
   return { html: `<div class="staff-table-wrap"><table>${headHtml}${bodyHtml}</table></div>`, nextIndex: cursor };
+}
+
+function parseListLine(line) {
+  if (RULE_RE.test(line)) return null;
+  let match = NESTED_BULLET_RE.exec(line);
+  if (match) return { nested: true, type: 'ul', text: match[1] };
+  match = NESTED_ORDERED_RE.exec(line);
+  if (match) return { nested: true, type: 'ol', number: Number(match[1]), text: match[2] };
+  match = TOP_BULLET_RE.exec(line);
+  if (match) return { nested: false, type: 'ul', text: match[1] };
+  match = TOP_ORDERED_RE.exec(line);
+  if (match) return { nested: false, type: 'ol', number: Number(match[1]), text: match[2] };
+  return null;
+}
+
+function appendSublistItem(parentItem, parsed) {
+  const lastSub = parentItem.sublists[parentItem.sublists.length - 1];
+  if (lastSub && lastSub.type === parsed.type) lastSub.items.push(parsed);
+  else parentItem.sublists.push({ type: parsed.type, items: [parsed] });
+}
+
+function renderListHtml(list) {
+  const renderItem = item => {
+    const attr = list.type === 'ol' ? ` value="${item.number}"` : '';
+    const subHtml = item.sublists.map(sub => {
+      const subItems = sub.items.map(s => `<li${sub.type === 'ol' ? ` value="${s.number}"` : ''}>${inline(s.text)}</li>`).join('');
+      return `<${sub.type}>${subItems}</${sub.type}>`;
+    }).join('');
+    return `<li${attr}>${inline(item.text)}${subHtml}</li>`;
+  };
+  return `<${list.type}>${list.items.map(renderItem).join('')}</${list.type}>`;
+}
+
+function parseListBlock(lines, startIndex) {
+  const first = parseListLine(lines[startIndex]);
+  const list = { type: first.type, items: [] };
+  let i = startIndex;
+  while (i < lines.length && !isTableStart(lines, i) && !SUBHEADING_RE.test(lines[i])) {
+    const parsed = parseListLine(lines[i]);
+    if (!parsed) break;
+    if (parsed.nested && list.items.length > 0) {
+      appendSublistItem(list.items[list.items.length - 1], parsed);
+    } else if (parsed.type === list.type && (!parsed.nested || list.items.length === 0)) {
+      list.items.push({ text: parsed.text, number: parsed.number, sublists: [] });
+    } else {
+      break;
+    }
+    i += 1;
+  }
+  return { html: renderListHtml(list), nextIndex: i };
 }
 
 function renderParagraphBlock(paragraph, budget) {
@@ -177,28 +264,30 @@ function renderParagraphBlock(paragraph, budget) {
   const out = [];
   let i = 0;
   while (i < lines.length) {
-    if (isTableStart(lines, i)) {
+    const subheading = SUBHEADING_RE.exec(lines[i]);
+    if (subheading) {
+      out.push(`<h3>${inline(subheading[1])}</h3>`);
+      i += 1;
+    } else if (isTableStart(lines, i)) {
       const table = renderTable(lines, i, budget);
       out.push(table.html);
       i = table.nextIndex;
-    } else if (lines[i].startsWith('- ')) {
-      const items = [];
-      while (i < lines.length && lines[i].startsWith('- ')) {
-        items.push(`<li>${inline(lines[i].slice(2))}</li>`);
-        i += 1;
-      }
-      out.push(`<ul>${items.join('')}</ul>`);
-    } else if (ORDERED_ITEM_RE.test(lines[i])) {
-      const items = [];
-      while (i < lines.length && ORDERED_ITEM_RE.test(lines[i])) {
-        const [, num, text] = ORDERED_ITEM_RE.exec(lines[i]);
-        items.push(`<li value="${Number(num)}">${inline(text)}</li>`);
-        i += 1;
-      }
-      out.push(`<ol>${items.join('')}</ol>`);
+    } else if (RULE_RE.test(lines[i])) {
+      out.push('<hr>');
+      i += 1;
+    } else if (parseListLine(lines[i])) {
+      const list = parseListBlock(lines, i);
+      out.push(list.html);
+      i = list.nextIndex;
     } else {
       const plain = [];
-      while (i < lines.length && !lines[i].startsWith('- ') && !ORDERED_ITEM_RE.test(lines[i]) && !isTableStart(lines, i)) {
+      while (
+        i < lines.length
+        && !SUBHEADING_RE.test(lines[i])
+        && !isTableStart(lines, i)
+        && !RULE_RE.test(lines[i])
+        && !parseListLine(lines[i])
+      ) {
         plain.push(inline(lines[i]));
         i += 1;
       }

@@ -147,11 +147,10 @@ async function main() {
       await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture renamed service');
       await capture('service-editor');
       page.once('dialog', dialog => dialog.accept());
-      if (width >= 768) {
-        await page.goto(`${server.baseUrl}/qa-services?tab=discounts`);
-        await page.getByRole('button', { name: '+ New Discount', exact: true }).click();
-        await capture('discount-editor');
-      }
+      await page.goto(`${server.baseUrl}/qa-services?tab=discounts`);
+      await page.getByRole('button', { name: 'Add Discount', exact: true }).click();
+      await page.getByText('New Discount', { exact: true }).waitFor();
+      await capture('discount-editor');
       await page.goto(`${server.baseUrl}/qa-staff`);
       await page.getByRole('button', { name: 'Deactivate', exact: true }).click();
       const staffDialog = page.getByRole('dialog', { name: 'Deactivate Fixture Technician?' });

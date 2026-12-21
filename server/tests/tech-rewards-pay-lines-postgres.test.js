@@ -53,8 +53,6 @@ const {
 } = require('../services/tech-rewards-pay-lines');
 const { techRewardsOwnKey, techRewardsOwnedSql } = require('../services/payroll-pay-lines');
 const { getYearStatement } = require('../services/tech-rewards-year-statement');
-const { workedWeeks } = require('../services/payroll-runs');
-const { staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 const migration = require('../models/migrations/20261130020000_tech_scorecard_v2_pay_lines');
 
 jest.setTimeout(60000);
@@ -553,39 +551,23 @@ postgres('tech rewards pay lines v2 (monthly score bonus, busy-season top prize,
       });
     });
 
-    it('supports paid_days_off choice (removes open $500 line, skips payout, suppresses waits, refuses 409 after paid)', async () => {
+    it('rejects retired paid_days_off choice, always pays cash if enabled, and ignores legacy paid_days_off rows', async () => {
       const tech = await readyTech('Sample Choice');
       await approvedWeek(tech, SEPT_PAY_WEEK);
       v2Monthly.readSeasonScorecard.mockResolvedValue(seasonResult(2027, FIVE_GOLD));
 
       expect(await getSeasonPrizeChoice(trx, tech, 2027)).toBe('cash');
+      // Retiring paid_days_off rejects selecting it via API/service with 400
+      await expect(setSeasonPrizeChoice(tech, 2027, 'paid_days_off', { id: ADMIN_ID }, trx))
+        .rejects.toMatchObject({ status: 400 });
+      // Even if a legacy DB row has paid_days_off, getSeasonPrizeChoice returns cash and the $500 line is preserved
+      await trx('tech_rewards_season_prize_choices').insert({ technician_id: tech, season_year: 2027, choice: 'paid_days_off' });
+      expect(await getSeasonPrizeChoice(trx, tech, 2027)).toBe('cash');
+
       const run = await draft(SEPT_PAY_WEEK);
       expect(await lineOf(tech, 'season_top_prize')).toMatchObject({ status: 'open', amount_cents: 50000 });
-
-      // Switch to paid_days_off: immediately removes open sync-owned $500 line & audits choice change
-      const saved = await setSeasonPrizeChoice(tech, 2027, 'paid_days_off', { id: ADMIN_ID }, trx);
-      expect(saved).toEqual({ technicianId: tech, seasonYear: 2027, choice: 'paid_days_off' });
-      expect(await getSeasonPrizeChoice(trx, tech, 2027)).toBe('paid_days_off');
-      expect(await linesOf(tech, 'season_top_prize')).toHaveLength(0);
-      const choiceAudit = await trx('audit_log').where({ action: 'payroll.season_prize_choice_changed', resource_id: tech }).first();
-      expect(choiceAudit.metadata).toEqual({ technician_id: tech, season_year: 2027, choice: 'paid_days_off' });
-
-      // Recompute skips top prize cleanly with zero wait notes
-      const withoutPrize = await recompute(run.id);
-      expect(checkOf(withoutPrize, tech)).not.toHaveProperty('techRewardsCents');
-      expect(await skippedOf()).toContainEqual({ technician_id: tech, kind: 'season_top_prize', reason: 'chose_paid_days_off' });
-      expect(await notesOf(run.id)).toEqual([]);
-
-      // Switch back to cash, recompute, finalize -> paid
-      await setSeasonPrizeChoice(tech, 2027, 'cash', { id: ADMIN_ID }, trx);
-      const restored = await recompute(run.id);
-      expect(checkOf(restored, tech).techRewardsCents).toBe(50000);
       await finalize(run.id);
       expect(await seasonTopPrizePaidCents(trx, tech, 2027)).toBe(50000);
-
-      // Once paid, switching to paid_days_off is refused with 409
-      await expect(setSeasonPrizeChoice(tech, 2027, 'paid_days_off', { id: ADMIN_ID }, trx))
-        .rejects.toMatchObject({ status: 409 });
 
       // Validation errors
       await expect(setSeasonPrizeChoice('not-a-uuid', 2027, 'cash', null, trx)).rejects.toMatchObject({ status: 404 });
@@ -598,7 +580,7 @@ postgres('tech rewards pay lines v2 (monthly score bonus, busy-season top prize,
       expect(checkOf(next, tech)).not.toHaveProperty('techRewardsCents');
     });
 
-    it('waits on unpaid holiday-shift week during season and suppresses wait note if tech picks paid_days_off', async () => {
+    it('waits on unpaid holiday-shift week during season', async () => {
       process.env.GATE_PAYROLL_TIME_OFF = 'true';
       const tech = await readyTech('Sample Holiday');
       // Monday Mar 1 holiday worked from Sun Feb 28 night shift crossing week boundary
@@ -622,86 +604,40 @@ postgres('tech rewards pay lines v2 (monthly score bonus, busy-season top prize,
       expect(await notesOf(run.id)).toEqual([
         'Busy-season top prize (2027) for Sample Holiday waits: the week of Feb 22, 2027 is not paid yet. Only a pay run dated Nov 23, 2027 or earlier can add it',
       ]);
-
-      // Electing paid_days_off hides the wait note immediately
-      await setSeasonPrizeChoice(tech, 2027, 'paid_days_off', { id: ADMIN_ID }, trx);
-      expect(await notesOf(run.id)).toEqual([]);
     });
   });
 
-  describe('flat anniversary stay bonus ($1,500 Yr 1 / $3,000 Yr 3 / $5,000 Yr 5)', () => {
+  describe('retired anniversary stay bonuses ($0)', () => {
     const STAY_GATE = 'GATE_TECH_REWARDS_STAY_BONUS';
-    // Hired Nov 24, 2025 -> 1 yr anniversary Tue Nov 24, 2026; covers 2025-11-24..2026-11-23 (last week = 2026-11-23)
-    const EARLY_WEEK = '2026-11-16'; // pay_date Fri Nov 27, 2026 (after Nov 24, but week_start < 2026-11-23 -> pay_week_too_early)
-    const DUE_WEEK = '2026-11-23'; // pay_date Fri Dec 4, 2026 (week_start === lastWeek -> pays flat bonus!)
-    const NEXT_WEEK = '2026-11-30';
+    const DUE_WEEK = '2026-11-23';
 
     beforeEach(() => {
       process.env[STAY_GATE] = 'true';
     });
 
-    it('pays flat $1,500 / $3,000 / $5,000 independent of prior check pay, covers 12 months, and settles milestone', async () => {
+    it('never writes new stay_bonus lines even if gate is on, and drops leftover open sync-owned stay rows', async () => {
       const yr1 = await readyTech('Sample YearOne', { hire_date: '2025-11-24' });
-      const yr3 = await readyTech('Sample YearThree', { hire_date: '2023-11-24' });
-      const yr5 = await readyTech('Sample YearFive', { hire_date: '2021-11-24' });
-      const badHire = await readyTech('Sample BadHire', { hire_date: '20240-01-10' });
-
-      // On EARLY_WEEK (week_start 2026-11-16, pay_date 2026-11-27): waits pay_week_too_early
-      await approvedWeek(yr1, EARLY_WEEK);
-      const early = await draft(EARLY_WEEK);
-      expect(await linesOf(yr1, 'stay_bonus')).toHaveLength(0);
-      expect(await waitsOf(early.id)).toContainEqual(expect.objectContaining({
-        technician_id: yr1, kind: 'stay_bonus', reason: 'pay_week_too_early', week: '2026-11-23',
-      }));
-      expect(await waitsOf(early.id)).toContainEqual(expect.objectContaining({
-        technician_id: badHire, kind: 'stay_bonus', source_id: null, reason: 'hire_date_invalid',
-      }));
-      await finalize(early.id);
-
-      // On DUE_WEEK (week_start 2026-11-23, pay_date 2026-12-04): pays all three flat milestones!
-      const run = await draft(DUE_WEEK);
-      expect(run.payDate).toBe('2026-12-04');
-      expect(await lineOf(yr1, 'stay_bonus')).toMatchObject({
-        kind: 'stay_bonus',
-        status: 'open',
-        amount_cents: 150000,
-        source_id: `stay_bonus:${yr1}:1`,
-        note: '1-year stay bonus: $1,500.00 flat (Nov 24, 2025 to Nov 23, 2026)',
+      await trx('payroll_pay_lines').insert({
+        technician_id: yr1, kind: 'stay_bonus', amount_cents: 150000, earned_week_start: DUE_WEEK,
+        source_type: 'tech_rewards', source_id: `stay_bonus:${yr1}:1`,
       });
-      expect(await lineOf(yr3, 'stay_bonus')).toMatchObject({ amount_cents: 300000, source_id: `stay_bonus:${yr3}:3` });
-      expect(await lineOf(yr5, 'stay_bonus')).toMatchObject({ amount_cents: 500000, source_id: `stay_bonus:${yr5}:5` });
-      expect(checkOf(run, yr1).techRewardsCents).toBe(150000);
-      expect(checkOf(run, yr3).techRewardsCents).toBe(300000);
-      expect(checkOf(run, yr5).techRewardsCents).toBe(500000);
-
-      // stayBonusStatus reports payable before finalize, settled after finalize
-      expect(await stayBonusStatus(trx, yr1, '2025-11-24', '2026-12-04')).toEqual({ settledKeys: [], payableKeys: ['1'] });
-      await finalize(run.id);
-      expect(await stayBonusStatus(trx, yr1, '2025-11-24', '2026-12-04')).toEqual({ settledKeys: ['1'], payableKeys: [] });
-
-      // Never repeated on next week's run
-      await approvedWeek(yr1, NEXT_WEEK);
-      const next = await draft(NEXT_WEEK);
-      expect(checkOf(next, yr1)).not.toHaveProperty('techRewardsCents');
-      expect((await getYearStatement(yr1, '2026')).pay).toMatchObject({ stayBonusCents: 150000, otherCents: 0 });
+      await approvedWeek(yr1, DUE_WEEK);
+      const run = await draft(DUE_WEEK);
+      expect(await linesOf(yr1, 'stay_bonus')).toHaveLength(0);
+      expect(checkOf(run, yr1)).not.toHaveProperty('techRewardsCents');
+      expect(await stayBonusStatus(trx, yr1, '2025-11-24', '2026-12-04')).toEqual({ settledKeys: [], payableKeys: [] });
     });
 
-    it('reads worked weeks cleanly via workedWeeks helper and respects hand-made stay_bonus conflict', async () => {
-      const tech = await readyTech('Sample Conflict', { hire_date: '2025-11-24' });
-      await trx('time_entries').insert([
-        { technician_id: tech, entry_type: 'shift', status: 'completed', clock_in: '2026-06-02T13:00:00Z', clock_out: '2026-06-02T21:00:00Z' },
-        { technician_id: tech, entry_type: 'shift', status: 'voided', clock_in: '2026-06-23T13:00:00Z', clock_out: '2026-06-23T21:00:00Z' },
-      ]);
-      expect(await workedWeeks(trx, tech, '2026-06-01', '2026-06-30')).toEqual(['2026-06-01']);
-      expect(staffWeekStartForWorkDate('2026-06-02')).toBe('2026-06-01');
-
-      await trx('payroll_pay_lines').insert({
-        technician_id: tech, kind: 'stay_bonus', amount_cents: 25000, earned_week_start: NEXT_WEEK,
-      });
-      await approvedWeek(tech, DUE_WEEK);
-      const run = await draft(DUE_WEEK);
-      expect(await linesOf(tech, 'stay_bonus')).toHaveLength(0);
-      expect((await waitsOf(run.id)).map((w) => w.reason)).toEqual(['other_stay_line']);
+    it('resets Gold streak in January so Nov-Dec Gold does not trigger $300 in January', async () => {
+      process.env.GATE_TECH_REWARDS_MONTHLY_BONUS = 'true';
+      const tech = await readyTech('Sample JanReset', { hire_date: '2026-01-10' });
+      const jan2027Week = '2027-01-25'; // pay_date Fri Feb 5, 2027 -> covers 2027-01 (before NOW = 2028-01-15)
+      await approvedWeek(tech, jan2027Week);
+      v2Monthly.readMonthlyScorecard.mockImplementation(async (_id, ym) => monthlyResult(ym, 95));
+      const run = await draft(jan2027Week);
+      expect(run.payDate).toBe('2027-02-05');
+      // Even though Nov/Dec 2026 would score Gold, Jan 2027 resets streak to 0 prior -> $200 Gold, NOT $300 streak!
+      expect(await lineOf(tech, 'monthly_score_bonus')).toMatchObject({ amount_cents: 20000 });
     });
   });
 

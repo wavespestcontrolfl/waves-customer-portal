@@ -1,15 +1,9 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-
-let mockIsMobile = false;
-
-vi.mock("../../hooks/useIsMobile", () => ({
-  default: () => mockIsMobile,
-}));
 
 vi.mock("../../components/admin/AdminCommandHeader", () => ({
   default: ({ sections, activeKey, onSectionChange, ariaLabel, action, actions }) => {
@@ -38,22 +32,6 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
             </button>
           ))}
         </nav>
-      </div>
-    );
-  },
-}));
-
-vi.mock("../../components/admin/MobileServiceLibrary", () => ({
-  default: ({ onBackToCatalog, onSecondaryNav }) => {
-    React.useEffect(() => {
-      onSecondaryNav({ actions: [{ key: "add-discount", label: "Add Discount", onClick: () => {} }] });
-      return () => onSecondaryNav(null);
-    }, [onSecondaryNav]);
-    return (
-      <div data-testid="phone-discounts">
-        <button type="button" onClick={onBackToCatalog}>
-          Back to catalog
-        </button>
       </div>
     );
   },
@@ -96,7 +74,6 @@ function renderServices(entry = "/admin/service-library") {
 
 describe("ServiceLibraryPage hub", () => {
   beforeEach(() => {
-    mockIsMobile = false;
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
       json: async () => ({ services: [] }),
@@ -242,33 +219,50 @@ describe("ServiceLibraryPage hub", () => {
     expect(screen.getByRole("button", { name: "● Active" })).toBeInTheDocument();
   });
 
-  it("gives the phone the same catalog, and its own discount screen with its own header action", async () => {
-    mockIsMobile = true;
+  it("puts Add Discount in the header on Discounts, and takes Discounts tapped beside an open discount as its Back", async () => {
     renderServices("/admin/service-library?source=settings");
     const headerAction = (name) => screen.queryByRole("button", { name });
-
-    expect(screen.getByRole("button", { name: "Catalog" })).toHaveAttribute("aria-current", "page");
+    const link = () => screen.getByTestId("location-search").textContent;
     expect(headerAction("Add Service")).toHaveAttribute("data-header-action", "true");
-    expect(screen.getByRole("searchbox", { name: "Search" })).toBeInTheDocument();
-    expect(screen.queryByTestId("phone-discounts")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
-    expect(screen.getByTestId("phone-discounts")).toBeInTheDocument();
+    expect(await screen.findByRole("searchbox", { name: "Search discounts" })).toBeInTheDocument();
     expect(headerAction("Add Discount")).toHaveAttribute("data-header-action", "true");
     expect(headerAction("Add Service")).not.toBeInTheDocument();
-    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
-    expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings&tab=discounts");
+    expect(link()).toBe("?source=settings&tab=discounts");
 
-    fireEvent.click(screen.getByRole("button", { name: "Back to catalog" }));
-    expect(screen.queryByTestId("phone-discounts")).not.toBeInTheDocument();
-    expect(headerAction("Add Service")).toHaveAttribute("data-header-action", "true");
+    fireEvent.click(headerAction("Add Discount"));
+    expect(await screen.findByText("New Discount")).toBeInTheDocument();
+    expect(link()).toBe("?source=settings&tab=discounts&discount=new");
+    // An open discount has Back, not a second way to add one.
     expect(headerAction("Add Discount")).not.toBeInTheDocument();
-    expect(screen.getByTestId("location-search").textContent).toBe("?source=settings");
+
+    fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
+    expect(await screen.findByRole("searchbox", { name: "Search discounts" })).toBeInTheDocument();
+    expect(link()).toBe("?source=settings&tab=discounts");
 
     fireEvent.click(screen.getByRole("button", { name: "Mixing" }));
     expect(await screen.findByText("Mixing screen")).toBeInTheDocument();
-    expect(headerAction("Add Service")).not.toBeInTheDocument();
+    expect(headerAction("Add Discount")).not.toBeInTheDocument();
+    expect(link()).toBe("?source=settings&tab=mixing");
+  });
+
+  it("holds the page on a discount while it saves, then shows the list and says it was created", async () => {
+    let answer;
+    vi.stubGlobal("fetch", vi.fn((url, options) => {
+      if (options?.method === "POST") return new Promise((resolve) => { answer = resolve; });
+      return Promise.resolve({ ok: true, json: async () => (String(url).includes("/discounts") ? [] : { services: [] }) });
+    }));
+    renderServices("/admin/service-library?tab=discounts&discount=new");
+    fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), { target: { value: "Fixture Spring" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create" }));
     fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
-    expect(headerAction("Add Service")).toHaveAttribute("data-header-action", "true");
+    expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
+    expect(screen.getByTestId("location-search").textContent).toBe("?tab=discounts&discount=new");
+
+    await act(async () => answer({ ok: true, json: async () => ({ id: 9 }) }));
+    expect(await screen.findByText("Discount created")).toBeInTheDocument();
+    expect(await screen.findByRole("searchbox", { name: "Search discounts" })).toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent).toBe("?tab=discounts");
   });
 });
