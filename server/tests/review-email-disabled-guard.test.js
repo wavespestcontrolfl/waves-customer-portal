@@ -737,6 +737,59 @@ describe('ReviewService cadence, fallback, and enrollment guards', () => {
       jest.useRealTimers();
     }
   });
+
+  test('promoted delayed admin step (day > 0 at index 0) still respects the 5 PM ET evening SMS cutoff', async () => {
+    const eveningMs = new Date('2026-12-22T00:30:00Z').getTime();
+    jest.useFakeTimers({
+      now: eveningMs,
+      doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'],
+    });
+    try {
+      const mock = wireDb({
+        customers: [{ id: 'c-prom-eve', first_name: 'Jules', last_name: 'V', phone: '+19415550116', email: 'jules@example.test', nearest_location_id: 'bradenton' }],
+        notification_prefs: [{ customer_id: 'c-prom-eve', review_request: true, sms_enabled: true, email_enabled: true }],
+        review_sequences: [{
+          id: 'seq-prom-eve',
+          customer_id: 'c-prom-eve',
+          status: 'active',
+          started_by: 'admin-1',
+          current_step: 0,
+          touches_sent: 0,
+          plan: JSON.stringify([{ day: 1, channel: 'sms', templateKey: 'soft_reminder' }]),
+          started_at: new Date(eveningMs - 86400000),
+          next_run_at: new Date(eveningMs - 60000),
+        }],
+        review_requests: [],
+        sms_log: [],
+      });
+
+      const out = await ReviewService.processReviewSequences();
+      expect(out.deferred).toBe(1);
+      expect(out.sent).toBe(0);
+      expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+      expect(mockSendgridSendOne).not.toHaveBeenCalled();
+      expect(new Date(mock.__tables.review_sequences[0].next_run_at).toISOString()).toBe('2026-12-22T15:00:00.000Z');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('legacy sendSMS fails closed without texting when notification_prefs lookup throws', async () => {
+    const base = makeMemoryDb({
+      customers: [{ id: 'c-pref-err', first_name: 'Pat', last_name: 'E', phone: '+19415550117', email: 'pat@example.test' }],
+      review_requests: [{ id: 'rr-pref-err', customer_id: 'c-pref-err', status: 'pending', token: 'tok-err', template_key: 'day0_ask', triggered_by: 'auto' }],
+      sms_log: [],
+    });
+    db.mockImplementation((table) => {
+      if (table === 'notification_prefs') {
+        return { where: () => ({ first: () => Promise.reject(new Error('pg timeout')) }) };
+      }
+      return base(table);
+    });
+    await expect(ReviewService.sendSMS('rr-pref-err')).rejects.toThrow(/pg timeout/);
+    expect(mockSendCustomerMessage).not.toHaveBeenCalled();
+    expect(base.__tables.review_requests[0].status).toBe('pending');
+  });
 });
 
 describe('PostVisitFollowUp stale-client tolerance', () => {

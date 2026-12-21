@@ -672,15 +672,16 @@ function applyDelayedSmsCutoffET(date, step, dayOffset = 1) {
   if (dayOffset > 0 && isSms) return clampDelayedReviewSendET(date, { weekdaysOnly: Boolean(step?.weekdaysOnly) });
   return step?.weekdaysOnly ? shiftToWeekdayMorning(date) : date;
 }
-function isEveningCutoffExempt(seq, now = new Date()) {
+function isEveningCutoffExempt(seq, now = new Date(), step = null) {
   if (!seq) return true;
   if (Number(seq.current_step || 0) !== 0 || Number(seq.touches_sent || 0) !== 0) return false;
-  if (seq.customer_requested || (seq.started_by && seq.started_by !== "post_service" && seq.started_by !== "yearly")) return true;
+  if (seq.customer_requested) return true;
+  if (seq.started_by && seq.started_by !== "post_service" && seq.started_by !== "yearly") return Number(step?.day || 0) === 0;
   return parseDecision(seq.decision)?.reason === "after_report" && Boolean(seq.started_at) && etDateString(new Date(seq.started_at)) === etDateString(now);
 }
 function eveningCutoffRetryAt(seq, step, now = new Date(), resolvedChannel = null) {
   const isSms = String(resolvedChannel || step?.channel || "sms").toLowerCase() === "sms";
-  if (!isSms || isEveningCutoffExempt(seq, now)) return null;
+  if (!isSms || isEveningCutoffExempt(seq, now, step)) return null;
   return etParts(now).hour >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET ? clampDelayedReviewSendET(now, { weekdaysOnly: Boolean(step?.weekdaysOnly) }) : null;
 }
 function resolveChannelAndCutoff({ intended, allowed, reviewBlocked, smsBlocked, eveningCutoff }) {
@@ -719,14 +720,10 @@ const EMAIL_DISABLED_CHANNELS = new Set(["email", "email_disabled"]);
 
 async function isEmailOnlyReviewPref(customerId) {
   if (!customerId) return false;
-  try {
-    const prefs = await db("notification_prefs")
-      .where({ customer_id: customerId })
-      .first("review_request_channel");
-    return prefs?.review_request_channel === "email";
-  } catch {
-    return false;
-  }
+  const query = db("notification_prefs");
+  if (!query || typeof query.where !== "function") return false;
+  const prefs = await query.where({ customer_id: customerId }).first("review_request_channel");
+  return prefs?.review_request_channel === "email";
 }
 
 async function disabledEmailEnrollmentReason(customerId, reviewChannel) {
