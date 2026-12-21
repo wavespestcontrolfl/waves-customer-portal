@@ -518,4 +518,29 @@ describe('PDF and customer document synthesis for website lead quarterly quotes'
       unitPrice: 20,
     }));
   });
+
+  test('preserves $45 monthly billing on legacy membership documents for existing monthly members', () => {
+    const memberRow = leadQuarterlyPestEstimate({
+      estimateData: {
+        membershipSnapshot: { isExistingCustomer: true, billingMode: 'monthly' },
+      },
+    });
+    const viaMode = normalizeProposal(leadQuarterlyPestEstimate(), { recurringMode: 'monthly_membership', livePricing: null });
+    expect(viaMode.buildings[0].lineItems).toEqual([
+      expect.objectContaining({
+        description: 'Recurring service plan',
+        unitPrice: 45,
+        frequency: 'monthly',
+      }),
+    ]);
+
+    const viaSnapshot = normalizeProposal(memberRow);
+    expect(viaSnapshot.buildings[0].lineItems).toEqual([
+      expect.objectContaining({
+        description: 'Recurring service plan',
+        unitPrice: 45,
+        frequency: 'monthly',
+      }),
+    ]);
+  });
 });

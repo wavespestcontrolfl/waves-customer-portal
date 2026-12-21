@@ -533,10 +533,18 @@ function hasNonMonthlyRecurringCadence(estimateData) {
   return (Boolean(pestFreq) && pestFreq !== 'monthly') || isQuarterlyFallbackSnapshot(estimateData.sendSnapshot?.pricingBundle);
 }
 
-function legacyFallbackRecurringLine(estimate, estimateData) {
-  const reconciled = reconciledLegacyQuarterlyLine(estimate, estimateData);
-  if (reconciled) return reconciled;
-  if (hasNonMonthlyRecurringCadence(estimateData)) return null;
+function preservesMonthlyMembershipLine(estimateData, recurringMode) {
+  if (recurringMode === 'monthly_membership') return true;
+  const snap = estimateData && estimateData.membershipSnapshot;
+  return Boolean(snap && snap.isExistingCustomer === true && snap.billingMode !== 'per_application');
+}
+
+function legacyFallbackRecurringLine(estimate, estimateData, recurringMode = 'legacy') {
+  if (!preservesMonthlyMembershipLine(estimateData, recurringMode)) {
+    const reconciled = reconciledLegacyQuarterlyLine(estimate, estimateData);
+    if (reconciled) return reconciled;
+    if (hasNonMonthlyRecurringCadence(estimateData)) return null;
+  }
   const monthly = num(estimate.monthly_total);
   return monthly > 0
     ? normalizeLineItem({ description: 'Recurring service plan', unitPrice: monthly, frequency: 'monthly' })
@@ -838,7 +846,7 @@ function synthesizeFallbackProposal(estimate = {}, estimateData = {}, { recurrin
   // so the PDF still shows a number rather than an empty table. Never print a
   // billing month as a treatment cadence on a known non-monthly recurring plan.
   if (!suppressRecurringPricing && !lineItems.some((item) => item.frequency !== 'one_time')) {
-    const fallbackLine = legacyFallbackRecurringLine(estimate, estimateData);
+    const fallbackLine = legacyFallbackRecurringLine(estimate, estimateData, recurringMode);
     if (fallbackLine) lineItems.push(fallbackLine);
   }
   if (!lineItems.some((item) => item.frequency === 'one_time')) {

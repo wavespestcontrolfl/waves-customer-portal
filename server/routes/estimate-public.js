@@ -33526,12 +33526,12 @@ async function composeEstimateDataPayload(estimate, {
       try {
         const { normalizeProposal, computeProposalTotals } = require('../services/estimate-proposal');
         const {
-          proposalCarriesPlanTerms, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRowTermsScope,
+          proposalCarriesPlanTerms, proposalMakesNoGuaranteeClaim, proposalRateReviewTermsEligible, proposalRecurringMode, proposalRowTermsScope,
           resolveProposalBillingContext,
         } = require('../services/estimate-proposal-billing');
         const proposalBilling = await resolveProposalBillingContext(estimate);
         const proposalForView = normalizeProposal(estimate, {
-          recurringMode: proposalBilling?.billsPerApplication === true ? 'per_application' : 'legacy',
+          recurringMode: await proposalRecurringMode(estimate, proposalBilling),
           livePricing: proposalBilling?.livePricing || null,
         });
         const proposalNoGuaranteeClaims = proposalMakesNoGuaranteeClaim(proposalForView, estimate.id);
