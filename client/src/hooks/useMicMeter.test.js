@@ -32,11 +32,52 @@ describe("useMicMeter", () => {
       this.createAnalyser = () => ({ fftSize: 256, getByteTimeDomainData: vi.fn() });
     });
 
-    const { unmount } = renderHook(() => useMicMeter({}, true));
+    const { result, unmount } = renderHook(() => useMicMeter({}, true));
     expect(resume).toHaveBeenCalledTimes(1);
     await Promise.resolve();
+    expect(result.current.readMeterSummary()).toEqual({ meterActive: false, peakLevel: null, firstAudioMs: null });
     unmount();
     expect(disconnect).toHaveBeenCalledTimes(1);
     expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it("tracks peakLevel and firstAudioMs while running, and omits them when AudioContext is suspended", () => {
+    vi.useFakeTimers();
+    let frame = 0;
+    window.AudioContext = vi.fn(function AudioContext() {
+      this.state = "running";
+      this.resume = vi.fn();
+      this.close = vi.fn();
+      this.createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+      this.createAnalyser = () => ({
+        fftSize: 256,
+        getByteTimeDomainData: (buf) => {
+          frame += 1;
+          buf.fill(frame >= 3 ? 160 : 128);
+        },
+      });
+    });
+
+    const running = renderHook(() => useMicMeter({}, true));
+    vi.advanceTimersByTime(350);
+    const summary = running.result.current.readMeterSummary();
+    expect(summary.meterActive).toBe(true);
+    expect(summary.peakLevel).toBeGreaterThan(50);
+    expect(summary.firstAudioMs).toBeGreaterThanOrEqual(300);
+    running.unmount();
+
+    // Suspended AudioContext must never report a fake peak=0.
+    window.AudioContext = vi.fn(function AudioContext() {
+      this.state = "suspended";
+      this.resume = vi.fn(() => Promise.resolve());
+      this.close = vi.fn();
+      this.createMediaStreamSource = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+      this.createAnalyser = () => ({ fftSize: 256, getByteTimeDomainData: vi.fn() });
+    });
+    const suspended = renderHook(() => useMicMeter({}, true));
+    vi.advanceTimersByTime(400);
+    expect(suspended.result.current.readMeterSummary()).toEqual({ meterActive: false, peakLevel: null, firstAudioMs: null });
+    suspended.unmount();
+    vi.useRealTimers();
   });
 });

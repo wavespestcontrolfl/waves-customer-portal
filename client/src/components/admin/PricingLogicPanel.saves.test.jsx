@@ -68,7 +68,7 @@ const boxes = () => screen.getAllByTitle("Click to edit");
 const unlocked = () => waitFor(() => boxes().forEach((box) => expect(box).toBeEnabled()));
 const expectAllLocked = () => boxes().forEach((box) => expect(box).toBeDisabled());
 const cell = (label) => within(screen.getByText(label).closest("div")).getByTitle("Click to edit");
-const prices = () => within(screen.getByRole("table", { name: "Monthly lawn price brackets" })).getAllByTitle("Click to edit");
+const prices = () => within(screen.getByRole("table", { name: "Monthly lawn prices" })).getAllByTitle("Click to edit");
 const type = (button, value, key = "Enter") => {
   fireEvent.click(button);
   const box = screen.getByRole("spinbutton");
@@ -216,8 +216,8 @@ describe("a setting that changed elsewhere", () => {
     stored.setting = older;
     show();
     await openFees();
-    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
-    const box = screen.getByLabelText("Configuration JSON");
+    fireEvent.click(screen.getByRole("button", { name: "Edit as text" }));
+    const box = screen.getByLabelText("Setting as text");
     fireEvent.change(box, { target: { value: '{"trip":51}' } });
     stored.setting = { ...DATA, trip: 60 };
     for (const sent of [1, 2]) {
@@ -234,15 +234,15 @@ describe("a setting that changed elsewhere", () => {
   it("keeps the text when its save is refused after the person has opened another service", async () => {
     const held = heldAnswers();
     await open("Labor & fees", "trip");
-    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
-    fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: '{"trip":51}' } });
+    fireEvent.click(screen.getByRole("button", { name: "Edit as text" }));
+    fireEvent.change(screen.getByLabelText("Setting as text"), { target: { value: '{"trip":51}' } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     openService("Pest");
     await act(async () => held[0]({ error: CHANGED, data: DATA }, 409));
     expect(await screen.findByText(/Cancel to see the current values/)).toBeInTheDocument();
 
     await openFees();
-    expect(screen.getByLabelText("Configuration JSON")).toHaveValue('{"trip":51}');
+    expect(screen.getByLabelText("Setting as text")).toHaveValue('{"trip":51}');
     await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(cell("trip")).toHaveTextContent("50");
@@ -254,15 +254,15 @@ describe("rows replaced by a text save", () => {
     strictServer();
     const held = heldAnswers();
     await open("Labor & fees", "trip");
-    fireEvent.click(screen.getByRole("button", { name: "Raw JSON" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit as text" }));
     const replaced = { ...DATA, ladder: [{ sqft: 500, price: 8, custom: false }, ...DATA.ladder] };
-    fireEvent.change(screen.getByLabelText("Configuration JSON"), { target: { value: JSON.stringify(replaced) } });
+    fireEvent.change(screen.getByLabelText("Setting as text"), { target: { value: JSON.stringify(replaced) } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled(); // the save is already on its way
 
     openService("Pest");
     await openFees();
-    expect(screen.getByLabelText("Configuration JSON")).toBeDisabled(); // still the text, not the old rows
+    expect(screen.getByLabelText("Setting as text")).toBeDisabled(); // still the text, not the old rows
     await act(async () => held[0]());
     await unlocked();
     const row = screen.getByText("1,000").closest("tr");
@@ -310,7 +310,7 @@ describe("a save seen from another list", () => {
     show();
     search("tier qualifier");
     fireEvent.click(await screen.findByRole("button", { name: "Test fees" }));
-    const rule = () => screen.getByRole("switch", { name: "lawn_care tier qualifier" });
+    const rule = () => screen.getByRole("switch", { name: "lawn care counts toward tier" });
     const setting = () => screen.getByRole("switch", { name: "tier qualifier" });
     const policies = () => [rule(), setting()].map((box) => box.getAttribute("aria-checked"));
     await waitFor(() => expect(rule()).toBeEnabled());
@@ -332,7 +332,7 @@ describe("a save seen from another list", () => {
     openService("Price history");
     await act(async () => {}); // a read that does not wait for the save ends here, without it
     await act(async () => held[0]());
-    expect(await screen.findByText("test_fees")).toBeInTheDocument();
+    expect(await screen.findByText("test fees")).toBeInTheDocument();
   });
 });
 
@@ -340,7 +340,7 @@ describe("lawn prices and discount rules", () => {
   it("keeps a row that a search found by its old price, until the next search", async () => {
     show();
     search("70");
-    await screen.findByRole("table", { name: "Monthly lawn price brackets" });
+    await screen.findByRole("table", { name: "Monthly lawn prices" });
     await unlocked();
     answer = () => { stored.lawn = [{ ...stored.lawn[0], monthly_price: "75.00" }, stored.lawn[1]]; return reply({ success: true }); };
     type(prices()[0], "75");
@@ -355,7 +355,7 @@ describe("lawn prices and discount rules", () => {
 
   it("shows the stored lawn prices after a save, and a box cannot open before that", async () => {
     const held = heldAnswers();
-    await open("Lawn", "Monthly price brackets");
+    await open("Lawn", "Monthly lawn prices");
     type(prices()[0], "51");
     fireEvent.click(prices()[1]);
     expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
@@ -368,7 +368,7 @@ describe("lawn prices and discount rules", () => {
 
   it("keeps a price that is still being saved with its own grass type", async () => {
     const held = heldAnswers();
-    await open("Lawn", "Monthly price brackets");
+    await open("Lawn", "Monthly lawn prices");
     type(prices()[0], "55");
     tap("Bermuda");
     expect(prices().map((button) => button.textContent)).toEqual(["64"]);
@@ -378,7 +378,7 @@ describe("lawn prices and discount rules", () => {
 
   it("does not show a refused lawn price as saved", async () => {
     answer = () => reply({ error: "must be a positive number" }, 400);
-    await open("Lawn", "Monthly price brackets");
+    await open("Lawn", "Monthly lawn prices");
     type(prices()[0], "0");
     expect(await screen.findByText("Save failed: Lawn prices. must be a positive number")).toBeInTheDocument();
     expect(prices()[0]).toHaveTextContent("70");
@@ -388,11 +388,11 @@ describe("lawn prices and discount rules", () => {
     await open("WaveGuard", "Service discount rules");
     answer = () => { stored.rule = { ...stored.rule, max_discount_pct: "0.13" }; return reply({ success: true }); };
     type(screen.getByTitle("Click to edit"), "0.125");
-    await waitFor(() => expect(screen.getByTitle("Click to edit")).toHaveTextContent("13.0%"));
+    await waitFor(() => expect(screen.getByTitle("Click to edit")).toHaveTextContent("13%"));
 
     answer = () => reply({ error: "tier_qualifier must be a boolean" }, 400);
-    fireEvent.click(screen.getByRole("switch", { name: "lawn_care tier qualifier" }));
+    fireEvent.click(screen.getByRole("switch", { name: "lawn care counts toward tier" }));
     expect(await screen.findByText("Save failed: Discount rules. tier_qualifier must be a boolean")).toBeInTheDocument();
-    expect(screen.getByRole("switch", { name: "lawn_care tier qualifier" })).toBeChecked();
+    expect(screen.getByRole("switch", { name: "lawn care counts toward tier" })).toBeChecked();
   });
 });

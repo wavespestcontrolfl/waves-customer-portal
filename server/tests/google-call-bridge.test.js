@@ -789,7 +789,7 @@ describe('dated bridge target numbers and unlinked paid call alert', () => {
     expect(noisy).toEqual({ unlinkedCount: 3, alerted: true });
     expect(raiseMock).toHaveBeenCalledWith(
       'Leads',
-      expect.objectContaining({ severity: 'fyi', action: 'Check unlinked Google Ads calls', link: '/admin/ads' }),
+      expect.objectContaining({ severity: 'fyi', action: 'Check unlinked Google Ads calls', link: '/admin/ppc?tab=call-bridge' }),
       { dedupeKey: 'google-call-bridge:unlinked-paid:2026-12-03', fyiRow: true },
     );
 
