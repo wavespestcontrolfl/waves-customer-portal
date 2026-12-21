@@ -4,7 +4,6 @@ import { Navigate, useOutletContext } from "react-router-dom";
 import { Mic, Square, Check, ChevronLeft, ChevronRight } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import { MicLevelBars } from "../../components/tech/DictationButton";
 import { ActionFeedback, Badge, Button, Card, CardBody, UiSurface, cn, useConfirmDialog } from "../../components/ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { captureTelemetryHeaders } from "../../hooks/serverDictation";
@@ -201,6 +200,23 @@ function useMicTestSession(role) {
     lines, storageConfigured, sessionId, savedClips, setSavedClips, clipsLoaded, loadError, loading,
     sessionReady: Boolean(sessionId) && clipsLoaded, createNewSession, clearSessionState, retryLoad,
   };
+}
+
+const METER_WEIGHTS = [0.55, 1, 0.78, 0.45];
+
+function MicLevelBars({ level = 0 }) {
+  const clamped = Math.max(0, Math.min(1, Number(level) || 0));
+  return (
+    <span className="inline-flex h-4 items-center gap-[2px]" aria-hidden>
+      {METER_WEIGHTS.map((w, i) => (
+        <span
+          key={i}
+          className="w-[3px] rounded-full bg-current transition-all duration-75"
+          style={{ height: `${Math.round(4 + clamped * w * 12)}px` }}
+        />
+      ))}
+    </span>
+  );
 }
 
 function MicRecordAction({ mic, storageConfigured, sessionReady, busy, currentSaved }) {
