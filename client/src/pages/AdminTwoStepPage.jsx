@@ -13,6 +13,8 @@ import {
   startGoogleSignIn,
 } from '../native/wavesAdminGoogleSignIn';
 import { refetchFlags } from '../hooks/useFeatureFlag';
+import { UiSurface } from '../components/ui/UiSurface';
+import { useAdminDialogs } from '../hooks/useAdminDialogs';
 
 // The same key set useStaffSession clears when a session ends. Device data
 // (including iOS push unregistration) clears BEFORE the token is removed.
@@ -299,6 +301,7 @@ const EMPTY_FORM = { password: '', code: '', offPassword: '', offCode: '' };
 export default function AdminTwoStepPage() {
   const navigate = useNavigate();
   const [token, setToken] = useState(() => getAdminAuthToken());
+  const { ask, dialog } = useAdminDialogs(token);
   const [status, setStatus] = useState(null);
   const [loadError, setLoadError] = useState('');
   // view: overview | setup | scan | codes
@@ -528,13 +531,11 @@ export default function AdminTwoStepPage() {
   });
 
   const turnOff = async (event) => {
-    const confirmText = googleOnly
+    event.preventDefault();
+    const confirmed = await ask(googleOnly
       ? 'Turn off two-step sign-in? Your account will rely on Google sign-in alone.'
-      : 'Turn off two-step sign-in? Your account will be protected by its password alone.';
-    if (!window.confirm(confirmText)) {
-      event.preventDefault();
-      return;
-    }
+      : 'Turn off two-step sign-in? Your account will be protected by its password alone.', { cancelLabel: 'Keep it on', confirmLabel: 'Turn off' });
+    if (!confirmed || busyRef.current || getAdminAuthToken() !== token) return;
     await submit('off', async () => {
       let data;
       try {
@@ -646,7 +647,8 @@ export default function AdminTwoStepPage() {
 
   const held = status?.enrollmentRequired && view !== 'codes';
   return (
-    <main className="admin-auth-page" style={authPageStyle}>
+    <UiSurface as="main" className="admin-auth-page" style={authPageStyle}>
+      {dialog}
       <div style={{ maxWidth: 440, width: '100%' }}>
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
           <img src="/waves-logo-ui.png" alt="Waves" style={{ height: 48, marginBottom: 12 }} />
@@ -663,6 +665,6 @@ export default function AdminTwoStepPage() {
           {!held && view !== 'codes' && <Link to="/admin/settings" style={{ ...authLinkStyle, display: 'inline-block', minHeight: 44, lineHeight: '44px' }}>Back to Settings</Link>}
         </div>
       </div>
-    </main>
+    </UiSurface>
   );
 }

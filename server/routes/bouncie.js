@@ -212,6 +212,11 @@ router.get('/location', adminAuthenticate, requireAdmin, async (req, res, next) 
 // =========================================================================
 router.get('/auth', adminAuthenticate, requireAdmin, async (req, res, next) => {
   try {
+    if (!config.bouncie.clientId) {
+      const msg = 'Bouncie OAuth is not configured (missing BOUNCIE_CLIENT_ID).';
+      if (req.query.format === 'json') return res.status(400).json({ error: msg });
+      return res.status(400).send(`<h2>${msg}</h2>`);
+    }
     const redirectUri = config.bouncie.redirectUri || 'https://portal.wavespestcontrol.com/api/bouncie/callback';
     const state = await createStaffOAuthState({
       prefix: BOUNCIE_OAUTH_STATE_PREFIX,
@@ -226,7 +231,11 @@ router.get('/auth', adminAuthenticate, requireAdmin, async (req, res, next) => {
       response_type: 'code',
       state,
     });
-    return res.redirect(`${AUTH_BASE}/dialog/authorize?${params.toString()}`);
+    const authorizeUrl = `${AUTH_BASE}/dialog/authorize?${params.toString()}`;
+    if (req.query.format === 'json') {
+      return res.json({ url: authorizeUrl });
+    }
+    return res.redirect(authorizeUrl);
   } catch (error) {
     return next(error);
   }
@@ -269,7 +278,7 @@ a{color:#0ea5e9;text-decoration:none}</style></head><body><div class="card">
 	<p>Tokens exchanged, persisted, and loaded in-memory. Mileage tracking is active.</p>
 	<div class="warn"><strong>Stored in the application database.</strong><br>
 	Token values are never rendered or logged. Keep Railway env vars as a fallback only.</div>
-<p style="margin-top:20px"><a href="/admin/tax">&#8592; Back to Taxes (open the Mileage tab there)</a></p>
+<p style="margin-top:20px"><a href="/admin/settings?tab=integrations">&#8592; Back to Settings &gt; Integrations</a> &middot; <a href="/admin/tax">Taxes &amp; Mileage</a></p>
 </div></body></html>`);
   } catch (err) {
     next(err);

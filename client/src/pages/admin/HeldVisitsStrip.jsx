@@ -128,7 +128,7 @@ function RowActions({ row, opening, onBookRow, onDismiss }) {
   const actionLink = cn(buttonStyles({ variant: 'primary', density: 'comfortable' }), 'no-underline');
   return (
     <div className="flex shrink-0 flex-col gap-2 md:items-end">
-      <div className="u-mobile-slider flex items-center md:flex-wrap gap-2 [&>*]:min-h-11 [&>*]:shrink-0">
+      <div className="u-mobile-slider u-action-row flex items-center md:flex-wrap gap-2 [&>*]:min-h-11 [&>*]:shrink-0">
         {row.kind === 'move_day_only' ? (
           <a
             href={moveVisitHref(row)}

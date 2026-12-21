@@ -88,6 +88,16 @@
   display: none;
 }
 
+/* Equal-width action row (owner 2026-12-21): a row of peer actions gives every
+   button the same minimum width so short labels (Map, Call) are not narrower
+   than their siblings. Opt in next to u-mobile-slider; filter and tab strips
+   stay content-sized. ActionSlider sizes its rows from the longest label. */
+/* Quiet (ghost, border-0) exits keep their own width, as in ActionSlider. */
+.u-action-row > :is(button, a):not(.border-0) {
+  min-width: 120px;
+  justify-content: center;
+}
+
 /* Mobile-only single-row horizontal slider for multi-button/filter strips
    (<=767px). Leaves desktop layout unchanged while turning wrapped 2+ row
    control bars on phones into a clean sideways-scrolling strip. */

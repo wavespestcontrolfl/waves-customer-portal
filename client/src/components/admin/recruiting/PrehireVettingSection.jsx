@@ -1,7 +1,8 @@
+// admin-ui-standard: v1
 /** Pre-hire verification toolkit on technician Recruiting detail (owner ruling 2026-12-15). */
 import React, { useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Printer } from "lucide-react";
-import { ActionFeedback, Button, Checkbox, Input } from "../../ui";
+import { ActionFeedback, Button, Checkbox, Input, buttonStyles } from "../../ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -80,18 +81,8 @@ function openPart2PrintWindow(applicantName) {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-function PublicLookupStrip() {
-  return (
-    <div className="flex flex-wrap gap-1.5 mb-3">
-      {PUBLIC_LOOKUP_LINKS.map((link) => (
-        <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 rounded border border-zinc-200 bg-white px-2.5 py-1 text-14 text-zinc-700 no-underline hover:bg-zinc-50 min-h-11 md:min-h-8">
-          {link.label}
-          <ExternalLink className="w-3.5 h-3.5 text-zinc-400" />
-        </a>
-      ))}
-    </div>
-  );
-}
+// The tools and the public lookups share one row that slides sideways when it would wrap (the owner's button rule).
+const lookupLinkClass = buttonStyles({ density: "comfortable", className: "shrink-0 no-underline" });
 
 function PrehireCheckRow({ meta, entry, saving, onSave }) {
   const [editing, setEditing] = useState(false);
@@ -116,7 +107,7 @@ function PrehireCheckRow({ meta, entry, saving, onSave }) {
             <span className="block text-14 text-zinc-500">{meta.hint}</span>
           </span>
         </label>
-        <Button type="button" size="sm" variant="ghost" onClick={() => setEditing((v) => !v)} disabled={saving}>
+        <Button type="button" size="sm" variant={editing ? "ghost" : "primary"} onClick={() => setEditing((v) => !v)} disabled={saving}>
           {editing ? "Close" : entry.note || entry.initials ? "Edit note" : "Add note"}
         </Button>
       </div>
@@ -192,22 +183,25 @@ export default function PrehireVettingSection({ detail, onUpdated, disabled }) {
 
   return (
     <div className="mb-4 border-hairline border border-zinc-200 rounded p-3" data-testid="prehire-vetting-section">
-      <div className="flex items-center justify-between gap-2 flex-wrap mb-2">
-        <div className="text-ui-caption font-medium text-ink-secondary">Pre-hire verification ({doneCount}/{PREHIRE_CHECKLIST_META.length})</div>
-        <div className="flex flex-wrap gap-1.5">
-          {applicantName && (
-            <Button type="button" size="sm" variant="ghost" onClick={copyName}>
-              {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copied ? "Copied" : "Copy name"}
-            </Button>
-          )}
-          <Button type="button" size="sm" onClick={openPrintForm}>
-            <Printer className="w-3.5 h-3.5" />
-            Part 2 + MVR form
+      <div className="text-ui-caption font-medium text-ink-secondary mb-2">Pre-hire verification ({doneCount}/{PREHIRE_CHECKLIST_META.length})</div>
+      <div role="group" aria-label="Pre-hire tools" className="u-mobile-slider u-action-row flex items-center gap-2 mb-3">
+        {applicantName && (
+          <Button type="button" size="sm" className="shrink-0" onClick={copyName}>
+            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? "Copied" : "Copy name"}
           </Button>
-        </div>
+        )}
+        <Button type="button" size="sm" className="shrink-0" onClick={openPrintForm}>
+          <Printer className="w-3.5 h-3.5" />
+          Part 2 + MVR form
+        </Button>
+        {PUBLIC_LOOKUP_LINKS.map((link) => (
+          <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" className={lookupLinkClass}>
+            {link.label}
+            <ExternalLink className="w-3.5 h-3.5" />
+          </a>
+        ))}
       </div>
-      <PublicLookupStrip />
       {error && <ActionFeedback error className="mb-2">{error}</ActionFeedback>}
       <ul className="flex flex-col gap-2">
         {PREHIRE_CHECKLIST_META.map((meta) => (

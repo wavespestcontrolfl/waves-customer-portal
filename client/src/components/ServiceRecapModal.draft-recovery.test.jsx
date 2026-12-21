@@ -266,22 +266,23 @@ describe('recap interruption recovery', () => {
 
   it('routes Escape through the unsaved-draft confirmation when device storage failed', async () => {
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Storage unavailable'); });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const close = vi.fn();
     render(<ServiceRecapModal service={{ id: 'visit-a' }} request={requestFor()} onClose={close} />);
     await screen.findByRole('button', { name: 'Example gel', exact: true });
     fireEvent.change(noteInput(), { target: { value: 'Unsaved treatment' } });
     await screen.findByText(/Draft could not be saved on this device/);
     fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(await screen.findByRole('button', { name: 'Keep editing' })).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(screen.queryByRole('button', { name: 'Close anyway' })).toBeNull();
     expect(close).not.toHaveBeenCalled();
-    confirm.mockReturnValue(true);
-    fireEvent.keyDown(document.activeElement || document.body, { key: 'Escape' });
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(noteInput()).toHaveValue('Unsaved treatment');
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }));
+    await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
   });
 
   it('does not report an unverifiable draft as saved when the visit record failed to load', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const close = vi.fn();
     const request = vi.fn(async (path) => (path.endsWith('/context')
       ? { ...structuredClone(context), existingRecordLoadFailed: true }
@@ -293,7 +294,8 @@ describe('recap interruption recovery', () => {
     expect(screen.queryByText(/Draft saved on this device/)).toBeNull();
     expect(localStorage.getItem(completionDraftKey('visit-a', 'recap_local_local'))).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Close', exact: true }));
-    expect(confirm).toHaveBeenCalledTimes(1);
+    fireEvent.click(await screen.findByRole('button', { name: 'Keep editing' }));
+    expect(noteInput()).toHaveValue('Notes with no verifiable identity.');
     expect(close).not.toHaveBeenCalled();
     fireEvent.change(noteInput(), { target: { value: '' } });
     await waitFor(() => expect(screen.queryByText(/Draft cannot be saved on this device/)).toBeNull());

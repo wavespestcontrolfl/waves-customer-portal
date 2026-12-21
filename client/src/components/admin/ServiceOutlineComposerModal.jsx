@@ -541,7 +541,7 @@ export default function ServiceOutlineComposerModal({ estimate, adminFetch, onCl
           </aside>
         </div>
 
-        <div className="u-mobile-slider flex shrink-0 gap-2 max-md:portrait:pb-[140px] border-t border-zinc-200 bg-white px-5 py-3 md:flex-wrap md:items-center md:justify-end">
+        <div className="u-mobile-slider u-action-row flex shrink-0 gap-2 max-md:portrait:pb-[140px] border-t border-zinc-200 bg-white px-5 py-3 md:flex-wrap md:items-center md:justify-end">
           <Button type="button" onClick={() => saveDraft()} disabled={saving || loading}>
             {saving ? "Saving..." : "Save Draft"}
           </Button>

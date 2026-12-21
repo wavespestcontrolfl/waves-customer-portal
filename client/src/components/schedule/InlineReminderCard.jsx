@@ -15,7 +15,7 @@ const REMINDER_ACCENT = '#475569';
 const DONE_ACCENT = '#A1A1AA';
 
 const ACTION_BTN_CLASS = buttonStyles({ density: 'touch', className: 'flex-col !px-2' });
-const BTN_STYLE = { height: 56, gap: 2, flex: '0 0 auto', minWidth: 64 };
+const BTN_STYLE = { height: 56, gap: 2, flex: '0 0 120px', width: 120 };
 
 function kindMeta(item) {
   const isDriveBy = item?.kind === 'drive_by';
@@ -79,7 +79,6 @@ function ReminderTechMenu({ anchor, reminder, technicians, onReassign, onClose }
 function ReminderTechPickerButton({ reminder, technicians, busy, onReassign }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef(null);
-  const techInitial = reminder.assignedToName ? String(reminder.assignedToName).trim().charAt(0).toUpperCase() : '';
   return (
     <div className="relative flex" style={{ flex: '0 0 auto' }} ref={anchor}>
       <button
@@ -88,8 +87,8 @@ function ReminderTechPickerButton({ reminder, technicians, busy, onReassign }) {
         title={reminder.assignedToName ? `${reminder.assignedToName}, tap to reassign` : 'Assign teammate'}
         aria-label={reminder.assignedToName ? `Technician: ${reminder.assignedToName}` : 'Assign teammate'}
       >
-        <span>{techInitial || '+'}</span>
-        <ButtonLabel>{techInitial ? 'Tech' : 'Assign'}</ButtonLabel>
+        {!reminder.assignedToName && <span>+</span>}
+        <ButtonLabel>{reminder.assignedToName ? 'Tech' : 'Assign'}</ButtonLabel>
       </button>
       {open && <ReminderTechMenu anchor={anchor} reminder={reminder} technicians={technicians} onReassign={onReassign} onClose={() => setOpen(false)} />}
     </div>

@@ -2,35 +2,6 @@ import { formatETDate, formatETDateOnly, formatETTime } from "../../../lib/timez
 import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
 
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
-export const D = {
-  bg: "var(--staff-bg, #F4F4F5)",
-  card: "var(--staff-card, #FFFFFF)",
-  subtle: "var(--staff-subtle, #F1F5F9)",
-  border: "var(--staff-border, #E4E4E7)",
-  teal: "var(--staff-accent, #18181B)",
-  green: "var(--staff-green, #15803D)",
-  greenBg: "var(--staff-green-bg, #DCFCE7)",
-  amber: "var(--staff-amber, #A16207)",
-  amberBg: "var(--staff-amber-bg, #FEF3C7)",
-  amberInk: "var(--staff-amber-ink, #78350F)",
-  red: "var(--staff-red, #991B1B)",
-  redBg: "var(--staff-red-bg, #FEF2F2)",
-  purple: "var(--staff-accent, #18181B)",
-  text: "var(--staff-text, #27272A)",
-  muted: "var(--staff-muted, #71717A)",
-  white: "var(--staff-on-solid, #FFFFFF)",
-  input: "var(--staff-input, #FFFFFF)",
-  heading: "var(--staff-heading, #09090B)",
-  inputBorder: "var(--staff-input-border, #D4D4D8)",
-  docIconBg: "var(--staff-doc-icon-bg, #e3f5fd)",
-  docIconBorder: "var(--staff-doc-icon-border, #b8e3fa)",
-  docIconFg: "var(--staff-doc-icon-fg, #065a8c)",
-  gold: "var(--waves-gold, #ffd700)",
-  goldBorder: "var(--waves-gold-border, #e0bd00)",
-  goldInk: "var(--waves-gold-ink, #04395e)",
-};
-export const tint = (color, pct = 14) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
-export const MONO = "'JetBrains Mono', monospace";
 // Fallback only when the API does not supply defaultLaborRate (company_financials / pricing_config).
 export const DEFAULT_LABOR_RATE = 35;
 
@@ -76,58 +47,6 @@ export function adminFetch(path, opts = {}) {
   });
 }
 
-export const sCard = {
-  background: D.card,
-  border: `1px solid ${D.border}`,
-  borderRadius: 14,
-  padding: 16,
-  marginBottom: 12,
-  boxShadow: "var(--waves-shadow-panel, none)",
-};
-export const sBtn = (bg, color) => {
-  const isPrimary = color === D.white || (bg === D.card && color === D.teal);
-  const isQuiet = bg === "transparent" || (bg === D.card && (color === D.muted || color === D.red));
-  const resolvedBg = isPrimary ? D.gold : isQuiet ? "transparent" : bg;
-  const resolvedColor = isPrimary ? D.goldInk : color;
-  const resolvedBorder = isPrimary ? D.goldBorder : isQuiet ? "transparent" : bg === D.card ? D.inputBorder : bg;
-  return {
-    minHeight: 44,
-    padding: "0 16px",
-    background: resolvedBg,
-    color: resolvedColor,
-    border: `1px solid ${resolvedBorder}`,
-    borderRadius: 10,
-    fontSize: 14,
-    fontWeight: isPrimary ? 600 : 500,
-    cursor: "pointer",
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    lineHeight: 1.3,
-  };
-};
-export const sBadge = (bg, color) => ({
-  fontSize: 14,
-  lineHeight: 1.35,
-  padding: "3px 8px",
-  borderRadius: 6,
-  background: bg,
-  color,
-  fontWeight: 500,
-  display: "inline-block",
-});
-export const sInput = {
-  width: "100%",
-  minHeight: 44,
-  padding: "0 12px",
-  background: D.input,
-  border: `1px solid ${D.inputBorder}`,
-  borderRadius: 10,
-  color: D.text,
-  fontSize: 16,
-  outline: "none",
-  boxSizing: "border-box",
-};
 export const fmt = (n) =>
   n != null
     ? "$" +
@@ -174,15 +93,6 @@ export const weekWords = (monday) =>
 
 export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export const thStyle = {
-  padding: "8px 6px",
-  textAlign: "left",
-  color: D.muted,
-  fontSize: 14,
-  fontWeight: 500,
-  borderBottom: `1px solid ${D.border}`,
-};
-export const tdStyle = { padding: "8px 6px", color: D.text, fontSize: 14 };
 
 // The signed-in staff profile AdminLayoutV2 stores at login; role decides
 // which roster actions render (the server enforces it regardless).
@@ -211,30 +121,6 @@ export function StatList({ stats }) {
         </div>
       ))}
     </dl>
-  );
-}
-
-// A read that failed, said plainly with a Retry that reads it again, so a
-// failure never looks like an empty list.
-export function LoadFailedNotice({ children, onRetry }) {
-  return (
-    <div
-      role="alert"
-      style={{
-        ...sCard,
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        flexWrap: "wrap",
-        color: D.red,
-        fontSize: 14,
-      }}
-    >
-      <span style={{ flex: 1, minWidth: 200 }}>{children}</span>
-      <button type="button" onClick={onRetry} style={sBtn(D.teal, D.white)}>
-        Retry
-      </button>
-    </div>
   );
 }
 
