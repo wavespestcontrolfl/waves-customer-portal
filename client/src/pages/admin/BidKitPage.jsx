@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClipboardCheck } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -643,6 +645,7 @@ export default function BidKitPage({ embedded = false }) {
   const { data, loading, error, load } = useKit();
   const [view, setView] = useState("checklist");
   const [editing, setEditing] = useState("");
+  const { ask, dialog } = useAdminDialogs(editing);
   const [editorDirty, setEditorDirty] = useState(false);
   const closeEditors = useCallback(() => { setEditing(""); setEditorDirty(false); }, []);
   const actions = useKitActions(load, closeEditors);
@@ -666,18 +669,14 @@ export default function BidKitPage({ embedded = false }) {
     }
   }, [focusId, data, view]);
 
-  const confirmDiscardEditor = useCallback(
-    () => !editorDirty || window.confirm("Discard unsaved Bid Kit changes?"),
-    [editorDirty],
-  );
-  const switchView = (nextView) => {
-    if (nextView === view || !confirmDiscardEditor()) return;
+  const discardEditor = () => ask("Discard unsaved Bid Kit changes?", { confirmLabel: "Discard changes" });
+  const switchView = async (nextView) => {
+    if (nextView === view || (editorDirty && !(await discardEditor()))) return;
     closeEditors();
     setView(nextView);
   };
-  const openEditor = (nextId) => {
-    if (nextId === editing) return;
-    if (!confirmDiscardEditor()) return;
+  const openEditor = async (nextId) => {
+    if (nextId === editing || (editorDirty && !(await discardEditor()))) return;
     setEditorDirty(false);
     setEditing(nextId);
   };
@@ -689,6 +688,7 @@ export default function BidKitPage({ embedded = false }) {
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1100px]">
+      {dialog}
       {!embedded && <AdminCommandHeader variant="workspace" title="Bid kit" icon={ClipboardCheck} />}
 
       <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2 text-ui-body text-ink-secondary">

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Full-screen picker shown from MobileCheckoutSheet's "Add Item or Discount"
 // button. Search appears first,
 // then three quick-action rows (Gift Cards, Redeem Rewards, Custom Amount)
@@ -9,6 +10,7 @@
 //   Custom $: { kind: 'custom_amount', label, amount }
 //   Custom D: { kind: 'custom_discount', discount_type, amount }
 
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import VisitSheet from './VisitSheet';
 import { useEffect, useState } from 'react';
 import { stackablePresets } from '../../lib/discountStack';
@@ -42,8 +44,26 @@ function formatAmount(d) {
   return amt ? String(amt) : '—';
 }
 
+const QuickRow = ({ icon, label, onClick, disabled }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    disabled={disabled}
+    className="visit-sheet-option u-focus-ring disabled:opacity-60 disabled:cursor-not-allowed"
+  >
+    <div
+      className="visit-sheet-icon"
+      aria-hidden
+    >
+      {icon}
+    </div>
+    <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>{label}</div>
+  </button>
+);
+
 export default function MobileItemDiscountPickerSheet({
   desktopVisible = false, onClose, onSelect, chosenDiscounts = [] }) {
+  const { ask, dialog } = useAdminDialogs();
   const isStaffAdmin = useStaffRole() === 'admin';
   const isTechnician = !isStaffAdmin;
   const [discounts, setDiscounts] = useState([]);
@@ -57,21 +77,26 @@ export default function MobileItemDiscountPickerSheet({
       .catch(() => setLoading(false));
   }, [isTechnician]);
 
-  const handleCustomAmount = () => {
-    const promptText = isStaffAdmin
-      ? 'Custom amount (negative for a discount):'
-      : 'Custom item amount ($):';
-    const input = window.prompt(promptText);
+  const handleCustomAmount = async () => {
+    const input = await ask(isStaffAdmin ? 'Enter a negative amount for a discount.' : 'Enter the item amount.', {
+      input: 'Amount ($)', inputMode: isStaffAdmin ? 'text' : 'decimal', confirmLabel: 'Continue',
+    });
     if (input == null) return;
     const amt = Number(input);
     if (!Number.isFinite(amt) || amt === 0) return;
     if (!isStaffAdmin && (amt < 0 || amt > 5000)) return;
-    const label = window.prompt('Label (shown on invoice):', amt < 0 ? 'Custom Discount' : 'Custom Item') || (amt < 0 ? 'Custom Discount' : 'Custom Item');
-    onSelect?.({ kind: 'custom_amount', label, amount: amt });
+    const fallback = amt < 0 ? 'Custom Discount' : 'Custom Item';
+    const label = await ask('This label appears on the invoice.', {
+      input: 'Label', value: fallback, optional: true, confirmLabel: 'Add item',
+    });
+    if (label == null) return;
+    onSelect?.({ kind: 'custom_amount', label: label || fallback, amount: amt });
   };
 
-  const handleCustomDiscount = (type) => {
-    const input = window.prompt(type === 'percent' ? 'Discount % (0-100):' : 'Discount $ amount:');
+  const handleCustomDiscount = async (type) => {
+    const input = await ask(type === 'percent' ? 'Enter a percentage up to 100.' : 'Enter the amount to take off.', {
+      input: type === 'percent' ? 'Discount (%)' : 'Discount ($)', inputMode: 'decimal', confirmLabel: 'Add discount',
+    });
     if (input == null) return;
     const amt = Number(input);
     if (!Number.isFinite(amt) || amt <= 0 || (type === 'percent' && amt > 100)) return;
@@ -98,26 +123,10 @@ export default function MobileItemDiscountPickerSheet({
     formatAmount,
   );
 
-  const QuickRow = ({ icon, label, onClick, disabled }) => (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={disabled}
-      className="visit-sheet-option u-focus-ring disabled:opacity-60 disabled:cursor-not-allowed"
-    >
-      <div
-        className="visit-sheet-icon"
-        aria-hidden
-      >
-        {icon}
-      </div>
-      <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>{label}</div>
-    </button>
-  );
-
   return (
     <VisitSheet title="Add Item or Discount" onClose={onClose}
       className={`z-[110] overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
+      {dialog}
       <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 640 }}>
         <SearchInput
           className="mb-3"

@@ -23,6 +23,12 @@ export function registerLeaveGuard(confirmLeave) {
   };
 }
 
+// Settings registers one guard per dirty card. A tab switch can ask once
+// for all those cards in the page's own dialog.
+export function hasLeaveGuards() {
+  return activeGuards.size > 0;
+}
+
 export function confirmLeaveIfGuarded() {
   for (const guard of activeGuards) {
     if (!guard()) return false;

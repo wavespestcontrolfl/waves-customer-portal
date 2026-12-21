@@ -1,6 +1,8 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import {
   Button,
   buttonStyles,
+  Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
   Field,
   Input,
   Select,
@@ -517,6 +519,7 @@ export function TaxRatesTab() {
 // SERVICE TAXABILITY TAB
 // ═══════════════════════════════════════════════════════════════
 function ServiceTaxabilityTab() {
+  const { ask, dialog } = useAdminDialogs();
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
@@ -537,13 +540,8 @@ function ServiceTaxabilityTab() {
       // invoice of this service is built on — confirm the FL taxability
       // change before writing it.
       const next = s.isTaxable ? "EXEMPT" : "TAXABLE";
-      if (
-        !window.confirm(
-          `Mark "${s.serviceLabel}" as ${next} for FL sales tax? This changes the tax determination used going forward.`,
-        )
-      ) {
-        return;
-      }
+      const message = `Mark "${s.serviceLabel}" as ${next} for FL sales tax? This changes the tax determination used going forward.`;
+      if (!(await ask(message, { confirmLabel: "Change tax status" }))) return;
       setToggling(s.id);
       try {
         await adminFetch(`/admin/tax/service-taxability/${s.id}`, {
@@ -575,6 +573,7 @@ function ServiceTaxabilityTab() {
     return <TaxReadFeedback read={read} label="service taxability" />;
   return (
     <div>
+      {dialog}
       {actionError && (
         <ActionFeedback error className="mb-4 whitespace-pre-wrap">
           {actionError}
@@ -678,7 +677,43 @@ function ServiceTaxabilityTab() {
 // ═══════════════════════════════════════════════════════════════
 // EQUIPMENT TAB
 // ═══════════════════════════════════════════════════════════════
-function EquipmentTab() {
+function VehicleUseDialog({ vehicle, onCancel, onSave }) {
+  const [value, setValue] = useState(String(vehicle.businessUsePct ?? 100));
+  const [exemption, setExemption] = useState("");
+  const pct = Number(value);
+  const valid = value.trim() !== "" && Number.isFinite(pct) && pct >= 0 && pct <= 100;
+  return (
+    <Dialog open size="sm" onClose={onCancel}>
+      <DialogHeader><DialogTitle>Confirm vehicle use</DialogTitle></DialogHeader>
+      <DialogBody className="grid gap-3">
+        <Field label="Business use (%)" error={!valid ? "Enter a number between 0 and 100." : undefined}>
+          <Input autoFocus inputMode="decimal" value={value} onChange={(event) => setValue(event.target.value)} />
+        </Field>
+        <p className="m-0 text-ui-body text-ink-primary">
+          Is {vehicle.name} exempt from the IRS §280F passenger-auto depreciation limits?
+          Check the 6,000 lb GVWR threshold with your CPA. Exempt vehicles use full MACRS.
+          Other vehicles stay at $0 pending the CPA calculation.
+        </p>
+        <Field label="Depreciation limits">
+          <Select value={exemption} onChange={(event) => setExemption(event.target.value)}>
+            <option value="">Choose exemption status</option>
+            <option value="yes">Exempt</option>
+            <option value="no">Not exempt</option>
+          </Select>
+        </Field>
+      </DialogBody>
+      <DialogFooter>
+        <Button variant="ghost" onClick={onCancel}>Cancel</Button>
+        <Button disabled={!valid || !exemption} onClick={() => onSave(vehicle.id, pct, exemption === "yes")}>
+          Save vehicle use
+        </Button>
+      </DialogFooter>
+    </Dialog>
+  );
+}
+
+export function EquipmentTab() {
+  const [vehicle, setVehicle] = useState(null);
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
@@ -700,27 +735,13 @@ function EquipmentTab() {
   const [form, setForm] = useState(emptyForm);
   // Confirm a vehicle's business use inline (needed before its depreciation
   // computes — a vehicle is unconfirmed until the % is explicitly set).
-  const confirmVehicleUse = async (id, currentPct) => {
+  const confirmVehicleUse = async (id, pct, exempt) => {
+    setVehicle(null);
     if (actionRef.current) return;
     actionRef.current = true;
     setPendingAction("confirmVehicleUse");
     setActionError("");
     try {
-      const input = window.prompt(
-        "Business-use % for this vehicle (0–100)? This confirms it so depreciation computes.",
-        String(currentPct ?? 100),
-      );
-      if (input == null) return;
-      const pct = Number(input);
-      if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
-        alert("Enter a number between 0 and 100.");
-        return;
-      }
-      // §280F: full MACRS only applies to a HEAVY vehicle (>6,000 lb GVWR) exempt
-      // from the passenger-auto caps. Confirm with the CPA before computing.
-      const exempt = window.confirm(
-        "Is this vehicle EXEMPT from the IRS §280F passenger-auto depreciation limits (heavy vehicle, >6,000 lb GVWR)? OK = exempt (full MACRS); Cancel = not exempt (leave $0 for CPA-capped calc).",
-      );
       try {
         await adminFetch(`/admin/tax/equipment/${id}`, {
           method: "PUT",
@@ -792,6 +813,9 @@ function EquipmentTab() {
     return <TaxReadFeedback read={read} label="equipment" />;
   return (
     <div>
+      {vehicle && (
+        <VehicleUseDialog vehicle={vehicle} onCancel={() => setVehicle(null)} onSave={confirmVehicleUse} />
+      )}
       {actionError && (
         <ActionFeedback error className="mb-4 whitespace-pre-wrap">
           {actionError}
@@ -1132,7 +1156,7 @@ function EquipmentTab() {
               {e.assetCategory === "vehicle" &&
                 !(e.businessUseConfirmed && e.luxuryAutoExempt) && (
                   <Button
-                    onClick={() => confirmVehicleUse(e.id, e.businessUsePct)}
+                    onClick={() => setVehicle(e)}
                     title="Depreciation won't compute until business use and §280F exemption are confirmed"
                     type="button"
                     className="min-w-11"
@@ -1207,6 +1231,7 @@ function EquipmentTab() {
 // EXPENSES TAB
 // ═══════════════════════════════════════════════════════════════
 function ExpensesTab() {
+  const { ask, dialog, inform } = useAdminDialogs();
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
@@ -1244,9 +1269,10 @@ function ExpensesTab() {
     setActionError("");
     try {
       if (
-        !window.confirm(
+        !(await ask(
           `AI-categorize up to 20 of the ${uncategorizedCount} uncategorized ${yearFilter} expenses into Schedule C categories? Each pick is recorded and reviewable — run again to continue through the backlog.`,
-        )
+          { confirmLabel: "Categorize" },
+        ))
       ) {
         return;
       }
@@ -1259,7 +1285,7 @@ function ExpensesTab() {
             year: yearFilter,
           }),
         });
-        alert(
+        await inform(
           `Categorized ${r.applied} of ${r.processed} — ${r.remaining} uncategorized remaining${r.remaining > 0 ? " (run again to continue)" : ""}`,
         );
         load();
@@ -1336,17 +1362,11 @@ function ExpensesTab() {
   const totalDeductible = summary.reduce((s, c) => s + c.deductible, 0);
   if (readLoading || readError)
     return (
-      <TaxReadFeedback
-        read={{
-          loading: readLoading,
-          error: readError,
-          retry: load,
-        }}
-        label="expenses"
-      />
+      <TaxReadFeedback read={{ loading: readLoading, error: readError, retry: load }} label="expenses" />
     );
   return (
     <div>
+      {dialog}
       {actionError && (
         <ActionFeedback error className="mb-4 whitespace-pre-wrap">
           {actionError}
@@ -1708,11 +1728,16 @@ function ExpensesTab() {
 // ═══════════════════════════════════════════════════════════════
 // FILING CALENDAR TAB
 // ═══════════════════════════════════════════════════════════════
+function isPayrollFiling(row) {
+  return String(row?.sourceKey || "").startsWith("payroll:");
+}
+
 export function FilingCalendarTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
   const [filings, setFilings] = useState([]);
+  const { ask, dialog, inform } = useAdminDialogs(filings);
   const read = useTaxRead("/admin/tax/filings", setFilings, "filings");
   const load = read.retry;
   const handleStatusChange = async (id, status) => {
@@ -1722,9 +1747,8 @@ export function FilingCalendarTab() {
     setActionError("");
     try {
       try {
-        const update = {
-          status,
-        };
+        const update = { status };
+        const row = filings.find((f) => f.id === id);
         if (status === "filed") update.filedDate = etDateString();
         if (status === "paid") {
           update.paidDate = etDateString();
@@ -1732,18 +1756,17 @@ export function FilingCalendarTab() {
           // 1040-ES rows — without the amount the credit reads $0 and the
           // operator can be told to re-pay an installment. Prefill with the
           // row's amount due when it has one.
-          const row = filings.find((f) => f.id === id);
           // Cancel ABORTS and a paid filing REQUIRES a persisted amount
           // (codex r4 P1): an amount-less "paid" row credits $0 to later
           // estimates, which can then instruct re-paying the installment.
-          const entered = window.prompt(
-            "Amount paid (required — credits future estimates):",
-            row?.amountDue != null ? String(row.amountDue) : "",
-          );
+          const entered = await ask("Enter the amount paid to credit future estimates.", {
+            confirmLabel: "Continue", input: "Amount paid", inputMode: "decimal",
+            value: row?.amountDue != null ? String(row.amountDue) : "",
+          });
           if (entered === null) return; // operator cancelled — no status change
           const amt = Number(entered);
           if (entered.trim() === "" || !Number.isFinite(amt) || amt < 0) {
-            return alert(
+            return inform(
               "Enter a valid non-negative amount — a filing cannot be marked paid without one.",
             );
           }
@@ -1753,18 +1776,14 @@ export function FilingCalendarTab() {
           // The confirmation number from EFTPS, the state or the agency. Cancel
           // aborts the change; blank sends none. A payroll row (source_key
           // payroll:) requires one; the server refuses without it.
-          const payrollRow = String(
-            filings.find((f) => f.id === id)?.sourceKey || "",
-          ).startsWith("payroll:");
-          const conf = window.prompt(
-            payrollRow
-              ? "Confirmation number (required):"
-              : "Confirmation number (optional):",
-            "",
+          const payrollRow = isPayrollFiling(row);
+          const conf = await ask(
+            payrollRow ? "Enter the payroll filing confirmation number." : "Add a confirmation number if available.",
+            { confirmLabel: status === "paid" ? "Mark paid" : "Mark filed", input: "Confirmation number", optional: !payrollRow },
           );
           if (conf === null) return;
           if (payrollRow && conf.trim() === "") {
-            return alert(
+            return inform(
               "Enter the confirmation number — a payroll filing cannot be marked done without one.",
             );
           }
@@ -1793,6 +1812,7 @@ export function FilingCalendarTab() {
     return <TaxReadFeedback read={read} label="filings" />;
   return (
     <div>
+      {dialog}
       {actionError && (
         <ActionFeedback error className="mb-4 whitespace-pre-wrap">
           {actionError}
@@ -2855,6 +2875,7 @@ export function MileageTab() {
   // trips sit 'unclassified' at $0 deduction until reviewed here.
   const [purposeFilter, setPurposeFilter] = useState("all");
   const [selected, setSelected] = useState(() => new Set());
+  const { ask, dialog, inform } = useAdminDialogs(selected);
   const [classifying, setClassifying] = useState(false);
   // Field names are POST /admin/tax/mileage's own: the form is the body.
   const [form, setForm] = useState({
@@ -2875,10 +2896,7 @@ export function MileageTab() {
         : `/admin/tax/mileage?limit=200&purpose=${filter}`;
     Promise.all([
       adminFetch(listUrl).catch((err) => {
-        return {
-          entries: [],
-          error: err.message,
-        };
+        return { entries: [], error: err.message };
       }),
       adminFetch("/admin/tax/mileage/stats").catch((err) => {
         return {
@@ -2912,9 +2930,10 @@ export function MileageTab() {
       const ids = [...selected];
       if (!ids.length) return;
       if (
-        !window.confirm(
+        !(await ask(
           `Mark ${ids.length} trip${ids.length === 1 ? "" : "s"} as ${purpose.toUpperCase()}?${purpose === "business" ? " Their deduction recomputes at that year's IRS rate." : " Their deduction becomes $0."}`,
-        )
+          { confirmLabel: "Classify trips" },
+        ))
       ) {
         return;
       }
@@ -2935,7 +2954,7 @@ export function MileageTab() {
         if (r.summaryRecomputeFailures) {
           msg += `\n\n⚠ Mileage summaries for ${r.summaryRecomputeFailures} day/month bucket${r.summaryRecomputeFailures === 1 ? "" : "s"} could not be recomputed — dashboards may be briefly stale (the classification itself is saved). Re-run Sync to repair.`;
         }
-        alert(msg);
+        await inform(msg);
         load();
       } catch (e) {
         setActionError(`Classification failed: ${e.message}`);
@@ -2959,7 +2978,7 @@ export function MileageTab() {
         });
         const range =
           r.startDate && r.endDate ? ` (${r.startDate} to ${r.endDate})` : "";
-        alert(
+        await inform(
           `Bouncie sync${range}: ${r.tripsImported || 0} trips imported, ${r.totalMiles?.toFixed(1) || 0} miles, ${fmtM(r.deductionAmount)} deduction`,
         );
         load();
@@ -3014,6 +3033,7 @@ export function MileageTab() {
     );
   return (
     <div>
+      {dialog}
       {listError && (
         <ActionFeedback error onRetry={() => load()}>
           Could not load mileage entries: {listError}
@@ -3671,6 +3691,7 @@ function RevenueTab() {
 // P&L TAB
 // ═══════════════════════════════════════════════════════════════
 function PnlTab() {
+  const { ask, dialog } = useAdminDialogs();
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
@@ -3721,9 +3742,10 @@ function PnlTab() {
         null: "Not elected",
       };
       if (
-        !window.confirm(
+        !(await ask(
           `Record your intended vehicle deduction method as "${labels[method]}"? This P&L always reports ACTUAL vehicle costs — the setting doesn't change the totals; if you choose standard mileage it just discloses the mileage figure to apply manually with your CPA (line 9 allows one method, not both).`,
-        )
+          { confirmLabel: "Save method" },
+        ))
       ) {
         return;
       }
@@ -3776,30 +3798,12 @@ function PnlTab() {
     }
   };
   const periods = [
-    {
-      id: "mtd",
-      label: "This Month",
-    },
-    {
-      id: "last_month",
-      label: "Last Month",
-    },
-    {
-      id: "quarterly",
-      label: "This Quarter",
-    },
-    {
-      id: "ytd",
-      label: "YTD",
-    },
-    {
-      id: "last_year",
-      label: "Last Year",
-    },
-    {
-      id: "custom",
-      label: "Custom",
-    },
+    { id: "mtd", label: "This Month" },
+    { id: "last_month", label: "Last Month" },
+    { id: "quarterly", label: "This Quarter" },
+    { id: "ytd", label: "YTD" },
+    { id: "last_year", label: "Last Year" },
+    { id: "custom", label: "Custom" },
   ];
   const PnlRow = ({ label, value, bold, indent, color }) => (
     <div
@@ -3835,6 +3839,7 @@ function PnlTab() {
   );
   return (
     <div>
+      {dialog}
       {readError && (
         <ActionFeedback error onRetry={load}>
           Could not load P&L: {readError}
@@ -5050,6 +5055,7 @@ function PlaidAccountsForm({ item, existingLabels, busy, onSave, onCancel }) {
 // place (each still counts as coverage for statement uploads on its label)
 // with Disconnect — no connect, sync, re-login or account edits.
 export function PlaidFeedsPanel({ feedOn, onSynced }) {
+  const { ask, dialog } = useAdminDialogs();
   const [status, setStatus] = useState(null);
   const [loadError, setLoadError] = useState("");
   const [busy, setBusy] = useState("");
@@ -5178,6 +5184,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
 
   return (
     <Card style={{ padding: 16, marginBottom: 16 }}>
+      {dialog}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <div className="text-14 font-medium">Live bank feeds</div>
@@ -5234,11 +5241,7 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
             )}
             <span className="ml-auto flex flex-wrap gap-2">
               {feedOn && item.status === "login_required" && (
-                <Button
-                  type="button"
-                  disabled={!!busy}
-                  onClick={() => openLink(item.id)}
-                >
+                <Button type="button" disabled={!!busy} onClick={() => openLink(item.id)}>
                   {busy === `reconnect-${item.id}` ? "Opening…" : "Log in again"}
                 </Button>
               )}
@@ -5279,16 +5282,17 @@ export function PlaidFeedsPanel({ feedOn, onSynced }) {
                 type="button"
                 variant="ghost"
                 disabled={!!busy}
-                onClick={() => {
+                onClick={async () => {
                   // unreadable token: this app can't revoke it at Plaid, so
                   // the operator must confirm they removed it there
                   const blind = item.tokenReadable === false;
                   if (
-                    !window.confirm(
+                    !(await ask(
                       blind
                         ? `The stored token for ${item.institutionName || "this bank"} can't be read, so it can't be revoked from here. Only continue if you have already removed this connection in Plaid. Disconnect anyway?`
                         : `Disconnect ${item.institutionName || "this bank"}? Transactions already imported stay; new ones stop.`,
-                    )
+                      { confirmLabel: "Disconnect" },
+                    ))
                   )
                     return;
                   run(`disconnect-${item.id}`, () =>
@@ -5442,6 +5446,7 @@ export function BankImportTab() {
   const [importEnabled, setImportEnabled] = useState(false);
   const [bankChanges, setBankChanges] = useState(0);
   const [rows, setRows] = useState([]);
+  const { ask, dialog } = useAdminDialogs(rows);
   const [coverage, setCoverage] = useState([]);
   const [filter, setFilter] = useState("");
   const [accountLabel, setAccountLabel] = useState("capone-checking");
@@ -5692,23 +5697,20 @@ export function BankImportTab() {
   // Re-post the same file with forceDuplicates: rows already present stay
   // deduped; ONLY the operator-checked identical rows import as additional
   // copies — never the whole skipped set.
-  const forceImportDuplicates = () => {
+  const forceImportDuplicates = async () => {
     if (!dupUpload) return;
     const selected = (dupUpload.duplicateRows || [])
       .filter((d) => dupPicks[d.row_hash])
       .map((d) => d.row_hash);
     if (!selected.length) return;
     if (
-      !window.confirm(
+      !(await ask(
         `Import the ${selected.length} checked row${selected.length === 1 ? "" : "s"} as ADDITIONAL transactions? Only do this when they were genuinely separate purchases, not a re-upload of the same statement.`,
-      )
+        { confirmLabel: "Import selected" },
+      ))
     )
       return;
-    const payload = {
-      ...dupUpload,
-      forceDuplicates: true,
-      forceRowHashes: selected,
-    };
+    const payload = { ...dupUpload, forceDuplicates: true, forceRowHashes: selected };
     // dupUpload is kept until the request SUCCEEDS: it holds the only copy
     // of the forceToken, and the server's replay protection only works when
     // a failed/lost confirmation retries under the SAME token
@@ -5730,6 +5732,7 @@ export function BankImportTab() {
   };
   return (
     <div>
+      {dialog}
       {Object.entries(readErrors)
         .filter(([, error]) => error)
         .map(([source, error]) => (
@@ -6130,12 +6133,7 @@ export function BankImportTab() {
               </TR>
             )}
             {rows.map((r) => (
-              <TR
-                key={r.id}
-                style={{
-                  borderBottom: "1px solid #E4E4E7",
-                }}
-              >
+              <TR key={r.id} style={{ borderBottom: "1px solid #E4E4E7" }}>
                 <TD
                   style={{
                     whiteSpace: "nowrap",
@@ -6703,12 +6701,13 @@ export function BankImportTab() {
                           ? "Undo this refund — restores the adjusted expense and returns the credit to review"
                           : "Wrong match? Returns the row to Needs Review; the linked expense/payout itself is untouched"
                       }
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          window.confirm(
+                          await ask(
                             r.status === "refund_applied"
                               ? "Undo this refund? The adjusted expense is restored."
                               : "Unlink this bank row from its matched ledger record?",
+                            { confirmLabel: r.status === "refund_applied" ? "Undo refund" : "Unlink" },
                           )
                         )
                           act(
@@ -6730,10 +6729,11 @@ export function BankImportTab() {
                         marginLeft: 6,
                       }}
                       title="Already fixed the expense by hand on the Expenses tab? Clears this refund association WITHOUT touching the expense — the escape hatch when Undo refuses because the expense changed"
-                      onClick={() => {
+                      onClick={async () => {
                         if (
-                          window.confirm(
+                          await ask(
                             "Release this refund WITHOUT restoring the expense? Only after you already corrected the expense manually on the Expenses tab.",
+                            { confirmLabel: "Release refund" },
                           )
                         )
                           act(
