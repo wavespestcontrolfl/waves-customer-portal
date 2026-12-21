@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
-import CallLogTabV2 from "./CallLogTabV2";
+import CallLogTabV2, { SUMMARY_POLL_MS } from "./CallLogTabV2";
 import NotificationEventsTabV2 from "./NotificationEventsTabV2";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 import CallRoutingSettingsV2 from "../../components/admin/CallRoutingSettingsV2";
@@ -59,6 +59,37 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   await waitFor(() => expect(writes()).toHaveLength(1));
   expect(writes()[0][0]).toMatch(/fixture\/route-feedback$/);
   expect(JSON.parse(writes()[0][1].body)).toMatchObject({ verdict: "deny", wrongFields: ["routing"] });
+});
+
+it("dismisses voicemail approval when polling changes its number while sorted history still has the old number", async () => {
+  const now = new Date().toISOString();
+  const call = {
+    id: "fixture", direction: "inbound", from_phone: "+15555550101", answered_by: "voicemail",
+    created_at: now, customer_id: "sample", metadata: { live_transcription: { stopped_at: now } },
+  };
+  let recent = call;
+  fetch.mockImplementation(async (url) => {
+    if (!String(url).includes("/ai/admin/calls?")) return reply({});
+    return reply({ calls: [String(url).includes("sort=source") ? call : recent] });
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => { render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>); });
+    await act(async () => {
+      fireEvent.change(screen.getByLabelText("Sort call history"), { target: { value: "source_asc" } });
+    });
+    const buttons = screen.getAllByRole("button", { name: "Call back" });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    expect(screen.getByRole("dialog")).toHaveTextContent("5555550101");
+    recent = { ...call, from_phone: "+15555550102" };
+    await act(async () => { await vi.advanceTimersByTimeAsync(SUMMARY_POLL_MS); });
+    expect(fetch.mock.calls.filter(([url]) => String(url).includes("sort=source"))).toHaveLength(2);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(writes()).toHaveLength(0);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("leaves the household contact linked on cancel", async () => {

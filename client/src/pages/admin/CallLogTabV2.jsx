@@ -618,13 +618,17 @@ function useRetainedCallsRefresh(active, loadCalls) {
   }, [active]);
 }
 
-function useCallDialogs(active, calls) {
-  const { ask, dialog } = useRowDialogs(active === false ? [] : calls, (call, action) => {
-    if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
-    const to = getCallBackTarget(call);
-    return JSON.stringify([call.id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
-  });
-  const confirmCall = (call, to) => ask(call,
+function callDialogIdentity(call, action) {
+  if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
+  const to = getCallBackTarget(call);
+  return JSON.stringify([call.id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
+}
+
+function useCallDialogs(active, history, voicemails) {
+  // Sorted history and recent voicemails refresh independently, even for the same call.
+  const { ask, dialog } = useRowDialogs(active === false ? [] : history, callDialogIdentity);
+  const voicemail = useRowDialogs(active === false ? [] : voicemails, callDialogIdentity);
+  const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
     `Call ${getCallDisplayName(call)} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
     { confirmLabel: "Call" },
   );
@@ -632,7 +636,7 @@ function useCallDialogs(active, calls) {
     "What was wrong with the call routing decision?",
     { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" }, "feedback",
   );
-  return { confirmCall, askFeedback, dialog };
+  return { confirmCall, askFeedback, dialog: <>{dialog}{voicemail.dialog}</> };
 }
 
 export default function CallLogTabV2({ active, mobileActionTarget }) {
@@ -909,10 +913,10 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     }
   };
 
-  const handleCallBack = async (call) => {
+  const handleCallBack = async (call, fromVoicemail = false) => {
     const to = getCallBackTarget(call);
     if (!to || callbackCallingId) return;
-    if (!(await confirmCall(call, to))) return;
+    if (!(await confirmCall(call, to, fromVoicemail))) return;
     setCallbackCallingId(call.id);
     setCallbackResult(null);
     try {
@@ -1113,7 +1117,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     if (callFilter === "missed") return isReallyMissed(c);
     return true;
   });
-  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, filteredCalls.concat(recentVoicemails));
+  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, filteredCalls, recentVoicemails);
   if (loading)
     return (
       <div className="p-10 text-center text-ink-tertiary text-13">
@@ -1210,7 +1214,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                       {target && (
                         <div className="flex flex-wrap justify-end gap-2">
                           <Button variant="primary" size="sm" className="min-h-[44px] md:min-h-0"
-                            onClick={() => handleCallBack(c)}
+                            onClick={() => handleCallBack(c, true)}
                             disabled={!!callbackCallingId}
                             title="Call via Waves — rings your phone first, press 1 to connect"
                           >
