@@ -506,22 +506,25 @@ describe('Morning Ops & Money Audit Email', () => {
     expect(lines[0]).toBe('Mode: dry-run (read-only) · Day 2 of 15 (auto-ends Jan 4)');
     expect(lines[1]).toBe('14-day room (Dec 22–Jan 4): 42 booked / 90 staffed -> 48 open slots');
     expect(lines[2]).toBe('Decisions: Pest: would run (actual: paused) · Lawn: would run (actual: paused)');
-    expect(lines[3]).toBe('Last 24h: 2 checks (2 run, 0 hold, 0 stop) · Safety: 32 ZIPs & settings OK · Month spend (all channels): $125.50 / $4,500');
+    expect(lines[3]).toBe('Last 24h: 2 checks (2 run, 0 hold, 0 throttle) · Safety: 32 ZIPs & settings OK · Month spend (all channels): $125.50 / $4,500');
 
-    // Missing run reports unknown mode; empty campaigns never claim 32 ZIPs verified; error run reports decisions unavailable
+    // Missing run reports unknown mode; empty campaigns never claim 32 ZIPs verified; error run & failed history checks report accurately
     const missingLines = formatAdFillerRecap({ lastRun: null, history: [], nowDate: now });
     expect(missingLines[0]).toBe('Mode: unknown · Day 2 of 15 (auto-ends Jan 4)');
     const emptyLines = formatAdFillerRecap({ lastRun: { at: '2026-12-22T09:00:02Z', mode: 'shadow', campaigns: [] }, history: [], nowDate: now });
     expect(emptyLines[3]).toContain('Safety: verification unavailable (open Ads page)');
     const errLines = formatAdFillerRecap({
       lastRun: { at: '2026-12-22T09:00:02Z', mode: 'shadow', error: 'capacity query failed', campaigns: [] },
-      history: [{ at: '2026-12-22T09:00:02Z', campaigns: [{ budget_mode: 'stop' }, { budget_mode: 'base' }] }],
+      history: [
+        { at: '2026-12-22T09:00:02Z', campaigns: [{ budget_mode: 'stop' }, { budget_mode: 'base' }] },
+        { at: '2026-12-22T07:00:02Z', campaigns: [{ budget_mode: 'base', targets: { ok: false } }] },
+      ],
       nowDate: now,
     });
     expect(errLines[2]).toBe('Decisions: unavailable (last run failed — open Ads page)');
-    expect(errLines[3]).toContain('1 check (0 run, 0 hold, 0 stop, 1 mixed)');
+    expect(errLines[3]).toContain('2 checks (0 run, 0 hold, 0 throttle, 1 mixed, 1 failed)');
 
-    // Blocked decision + confirmed emergency pause + skipped ZIP check on stop never claims 32 ZIPs verified
+    // Blocked decision + confirmed emergency pause (vs capacity 1% throttle) + skipped ZIP check on stop never claims 32 ZIPs verified
     const edgeLines = formatAdFillerRecap({
       lastRun: {
         at: '2026-12-22T09:00:02Z',
@@ -535,7 +538,7 @@ describe('Morning Ops & Money Audit Email', () => {
       history: [],
       nowDate: now,
     });
-    expect(edgeLines[2]).toBe('Decisions: Pest: blocked (actual: active) · Lawn: stop (actual: paused)');
+    expect(edgeLines[2]).toBe('Decisions: Pest: blocked (actual: active) · Lawn: pause (actual: paused)');
     expect(edgeLines[3]).toContain('Safety: attention needed (open Ads page)');
     const stopSkippedZip = formatAdFillerRecap({
       lastRun: {
@@ -546,6 +549,7 @@ describe('Morning Ops & Money Audit Email', () => {
       history: [],
       nowDate: now,
     });
+    expect(stopSkippedZip[2]).toBe('Decisions: Pest: would throttle (actual: paused)');
     expect(stopSkippedZip[3]).toContain('Safety: settings OK (32-ZIP check skipped)');
 
     // Rides along inside the existing quiet morning email while keeping isQuiet true and seenKeys untouched

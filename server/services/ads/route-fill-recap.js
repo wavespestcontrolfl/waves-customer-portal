@@ -49,9 +49,20 @@ function lineLabel(c) {
   return String(c?.campaign_name || c?.line || 'Campaign');
 }
 
+function isEmergencyStopCampaign(c) {
+  return Boolean(
+    (c && c.cpa_guard && c.cpa_guard.tripped)
+    || (c && c.monthly_cap_guard && c.monthly_cap_guard.tripped)
+    || (c && c.push && c.push.paused)
+  );
+}
+
 function plannedActionWord(c, isLive) {
   if (c?.budget_mode === 'base') return isLive ? 'run' : 'would run';
-  if (c?.budget_mode === 'stop') return isLive ? 'stop' : 'would stop';
+  if (c?.budget_mode === 'stop') {
+    const word = isEmergencyStopCampaign(c) ? 'pause' : 'throttle';
+    return isLive ? word : `would ${word}`;
+  }
   if (c?.action === 'base') return 'blocked';
   return isLive ? 'hold' : 'would hold';
 }
@@ -101,22 +112,26 @@ function formatDecisionsLine(lastRun, campaigns, isLive) {
   return `Decisions: ${parts.join(' · ')}`;
 }
 
+function historyCampaignState(c) {
+  if (!c || (c.targets && c.targets.ok === false) || (c.push && c.push.ok === false)) return 'error';
+  if (c.budget_mode === 'base') return 'run';
+  if (c.budget_mode === 'stop') return isEmergencyStopCampaign(c) ? 'pause' : 'throttle';
+  return 'hold';
+}
+
 function classifyHistoryRow(row) {
   const camps = Array.isArray(row?.campaigns) ? row.campaigns : [];
   if (!camps.length) return 'error';
-  const modes = new Set(camps.map((c) => {
-    if (c?.budget_mode === 'base') return 'run';
-    if (c?.budget_mode === 'stop') return 'stop';
-    return 'hold';
-  }));
-  if (modes.size > 1) return 'mixed';
-  return [...modes][0];
+  const states = camps.map(historyCampaignState);
+  if (states.includes('error')) return 'error';
+  const modes = new Set(states);
+  return modes.size > 1 ? 'mixed' : [...modes][0];
 }
 
 function summarizeHistory24h(history, nowMs) {
   const list = Array.isArray(history) ? history : [];
   const cutoff = nowMs - 24 * 3600 * 1000;
-  const counts = { run: 0, hold: 0, stop: 0, mixed: 0, error: 0 };
+  const counts = { run: 0, hold: 0, throttle: 0, pause: 0, mixed: 0, error: 0 };
   let runs = 0;
   for (const row of list) {
     const atMs = Date.parse(row?.at || '');
@@ -126,11 +141,12 @@ function summarizeHistory24h(history, nowMs) {
   }
   if (runs === 0) return 'Last 24h: 0 checks recorded';
   const extras = [
+    ...(counts.pause > 0 ? [`${counts.pause} pause`] : []),
     ...(counts.mixed > 0 ? [`${counts.mixed} mixed`] : []),
     ...(counts.error > 0 ? [`${counts.error} failed`] : []),
   ];
   const suffix = extras.length ? `, ${extras.join(', ')}` : '';
-  return `Last 24h: ${runs} check${runs === 1 ? '' : 's'} (${counts.run} run, ${counts.hold} hold, ${counts.stop} stop${suffix})`;
+  return `Last 24h: ${runs} check${runs === 1 ? '' : 's'} (${counts.run} run, ${counts.hold} hold, ${counts.throttle} throttle${suffix})`;
 }
 
 function campaignHasIssue(c) {
