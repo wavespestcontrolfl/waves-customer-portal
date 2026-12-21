@@ -70,11 +70,15 @@ async function getLedger(customerId, { limit = 100 } = {}) {
  * an existing knex transaction as `trx` to fold this into a larger unit of
  * work (e.g. the invoice prepaid transition); otherwise it opens its own.
  *
+ * `refuseRecentDuplicate` (the office credit form) refuses a movement that
+ * repeats one booked for this customer in the last 2 minutes with the same
+ * amount, source and note: it throws 409 DUPLICATE_CREDIT and books nothing.
+ *
  * Returns { balanceAfter, entry }.
  */
 async function postCreditMovement({
   customerId, delta, source, invoiceId = null, referralId = null,
-  note = null, createdBy = null, stampInsertOrder = false,
+  note = null, createdBy = null, stampInsertOrder = false, refuseRecentDuplicate = false,
 }, trx = null) {
   const amount = round2(delta);
   if (!customerId) throw new Error('customerId is required');
@@ -95,6 +99,24 @@ async function postCreditMovement({
       err.statusCode = 404;
       err.isOperational = true;
       throw err;
+    }
+    const storedNote = note ? String(note).slice(0, 1000) : null;
+    if (refuseRecentDuplicate) {
+      // One credit form saved twice (two devices, or a retry after a slow
+      // network) books once. The customer row lock above orders racing
+      // saves, so the later one sees the earlier one's committed row.
+      const duplicate = await t('customer_credit_ledger')
+        .where({ customer_id: customerId, delta: amount, source })
+        .whereRaw('note IS NOT DISTINCT FROM ?', [storedNote])
+        .whereRaw("created_at > now() - interval '2 minutes'")
+        .first('id');
+      if (duplicate) {
+        const err = new Error('This same credit was booked less than 2 minutes ago, so it was not booked again. To add a second one, change the note and save.');
+        err.statusCode = 409;
+        err.isOperational = true;
+        err.code = 'DUPLICATE_CREDIT';
+        throw err;
+      }
     }
     const current = round2(customer.account_credits || 0);
     const balanceAfter = round2(current + amount);
@@ -124,7 +146,7 @@ async function postCreditMovement({
       source,
       invoice_id: invoiceId,
       referral_id: referralId,
-      note: note ? String(note).slice(0, 1000) : null,
+      note: storedNote,
       created_by: createdBy ? String(createdBy).slice(0, 200) : null,
       // stampInsertOrder: event-log writers (the WaveGuard extension
       // grant/claw/restore classes) order rows by created_at, but the

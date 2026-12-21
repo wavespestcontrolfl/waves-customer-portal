@@ -843,4 +843,39 @@ describe('Admin Customer 360 contact access update helper', () => {
     expect(tables.activity_log[0].description).not.toContain('9415550199');
     expect(EmailService.send).toHaveBeenCalledTimes(1);
   }, 15000);
+
+  it('emails the holder once per real grant: a repeat full-access save sends no second email', async () => {
+    const jwt = require('jsonwebtoken');
+    const adminCustomersRouter = require('../routes/admin-customers');
+    const app = express();
+    app.use(express.json());
+    app.use('/api/admin/customers', adminCustomersRouter);
+    resetDb({ service_preferences: { login_attested_phone_keys: [] } });
+    tables.technicians = [
+      { id: ADMIN_ID, name: 'Office Owner', role: 'admin', active: true, employment_status: 'active', auth_token_version: 1 },
+    ];
+    const token = jwt.sign({ technicianId: ADMIN_ID, role: 'admin', type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET, { expiresIn: '1h' });
+    const save = (accessLevel) => callRoute(app, 'PUT', `/api/admin/customers/${CUSTOMER_ID}/contact-access`, {
+      token,
+      body: { phone: '+19415550199', accessLevel, verificationMethod: 'call_back', note: 'Verified with holder by phone' },
+    });
+    const settle = () => new Promise((resolve) => { setImmediate(resolve); });
+
+    expect((await save('full_access')).status).toBe(200);
+    await settle();
+    expect(EmailService.send).toHaveBeenCalledTimes(1);
+
+    // Saved again with nothing changed: the grant stands and no second email goes out.
+    const again = await save('full_access');
+    expect(again.status).toBe(200);
+    expect(again.body.accessLevel).toBe('full_access');
+    await settle();
+    expect(EmailService.send).toHaveBeenCalledTimes(1);
+
+    // Lowered to view only, then granted again: a real change emails the holder again.
+    expect((await save('view_only')).status).toBe(200);
+    expect((await save('full_access')).status).toBe(200);
+    await settle();
+    expect(EmailService.send).toHaveBeenCalledTimes(2);
+  }, 15000);
 });
