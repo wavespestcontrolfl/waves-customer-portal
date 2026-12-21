@@ -1,7 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import useIsMobile from "../../../hooks/useIsMobile";
-import useModalFocus from "../../../hooks/useModalFocus";
 import ServiceLinesCard from "../ServiceLinesCard";
 import TerritoryReadoutCard from "../TerritoryReadoutCard";
 import AddressAutocomplete from "../../../components/AddressAutocomplete";
@@ -9,11 +8,11 @@ import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSl
 import { TECH_LINE_NUMBERS } from "../../../constants/techLines";
 import { formatETDate } from "../../../lib/timezone";
 import {
-  API_BASE, D, MONO,
-  adminFetch, sCard, sBtn, sInput, fmt, errMessage,
+  API_BASE, D,
+  adminFetch, sCard, sBtn, sInput, errMessage,
   readStaffProfile, LoadFailedNotice,
 } from "./staffShared";
-import { DeactivateStaffDialog, HireStaffDialog } from "./TeamDialogs";
+import { DeactivateStaffDialog, EarningsDialog, HireStaffDialog } from "./TeamDialogs";
 import { TeamRoster } from "./TeamRoster";
 
 // ═══════════════════════════════════════════════════════════════════
@@ -1377,13 +1376,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
         <ServiceLinesCard techs={techs} showToast={showToast} />
       )}
       {isAdmin && !loading && !loadFailed && <TerritoryReadoutCard />}
-      {earningsTech && (
-        <EarningsModal
-          tech={earningsTech}
-          onClose={() => setEarningsTech(null)}
-          showToast={showToast}
-        />
-      )}
+      {earningsTech && <EarningsDialog tech={earningsTech} onClose={() => setEarningsTech(null)} showToast={showToast} />}
       {capabilitiesTech && (
         <CapabilitiesModal
           tech={capabilitiesTech}
@@ -1811,262 +1804,5 @@ function CapabilitiesModal({ tech, onClose, onSaved, showToast }) {
       </div>
     </div>,
     document.body,
-  );
-}
-
-// Earnings statement modal — pulls /admin/timetracking/technicians/:id/earnings
-// for this week and last week. Regular hours pay at the tech's rate
-// (or $35 fallback shown explicitly so an admin can spot a missing
-// pay_rate config), OT at 1.5×.
-function EarningsModal({ tech, onClose, showToast }) {
-  // Reactive (rotation-safe) — the module-level snapshot never recomputes.
-  const isMobile = useIsMobile(640);
-  const dialogRef = useModalFocus(true, onClose);
-  const [thisWeek, setThisWeek] = useState(null);
-  const [lastWeek, setLastWeek] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
-  const [attempt, setAttempt] = useState(0);
-  // Keep a stable handle on showToast so the fetch effect can stay
-  // keyed only on tech.id. The parent recreates showToast on every
-  // render; if we depended on it directly, a failed fetch would call
-  // it, the parent would re-render with a new identity, the effect
-  // would re-fire, and we'd loop the API.
-  const showToastRef = useRef(showToast);
-  useEffect(() => {
-    showToastRef.current = showToast;
-  }, [showToast]);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      setLoadError("");
-      try {
-        // Server anchors the week boundaries on ET so admins outside
-        // ET (or hitting this near midnight) can't drift onto the
-        // wrong payroll week — we just ask for "this week" / "last
-        // week" and let the endpoint compute the dates.
-        const [a, b] = await Promise.all([
-          adminFetch(
-            `/admin/timetracking/technicians/${tech.id}/earnings?period=this-week`,
-          ),
-          adminFetch(
-            `/admin/timetracking/technicians/${tech.id}/earnings?period=last-week`,
-          ),
-        ]);
-        if (!cancelled) {
-          setThisWeek(a);
-          setLastWeek(b);
-        }
-      } catch (e) {
-        if (!cancelled) {
-          const msg = errMessage(e);
-          setLoadError(msg);
-          showToastRef.current("Earnings failed: " + msg);
-        }
-      }
-      if (!cancelled) setLoading(false);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [tech.id, attempt]);
-
-  return createPortal(
-    <div
-      className="staff-foundation staff-legacy"
-      onClick={onClose}
-      style={{
-        position: "fixed",
-        inset: 0,
-        background: "rgba(0,0,0,0.45)",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        zIndex: 200,
-        padding: isMobile ? 0 : 16,
-      }}
-    >
-      {" "}
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label={`${tech.name} earnings statement`}
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          background: D.card,
-          border: `1px solid ${D.border}`,
-          borderRadius: 12,
-          padding: 24,
-          maxWidth: 520,
-          width: "100%",
-          boxShadow: "0 16px 48px rgba(0,0,0,0.25)",
-          ...(isMobile
-            ? {
-                width: "100%",
-                maxWidth: "none",
-                height: "100%",
-                maxHeight: "none",
-                borderRadius: 0,
-                boxSizing: "border-box",
-                overflowY: "auto",
-                paddingTop: "calc(24px + env(safe-area-inset-top, 0px))",
-                paddingBottom: "calc(24px + env(safe-area-inset-bottom, 0px))",
-                paddingLeft: "calc(24px + env(safe-area-inset-left, 0px))",
-                paddingRight: "calc(24px + env(safe-area-inset-right, 0px))",
-              }
-            : {}),
-        }}
-      >
-        {" "}
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            marginBottom: 16,
-          }}
-        >
-          {" "}
-          <div>
-            {" "}
-            <div style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>
-              {tech.name}
-            </div>{" "}
-            <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
-              Earnings statement
-            </div>{" "}
-          </div>{" "}
-          <button
-            onClick={onClose}
-            style={{
-              background: "transparent",
-              border: "none",
-              color: D.muted,
-              fontSize: 22,
-              cursor: "pointer",
-              lineHeight: 1,
-            }}
-          >
-            ×
-          </button>{" "}
-        </div>
-        {loading && (
-          <div style={{ color: D.muted, padding: 20, textAlign: "center" }}>
-            Loading…
-          </div>
-        )}
-        {!loading && loadError && (
-          <div role="alert" style={{ padding: 20, textAlign: "center", color: D.red, fontSize: 14 }}>
-            <div style={{ marginBottom: 10 }}>Could not load earnings: {loadError}</div>
-            <button type="button" onClick={() => setAttempt((n) => n + 1)} style={sBtn(D.card, D.text)}>
-              Retry
-            </button>
-          </div>
-        )}
-        {!loading && !loadError && thisWeek && (
-          <>
-            {" "}
-            <EarningsBlock label="This week" data={thisWeek} />{" "}
-            <div style={{ height: 12 }} />{" "}
-            <EarningsBlock label="Last week" data={lastWeek} />{" "}
-          </>
-        )}
-        {!loading && thisWeek && thisWeek.payRateSource === "default" && (
-          <div
-            style={{
-              marginTop: 12,
-              padding: "8px 12px",
-              background: D.amberBg,
-              border: `1px solid ${D.amber}`,
-              borderRadius: 6,
-              fontSize: 14,
-              color: D.amberInk,
-            }}
-          >
-            No pay rate configured — using fallback $
-            {thisWeek.payRate.toFixed(2)}/hr. Set one in this tech's profile for
-            accurate numbers.
-          </div>
-        )}
-      </div>{" "}
-    </div>,
-    document.body,
-  );
-}
-
-function EarningsBlock({ label, data }) {
-  if (!data) return null;
-  const regHrs = (data.regularMinutes / 60).toFixed(2);
-  const otHrs = (data.overtimeMinutes / 60).toFixed(2);
-  return (
-    <div
-      style={{ border: `1px solid ${D.border}`, borderRadius: 8, padding: 12 }}
-    >
-      {" "}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "baseline",
-          marginBottom: 8,
-        }}
-      >
-        {" "}
-        <span
-          style={{
-            fontSize: 14,
-            fontWeight: 500,
-            color: D.muted,
-            textTransform: "uppercase",
-            letterSpacing: 0.5,
-          }}
-        >
-          {label}
-        </span>{" "}
-        <span style={{ fontSize: 14, color: D.muted, fontFamily: MONO }}>
-          {data.from} → {data.to}
-        </span>{" "}
-      </div>{" "}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(3, 1fr)",
-          gap: 8,
-          marginBottom: 8,
-        }}
-      >
-        {" "}
-        <Stat label="Regular" value={`${regHrs}h`} />{" "}
-        <Stat label="OT" value={`${otHrs}h`} warn={data.overtimeMinutes > 0} />{" "}
-        <Stat label="Days" value={data.daysWorked} />{" "}
-      </div>{" "}
-      <div
-        style={{
-          borderTop: `1px solid ${D.border}`,
-          paddingTop: 8,
-          fontSize: 14,
-          color: D.muted,
-          fontFamily: MONO,
-        }}
-      >
-        {" "}
-        <div>
-          Reg: {fmt(data.regularPay)} · OT (1.5×): {fmt(data.overtimePay)}
-        </div>{" "}
-        <div
-          style={{
-            marginTop: 4,
-            fontSize: 14,
-            fontWeight: 700,
-            color: D.heading,
-          }}
-        >
-          Gross: {fmt(data.grossPay)}
-        </div>{" "}
-      </div>{" "}
-    </div>
   );
 }

@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, UiSurface } from "../../../components/ui";
+import { StatList, adminFetch, errMessage, fmt, weekWords } from "./staffShared";
 
 // Hire turns a prospective placeholder into an active staff account that signs in with its linked
 // company Google address and nothing else: no password and no email. Email and first day are
@@ -111,6 +112,96 @@ export function DeactivateStaffDialog({ tech, error, submitting, onCancel, onCon
           <Button onClick={onConfirm} disabled={submitting} aria-busy={submitting || undefined}>
             {submitting ? "Deactivating…" : "Deactivate"}
           </Button>
+        </DialogFooter>
+      </Dialog>
+    </UiSurface>
+  );
+}
+
+// One week of pay: its dates, then hours and days, then pay. Overtime hours show amber when there are any.
+function EarningsWeek({ label, week }) {
+  const headingId = useId();
+  const hours = (minutes) => `${(minutes / 60).toFixed(2)}h`;
+  return (
+    <div role="group" aria-labelledby={headingId} className="grid gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+        <h3 id={headingId} className="m-0 text-ui-body font-semibold text-ink-primary">{label}</h3>
+        <span className="text-ui-caption text-ink-secondary">{weekWords(week.from)}</span>
+      </div>
+      <StatList
+        stats={[
+          ["Regular", hours(week.regularMinutes)],
+          ["Overtime", hours(week.overtimeMinutes), week.overtimeMinutes > 0 ? "warn" : undefined],
+          ["Days", week.daysWorked],
+          ["Regular pay", fmt(week.regularPay)],
+          ["Overtime pay", fmt(week.overtimePay)],
+          ["Gross", fmt(week.grossPay)],
+        ]}
+      />
+    </div>
+  );
+}
+
+// Pay for this week and last week, read when the dialog opens. The server anchors both weeks on
+// Eastern time and does the maths: paid hours at the person's rate, overtime at 1.5 times. With no
+// rate on file it uses a default rate, which the note names.
+export function EarningsDialog({ tech, onClose, showToast }) {
+  const [weeks, setWeeks] = useState(null);
+  const [loadError, setLoadError] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  // The parent makes a new showToast on every render: the ref keeps the read keyed on the person, so a
+  // failure that re-renders the parent does not read again.
+  const showToastRef = useRef(showToast);
+  useEffect(() => {
+    showToastRef.current = showToast;
+  }, [showToast]);
+  useEffect(() => {
+    let cancelled = false;
+    setWeeks(null);
+    setLoadError("");
+    const read = (period) => adminFetch(`/admin/timetracking/technicians/${tech.id}/earnings?period=${period}`);
+    Promise.all([read("this-week"), read("last-week")])
+      .then((both) => {
+        if (!cancelled) setWeeks(both);
+      })
+      .catch((e) => {
+        if (cancelled) return;
+        const msg = errMessage(e);
+        setLoadError(msg);
+        showToastRef.current("Earnings failed: " + msg);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [tech.id, attempt]);
+  const defaultRate = weeks?.[0]?.payRateSource === "default" ? weeks[0].payRate : null;
+  return (
+    <UiSurface density="comfortable">
+      {/* A card at every width: two short weeks would leave a phone-sized sheet mostly empty. */}
+      <Dialog open size="sm" onClose={onClose}>
+        <DialogHeader>
+          <DialogTitle>Earnings for {tech.name}</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="grid gap-6">
+          {!weeks && !loadError && <p role="status" className="m-0 text-ui-body text-ink-secondary">Loading earnings…</p>}
+          {loadError && (
+            <div role="alert" className="grid justify-items-start gap-3">
+              <p className="m-0 text-ui-body text-alert-fg">Could not load earnings: {loadError}</p>
+              <Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>
+            </div>
+          )}
+          {weeks && (
+            <>
+              <EarningsWeek label="This week" week={weeks[0]} />
+              <EarningsWeek label="Last week" week={weeks[1]} />
+            </>
+          )}
+          {defaultRate != null && (
+            <p className="m-0 text-ui-body text-warn-fg">No pay rate set: these use the default {fmt(defaultRate)}/hr. Set one with Edit.</p>
+          )}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>Close</Button>
         </DialogFooter>
       </Dialog>
     </UiSurface>
