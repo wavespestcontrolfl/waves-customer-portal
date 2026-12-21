@@ -3597,12 +3597,12 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
       setDirection("add");
       setFundKind("prepayment");
       setMethod("cash");
+      if (onChanged) onChanged(); // the record's after-save refresh: success only
     } catch (e) {
       setErr(e.message || "Failed to update credit");
     } finally {
       setSaving(false);
       load(); // after a refusal too: a repeat save then shows the credit it booked
-      if (onChanged) onChanged();
     }
   };
 

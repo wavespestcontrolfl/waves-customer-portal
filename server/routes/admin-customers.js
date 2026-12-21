@@ -3245,7 +3245,7 @@ router.put('/:id/contact-access', requireAdmin, async (req, res, next) => {
     if (outcome.status !== 200) return res.status(outcome.status).json(outcome.body);
     // Email the holder when full access is new (or was lapsed), not on a
     // repeat save of a grant the contact already holds.
-    if (outcome.plan.nextLevel === 'full_access' && outcome.plan.previousLevel !== 'full_access') {
+    if (outcome.plan.nextLevel === 'full_access' && !outcome.plan.hadLiveGrant) {
       void ContactGrants.notifyHolderOfContactAction({
         customer: outcome.customer,
         contact: outcome.plan.slot,

@@ -527,6 +527,7 @@ describe('Admin Customer 360 contact access update helper', () => {
       adminUserId: ADMIN_ID,
     });
     expect(granted.nextLevel).toBe('full_access');
+    expect(granted.hadLiveGrant).toBe(false);
     expect(granted.prefs.admin_verified_login_phone_keys).toContain('9415550199');
     expect(granted.prefs.contact_access_grants['9415550199'].granted_by).toBe('admin');
     expect(granted.prefs.contact_access_grants['9415550199'].verification_method).toBe('primary_email_reply');
@@ -547,6 +548,13 @@ describe('Admin Customer 360 contact access update helper', () => {
     expect(unconsentedGrant.prefs.unconsented_slot_phone_keys).toEqual(['9415550199']);
     expect(unconsentedGrant.prefs.admin_verified_login_phone_keys).toContain('9415550199');
     expect(unconsentedGrant.consentPatch).toBeUndefined();
+
+    // Saving full access again over a live stored grant: the route sends no second holder email.
+    const regranted = ContactGrants.buildAdminContactAccessUpdate(
+      { ...tables.customers[0], service_preferences: granted.prefs },
+      { phone: '+19415550199', accessLevel: 'full_access', verificationMethod: 'call_back', note: 'Called again', adminUserId: ADMIN_ID },
+    );
+    expect(regranted.hadLiveGrant).toBe(true);
 
     const downgraded = ContactGrants.buildAdminContactAccessUpdate(
       { ...tables.customers[0], service_preferences: granted.prefs },

@@ -104,11 +104,14 @@ async function postCreditMovement({
     if (refuseRecentDuplicate) {
       // One credit form saved twice (two devices, or a retry after a slow
       // network) books once. The customer row lock above orders racing
-      // saves, so the later one sees the earlier one's committed row.
+      // saves, so the later one sees the earlier one's committed row. Both
+      // sides read the wall clock (the guarded insert stamps
+      // clock_timestamp() below), so a long wait for the lock cannot push
+      // the earlier row out of the window.
       const duplicate = await t('customer_credit_ledger')
         .where({ customer_id: customerId, delta: amount, source })
         .whereRaw('note IS NOT DISTINCT FROM ?', [storedNote])
-        .whereRaw("created_at > now() - interval '2 minutes'")
+        .whereRaw("created_at > clock_timestamp() - interval '2 minutes'")
         .first('id');
       if (duplicate) {
         const err = new Error('This same credit was booked less than 2 minutes ago, so it was not booked again. To add a second one, change the note and save.');
@@ -155,7 +158,7 @@ async function postCreditMovement({
       // an event it actually followed. These writers all hold the
       // customer row FOR UPDATE at insert, so clock_timestamp() taken
       // here is strictly ordered by lock acquisition = true event order.
-      ...(stampInsertOrder ? { created_at: t.raw('clock_timestamp()') } : {}),
+      ...((stampInsertOrder || refuseRecentDuplicate) ? { created_at: t.raw('clock_timestamp()') } : {}),
     }).returning('*');
 
     return { balanceAfter, entry };

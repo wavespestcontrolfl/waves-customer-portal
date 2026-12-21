@@ -101,6 +101,20 @@ postgres('office credit form books one credit per save (real Postgres)', () => {
     expect(await balance(id)).toBe(50);
   });
 
+  test('a guarded credit is stamped when it is written, not when its transaction began', async () => {
+    const id = await makeCustomer();
+    const { entry, began } = await db.transaction(async (trx) => {
+      const { rows: [{ now: txStart }] } = await trx.raw('select now() as now');
+      await trx.raw('select pg_sleep(1.2)');
+      const result = await CustomerCredit.postCreditMovement({
+        customerId: id, delta: 25, source: 'manual', note: 'goodwill · Missed visit', createdBy: 'Office Fixture', refuseRecentDuplicate: true,
+      }, trx);
+      return { entry: result.entry, began: txStart };
+    });
+    // A save that waited long for the customer lock still lands inside the next save's window.
+    expect(new Date(entry.created_at) - new Date(began)).toBeGreaterThanOrEqual(1000);
+  });
+
   test('other credit writers keep booking repeats: the guard is opt-in', async () => {
     const id = await makeCustomer();
     await formSave(id, { refuseRecentDuplicate: false });
