@@ -1279,11 +1279,13 @@ const DISCARD_REPORT = "Discard unsaved report edits?";
 
 export default function ProjectsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialProjectId = searchParams.get("projectId");
+  // The open report lives only in the address. A deep link opens its report even when the list does not
+  // hold it (ProjectDetail loads it and shows its own error), and a list reload cannot reopen an earlier
+  // report while an address update is still on its way.
+  const selectedId = searchParams.get("projectId");
   // null until the first answer.
   const [projects, setProjects] = useState(readCachedProjectsList);
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState(null);
   // ProjectDetail's onDirtyChange: the open report holds unsaved field or
   // photo caption edits.
   const [editorDirty, setEditorDirty] = useState(false);
@@ -1320,19 +1322,6 @@ export default function ProjectsPage() {
     loadProjects();
   }, [loadProjects]);
 
-  // A deep link opens its report by id even when the list does not hold it: ProjectDetail loads the report
-  // itself and shows its own error when the id is missing or not reachable.
-  useEffect(() => {
-    if (!initialProjectId) {
-      setSelectedId(null);
-      return;
-    }
-    const match = (projects || []).find(
-      (project) => String(project.id) === String(initialProjectId),
-    );
-    setSelectedId(match?.id ?? initialProjectId);
-  }, [initialProjectId, projects]);
-
   const mayLeaveReport = useCallback(
     async () => !editorDirty || confirmAsk(DISCARD_REPORT, { confirmLabel: "Discard edits" }),
     [confirmAsk, editorDirty],
@@ -1345,7 +1334,6 @@ export default function ProjectsPage() {
       const next = new URLSearchParams(searchParams);
       next.set("projectId", String(projectId));
       setSearchParams(next);
-      setSelectedId(projectId);
     },
     [mayLeaveReport, searchParams, selectedId, setSearchParams],
   );
@@ -1355,7 +1343,6 @@ export default function ProjectsPage() {
     const next = new URLSearchParams(searchParams);
     next.delete("projectId");
     setSearchParams(next, { replace: true });
-    setSelectedId(null);
   }, [mayLeaveReport, searchParams, setSearchParams]);
 
   // While the open report holds unsaved edits, every way off it asks first. A link or history entry
