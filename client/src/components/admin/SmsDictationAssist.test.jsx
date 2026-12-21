@@ -402,4 +402,61 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Insert recording' }));
     await waitFor(() => expect(textarea).toHaveValue('Hello world — manual edit delayed dictated words'));
   });
+
+  test('excludes programmatic composer automation (links/translations) from outcome editDistance while counting typed edits', async () => {
+    localStorage.setItem('waves_admin_token', 'staff-jwt');
+    const fetchMock = vi.fn(async () => ({ ok: true, status: 204 }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    function AutomationHarness() {
+      const [msgBody, setMsgBody] = useState('');
+      const smsComposerRef = useRef(null);
+      const dict = useSmsComposerDictation({
+        selectedCustomerId: 'cust-1',
+        toNumber: '+19415550100',
+        msgBody,
+        smsComposerRef,
+        setMsgBody,
+      });
+      return (
+        <div>
+          <textarea
+            ref={smsComposerRef}
+            aria-label="SMS body"
+            value={msgBody}
+            onChange={(e) => { setMsgBody(e.target.value); dict.clearTransient(); }}
+          />
+          <button type="button" onClick={() => setMsgBody((b) => `${b}\n\nReschedule here: https://example.com/r/abc`)}>
+            Insert Link
+          </button>
+          <button type="button" onClick={() => dict.markSubmitted(msgBody.trim())}>Send</button>
+          <SmsDictationAssist dict={dict} />
+        </div>
+      );
+    }
+
+    render(<AutomationHarness />);
+    const textarea = screen.getByLabelText('SMS body');
+    await waitFor(() => expect(typeof lastTranscriptCallback).toBe('function'));
+    lastTranscriptCallback('See you Friday at 2 PM.');
+    await waitFor(() => expect(textarea).toHaveValue('See you Friday at 2 PM.'));
+
+    // Programmatic link insertion does NOT call clearTransient -> must count as 0 human editDistance.
+    fireEvent.click(screen.getByRole('button', { name: 'Insert Link' }));
+    await waitFor(() => expect(textarea.value).toContain('https://example.com/r/abc'));
+
+    // Now make a 1-char human edit ("2 PM." -> "3 PM.") through textarea onChange.
+    fireEvent.change(textarea, { target: { value: textarea.value.replace('2 PM.', '3 PM.') } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    const [url, opts] = fetchMock.mock.calls[0];
+    expect(url).toBe('/api/tech/dictation/outcome');
+    expect(JSON.parse(opts.body)).toMatchObject({
+      surface: 'sms',
+      action: 'submitted',
+      clips: 1,
+      editDistance: 1,
+    });
+  });
 });

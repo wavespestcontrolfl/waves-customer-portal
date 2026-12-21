@@ -19778,6 +19778,27 @@
       "status": "unmapped"
     },
     {
+      "id": "7aac1a1501037a7a147b90d6",
+      "module": "NewCustomerDialog.jsx",
+      "ui": {
+        "file": "client/src/components/admin/NewCustomerDialog.jsx",
+        "line": 148,
+        "handler": "save"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": "/admin/customers",
+        "resolution": "literal_or_template"
+      },
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "PlrzllaL_mRvNj7fnEOTv_2viHlzr8shqzs1TwUSX9w",
+      "exception": {
+        "review": "Customers admin audit, 2026-12-19: one New customer form for phone and desktop; compared with submitCustomer (row 744567f598aa532ee2c2b990) and the phone sheet (row 39f3e31255e020bce29dbbf2).",
+        "reason": "Existing admin-only POST /admin/customers request, moved from CustomersPageV2.jsx into its own file. Same endpoint, fields, permission and effect; the phone form now sends it too, in place of POST /admin/customers/quick-add. Intelligence Bar support remains unverified; this exception covers only the moved UI request."
+      },
+      "supersedes": "744567f598aa532ee2c2b990"
+    },
+    {
       "id": "744ba14d24f46726e4a400ae",
       "module": "shared admin",
       "ui": {
