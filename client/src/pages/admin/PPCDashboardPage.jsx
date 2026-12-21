@@ -398,6 +398,7 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
     return (
       <div className="flex flex-col gap-4">
         <SyncHealthNotice loadErrors={loadErrors} syncs={syncStatus} />
+        <AdsResultsCard />
         {!loadErrors.includes("campaigns") && (
           <UiCard className="p-8 text-center flex flex-col gap-2">
             <div className="text-18 font-medium text-ink-primary">No Campaigns Yet</div>
