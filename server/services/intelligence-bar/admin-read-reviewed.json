@@ -1812,7 +1812,7 @@
     },
     {
       "endpoint": "/admin/payers",
-      "reviewed": "Handler + PayerService.listPayers (payer.js): select * from payers (no credential column in the table: names, AP contact, billing address, terms, tax-exempt cert number, Stripe customer id), limit 500; read end to end.",
+      "reviewed": "Handler + PayerService.listPayers (payer.js): select * from payers (no credential column in the table: names, AP contact, billing address, terms, tax-exempt cert number, Stripe customer id), active payers first, then by name; 100 rows (the route passes no limit; the cap is 500); read end to end. Re-read 2026-12-21 after the order change.",
       "scope": "broad",
       "query": [
         "includeInactive",
@@ -1823,7 +1823,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "540cc69b1344a9c1c68abfa6e2362e40"
+      "hash": "bd82c9beafeaaead1c8c4d6410e2b3d7"
     },
     {
       "endpoint": "/admin/payers/:id",

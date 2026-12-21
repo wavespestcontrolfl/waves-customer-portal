@@ -1,27 +1,37 @@
 // Payers audit (owner 2026-12-19 admin audit program): the Payers screen now
 // loads inactive payers too, so the list must put active payers first. The row
 // cap then drops inactive payers before any active one.
+// Every write runs in a transaction that is rolled back. Synthetic payers only.
+// Skips without DATABASE_URL (CI runs it against the migrated database).
+const SKIP = !process.env.DATABASE_URL;
+
+jest.mock('../models/db', () => {
+  const db = (...args) => mockPg(...args);
+  db.raw = (...args) => mockPg.raw(...args);
+  return db;
+});
+
+const knex = require('knex');
 const { randomUUID } = require('crypto');
-const db = require('../models/db');
 const PayerService = require('../services/payer');
 
-const url = process.env.DATABASE_URL ? new URL(process.env.DATABASE_URL) : null;
-const usable = url && (/^\/waves_qa_[a-f0-9]{32}$/.test(url.pathname)
-  || (process.env.CI === 'true' && ['localhost', '127.0.0.1'].includes(url.hostname) && url.pathname === '/waves_test'));
+const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(30000);
+let database;
+let mockPg;
 
-(usable ? describe : describe.skip)('PayerService.listPayers order (real PG)', () => {
-  const tag = randomUUID().slice(0, 8);
-  const ids = [];
-  afterAll(async () => {
-    if (ids.length) await db('payers').whereIn('id', ids).del();
-    await db.destroy();
+describeDb('PayerService.listPayers order (real PG)', () => {
+  beforeAll(() => {
+    database = knex({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
   });
+  beforeEach(async () => { mockPg = await database.transaction(); });
+  afterEach(async () => { await mockPg.rollback(); });
+  afterAll(async () => { await database.destroy(); });
 
   test('lists active payers first, then inactive ones, each by name', async () => {
+    const tag = randomUUID().slice(0, 8);
     for (const [name, active] of [[`Alpha ${tag}`, false], [`Bravo ${tag}`, true], [`Charlie ${tag}`, true]]) {
-      const [row] = await db('payers').insert({ display_name: name, ap_email: `${randomUUID()}@example.invalid`, active }).returning('id');
-      ids.push(row.id);
+      await mockPg('payers').insert({ display_name: name, ap_email: `${randomUUID()}@example.invalid`, active });
     }
     const all = await PayerService.listPayers({ search: tag, includeInactive: true });
     expect(all.map((p) => p.display_name)).toEqual([`Bravo ${tag}`, `Charlie ${tag}`, `Alpha ${tag}`]);
