@@ -118,5 +118,30 @@ describe('Lawn report data-accuracy fixes (2026-12-04)', () => {
       const fix = reconcileLawnReport({ data: { lawnAssessment: healthyAssessment, summary: '' }, reportV2 });
       expect(fix.warnings.map((w) => w.code)).not.toContain('todays_result_overclaims_clear');
     });
+
+    test('strips generic seasonal filler from todaysResult on both clean and issue visits and personalizes with known grass type', () => {
+      const stAugClean = {
+        scores: { turfDensity: 81, weedSuppression: 93, colorHealth: 85, fungusControl: 95, stressDamage: 83, overallScore: 85 },
+        turfProfile: { grassType: 'st_augustine' },
+      };
+      const cleanReport = buildLawnReportV2({ lawnAssessment: stAugClean });
+      const cleanFix = reconcileLawnReport({
+        data: { lawnAssessment: stAugClean, summary: 'Today we applied a feeding, which fits the winter season.' },
+        reportV2: cleanReport,
+      });
+      expect(cleanFix.todaysResult).toBe('Today we applied a feeding to your St. Augustine lawn.');
+
+      const unknownGrassFix = reconcileLawnReport({
+        data: { lawnAssessment: { scores: stAugClean.scores }, summary: 'Today we applied a feeding and weed control, which fits the winter season.' },
+        reportV2: buildLawnReportV2({ lawnAssessment: { scores: stAugClean.scores } }),
+      });
+      expect(unknownGrassFix.todaysResult).toBe('Today we applied a feeding and weed control.');
+
+      const issueWithFiller = reconcileLawnReport({
+        data: { lawnAssessment: { ...issueAssessment, turfProfile: { grassType: 'zoysia' } }, summary: 'Today we applied weed control, which fits the fall season.' },
+        reportV2: buildLawnReportV2({ lawnAssessment: issueAssessment }),
+      });
+      expect(issueWithFiller.todaysResult).toBe('Today we applied weed control to your Zoysia lawn.');
+    });
   });
 });

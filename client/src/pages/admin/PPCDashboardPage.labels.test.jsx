@@ -132,3 +132,17 @@ it("keeps 30-day service and city breakdowns collapsed by default with platform-
   expect(screen.queryByText("Google value")).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
+
+it("shows Base/Spent/Stop budget mode badges and decoded channel subtitle on Dashboard campaign rows", async () => {
+  mount([
+    campaign({ id: 1, campaign_name: "Search A", budget_mode: "stop", campaign_type: "2", target_area: null }),
+    campaign({ id: 2, campaign_name: "Search B", budget_mode: "spent", campaign_type: "OUTCOME_LEADS", target_area: "Venice" }),
+    campaign({ id: 3, campaign_name: "Search C", budget_mode: "base", campaign_type: "11", target_area: "Bradenton" }),
+  ]);
+  expect(await screen.findByText("Stop")).toBeInTheDocument();
+  expect(screen.getByText("Spent")).toBeInTheDocument();
+  expect(screen.getByText("Base")).toBeInTheDocument();
+  expect(screen.getByText("Search")).toBeInTheDocument();
+  expect(screen.getByText("Venice · OUTCOME_LEADS")).toBeInTheDocument();
+  expect(screen.getByText("Bradenton · Local Services")).toBeInTheDocument();
+});

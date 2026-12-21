@@ -77,7 +77,8 @@ describe('GlassesStatusPill', () => {
     fireEvent.click(screen.getByRole('button', { name: /720p POV Clip/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Stop Clip/i })).toBeTruthy());
 
-    fireEvent.click(screen.getByRole('button', { name: /Mark In Truck Case/i }));
+    expect(screen.getByRole('group', { name: 'Glasses actions' }).querySelector('button').textContent).toContain('Stop Clip');
+    fireEvent.click(screen.getByRole('button', { name: /Mark In Truck Case/i, pressed: false }));
     expect(posted.some((m) => m.type === 'glassesSetInCase' && m.inCase === true)).toBe(true);
   });
 });

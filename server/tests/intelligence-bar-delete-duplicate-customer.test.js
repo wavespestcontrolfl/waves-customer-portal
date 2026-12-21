@@ -353,7 +353,7 @@ describe('refuses any record that is not empty, naming what it found and pointin
   // Every table the merge reader (previewMergeEffects) excludes is counted by
   // this check itself, read from the engine's own REPOINT_EXCLUDED_TABLES.
   const { REPOINT_EXCLUDED_TABLES } = jest.requireActual('../services/customer-dedupe');
-  test('the real exclusion list covers plan rates, credits, location reviews, merge journal, dismissals and the every-visit text list', () => {
+  test('the real exclusion list covers plan rates, plan price history, credits, location reviews, merge journal, dismissals and the every-visit text list', () => {
     expect([...REPOINT_EXCLUDED_TABLES].sort()).toEqual([
       'call_email_spelling_retries',
       'customer_duplicate_dismissals',
@@ -361,6 +361,7 @@ describe('refuses any record that is not empty, naming what it found and pointin
       'customer_geocode_reviews',
       'customer_merge_journal',
       'customer_plan_rates',
+      'customer_plan_snapshots',
       'customer_reminder_contacts',
       'field_credit_allocations',
       'neighborhood_access_filings',
