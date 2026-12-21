@@ -47,10 +47,11 @@ describe('LawnPhotoStrip with a photo set', () => {
     expect(printed.container.querySelectorAll('img')).toHaveLength(SET.length);
   });
 
-  it('keeps the technician notes beside the set', () => {
-    render(<LawnPhotoStrip photoSet={SET} summary="A few thin tan patches." lead />);
-    expect(screen.getByText('Technician notes')).toBeInTheDocument();
+  it('shows the photo summary openly beside the set without a collapsed drawer', () => {
+    const { container } = render(<LawnPhotoStrip photoSet={SET} summary="A few thin tan patches." lead />);
     expect(screen.getByText('A few thin tan patches.')).toBeInTheDocument();
+    expect(screen.queryByText('Technician notes')).toBeNull();
+    expect(container.querySelector('details')).toBeNull();
   });
 
   it('captions are at least 14px', () => {
