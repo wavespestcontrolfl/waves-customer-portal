@@ -961,8 +961,7 @@ export default function App() {
               <Route index element={<Suspense fallback={<RouteFallback label="Loading..." />}><TechHomePage /></Suspense>} />
               <Route path="tools" element={<Suspense fallback={<RouteFallback label="Loading tools…" />}><TechHomePage section="tools" /></Suspense>} />
               <Route path="more" element={<Suspense fallback={<RouteFallback label="Loading…" />}><TechHomePage section="more" /></Suspense>} />
-              {/* Field estimates use the canonical server-priced builder for admins;
-                  technicians stay in /admin/today instead of bouncing off admin-only /admin/pipeline. */}
+              {/* Field estimates use the canonical server-priced builder for admins; technicians stay in /admin/today instead of bouncing off admin-only /admin/pipeline. */}
               <Route path="estimate" element={<TodayEstimateRedirect />} />
               <Route path="protocols" element={<Suspense fallback={<RouteFallback label="Loading protocols..." />}><TechProtocolsPage /></Suspense>} />
               <Route path="reference" element={<Suspense fallback={<RouteFallback label="Loading field reference…" />}><TechFieldReferencePage /></Suspense>} />
