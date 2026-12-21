@@ -1,6 +1,6 @@
 import { forgetPhoneLists, switchPhoneTab } from "../hooks/usePhoneListReturn";
 import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming";
-import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
+import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, isSameStaffSessionRenewal, notifyServerLogout, releaseWebPushOnSignOut, subscribeAdminTokenRefresh } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
 /*
@@ -412,7 +412,7 @@ export default function AdminLayoutV2() {
   useEffect(() => {
     if (!sessionReady || !["admin", "technician"].includes(user?.role)) return undefined;
     const stopReader = prepareInAppReader();
-    const stopPush = registerInAppPush();
+    const stopPush = registerInAppPush({ subscribeAdminTokenRefresh, isSameStaffSessionRenewal });
     // The tap-to-save mint is admin-only on the server.
     const stopSaveCard = user.role === "admin" ? registerSaveCardRelay() : () => {};
     return () => {
