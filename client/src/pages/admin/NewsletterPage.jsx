@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/pages/admin/NewsletterPage.jsx
 //
 // Top-level newsletter dashboard — first-class admin page under the
@@ -331,7 +332,7 @@ function ManageTile({ icon: Icon, title, body, onClick }) {
   );
 }
 function PostStatusBadge({ status }) {
-  if (status === "sent") return <Badge tone="strong">Sent</Badge>;
+  if (status === "sent") return <Badge tone="accent">Sent</Badge>;
   if (status === "sending") return <Badge tone="neutral">Sending…</Badge>;
   if (status === "scheduled") return <Badge tone="neutral">Scheduled</Badge>;
   if (status === "failed") return <Badge tone="alert">Failed</Badge>;
@@ -621,19 +622,12 @@ function FreshnessBadge({ status }) {
   );
 }
 function AdminStatusBadge({ status }) {
-  const map = {
-    pending: "bg-zinc-200 text-zinc-600",
-    approved: "bg-zinc-800 text-white",
-    rejected: "bg-zinc-100 text-zinc-400 line-through",
-    featured: "bg-zinc-900 text-white",
-  };
+  const highlighted = status === "approved" || status === "featured";
   return (
-    <span
-      className={`inline-block px-1.5 py-0.5 rounded text-ui-body font-medium ${map[status] || "bg-zinc-100 text-zinc-500"}`}
-    >
+    <Badge tone={highlighted ? "accent" : "neutral"} className={status === "rejected" ? "line-through" : undefined}>
       {status === "featured" && "★ "}
       {status}
-    </span>
+    </Badge>
   );
 }
 // The bulk-action and merge routes refuse more ids than this per request.
