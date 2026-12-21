@@ -37,7 +37,72 @@ const { restockMeta } = require('./inventory-restock-queue');
 // (complete-scheduled-service.js notifyOfficeOfStockShortfalls) is keyed by product.
 const stockShortfallKey = (productId) => `stock-shortfall:${productId}`;
 const unverifiedArrivalKey = (productId) => `unverified-stock-arrival:${productId}`;
+const techRestockAskKey = (requestId) => `tech-restock-ask:${requestId}`;
 const NON_CHEMICAL_CATEGORIES = new Set(['equipment', 'supply', 'supplies', 'trap', 'monitoring', 'ppe', 'tool', 'rodent_trap', 'termite monitoring']);
+
+function cleanAlertWord(value, fallback = '') {
+  return String(value || fallback)
+    .replace(/_/g, ' ')
+    .replace(/!/g, '')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/([.?!])\s+(?=[A-Z])/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function firstNameOf(value, fallback = 'A tech') {
+  const first = cleanAlertWord(value).split(/\s+/).filter(Boolean)[0];
+  return first || fallback;
+}
+
+// One in-app admin bell notice per new technician ask on the Order screen.
+// Runs in a savepoint on the caller's transaction so it commits atomically with
+// the request row (link never 404s) and never rolls back the ask if the alert fails.
+// No SMS, no email, no phone banner.
+async function notifyTechRestockAsk(trx, request, product, { actorName } = {}) {
+  if (!request?.id || !product?.id) return null;
+  const dedupeKey = techRestockAskKey(request.id);
+  const { raiseAdminAlert, cutAtWord, MAX_HEADLINE_CHARS, MAX_WHY_CHARS } = require('./admin-alert-compose');
+  const who = firstNameOf(actorName || request.created_by_name);
+  const prodName = cleanAlertWord(product.display_name || product.name, 'a product');
+  const amount = cleanAlertWord(require('./inventory-order-sizes').orderAmountText(request.requested_quantity, request.unit, product), 'more');
+  const action = cutAtWord(`${who} asked for ${prodName}`, MAX_HEADLINE_CHARS - 'Inventory — '.length);
+  const why = cutAtWord(`${who} asked for ${amount} of ${prodName}.`, MAX_WHY_CHARS);
+  try {
+    return await trx.transaction((sp) => raiseAdminAlert('alert', {
+      area: 'Inventory',
+      action,
+      why,
+      severity: 'needs-you',
+      who: 'person',
+      subject: { type: 'check', id: dedupeKey },
+      link: `/admin/inventory?tab=restock&requestId=${request.id}`,
+      doneWhen: 'restock_request_closed',
+    }, {
+      bell: true,
+      dedupeKey,
+      trx: sp,
+      metadata: { productId: product.id, restockRequestId: request.id, dedupeKey },
+    }));
+  } catch (err) {
+    require('./logger').error(`[inventory] tech restock ask bell failed (non-blocking): ${err.message}`);
+    return null;
+  }
+}
+
+async function closeTechRestockAskBell(trx, requestId, resolution = 'Restock request handled') {
+  if (!requestId) return;
+  try {
+    await trx.transaction((sp) => require('./admin-alert-episodes').closeAdminAlertKeys(
+      sp,
+      [techRestockAskKey(requestId)],
+      'restock_request_closed',
+      { resolution },
+    ));
+  } catch (err) {
+    require('./logger').error(`[inventory] tech restock ask bell close failed (non-blocking): ${err.message}`);
+  }
+}
 
 // Warning-only admin alert when an unverified chemical moves from <=0/untracked to >0 stock (owner ruling 2026-12-19).
 // Runs inside a savepoint so a failed notification never rolls back the inventory movement.
@@ -510,13 +575,22 @@ async function previewRestockRequest(productId, raw, options = {}) {
   return requestPreview(await loadProduct(productId), input, options);
 }
 
+function assertSavedRestockMatches(saved, productId, plan) {
+  if (!saved || saved.product_id !== productId || saved.status !== 'open'
+    || numberOrNull(saved.requested_quantity) !== plan.requested_quantity || saved.unit !== plan.unit) {
+    throw inventoryError('Saved restock request did not match the request', 409, 'verification_failed');
+  }
+}
+
 async function createRestockRequest(productId, raw, options = {}) {
   const input = validated(requestSchema, raw);
   return db.transaction(async trx => {
     const product = await loadProduct(productId, trx, true);
     assertVersion(requestPreview(product, input, options)._version, options.expectedVersion);
     await require('./procurement/order-dispatch').assertNoLiveAutoOrder(trx, productId);
-    const existing = await findLiveRestockRequest(trx, productId);
+    const existing = await findLiveRestockRequest(trx, productId, {
+      preferActorId: input.allowDuplicate !== true ? (options.actorId || null) : null,
+    });
     if (existing && (input.allowDuplicate !== true || existing.source === AUTO_REORDER_SOURCE)) {
       return { success: true, existing: true, restockRequest: existing,
         verification: { persisted: true, request_id: existing.id, product_id: productId, existing: true }, href: `/admin/inventory?tab=restock&requestId=${existing.id}` };
@@ -528,9 +602,9 @@ async function createRestockRequest(productId, raw, options = {}) {
     }).returning('*');
     const saved = request?.id && await trx('product_restock_requests').where({ id: request.id })
       .select('*', trx.raw('needed_by::text as needed_by')).first();
-    if (!saved || saved.product_id !== productId || saved.status !== 'open'
-      || numberOrNull(saved.requested_quantity) !== plan.requested_quantity || saved.unit !== plan.unit) {
-      throw inventoryError('Saved restock request did not match the request', 409, 'verification_failed');
+    assertSavedRestockMatches(saved, productId, plan);
+    if (options.notifyAdminOnTechAsk === true) {
+      await notifyTechRestockAsk(trx, saved, product, { actorName: options.actorName });
     }
     return { success: true, existing: false, restockRequest: saved,
       verification: { persisted: true, request_id: saved.id, product_id: productId, fields_match: true }, href: `/admin/inventory?tab=restock&requestId=${saved.id}` };
@@ -870,6 +944,7 @@ async function updateRestockRequest(requestId, raw, options = {}) {
     }).returning('*');
     if (updated?.status !== preview.new_status) throw inventoryError('Restock status did not persist', 409, 'verification_failed');
     await dispatch.settleRequestLedgerBells(trx, requestId);
+    await closeTechRestockAskBell(trx, requestId, `Request ${preview.new_status}`);
     return { success: true, request: updated, ...(movement ? { movement } : {}),
       verification: { persisted: true, request_id: requestId, product_id: product.id, status_match: true,
         ...(movement ? { movement_id: movement.id, stock_match: true } : {}) }, href: `/admin/inventory?tab=restock&requestId=${requestId}` };
@@ -880,4 +955,5 @@ module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnic
   previewRestockRequest, createRestockRequest,
   previewRestockAction, updateRestockRequest, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
-  clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey };
+  clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
+  techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell };

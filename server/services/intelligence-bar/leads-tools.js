@@ -37,7 +37,7 @@ const CLOSED_STATUSES = ['won', 'lost', 'disqualified', 'duplicate', 'unresponsi
 const LEADS_TOOLS = [
   {
     name: 'get_lead_overview',
-    description: `Get lead pipeline overview: total leads, active/won/lost counts, conversion rate, avg response time, cost per acquisition, ROI.
+    description: `Get lead pipeline overview: total leads, active/won/lost counts, conversion rate, avg response time, and the cost to win a customer (all paid marketing in the last 90 days over the customers it won).
 Use for: "how's the pipeline?", "lead conversion rate this month?", "how many active leads?"`,
     input_schema: {
       type: 'object',
@@ -220,9 +220,17 @@ async function getLeadOverview(days) {
   const revenue = leads.filter(l => l.status === 'won')
     .reduce((s, l) => s + parseFloat(l.initial_service_value || 0) + parseFloat(l.monthly_value || 0) * 12, 0);
 
-  // Cost data
-  const costs = await db('lead_source_costs').where('month', '>=', since).sum('cost_amount as total').first().catch(() => ({ total: 0 }));
-  const totalCost = parseFloat(costs?.total || 0);
+  // Cost to win a customer: the scorecard's one figure, all paid marketing in the last 90 days
+  // over the customers it won (owner 2026-12-20), whatever `days` asks. Null when unreadable.
+  const costToWin = await require('../../routes/admin-ads').capitalAllocationFor('quarter')
+    .then(({ headline: h }) => ({
+      amount: h.blendedCac,
+      paid_marketing_spend: h.paidSpend,
+      customers_won_by_paid_marketing: h.blendedCustomers,
+      lifetime_value_to_cost: h.blendedLtvCac,
+      basis: 'all paid marketing in the last 90 days, over the customers it won',
+    }))
+    .catch(() => null);
 
   return {
     period_days: days,
@@ -233,10 +241,8 @@ async function getLeadOverview(days) {
     unresponsive,
     conversion_rate: total > 0 ? Math.round(won / total * 1000) / 10 : 0,
     avg_response_minutes: avgResponseMinutes,
-    total_cost: Math.round(totalCost),
-    cpa: won > 0 ? Math.round(totalCost / won) : null,
     estimated_annual_revenue: Math.round(revenue),
-    roi: totalCost > 0 ? Math.round((revenue - totalCost) / totalCost * 100) : null,
+    cost_to_win_a_customer: costToWin,
   };
 }
 

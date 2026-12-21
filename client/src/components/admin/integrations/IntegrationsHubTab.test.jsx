@@ -502,6 +502,81 @@ describe("IntegrationsHubTab", () => {
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === "/api/bouncie/auth?format=json")).toBe(true));
   });
 
+  it("renders Step 2B Infra & Mobile categories, Apple Wallet expiry, and syncOnly SAM.gov / Perplexity cards", async () => {
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+    overrides["/admin/integrations/health"] = () => jsonResp({
+      integrations: [
+        ...SAMPLE_INTEGRATIONS,
+        {
+          id: "railway",
+          category: "Infrastructure",
+          name: "Railway",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, children: [] },
+          env: [{ key: "RAILWAY_TOKEN", present: true, required: false }],
+          gates: [],
+        },
+        {
+          id: "apple_wallet",
+          category: "Mobile & Push",
+          name: "Apple Wallet Pass",
+          health: {
+            status: "expiring_soon",
+            label: "Expiring soon",
+            reason: "Apple Wallet Pass certificate expires in 14 days.",
+            lastCheckedAt: twoHoursAgo,
+            expiresAt: "2027-01-04T05:00:00.000Z",
+            children: [],
+          },
+          env: [{ key: "PASS_SIGNER_CERT_B64", present: true, required: true }],
+          gates: [],
+        },
+        {
+          id: "sam_gov",
+          category: "Data & Research",
+          name: "SAM.gov",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, checkMode: "sync", children: [] },
+          env: [{ key: "SAM_GOV_API_KEY", present: true, required: true }],
+          gates: [],
+        },
+        {
+          id: "perplexity",
+          category: "AI Providers",
+          name: "Perplexity",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, checkMode: "sync", children: [] },
+          env: [{ key: "PERPLEXITY_API_KEY", present: true, required: true }],
+          gates: [],
+        },
+      ],
+    });
+
+    mountHub();
+    expect(await screen.findByText("Railway")).toBeInTheDocument();
+    expect(screen.getByText("Apple Wallet Pass")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Infra" }));
+    expect(screen.getByText("Railway")).toBeInTheDocument();
+    expect(screen.queryByText("Apple Wallet Pass")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
+    expect(screen.getByText("Apple Wallet Pass")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Apple Wallet Pass"));
+    const walletDialog = screen.getByRole("dialog", { name: "Apple Wallet Pass details" });
+    expect(within(walletDialog).getByText("Current access token expires 1/4/2027.")).toBeInTheDocument();
+    fireEvent.click(within(walletDialog).getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "All" }));
+    fireEvent.click(screen.getByText("SAM.gov"));
+    const samDialog = screen.getByRole("dialog", { name: "SAM.gov details" });
+    expect(within(samDialog).getByText(/Last run status only\. No live ping runs on check\./)).toBeInTheDocument();
+    expect(within(samDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+    fireEvent.click(within(samDialog).getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByText("Perplexity"));
+    const pplxDialog = screen.getByRole("dialog", { name: "Perplexity details" });
+    expect(within(pplxDialog).getByText(/Last run status only\. No live ping runs on check\./)).toBeInTheDocument();
+    expect(within(pplxDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+  });
+
   it("redirects to /admin/login preserving ?next= on 401", async () => {
     const removeItem = vi.fn();
     vi.stubGlobal("localStorage", { getItem: () => "expired-jwt", removeItem, length: 0, key: () => null });

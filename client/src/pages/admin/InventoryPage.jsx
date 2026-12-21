@@ -22,9 +22,9 @@ import {
 } from "lucide-react";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
-import StickerMuleAutoOrderCard from "../../components/admin/StickerMuleAutoOrderCard";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
+import { OrderAddCard } from "./InventoryOrderSection";
 import "./inventoryCompact.css";
 import {
   ConfirmDeleteDialog,
@@ -120,7 +120,7 @@ const TAB_GROUPS = [
     key: "products",
     label: "Products",
     Icon: Package,
-    tabs: ["products"],
+    tabs: ["products", "restock"], // the shared list opens from any phone without a swipe
   },
   {
     key: "vendors",
@@ -132,7 +132,7 @@ const TAB_GROUPS = [
     key: "planning",
     label: "Planning",
     Icon: ShoppingCart,
-    tabs: ["forecast", "limits", "unit-review", "restock"],
+    tabs: ["forecast", "limits", "unit-review"],
   },
   {
     key: "content",
@@ -179,7 +179,7 @@ const LEAF_META = {
     Icon: ClipboardList,
   },
   restock: {
-    label: "Restock",
+    label: "Order",
     Icon: ShoppingCart,
   },
   registry: {
@@ -343,7 +343,7 @@ export default function InventoryPage() {
     if (key === "approvals" && stats?.approvals?.pending > 0)
       return `Approvals (${stats.approvals.pending})`;
     if (key === "restock" && stats?.restockRequests?.open > 0)
-      return `Restock (${stats.restockRequests.open})`;
+      return `Order (${stats.restockRequests.open})`;
     return LEAF_META[key].label;
   };
   return (
@@ -2219,27 +2219,24 @@ export function ProductsTab({
 // Presigned evidence URLs last 1 h server-side; treat them as stale 5 min early.
 const EVIDENCE_LINK_TTL_MS = 55 * 60 * 1000;
 
-const RESTOCK_VIEWS = [
-  ["active", "Open + Ordered"], ["open", "Open"], ["ordered", "Ordered"],
-  ["received", "Received"], ["cancelled", "Cancelled"], ["all", "All"],
-];
-
+// The Order tab: the shared list of what to buy, and the card that adds to it. The office sees and works the whole
+// list; a technician sees their own asks.
 function RestockRequestsTab({
   showToast,
   onUpdate,
-  canAuthor = false,
+  canAuthor,
   refreshId,
-  requestId = null,
+  requestId,
 }) {
   const [, setSearchParams] = useSearchParams();
 
-  const [requests, setRequests] = useState([]);
+  const [requests, setRequests] = useState(null); // null = this view has not loaded yet
+  const [usual, setUsual] = useState(null);
   const [ordersRefreshId, setOrdersRefreshId] = useState(0);
   const [status, setStatus] = useState("active");
   // Back may restore the pinned URL before React commits the intermediate
   // unpinned render. A saved request always includes its terminal state.
   const queueStatus = requestId ? "all" : status;
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const loadSequence = useRef(0);
   const [receivingId, setReceivingId] = useState("");
@@ -2293,19 +2290,19 @@ function RestockRequestsTab({
   };
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
-    setLoading(true);
     try {
-      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}`);
+      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}&includeUsual=1`);
       if (sequence !== loadSequence.current) return;
       setRequests(data.requests || []);
+      setUsual(data.usual || null);
       setLoadError(null);
     } catch (err) {
       if (sequence === loadSequence.current) setLoadError(err.message);
-    } finally {
-      if (sequence === loadSequence.current) setLoading(false);
     }
   }, [queueStatus, requestId]);
 
+  // Another view starts empty; a refresh of the same view keeps its lines on screen.
+  useEffect(() => { setRequests(null); }, [queueStatus, requestId]);
   useEffect(() => {
     void load();
     return () => {
@@ -2317,7 +2314,7 @@ function RestockRequestsTab({
   // Both end the request for good, so a slip of the thumb asks first.
   async function askThenEnd(request, action) {
     const [question, confirmLabel] = action === "cancel"
-      ? [`Cancel the restock request for ${request.productName}? It cannot be reopened.`, "Cancel request"]
+      ? [`Take ${request.productName} off the list? It cannot be reopened.`, "Not buying"]
       : [`Close the restock request for ${request.productName} as received? Stock does not change.`, "Close request"];
     if (await askFirst(question, { confirmLabel })) await runAction(request, action);
   }
@@ -2347,9 +2344,9 @@ function RestockRequestsTab({
       showToast(
         {
           receive: "Stock received.",
-          mark_ordered: "Marked ordered",
+          mark_ordered: "Marked as bought.",
           close_counted: "Closed. Stock was not changed.",
-          cancel: "Request cancelled",
+          cancel: "Taken off the list.",
         }[action],
       );
       setReceiveDrafts(({ [request.id]: _sent, ...others }) => others);
@@ -2373,125 +2370,67 @@ function RestockRequestsTab({
       setReceivingId("");
     }
   }
-  return (
-    <>
-      <Card className="p-4 mb-3">
-        <h2 className="inv-detail-title">Restock requests</h2>
-        {requestId ? (
-          <Button
-            variant="ghost"
-            className="w-full md:w-auto"
-            onClick={() => {
-              setSearchParams((params) => {
-                const next = new URLSearchParams(params);
-                next.delete("requestId");
-                return next;
-              });
-              setStatus("active");
-            }}
-          >
-            Show all requests
-          </Button>
-        ) : (
-          <div role="group" aria-label="Request status" className="inv-tabs-row u-scroll-strip mb-3">
-            {RESTOCK_VIEWS.map(([key, label]) => (
-              <CountTab key={key} label={label} active={status === key} onClick={() => setStatus(key)} />
-            ))}
-          </div>
-        )}
-      {loading ? (
-        <ActionFeedback>Loading restock requests...</ActionFeedback>
-      ) : loadError ? (
-        <LoadRetry what="restock requests" error={loadError} onRetry={load} />
-      ) : requests.length === 0 ? (
-        <div className="text-ink-secondary text-ui-body">
-          No restock requests in this view.
-        </div>
+  const onAdded = useCallback(() => {
+    setOrdersRefreshId((n) => n + 1);
+    onUpdate?.();
+  }, [onUpdate]);
+  const listTitle = canAuthor ? "To buy" : "My asks";
+  // What is still to buy comes first; a bought line stays below it until its stock is in.
+  const lines = [...(requests || [])].sort((a, b) => REQUEST_ORDER.indexOf(a.status) - REQUEST_ORDER.indexOf(b.status));
+  const list = (
+    <Card className="p-4 mb-3">
+      {requestId ? (
+        <Button
+          variant="ghost"
+          className="w-full md:w-auto"
+          onClick={() => {
+            setSearchParams((params) => {
+              const next = new URLSearchParams(params);
+              next.delete("requestId");
+              return next;
+            });
+            setStatus("active");
+          }}
+        >
+          Show all requests
+        </Button>
       ) : (
-        <div>
-          <Table layout="records" aria-label="Restock requests">
-            <THead>
-              <TR>
-                {["Product", "Need", "Source", "Status", "Receive"].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {requests.map((request) => {
-                const draft = receiveDrafts[request.id] || {};
-                return (
-                  <TR key={request.id}>
-                    <TD>
-                      <strong>{request.productName}</strong>
-                      <div className="text-ink-secondary text-ui-body">
-                        {request.productCategory || "Product"} · live stock{" "}
-                        {request.liveStock ?? "—"}{" "}
-                        {unitText(request.inventoryUnit || request.unit)}
-                      </div>
-                    </TD>
-                    <TD nums data-label="Need">
-                      <div>
-                      <strong>
-                        {request.requestedQuantity ?? "—"} {unitText(request.unit)}
-                      </strong>
-                      <div className="text-ink-secondary text-ui-body">
-                        Needed {formatETDateOnly(request.neededBy) || "as soon as possible"} ·{" "}
-                        {request.priority}
-                      </div>
-                      {request.vendor && (
-                        <div className="text-ink-secondary text-ui-body">
-                          Vendor: {request.vendor}
-                          {request.vendorSku
-                            ? ` · SKU ${request.vendorSku}`
-                            : ""}
-                        </div>
-                      )}
-                      {safeExternalHref(request.vendorProductUrl) && (
-                        <a
-                          href={safeExternalHref(request.vendorProductUrl)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-h-11 items-center text-ui-body underline underline-offset-2"
-                        >
-                          Open order page ↗
-                        </a>
-                      )}
-                      </div>
-                    </TD>
-                    <TD data-label="Source">
-                      <div>
-                      {request.customerName || (request.source === "auto_reorder" ? "Auto-reorder sweep" : request.source)}
-                      <div className="text-ink-secondary text-ui-body">
-                        {formatETDateOnly(request.scheduledDate) || formatETDate(request.createdAt)}{" "}
-                        · {request.serviceType || "inventory"}
-                      </div>
-                      <div className="text-ink-secondary text-ui-body">{request.reason}</div>
-                      </div>
-                    </TD>
-                    <RestockStatusCell
-                      request={request}
-                      canAuthor={canAuthor}
-                      evidence={evidence[request.id]}
-                      loadEvidence={loadEvidence}
-                    />
-                    <RestockActionCell
-                      request={request}
-                      draft={draft}
-                      setReceiveDrafts={setReceiveDrafts}
-                      receivingId={receivingId}
-                      runAction={runAction}
-                      askThenEnd={askThenEnd}
-                      canAuthor={canAuthor}
-                      onVendorCancel={setVendorCancelFor}
-                    />
-                  </TR>
-                );
-              })}
-            </TBody>
-          </Table>
+        <div role="group" aria-label="Request status" className="inv-tabs-row u-scroll-strip mb-1">
+          {[["active", listTitle], ["all", "All"]].map(([key, label]) => (
+            <CountTab key={key} label={label} active={status === key} onClick={() => setStatus(key)} />
+          ))}
         </div>
       )}
+      {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
+        : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
+          : !lines.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+      <ul className="m-0 list-none p-0" aria-label={listTitle}>
+        {lines.map((request) => (
+          <RestockRequestRow
+            key={request.id}
+            request={request}
+            startOpen={Boolean(requestId)}
+            draft={receiveDrafts[request.id] || {}}
+            setReceiveDrafts={setReceiveDrafts}
+            busy={receivingId === request.id}
+            runAction={runAction}
+            askThenEnd={askThenEnd}
+            canAuthor={canAuthor}
+            evidence={evidence[request.id]}
+            loadEvidence={loadEvidence}
+            onVendorCancel={setVendorCancelFor}
+          />
+        ))}
+      </ul>
+    </Card>
+  );
+  const add = !requestId && (
+    <OrderAddCard usual={usual} canAuthor={canAuthor} refreshKey={ordersRefreshId} onAdded={onAdded} showToast={showToast} />
+  );
+  return (
+    <>
+      {/* The office opens this at the store to read the list; a technician opens it to ask. */}
+      {canAuthor ? <>{list}{add}</> : <>{add}{list}</>}
       {confirmDialog}
       {alreadyCounted && (
         <AlreadyCountedDialog
@@ -2521,11 +2460,85 @@ function RestockRequestsTab({
           }}
         />
       )}
-      </Card>
-      {canAuthor && (
-        <StickerMuleAutoOrderCard showToast={showToast} refreshId={refreshId} ordersRefreshId={ordersRefreshId} />
-      )}
     </>
+  );
+}
+
+function emptyListText(canAuthor, requestId) {
+  if (requestId) return canAuthor ? "Request not found." : "This request is not in your list.";
+  return canAuthor ? "Nothing to buy." : "No asks yet.";
+}
+
+const REQUEST_STATE = { open: "Asked", ordered: "Bought", received: "Received", cancelled: "Not buying" };
+const REQUEST_ORDER = Object.keys(REQUEST_STATE);
+const shortDay = (value) => formatETDate(value, { month: "short", day: "numeric" });
+
+// "1 \u00d7 78 fl oz \u00b7 Matt \u00b7 Dec 21". A technician's list is all their own, so it carries no name.
+function requestSummary(request, canAuthor) {
+  const who = request.source === "auto_reorder" ? "Low-stock check" : String(request.createdByName || "Office").trim().split(/\s+/)[0];
+  return [request.amountText, canAuthor && who, request.createdAt && shortDay(request.createdAt)].filter(Boolean).join(" \u00b7 ");
+}
+
+// One line of the list: the product, how much and who asked, with the one usual action beside it. The office taps the
+// line for the rare ones (receive by hand, close, cancel); a technician's line has nothing more to open.
+function RestockRequestRow({
+  request, startOpen, draft, setReceiveDrafts, busy, runAction, askThenEnd,
+  canAuthor, evidence, loadEvidence, onVendorCancel,
+}) {
+  const [open, setOpen] = useState(startOpen);
+  const words = (
+    <span className="min-w-0">
+      <span className="block font-semibold line-clamp-2">{request.shortName || request.productName}</span>
+      <span className="block font-normal text-ink-secondary u-nums">{requestSummary(request, canAuthor)}</span>
+    </span>
+  );
+  const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
+  return (
+    <li className="inv-line items-center">
+      {canAuthor ? (
+        <button type="button" className="inv-row-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen((was) => !was)}>{words}</button>
+      ) : words}
+      {toBuy ? (
+        <Button variant="primary" disabled={busy} aria-label={`Bought ${request.shortName || request.productName}`} onClick={() => runAction(request, "mark_ordered")}>Bought</Button>
+      ) : (
+        <span className="text-ink-secondary">{REQUEST_STATE[request.status]}{request.boughtAt ? ` ${shortDay(request.boughtAt)}` : ""}</span>
+      )}
+      {canAuthor && open && (
+        <div className="col-span-full grid gap-2 py-2">
+          <RestockRequestFacts request={request} />
+          {request.order && <RestockOrderOutcome request={request} evidence={evidence} loadEvidence={loadEvidence} />}
+          <RestockActions
+            request={request} draft={draft} setReceiveDrafts={setReceiveDrafts} busy={busy}
+            runAction={runAction} askThenEnd={askThenEnd} onVendorCancel={onVendorCancel}
+          />
+        </div>
+      )}
+    </li>
+  );
+}
+
+// Everything else the office may want to know about a request, in the order they ask it.
+function RestockRequestFacts({ request }) {
+  const vendorHref = safeExternalHref(request.vendorProductUrl);
+  const visitDay = formatETDateOnly(request.scheduledDate, { month: "short", day: "numeric" });
+  const facts = [
+    request.shortName && request.shortName !== request.productName && request.productName,
+    `${request.liveStock ?? "\u2014"} ${unitText(request.inventoryUnit || request.unit)} on hand`,
+    request.neededBy && `Needed ${formatETDateOnly(request.neededBy, { month: "short", day: "numeric" })}`,
+    request.vendor && `${request.vendor}${request.vendorSku ? ` ${request.vendorSku}` : ""}`,
+    visitDay && [request.customerName, request.serviceType, visitDay].filter(Boolean).join(", "),
+    request.reason,
+  ].filter(Boolean);
+  return (
+    <div className="text-ink-secondary">
+      {facts.map((fact) => <div key={fact}>{fact}</div>)}
+      {vendorHref && (
+        <a href={vendorHref} target="_blank" rel="noopener noreferrer"
+          className="inline-flex min-h-11 items-center underline underline-offset-2">
+          Open order page ↗
+        </a>
+      )}
+    </div>
   );
 }
 // How an automatic order's outcome reads on the Restock tab: colour + label.
@@ -2555,16 +2568,11 @@ function autoOrderSummary(order) {
   };
 }
 
-// Restock tab — the request's status and its automatic order's outcome.
-// The one call site passes every prop, so none needs a default.
-function RestockStatusCell({
-  request,
-  canAuthor,
-  evidence,
-  loadEvidence,
-}) {
+// Restock tab — what became of a request's automatic order, with its screenshots (owner-only: they show the
+// billing account and totals, and the route is requireAdmin).
+function RestockOrderOutcome({ request, evidence, loadEvidence }) {
   const order = request.order;
-  const summary = order ? autoOrderSummary(order) : null;
+  const summary = autoOrderSummary(order);
   // Links show only while their presigned URLs are live; an expired or empty
   // fetch falls back to the button, and live links keep a Refresh beside them.
   const liveShots =
@@ -2575,57 +2583,35 @@ function RestockStatusCell({
     </Button>
   );
   return (
-    <TD data-label="Status">
-      <div>
-      <Badge
-        tone={
-          ["cancelled", "failed"].includes(request.status) ? "alert" : "neutral"
-        }
-      >
-        {request.status}
-      </Badge>
-      {order && (
-        <div className={`mt-[6px] text-ui-body u-nums ${summary.tone || ""}`}>
-          {summary.label}
-          {order.status !== "placed" && order.error && (
-            <div className="text-ink-secondary mt-[2px] max-w-[260px]">
-              {order.error}
-            </div>
-          )}
-        </div>
-      )}
+    <div className={`u-nums ${summary.tone || ""}`}>
+      {summary.label}
+      {order.status !== "placed" && order.error && <div className="text-ink-secondary">{order.error}</div>}
+      <div className="mt-2 flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row">
+        {liveShots.length ? (
+          <>
+            {liveShots.map((s) => (
+              <a
+                key={s.label}
+                href={s.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center underline underline-offset-2"
+              >
+                {s.label} ↗
+              </a>
+            ))}
+            {evidenceButton("Refresh")}
+          </>
+        ) : (
+          evidenceButton("Screenshots", "w-full md:w-auto")
+        )}
       </div>
-      {/* Owner-only: the screenshots show the billing account + totals; the route is requireAdmin.
-          On a phone this row spans the label column too: a lone button is full width, and the
-          links with Refresh swipe in one row. */}
-      {order && canAuthor && (
-        <div className="col-span-2 mt-[8px] flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row">
-          {liveShots.length ? (
-            <>
-              {liveShots.map((s) => (
-                <a
-                  key={s.label}
-                  href={s.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-11 items-center underline underline-offset-2"
-                >
-                  {s.label} ↗
-                </a>
-              ))}
-              {evidenceButton("Refresh")}
-            </>
-          ) : (
-            evidenceButton("Screenshots", "w-full md:w-auto")
-          )}
-        </div>
-      )}
-    </TD>
+    </div>
   );
 }
 
 // `outstanding` is the server's one outstanding-order rule (placed, or a post-submit park even without its
-// timestamp); an older payload falls back to placedAt. Such an order hides Mark Ordered and Cancel.
+// timestamp); an older payload falls back to placedAt. Such an order hides Bought and Not buying.
 const orderOutstanding = (order) => order?.outstanding ?? (!!order?.placedAt && !order.revokedAt);
 
 // Restock tab — the receive draft (quantity / unit) and the Receive / Cancel
@@ -2634,26 +2620,16 @@ const orderOutstanding = (order) => order?.outstanding ?? (!!order?.placedAt && 
 // A received request whose automatic order landed after that receipt gets
 // ONE more receive — the late order's own (the server admits exactly that).
 const lateAutoOrder = (request) => request.status === "received" && !!request.order?.landedAfterReceive;
-// Why a row offers no actions, or "". Receive and Cancel are owner-only writes. A cancelled request whose
-// order may still be out blocks the product's next order, so it keeps Receive and the vendor cancellation.
-function restockReadOnly(request, canAuthor) {
-  if (!canAuthor) return "View only";
+// Why a line offers no actions, or "". A cancelled request whose order may still be out blocks the product's next
+// order, so it keeps Receive and the vendor cancellation.
+function restockReadOnly(request) {
   if (request.order?.status === "placing") return "Auto-order in progress";
   const live = ["open", "ordered"].includes(request.status) || lateAutoOrder(request)
     || (request.status === "cancelled" && orderOutstanding(request.order));
   return live ? "" : "Closed";
 }
 
-function RestockActionCell({
-  request,
-  draft,
-  setReceiveDrafts,
-  receivingId,
-  runAction,
-  askThenEnd,
-  canAuthor,
-  onVendorCancel,
-}) {
+function RestockActions({ request, draft, setReceiveDrafts, busy, runAction, askThenEnd, onVendorCancel }) {
   const setDraft = (patch) =>
     setReceiveDrafts((prev) => ({
       ...prev,
@@ -2662,46 +2638,38 @@ function RestockActionCell({
         ...patch,
       },
     }));
-  const readOnly = restockReadOnly(request, canAuthor);
-  if (readOnly) return <TD className="text-ink-secondary">{readOnly}</TD>;
+  const readOnly = restockReadOnly(request);
+  if (readOnly) return <div className="text-ink-secondary">{readOnly}</div>;
   const lateOrderReceive = lateAutoOrder(request);
   const cancelHere = !lateOrderReceive && !orderOutstanding(request.order);
-  const canMarkOrdered = request.status === "open" && !orderOutstanding(request.order);
-  const busy = receivingId === request.id;
   return (
-    <TD>
-      <div className="grid grid-cols-2 gap-2 min-[1101px]:min-w-max">
-        <Field label="Amount received">
-          <Input
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="any"
-            disabled={busy}
-            value={draft.quantity ?? request.order?.orderedQuantity ?? request.requestedQuantity ?? ""}
-            onChange={(e) => setDraft({ quantity: e.target.value })}
-          />
-        </Field>
-        <Field label="Unit received">
-          <UnitSelect value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""} onChange={(e) => setDraft({ unit: e.target.value })} disabled={busy} />
-        </Field>
-        {/* Buttons never stack (owner 2026-12-20): the three or four share one row that swipes when it is
-            too narrow. In the desktop table the cell is as wide as the row (min-w-max above). */}
-        <div className="col-span-full -m-1 flex gap-2 p-1 u-scroll-strip [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-          <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")}>Receive</Button>
-          {canMarkOrdered && (
-            <Button variant="primary" disabled={busy} onClick={() => runAction(request, "mark_ordered")}>Mark Ordered</Button>
-          )}
-          <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")}>Close, already counted</Button>
-          {cancelHere ? (
-            <Button variant="ghost" disabled={busy} onClick={() => askThenEnd(request, "cancel")}>Cancel</Button>
-          ) : request.order.id && (
-            <Button variant="primary" disabled={busy} onClick={() => onVendorCancel(request)}>Record vendor cancellation</Button>
-          )}
-        </div>
-        {!cancelHere && <OrderOutNote late={lateOrderReceive} />}
+    <div className="grid grid-cols-2 gap-2 md:max-w-xl">
+      <Field label="Amount received">
+        <Input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="any"
+          disabled={busy}
+          value={draft.quantity ?? request.order?.orderedQuantity ?? request.requestedQuantity ?? ""}
+          onChange={(e) => setDraft({ quantity: e.target.value })}
+        />
+      </Field>
+      <Field label="Unit received">
+        <UnitSelect value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""} onChange={(e) => setDraft({ unit: e.target.value })} disabled={busy} />
+      </Field>
+      {/* Buttons never stack (owner 2026-12-20): the three share one row that swipes when it is too narrow. */}
+      <div className="col-span-full -m-1 flex gap-2 p-1 u-scroll-strip [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+        <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")}>Receive</Button>
+        <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")}>Close, already counted</Button>
+        {cancelHere ? (
+          <Button variant="ghost" disabled={busy} onClick={() => askThenEnd(request, "cancel")}>Not buying</Button>
+        ) : request.order.id && (
+          <Button variant="primary" disabled={busy} onClick={() => onVendorCancel(request)}>Record vendor cancellation</Button>
+        )}
       </div>
-    </TD>
+      {!cancelHere && <OrderOutNote late={lateOrderReceive} />}
+    </div>
   );
 }
 

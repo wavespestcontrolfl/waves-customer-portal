@@ -557,7 +557,18 @@ async function resolveFrozenBillingContext(estimate) {
   return { billsPerApplication: sentBundleBillsPerApplication(estimate) && prepaid === false, livePricing: null };
 }
 
+async function proposalRecurringMode(estimate, billing) {
+  if (billing && billing.recurringMode) return billing.recurringMode;
+  if (billing && billing.billsPerApplication === true) return 'per_application';
+  const [perApplication, prepaid] = await Promise.all([
+    estimateBillsPerApplication(estimate),
+    estimateSoldAsAnnualPrepay(estimate),
+  ]);
+  return (perApplication === false && prepaid === false) ? 'monthly_membership' : 'legacy';
+}
+
 module.exports = {
+  proposalRecurringMode,
   resolveFrozenBillingContext,
   sentBundleBillsPerApplication,
   perApplicationBillingColumnsExist,

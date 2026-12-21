@@ -1108,6 +1108,18 @@ describe('Phase 2 Per-Home Hotspot Memory & Verbatim Customer Request Proof', ()
         'Call 2026-12-16: Customer reported ghost ants near sink.',
         'Customer email 2026-12-15: Please spray the lanai screen.',
       ]);
+      // The same screened entries, structured for the complete sheets: no code, price or link reaches them either.
+      expect(out.customerMessages).toEqual({
+        reported: [
+          { pest: 'Ants', place: 'Kitchen pantry', source: 'Text', day: '2026-12-17' },
+          { pest: 'Ghost ants near sink', place: '', source: 'Call', day: '2026-12-16' },
+        ],
+        messages: [
+          { source: 'Text', day: '2026-12-17', text: 'Seeing ants by the kitchen pantry.' },
+          { source: 'Email', day: '2026-12-15', text: 'Please spray the lanai screen.' },
+          { source: 'Email', day: '2026-12-10', text: 'Fourth safe item should be capped.' },
+        ],
+      });
 
       // When GATE_TECH_VISIT_TEXTS is off, SMS is withheld completely (never falls back to buildCustomerWordsContext SMS)
       visitTextsSpy.mockClear();

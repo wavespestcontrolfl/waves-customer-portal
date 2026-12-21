@@ -755,13 +755,15 @@ async function computeCoreKpis(period = 'mtd', range = null) {
           // The Schedule leaves both out of the day, so the rate does too.
           db.raw("COUNT(*) FILTER (WHERE status IN ('cancelled', 'rescheduled')) as cancelled")
         ).first(),
-      // Callback rate — service_records.is_callback in window
-      () => db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
-        .where('service_date', '>=', start).where('service_date', '<=', endDate)
-        .select(
-          db.raw("COUNT(*) as total"),
-          db.raw("COUNT(*) FILTER (WHERE is_callback = true) as callbacks")
-        ).first(),
+      // Callback rate: the Schedule's completed visits in the window, each visit once; a callback is a visit
+      // the Schedule marks is_callback. Its cost is the labor and products the costing ledger saved for it.
+      () => db('scheduled_services as ss').modify(whereNotInternalTestCustomer, 'ss.customer_id')
+        .leftJoin('job_costs as jc', (j) => j.on('jc.scheduled_service_id', '=', 'ss.id').andOnVal('ss.is_callback', '=', true))
+        .where('ss.status', 'completed').where('ss.scheduled_date', '>=', start).where('ss.scheduled_date', '<=', endDate)
+        .select(db.raw(`COUNT(DISTINCT ss.id)::int AS total, COUNT(DISTINCT ss.id) FILTER (WHERE ss.is_callback)::int AS callbacks,
+          COUNT(DISTINCT jc.scheduled_service_id)::int AS callbacks_costed,
+          ROUND(COALESCE(SUM(COALESCE(jc.labor_cost, 0) + COALESCE(jc.products_cost, 0)), 0), 2)::float8 AS callback_cost`))
+        .first(),
       // CSAT / NPS — read from review_requests submitted via the customer Rate page.
       // Rate page writes `score` (1–10) and pre-categorizes as promoter (8–10) /
       // passive (4–7) / detractor (1–3) on submit. Only count submitted rows.
@@ -835,10 +837,10 @@ async function computeCoreKpis(period = 'mtd', range = null) {
     const svcDenom = svcTotal - svcCancelled;
     const completionRate = svcDenom > 0 ? Math.round((svcCompleted / svcDenom) * 100) : null;
 
-    const srTotal = parseInt(cbAgg?.total || 0);
-    const callbacks = parseInt(cbAgg?.callbacks || 0);
+    // An aggregate always returns its one row, and the SQL casts it to numbers.
+    const { total: visitsDone, callbacks, callbacks_costed: callbacksCosted, callback_cost: callbackCost } = cbAgg;
     // Callback rate as percent with one decimal
-    const callbackRate = srTotal > 0 ? Math.round((callbacks / srTotal) * 1000) / 10 : null;
+    const callbackRate = visitsDone > 0 ? Math.round((callbacks / visitsDone) * 1000) / 10 : null;
 
     const csatAvg = csatRow?.avg_score ? parseFloat(csatRow.avg_score).toFixed(1) : null;
     const csatResponses = parseInt(csatRow?.responses || 0);
@@ -951,9 +953,8 @@ async function computeCoreKpis(period = 'mtd', range = null) {
         completionRate,
         scheduled: svcDenom, // non-cancelled, so the tile's "completed/scheduled" matches the rate
         completed: svcCompleted,
-        callbackRate,
-        callbacks,
-        totalJobs: srTotal,
+        callbackRate, callbacks, callbackCost, callbacksCosted,
+        totalJobs: visitsDone,
       },
       quality: {
         csatAvg,
@@ -1997,17 +1998,13 @@ router.get('/channel-roi', dashboardCache, async (req, res, next) => {
 
 // GET /api/admin/dashboard/service-lines?period=mtd[&from=YYYY-MM-DD]
 // "By service line" Growth card: per line close rate (resolved-only), open
-// estimates over 7 days, first-90-day retention and cost per new customer.
+// estimates over 7 days and first-90-day retention. The cost to win a customer has
+// one formula, on the scorecard (/admin/ads/capital-allocation), not split by line.
 // Read-only; every query degrades to null + a caveat (services/dashboard-service-lines.js).
 router.get('/service-lines', dashboardCache, async (req, res, next) => {
   try {
     const { computeServiceLines } = require('../services/dashboard-service-lines');
-    // Close rate and retention take the plain period; only the cost-per-customer
-    // input is floored at the attribution fresh start (pre-floor ad data is dirty,
-    // estimate outcomes and cohorts are not).
-    const win = resolveDashboardWindow(req.query);
-    const adWin = resolveAttributionWindow(req.query);
-    res.json(await computeServiceLines(win, { adWin }));
+    res.json(await computeServiceLines(resolveDashboardWindow(req.query)));
   } catch (err) { next(err); }
 });
 

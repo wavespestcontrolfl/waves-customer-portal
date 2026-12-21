@@ -173,6 +173,11 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     });
     await record(await customer(), { revenue: 100, is_callback: false });
     await record(await customer(testAccount()), { revenue: 900, is_callback: true });
+    const visitOn = (customerId, fields) => trx('scheduled_services').insert({
+      customer_id: customerId, scheduled_date: '2003-02-11', service_type: 'Quarterly Pest Control Service', status: 'completed', ...fields,
+    });
+    await visitOn(await customer(), { is_callback: false });
+    await visitOn(await customer(testAccount()), { is_callback: true });
     const mix = await executeDashboardTool('get_service_mix', day);
     expect(mix.total_services).toBe(1);
     expect(mix.mix).toMatchObject([{ category: 'Pest Control', revenue: 100 }]);
@@ -182,6 +187,39 @@ postgres('dashboard numbers against migrated PostgreSQL', () => {
     expect(kpis.leaderboard).toMatchObject([{ jobs: 1, revenue: 100 }]);
     const overview = await (await fetch(`${base}/revenue/overview?period=month&date=2003-02-11`)).json();
     expect(overview.topline.totalRevenue).toBe(100);
+  });
+
+  test('callback rate counts the Schedule: completed visits once each, callbacks it marks, cost from the costing ledger', async () => {
+    const id = await customer();
+    const visitOn = async (fields) => (await trx('scheduled_services').insert({
+      customer_id: id, scheduled_date: '2003-02-12', service_type: 'Quarterly Pest Control Service', status: 'completed', ...fields,
+    }).returning('id'))[0].id;
+    const cost = (visitId, fields) => trx('job_costs').insert({
+      customer_id: id, service_date: '2003-02-12', scheduled_service_id: visitId, ...fields,
+    });
+    await visitOn({ is_callback: false });
+    await cost(await visitOn({ is_callback: true }), { labor_cost: 20, products_cost: 5.5, drive_cost: 40 });
+    await visitOn({ is_callback: true });
+    await visitOn({ is_callback: true, status: 'cancelled' });
+    await cost(await visitOn({ is_callback: false }), { labor_cost: 300, products_cost: 300 });
+    // A service record marked as a callback is not a visit the Schedule marks: it does not count.
+    await trx('service_records').insert({
+      customer_id: id, service_date: '2003-02-12', service_type: 'Quarterly Pest Control Service', status: 'completed', is_callback: true,
+    });
+    const { service } = await computeCoreKpis('custom', { from: '2003-02-12', to: '2003-02-12' });
+    expect(service).toMatchObject({ callbacks: 2, totalJobs: 4, callbackRate: 50, callbackCost: 25.5, callbacksCosted: 1 });
+  });
+
+  test('what cancels cost reads the price saved at cancel and never counts a missing price as $0', async () => {
+    const cancel = (fields) => customer({ active: false, pipeline_stage: 'churned', monthly_rate: 0, churned_at: '2003-03-10', ...fields });
+    await cancel({ churn_mrr: 89 });
+    await cancel({ churn_mrr: null });
+    await cancel({ churn_mrr: 40, churned_at: '2003-04-02' });
+    await cancel({ churn_mrr: 500, ...testAccount() });
+    await customer({ active: false, pipeline_stage: 'dormant', churn_mrr: 70, churned_at: '2003-03-12' });
+    const result = await executeDashboardTool('get_churn_analysis', { date_from: '2003-03-01', date_to: '2003-03-31' });
+    expect(result).toMatchObject({ total_churned: 2, price_not_saved: 1, total_mrr_lost: 89, total_arr_lost: 1068 });
+    expect(result.customers.map((c) => [c.monthly_rate, c.price_saved])).toEqual([[89, true], [null, false]]);
   });
 
   test('call booking rate counts only the bookings that came in by phone', async () => {

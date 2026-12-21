@@ -7,6 +7,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { getAdminUser } from '../../lib/adminAuth';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
+import CustomerMessages from './CustomerMessages';
 import FastCompleteWrapUp from './FastCompleteWrapUp';
 import SendEstimateBar from './SendEstimateBar';
 import { ActionFeedback, Button, cn } from '../ui';
@@ -337,13 +338,26 @@ export function RecentCustomerCommsStrip({ items, enabled = true }) {
   );
 }
 
-export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = false }) {
+// The top of a sheet: the last tech's note, then what the customer reported and wrote.
+export function HandoffAndMessages({ enabled, ctx, hideReported }) {
+  return (
+    <>
+      <LastTechHandoffStrip enabled={enabled} handoff={ctx?.lastTechHandoff} />
+      <CustomerMessages enabled={enabled} found={ctx?.customerMessages} hideReported={hideReported} />
+    </>
+  );
+}
+
+// `classic`: a termite pretreatment keeps the earlier one-line strip (lib/classic-complete-sheet.js).
+export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = false, classic = false }) {
   return (
     <>
       <LastTechHandoffStrip enabled={enabled} handoff={ctx?.lastTechHandoff} />
       <HotspotMemoryStrip enabled={enabled} hotspots={ctx?.hotspotMemory} />
       <CustomerRequestStrip enabled={enabled} suppressed={suppressCustomerRequest} request={ctx?.customerRequest} />
-      <RecentCustomerCommsStrip enabled={enabled} items={ctx?.recentCustomerComms} />
+      {classic
+        ? <RecentCustomerCommsStrip enabled={enabled} items={ctx?.recentCustomerComms} />
+        : <CustomerMessages enabled={enabled} found={ctx?.customerMessages} hideReported={suppressCustomerRequest} />}
     </>
   );
 }

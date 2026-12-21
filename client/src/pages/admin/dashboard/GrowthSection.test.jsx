@@ -65,15 +65,16 @@ it('says a marketing card is unavailable, with a retry, instead of showing an em
   expect(retry).toHaveBeenCalledOnce();
 });
 
-it('shows recurring plans beside MRR, and a dash rather than $0 when the feed lacks them', () => {
+it('leads with recurring revenue from every plan customer, then monthly dues, and a dash rather than $0 without plans', () => {
   mount({ data: { ...data, recurringPlans: { customers: 233, monthly: 12482.5 } } });
-  expect(screen.getAllByText('MRR').length).toBeGreaterThan(0);
-  expect(screen.getByText('Recurring plans')).toBeInTheDocument();
+  const order = screen.getAllByText(/^(Recurring revenue a month|Monthly dues)$/).map((el) => el.textContent);
+  expect(order).toEqual(['Recurring revenue a month', 'Monthly dues']);
   expect(screen.getByText('$12,483')).toBeInTheDocument();
-  expect(screen.getByText('233 members · every billing type')).toBeInTheDocument();
+  expect(screen.getByText('233 plan customers')).toBeInTheDocument();
+  expect(screen.queryByText('MRR')).not.toBeInTheDocument();
   cleanup();
   mount({ data });
-  expect(screen.getByText('Recurring plans')).toBeInTheDocument();
-  expect(screen.getByText('every billing type')).toBeInTheDocument();
-  expect(screen.queryByText('0 members · every billing type')).not.toBeInTheDocument();
+  expect(screen.getByText('Recurring revenue a month')).toBeInTheDocument();
+  expect(screen.queryByText(/^0 plan customers$/)).not.toBeInTheDocument();
+  expect(screen.queryByText('$0')).not.toBeInTheDocument();
 });

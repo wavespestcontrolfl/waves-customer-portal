@@ -139,7 +139,7 @@ export const ProjectDetail = lazyPanel(
   { dialog: 'Report' },
 );
 
-// The visit job card (product checks, mix amounts, label limits, Order more)
+// The visit job card (product checks, mix amounts, label limits, order list)
 // is the Schedule's ProtocolPanel, opened here from the Today visit (owner
 // 2026-11-04). It reads the same technician-scoped job-card route. Lazy so the
 // Schedule page stays out of the Today bundle until first use. It draws its
@@ -1250,13 +1250,13 @@ export default function TechHomePage({ section = 'today' }) {
     setSearchParams((params) => { params.delete('visit'); return params; });
   };
   const openProtocolsReference = () => {
-    if (navigationBusy) return;
-    navigate(`${base}/reference${visitSearch}`);
+    if (!navigationBusy) navigate(`${base}/reference${visitSearch}`);
   };
   const fieldTools = [
     { group: 'reference', label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: openProtocolsReference },
     { group: 'reference', label: 'ID guide and scripts', description: 'Pest ID photos, customer scripts, and equipment checklists', icon: 'protocol', onClick: () => navigate(`${base}/protocols${visitSearch}`) },
     ...truckCheckTool(truckKit.data, () => navigate(`${base}/truck-check${visitSearch}`)),
+    { label: 'Order list', description: 'Ask for a product that is running low', icon: 'order', onClick: () => navigate('/admin/inventory?tab=restock') },
     { label: 'Lawn Diagnostic', description: 'Inspect and document lawn conditions', icon: 'lawn', onClick: () => navigate(`${base}/lawn-diagnostic${visitSearch}`) },
     projectReportTool({ saved, projectServices, loading, onClick: handleProjectQuickAction }),
     ...(estimateSetup ? [{ label: 'Estimates', description: 'Quote a customer or a new person, and see your estimates', icon: 'estimate', onClick: () => setEstimateTarget({ service: null }) }] : []),

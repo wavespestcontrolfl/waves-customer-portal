@@ -47,12 +47,27 @@ function isLivePlanMember(row) {
     && CUSTOMER_STAGES.includes(row.pipeline_stage);
 }
 
-function exitMonthOf(row) {
+// The ET day a former plan member left: the cancel date, else the day the stage moved to churned or
+// dormant, else the delete day. Null for a live member.
+function exitDateOf(row) {
   if (isLivePlanMember(row)) return null;
-  const rawDate = dateOnlyString(row.churned_at)
+  return dateOnlyString(row.churned_at)
     || (['churned', 'dormant'].includes(row.pipeline_stage) ? dateOnlyString(row.stage_changed_et) : null)
     || dateOnlyString(row.deleted_et);
-  return rawDate ? rawDate.slice(0, 7) : null;
+}
+
+function exitMonthOf(row) {
+  const day = exitDateOf(row);
+  return day ? day.slice(0, 7) : null;
+}
+
+// What the plan is worth a month. GATE_CANCEL_FLOW_V2 clears monthly_rate + waveguard_tier on cancel
+// after snapshotting the plan rate into churn_mrr, so a former member reads churn_mrr. 0 = no price.
+function planRateOf(row) {
+  const rate = isLivePlanMember(row)
+    ? parseFloat(row.monthly_rate) || 0
+    : parseFloat(row.monthly_rate) || parseFloat(row.churn_mrr) || 0;
+  return Math.max(0, rate);
 }
 
 function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() } = {}) {
@@ -62,11 +77,7 @@ function buildRecurringPlansSeries(rows, { months = 12, today = etDateString() }
 
   const normalized = rows.map((r) => {
     const live = isLivePlanMember(r);
-    // GATE_CANCEL_FLOW_V2 clears monthly_rate + waveguard_tier on cancel after
-    // snapshotting the plan rate into churn_mrr; read churn_mrr for inactive rows.
-    const rate = live
-      ? Math.max(0, parseFloat(r.monthly_rate) || 0)
-      : Math.max(0, parseFloat(r.monthly_rate) || parseFloat(r.churn_mrr) || 0);
+    const rate = planRateOf(r);
     const convDate = dateOnlyString(r.conversion_date);
     const convYm = convDate ? convDate.slice(0, 7) : null;
     const exitYm = exitMonthOf(r);
@@ -170,6 +181,8 @@ async function computeRecurringPlansBridge(months = 12, conn = db) {
 }
 
 module.exports = {
+  exitDateOf,
+  planRateOf,
   buildRecurringPlansSeries,
   computeRecurringPlansBridge,
   monthKeysEndingAt,

@@ -268,7 +268,7 @@ import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
 import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
-import CompleteServiceContactBlock from "../../components/tech/CompleteServiceContactBlock";
+import { AppliedProductName, FullFormContact } from "../../components/tech/FullFormVisitParts";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -7223,7 +7223,7 @@ const fmtAmount = formatMeasuredAmount;
 
 // serviceId: the visit this job card is for. The server accepts a technician's
 // restock request only from one of their own current visits.
-export function JobCardOrderButton({ productId, name, order, serviceId, D, compact = false }) {
+export function JobCardOrderButton({ productId, name, order, serviceId, D }) {
   const [state, setState] = useState("idle");
   const [msg, setMsg] = useState("");
   const submit = async () => {
@@ -7235,7 +7235,7 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
           body: JSON.stringify({ requestedQuantity: order?.quantity || 1, unit: order?.unit || undefined, priority: "high", reason: `Job card: ${name}`, scheduledServiceId: serviceId || undefined }),
         });
         setState("done");
-        setMsg(data?.existing ? "Already on the order list" : "Added to the order list");
+        setMsg(data?.existing ? "It was already there" : "");
       } catch (err) {
         setState("idle");
         setMsg(err?.message || "Could not add");
@@ -7255,13 +7255,13 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
         onClick={submit}
         disabled={!ready || state === "sending" || state === "done"}
         style={{
-          minHeight: compact ? 36 : 44,
+          minHeight: 44,
           padding: "0 12px",
           borderRadius: 2,
           border: `1px solid ${D.heading}`,
           background: state === "confirm" ? D.heading : D.card,
           color: state === "confirm" ? D.white : D.heading,
-          fontSize: 12,
+          fontSize: 14,
           fontWeight: 500,
           textTransform: "uppercase",
           letterSpacing: "0.06em",
@@ -7269,10 +7269,10 @@ export function JobCardOrderButton({ productId, name, order, serviceId, D, compa
           opacity: state === "done" ? 0.6 : 1,
         }}
       >
-        {state === "confirm" ? "Tap again to order" : state === "sending" ? "Adding…" : state === "done" ? "Ordered" : "Order more"}
+        {state === "confirm" ? "Tap again to add" : state === "sending" ? "Adding…" : state === "done" ? "On the order list" : "Add to order list"}
       </button>
-      {detail && <span style={{ fontSize: 12, color: D.muted }}>{detail}</span>}
-      {msg && <span style={{ fontSize: 12, color: D.muted }}>{msg}</span>}
+      {detail && <span style={{ fontSize: 14, color: D.muted }}>{detail}</span>}
+      {msg && <span style={{ fontSize: 14, color: D.muted }}>{msg}</span>}
     </div>
   );
 }
@@ -7435,7 +7435,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
         )}
         {/* While a tick is re-read the order is sized for the old selection, so there is no order button; it comes
             back idle (any open confirmation gone) with the new quantity. */}
-        {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} compact />}
+        {!pending && <JobCardOrderButton productId={p.id} name={p.name} order={p.order} serviceId={serviceId} D={D} />}
       </div>
     </JobCardCollapsible>
   );
@@ -7625,7 +7625,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 Label rate {mix.ratePerGallon ? `${formatLabelRate(mix.ratePerGallon.lo, mix.ratePerGallon.hi, mix.ratePerGallon.unit)} per gallon` : `${fmtAmount(mix.ratePer1000, mix.unit)} per 1,000 sq ft`}{mix.rateVerified ? "" : " (not yet verified)"}
               </div>
             )}
-            <JobCardOrderButton key={picked.id} productId={picked.id} name={picked.name} order={mix?.order} serviceId={serviceId} D={D} compact />
+            <JobCardOrderButton key={picked.id} productId={picked.id} name={picked.name} order={mix?.order} serviceId={serviceId} D={D} />
           </div>
         )}
       </div>
@@ -12444,7 +12444,7 @@ export function CompletionPanel({
   const [profile, setProfile] = useState({});
   const contact = profile.id === cid ? profile.contact : null;
   const customerEmail = contact?.email;
-  const adminContact = isAdminV2 && <CompleteServiceContactBlock service={service} contact={contact} />;
+  const adminContact = isAdminV2 && <FullFormContact service={service} contact={contact} request={adminFetch} />;
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
@@ -21389,7 +21389,7 @@ export function CompletionPanel({
             {/* Products applied */}
             <Field label="Products applied">
               {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-              {taurusNoteText ? <p style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{taurusNoteText}</p> : null}
+              {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
               {quickComplete ? (
                 <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
                   {(products || []).slice(0, 8).map((p) => {
@@ -21478,18 +21478,7 @@ export function CompletionPanel({
                       }}
                     >
                       {" "}
-                      <span
-                        style={{
-                          fontFamily: font,
-                          fontSize: 15,
-                          fontWeight: 500,
-                          color: M.ink,
-                          flex: 1,
-                          minWidth: 120,
-                        }}
-                      >
-                        {sp.displayName || sp.name}
-                      </span>{" "}
+                      <AppliedProductName service={service} product={sp} style={{ fontFamily: font, fontSize: 15, color: M.ink }} />{" "}
                       <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                       </span>{" "}
@@ -23821,7 +23810,7 @@ export function CompletionPanel({
           {/* Products Applied */}
           <label style={labelStyle}>Products Applied</label>
           {protocolCompletionDefaults?.holds?.map(hold => <p key={hold.name} style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{hold.name}: {hold.reason}</p>)}
-          {taurusNoteText ? <p style={{ fontSize: 14, color: D.muted, margin: '0 0 8px' }}>{taurusNoteText}</p> : null}
+          {taurusNoteText ? <p role="status" className="tech-brief-warning">{taurusNoteText}</p> : null}
           {quickComplete ? (
             <div
               style={{
@@ -23924,17 +23913,7 @@ export function CompletionPanel({
                   }}
                 >
                   {" "}
-                  <span
-                    style={{
-                      fontSize: 13,
-                      fontWeight: 500,
-                      color: D.text,
-                      flex: 1,
-                      minWidth: 120,
-                    }}
-                  >
-                    {sp.displayName || sp.name}
-                  </span>{" "}
+                  <AppliedProductName service={service} product={sp} style={{ fontSize: 13, color: D.text }} />{" "}
                   <span style={{ fontSize: 12, fontWeight: 500, color: D.muted }}>
                     {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                   </span>{" "}

@@ -3461,7 +3461,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               />{" "}
             </>
           )}
-          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} />{" "}
+          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} sub="Last 90 days" />{" "}
           <MetricCard
             label="Average speed to lead"
             value={
@@ -3488,7 +3488,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             }
           />{" "}
           <MetricCard
-            label="Monthly ROI"
+            label="Monthly ROI" sub="Paid sources only"
             value={ov.roi != null ? fmtPct(ov.roi) : "--"}
             alert={ov.roi < 0}
           />{" "}

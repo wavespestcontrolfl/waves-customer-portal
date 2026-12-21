@@ -224,7 +224,7 @@ test('historical signature forms with invalid single-character names preserve th
   expect(html).toContain('>x<');
 });
 
-test('staff PDF letterhead includes Waves company details, FL license, and status badges for issued and draft copies', async () => {
+test('staff PDF letterhead matches the internal staff screen masthead and shared table header style', async () => {
   const page = { route: jest.fn(), setContent: jest.fn(), pdf: jest.fn().mockResolvedValue(Buffer.from('pdf')) };
   launchBrowser.mockResolvedValue({ newPage: jest.fn().mockResolvedValue(page), close: jest.fn() });
   const draftDoc = {
@@ -234,10 +234,13 @@ test('staff PDF letterhead includes Waves company details, FL license, and statu
   };
   await renderStaffDocumentPdf(draftDoc);
   const draftHtml = page.setContent.mock.calls[0][0];
+  expect(draftHtml).toContain('Waves Pest Control');
+  expect(draftHtml).toContain('Controlled staff document');
   expect(draftHtml).toContain('Waves Pest Control, LLC');
-  expect(draftHtml).toContain('FL License #');
-  expect(draftHtml).toContain('(941) 297-5749');
-  expect(draftHtml).toContain('13649 Luxe Ave #110, Bradenton, FL 34211');
+  expect(draftHtml).toContain('Employee Record &amp; Policy');
+  expect(draftHtml).not.toContain('(941) 297-5749');
+  expect(draftHtml).not.toContain('13649 Luxe Ave');
+  expect(draftHtml).not.toContain('FL License #');
   expect(draftHtml).toContain('status-pill draft');
   expect(draftHtml).toContain('Draft — not issued');
 
@@ -250,7 +253,8 @@ test('staff PDF letterhead includes Waves company details, FL license, and statu
   const pdfOpts = page.pdf.mock.calls[1][0];
   expect(pdfOpts.headerTemplate).not.toMatch(/style="[^"]*font-family:[^"]*"[^"]*display:flex/);
   expect(pdfOpts.footerTemplate).not.toMatch(/style="[^"]*font:[^"]*"[^"]*display:flex/);
-  expect(issuedHtml).toContain('.copy th strong,.copy th em,.copy th a{color:#FFFFFF}');
+  expect(issuedHtml).toContain('.copy th{padding:7px 10px;background:#F1F7FA;border-bottom:2px solid #04395E;color:#04395E;');
+  expect(issuedHtml).toContain('.copy th strong,.copy th em,.copy th a{color:#04395E}');
 });
 
 test('staff PDF styles ### subheadings, inline code, nested lists, and table line breaks consistently', async () => {

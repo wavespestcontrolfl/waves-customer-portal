@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../../components/ui";
 import FillOpenHoursPanel from "../../../../components/admin/FillOpenHoursPanel";
-import { ChartCard } from "../../../../components/dashboard/chartPrimitives";
+import { ChartCard, fmtMoney } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
 import WorkdayOverview from "../WorkdayOverview";
@@ -132,6 +132,17 @@ function TodayExtraReports({ buyerView, opsScoreboard, weeklyBi, arDays, pending
   );
 }
 
+// The callback tile's line: the count, then what the costed callbacks cost in labor and products.
+// A callback with no cost record is named on its own line. A feed without the cost fields keeps the count alone.
+function callbackSub({ callbacks, callbackCost, callbacksCosted }) {
+  const count = `${callbacks} callback${callbacks === 1 ? "" : "s"}`;
+  if (!callbacks || callbackCost == null) return count;
+  if (!callbacksCosted) return <>{count}<span className="block">cost not recorded</span></>;
+  const notCosted = callbacks - callbacksCosted;
+  const line = `${count} · ${fmtMoney(callbackCost)} cost`;
+  return notCosted > 0 ? <>{line}<span className="block">{notCosted} not costed</span></> : line;
+}
+
 export default function TodaySection({
   alerts,
   alertFailures,
@@ -191,7 +202,7 @@ export default function TodaySection({
                 targets={kpiTargets}
                 history={kpiHistory}
                 value={kpis.service.callbackRate != null ? `${kpis.service.callbackRate}%` : "—"}
-                sub={`${kpis.service.callbacks} callback${kpis.service.callbacks === 1 ? "" : "s"}`}
+                sub={callbackSub(kpis.service)}
                 chart={{ kind: "gauge", value: kpis.service.callbackRate, max: 12 }}
               />
             </>

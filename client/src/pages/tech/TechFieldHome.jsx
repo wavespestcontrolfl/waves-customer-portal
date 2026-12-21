@@ -1,5 +1,5 @@
 import { useContext } from 'react';
-import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, Truck } from 'lucide-react';
+import { ArrowRight, BookMarked, BookOpen, Camera, ChevronRight, ClipboardList, CloudRain, FileText, Leaf, MapPin, Navigation, RefreshCw, ShoppingCart, Truck } from 'lucide-react';
 import { AdminMobileTitleContext } from '../../components/admin/AdminMobileTitleContext';
 import { onSiteStopsOf, serviceWindowLabel, stillOpenStopsOf, stopArrivalMs, stopPropertyAlerts, stopStatusLabel, stopSummaryLabel, stopWindow, stopHasCustomerSentPhotos } from './routeStops';
 import { stopDirectionsHref } from '../../lib/directionsHref';
@@ -247,7 +247,7 @@ function MoreSection({ hideTimeClock, timecardSignoff, timekeeping }) {
 
 const TOOL_ICONS = {
   protocol: BookOpen, reference: BookMarked, lawn: Leaf, social: Camera,
-  project: FileText, estimate: ClipboardList, truck: Truck,
+  project: FileText, estimate: ClipboardList, truck: Truck, order: ShoppingCart,
 };
 
 function ToolGroupSection({ title, items }) {

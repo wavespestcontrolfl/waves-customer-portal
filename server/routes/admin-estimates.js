@@ -6251,6 +6251,13 @@ function proposalPdfFilename(estimate) {
 
 // GET /api/admin/estimates/:id/proposal.pdf — branded commercial proposal
 // PDF (inline), using the same generator as its email attachment.
+async function adminPdfBillingOptions(billing, estimate, resolvedBilling) {
+  const recurringMode = typeof billing.proposalRecurringMode === 'function'
+    ? await billing.proposalRecurringMode(estimate, resolvedBilling)
+    : undefined;
+  return recurringMode ? { ...resolvedBilling, recurringMode } : resolvedBilling;
+}
+
 router.get('/:id/proposal.pdf', async (req, res, next) => {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -6307,8 +6314,9 @@ router.get('/:id/proposal.pdf', async (req, res, next) => {
       }
     }
     const { acceptanceRecordForEstimate } = require('../services/estimate-acceptance-record');
+    const resolvedBilling = await (sentOfferView ? billing.resolveFrozenBillingContext : billing.resolveProposalBillingContext)(estimate);
     generateEstimateProposalPDF(estimate, res, {
-      ...(await (sentOfferView ? billing.resolveFrozenBillingContext : billing.resolveProposalBillingContext)(estimate)),
+      ...(await adminPdfBillingOptions(billing, estimate, resolvedBilling)),
       // Same recorded acceptance the customer's download carries (strict: an
       // accepted document is never produced without its record).
       acceptance: await acceptanceRecordForEstimate(estimate, { strict: true }),
