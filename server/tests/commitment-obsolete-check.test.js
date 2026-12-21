@@ -74,14 +74,14 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
 
     const makeConn = ({
       upcomingVisits = false,
-      cancelledAfter = false,
       nonTerminalEstimate = false,
       settledEstimate = true,
+      activeProperties = [{ id: 'prop-1' }],
       customer = { id: 'c-1', active: false, churned_at: '2026-11-17' },
     } = {}) => {
       const calls = [];
       const chain = (table) => {
-        const state = { table, isCancelledQuery: false, isNonTerminalEst: false, cols: [] };
+        const state = { table, isNonTerminalEst: false, cols: [], notNullCols: [], orWhereArgs: [] };
         const q = {
           where: jest.fn((arg, op, val) => {
             if (typeof arg === 'function') arg(q);
@@ -92,27 +92,30 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
           orWhere: jest.fn((arg, op, val) => {
             if (typeof arg === 'function') arg(q);
             else if (typeof arg === 'string') state.cols.push([arg, op, val]);
+            else if (arg && typeof arg === 'object') state.orWhereArgs.push(arg);
             return q;
           }),
-          whereIn: jest.fn((col, vals) => {
-            if (table === 'scheduled_services' && Array.isArray(vals) && vals.includes('cancelled')) state.isCancelledQuery = true;
-            return q;
-          }),
+          whereIn: jest.fn(() => q),
           whereNull: jest.fn((col) => {
             if (table === 'estimates' && col === 'archived_at') state.isNonTerminalEst = true;
             return q;
           }),
-          whereNotIn: jest.fn(() => q),
-          whereNotNull: jest.fn(() => q),
+          whereNotIn: jest.fn((col, vals) => { state.cols.push(['notIn', col, vals]); return q; }),
+          whereNotNull: jest.fn((col) => { state.notNullCols.push(col); return q; }),
           whereRaw: jest.fn(() => q),
           orWhereNotIn: jest.fn(() => q),
           orWhereNotNull: jest.fn(() => q),
+          limit: jest.fn(() => q),
+          select: jest.fn(async () => {
+            calls.push(state);
+            if (table === 'customer_properties') return activeProperties;
+            return [];
+          }),
           modify: jest.fn((fn) => { fn(q); return q; }),
           first: jest.fn(async () => {
             calls.push(state);
             if (table === 'customers') return customer;
             if (table === 'scheduled_services') {
-              if (state.isCancelledQuery) return cancelledAfter ? { id: 'ss-cancel' } : null;
               return upcomingVisits ? { id: 'ss-1' } : null;
             }
             if (table === 'estimates') {
@@ -156,7 +159,8 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
     })).toBeNull();
 
     // Pre-churn inbound scheduling ask: churned_at DATE (2026-11-17) > ET source date (2026-11-07).
-    const inactiveSchedule = await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false }), {
+    const inactiveConn = makeConn({ upcomingVisits: false });
+    const inactiveSchedule = await evaluateObsoleteCommitment(inactiveConn, {
       row: {
         status: 'open',
         party: 'waves',
@@ -168,10 +172,11 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
       customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
     });
     expect(inactiveSchedule).toMatchObject({ kind: 'obsolete_inactive_customer' });
+    // Upcoming-visit guard must include past-dated rescheduled rows regardless of scheduled_date.
+    expect(inactiveConn.calls.some((c) => c.table === 'scheduled_services' && c.orWhereArgs.some((a) => a.status === 'rescheduled'))).toBe(true);
 
-    // Same-day churn DATE without a post-commitment cancelled_at visit must fail closed.
-    const sameDayConn = makeConn({ upcomingVisits: false, cancelledAfter: false });
-    const sameDayChurn = await evaluateObsoleteCommitment(sameDayConn, {
+    // Same-day or earlier churn DATE fails closed (no loose unrelated-visit cancellation fallback).
+    const sameDayChurn = await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false }), {
       row: {
         status: 'open',
         party: 'waves',
@@ -183,7 +188,6 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
       customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
     });
     expect(sameDayChurn).toBeNull();
-    expect(sameDayConn.calls.some((c) => c.table === 'scheduled_services' && c.cols.some((entry) => Array.isArray(entry) && entry[0] === 'cancelled_at'))).toBe(true);
 
     const winBackQuote = await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false }), {
       row: {
@@ -198,7 +202,7 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
     });
     expect(winBackQuote).toBeNull();
 
-    const postChurnSchedule = await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false, cancelledAfter: false }), {
+    const postChurnSchedule = await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false }), {
       row: {
         status: 'open',
         party: 'waves',
@@ -239,8 +243,40 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
       channel: 'email',
     });
     expect(declined).toMatchObject({ kind: 'obsolete_estimate_declined' });
+    expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.notNullCols.includes('sent_at'))).toBe(true);
     expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.cols.some((entry) => Array.isArray(entry) && entry[0] === 'declined_at'))).toBe(true);
     expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.cols.some((entry) => entry && entry.property_id === 'prop-1'))).toBe(true);
+
+    // Multi-property customer without property_id on commitment must fail closed.
+    const multiPropDecline = await evaluateObsoleteCommitment(makeConn({
+      nonTerminalEstimate: false,
+      settledEstimate: true,
+      upcomingVisits: false,
+      activeProperties: [{ id: 'prop-1' }, { id: 'prop-2' }],
+    }), {
+      row: {
+        status: 'open',
+        party: 'waves',
+        human_state: null,
+        kind: 'other',
+        description: 'We decided to go with another company.',
+        sms_context: { source_at: '2026-12-09T15:00:00Z', basis: 'request' },
+      },
+      customer: { id: 'c-2', active: true, churned_at: null },
+      sourceText: 'We decided to go with another company.',
+      channel: 'email',
+    });
+    expect(multiPropDecline).toBeNull();
+
+    // SMS with divider/extra instruction or opt-out must NEVER auto-dismiss.
+    expect(matchesWholeReplyEstimateDecline(
+      { kind: 'other', description: 'We went with another company.', sms_context: { basis: 'request' } },
+      { sourceText: 'We went with another company.\n--\nPlease send a new quote.', channel: 'sms' },
+    )).toBe(false);
+    expect(matchesWholeReplyEstimateDecline(
+      { kind: 'other', description: 'We went with another company.', sms_context: { basis: 'request' } },
+      { sourceText: 'We went with another company. STOP texting me.', channel: 'sms' },
+    )).toBe(false);
 
     const partialDecline = await evaluateObsoleteCommitment(makeConn({ nonTerminalEstimate: false, settledEstimate: true, upcomingVisits: false }), {
       row: {

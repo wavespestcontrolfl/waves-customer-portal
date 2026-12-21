@@ -24,11 +24,12 @@ const INACTIVE_OBSOLETE_KINDS = new Set([
   'send_reschedule_link',
   'technician_follow_up',
 ]);
-// 'rescheduled' is a pending rebooking request in Waves — never terminal.
+// 'rescheduled' is a pending rebooking request in Waves — never terminal, even past-dated.
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'completed', 'no_show', 'skipped'];
-const CANCELLED_VISIT_STATUSES = ['cancelled', 'canceled'];
 const TERMINAL_ESTIMATE_STATUSES = ['declined', 'expired', 'accepted', 'cancelled', 'canceled', 'superseded', 'void'];
 const SERVICE_OR_MONEY_GUARD_RE = /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|visit|visits|spray|treatment)\b/i;
+const OPT_OUT_OR_ACTION_GUARD_RE = /\b(?:stop|unsubscribe|opt[\s-]?out|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate)|call me|text me|email me|reschedule|schedule)\b/i;
+const DIVIDER_OR_QUOTE_LINE_RE = /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ wrote:|Sent from my)/im;
 
 function parseEvidenceQuotes(evidence) {
   let list = evidence;
@@ -70,7 +71,9 @@ function matchesWholeReplyEstimateDecline(row, { sourceText = null, ownSubject =
   if (!isInboundRequestRow(row, direction)) return false;
   if (row.kind !== 'other' && row.kind !== 'send_estimate') return false;
   const fullText = combinedSourceText({ sourceText, ownSubject });
-  if (!fullText || SERVICE_OR_MONEY_GUARD_RE.test(fullText)) return false;
+  if (!fullText || fullText.length > 240 || fullText.includes('?')) return false;
+  if (SERVICE_OR_MONEY_GUARD_RE.test(fullText) || OPT_OUT_OR_ACTION_GUARD_RE.test(fullText)) return false;
+  if (DIVIDER_OR_QUOTE_LINE_RE.test(fullText)) return false;
   const verdict = classifyEstimateReplyDecline({
     channel: channel === 'sms' ? 'sms' : 'email',
     bodyText: fullText,
@@ -83,8 +86,10 @@ function matchesWholeReplyEstimateDecline(row, { sourceText = null, ownSubject =
 async function hasUpcomingVisits(conn, customerId, today, { recurringOnly = false } = {}) {
   const row = await conn('scheduled_services')
     .where({ customer_id: customerId })
-    .where('scheduled_date', '>=', today)
-    .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES))
+    .where((q) => q
+      .where((u) => u.where('scheduled_date', '>=', today)
+        .where((sq) => sq.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES)))
+      .orWhere({ status: 'rescheduled' }))
     .modify((q) => {
       if (recurringOnly) q.where((rq) => rq.where({ is_recurring: true }).orWhereNotNull('recurring_parent_id'));
     })
@@ -92,20 +97,24 @@ async function hasUpcomingVisits(conn, customerId, today, { recurringOnly = fals
   return Boolean(row);
 }
 
-async function hasPostCommitmentCancellation(conn, customerId, customer, sourceDate) {
+function hasPostCommitmentChurn(customer, sourceDate) {
   if (!sourceDate) return false;
   const churnDay = dateOnlyString(customer?.churned_at);
-  if (validDateOnly(churnDay) && churnDay > etDateString(sourceDate)) return true;
-  const cancelled = await conn('scheduled_services')
-    .where({ customer_id: customerId })
-    .whereIn('status', CANCELLED_VISIT_STATUSES)
-    .where('cancelled_at', '>', sourceDate)
-    .first('id');
-  return Boolean(cancelled);
+  return validDateOnly(churnDay) && churnDay > etDateString(sourceDate);
+}
+
+async function hasAmbiguousMultiPropertyScope(conn, customerId, propertyId) {
+  if (propertyId) return false;
+  const props = await conn('customer_properties')
+    .where({ customer_id: customerId, active: true })
+    .limit(2)
+    .select('id');
+  return Array.isArray(props) && props.length > 1;
 }
 
 async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, propertyId = null) {
   if (!sourceDate) return false;
+  if (await hasAmbiguousMultiPropertyScope(conn, customerId, propertyId)) return false;
   // Fail closed: any unarchived estimate whose status is not provably terminal
   // (including draft, sent, viewed, scheduled, sending, send_failed) blocks dismissal.
   const openEstimate = await conn('estimates')
@@ -115,12 +124,15 @@ async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, pr
     .first('id');
   if (openEstimate) return false;
 
-  // Require an estimate that existed at/before the reply and was explicitly
-  // declined (declined_at) or archived (archived_at) on or after the reply.
+  // Require a delivered estimate (sent_at <= sourceDate, never an unsent draft
+  // auto-retired by estimate-draft-retire) that was explicitly declined or
+  // closed on or after the reply.
   const settledEstimate = await conn('estimates')
     .where({ customer_id: customerId })
     .modify((q) => { if (propertyId) q.where({ property_id: propertyId }); })
-    .where('created_at', '<=', sourceDate)
+    .whereNotNull('sent_at')
+    .where('sent_at', '<=', sourceDate)
+    .whereNotIn('status', ['draft', 'scheduled', 'sending', 'send_failed'])
     .where((q) => q
       .where((dq) => dq.where({ status: 'declined' }).where('declined_at', '>=', sourceDate))
       .orWhere('archived_at', '>=', sourceDate))
@@ -151,7 +163,7 @@ async function checkInactiveCustomerObsolete(conn, row, customer, cid, today, so
   if (!isInboundRequestRow(row, direction) || !INACTIVE_OBSOLETE_KINDS.has(row.kind)) return null;
   const cust = await loadCustomerActivity(conn, customer, cid);
   if (!isInactiveCustomer(cust)) return null;
-  if (!(await hasPostCommitmentCancellation(conn, cid, cust, sourceDate))) return null;
+  if (!hasPostCommitmentChurn(cust, sourceDate)) return null;
   if (await hasUpcomingVisits(conn, cid, today)) return null;
   return {
     kind: 'obsolete_inactive_customer',
