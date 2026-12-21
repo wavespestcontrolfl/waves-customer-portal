@@ -15,18 +15,20 @@ const GSM7_NAME_RE = /^[A-Za-z0-9 '.-]+$/;
 
 const DOG_TYPES = new Set(['dog', 'dogs', 'puppy']);
 const CAT_TYPES = new Set(['cat', 'cats', 'kitten']);
+const NON_ROAMING_TYPES = new Set(['fish pond', 'fish_pond', 'pond', 'koi', 'fish', 'beehives', 'beehive', 'bees']);
 const GENERIC_KEEP_OFF = 'people and pets';
 
 function normalizeKind(rawType) {
   const t = String(rawType || '').trim().toLowerCase();
+  if (NON_ROAMING_TYPES.has(t)) return 'non_roaming';
   if (DOG_TYPES.has(t)) return 'dog';
   if (CAT_TYPES.has(t)) return 'cat';
-  if (t === '') return 'pet';
-  return null;
+  if (t === '' || t === 'other') return 'pet';
+  return 'specialty';
 }
 
 function petIncludedForScope(kind, where, scope) {
-  if (!kind) return false;
+  if (!kind || kind === 'non_roaming') return false;
   // Dogs marked "Indoor" still go outside onto the lawn/yard, so dogs apply to
   // outside keep-off; indoor-only cats and untyped indoor-only pets do not.
   if (scope === 'outside') return kind === 'dog' || where !== 'indoor';
@@ -37,6 +39,7 @@ function petIncludedForScope(kind, where, scope) {
 function extractEligiblePets(petsStructured, scope) {
   const rows = parsePets(petsStructured);
   let structuredCount = 0;
+  let hasSpecialtyAnimal = false;
   const eligible = [];
   for (const row of rows) {
     if (!row || typeof row !== 'object') continue;
@@ -44,9 +47,10 @@ function extractEligiblePets(petsStructured, scope) {
     const kind = normalizeKind(row.type || row.species);
     const where = String(row.indoor || '').trim().toLowerCase();
     if (!petIncludedForScope(kind, where, scope)) continue;
+    if (kind === 'specialty') { hasSpecialtyAnimal = true; continue; }
     eligible.push({ kind, rawName: row.name });
   }
-  return { structuredCount, eligible };
+  return { structuredCount, eligible, hasSpecialtyAnimal };
 }
 
 function cleanPetNames(eligible, asciiOnly) {
@@ -91,7 +95,10 @@ function resolvePetKeepOffSubjects(petProfile, { scope = 'outside', asciiOnly = 
   if (!petProfile || typeof petProfile !== 'object') {
     return { primary: GENERIC_KEEP_OFF, countFallback: GENERIC_KEEP_OFF, generic: GENERIC_KEEP_OFF };
   }
-  const { structuredCount, eligible } = extractEligiblePets(petProfile.pets_structured ?? petProfile.petsStructured, scope);
+  const { structuredCount, eligible, hasSpecialtyAnimal } = extractEligiblePets(petProfile.pets_structured ?? petProfile.petsStructured, scope);
+  if (hasSpecialtyAnimal) {
+    return { primary: GENERIC_KEEP_OFF, countFallback: GENERIC_KEEP_OFF, generic: GENERIC_KEEP_OFF };
+  }
   const rawCount = Number(petProfile.pet_count ?? petProfile.petCount);
   if (structuredCount > 0 && Number.isInteger(rawCount) && rawCount > structuredCount) {
     const countFallback = rawCount <= MAX_PET_COUNT ? `people and your ${rawCount} pets` : GENERIC_KEEP_OFF;

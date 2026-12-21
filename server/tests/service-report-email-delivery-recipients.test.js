@@ -831,6 +831,23 @@ describe('service report email recipient delivery', () => {
         },
       });
       expect(withPets.reentry_summary).toBe('Exterior ready at 2:27 PM Interior ready at 3:57 PM Keep people and Milo off treated areas until sprays have dried.');
+
+      // Delayed email where clock-based re-entry targets are already ready: never append a contradictory "until dry" pet keep-off line.
+      EmailTemplateLibrary.sendTemplate.mockClear();
+      const alreadyReady = await sentPrimaryPayload({
+        ...fixture,
+        dynamicContext: {
+          reentry: {
+            displayTimezone: 'America/New_York',
+            customerSummary: 'Treated areas are ready for normal use.',
+            petAdvisory: 'Keep people and pets off treated areas until sprays have dried.',
+            targets: [
+              { key: 'exterior', label: 'Exterior', statusAtGeneratedAt: 'ready', readyAt: '2026-05-18T18:27:00.000Z' },
+            ],
+          },
+        },
+      });
+      expect(alreadyReady.reentry_summary).toBe('Treated areas are ready for normal use.');
     });
   });
 

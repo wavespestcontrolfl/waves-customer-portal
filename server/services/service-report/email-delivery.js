@@ -100,10 +100,17 @@ function reentryCustomerSummary(dynamicContext = {}) {
   return summary;
 }
 
+function reentryAlreadyReady(reentry) {
+  if (!reentry || reentry.condition) return false;
+  const targets = Array.isArray(reentry.targets) ? reentry.targets : [];
+  if (targets.length > 0 && targets.every((t) => t && t.statusAtGeneratedAt === 'ready')) return true;
+  return /ready for normal use/i.test(String(reentry.customerSummary || ''));
+}
+
 function emailPetAdvisoryLine(dynamicContext = {}, petProfile = null) {
   const reentry = dynamicContext?.reentry;
   const rawPets = String(reentry?.petAdvisory || '').trim();
-  if (!rawPets) return '';
+  if (!rawPets || reentryAlreadyReady(reentry)) return '';
   return personalizePetAdvisory(rawPets, petProfile, { scope: reentryScope(reentry) });
 }
 

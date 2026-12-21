@@ -109,6 +109,17 @@ describe('pet-keep-off: personalized people-and-pets keep-off lines (owner 2026-
     };
     expect(personalizePetAdvisory('Keep people and pets off the lawn until then.', partialStructured))
       .toBe('Keep people and your 3 pets off the lawn until then.');
+
+    // Dog + outdoor grazing animal or birds: keep generic wording so grazing/bird animals are not silently dropped.
+    const dogPlusGrazer = {
+      pet_count: 2,
+      pets_structured: [
+        { name: 'Waffles', type: 'Dog', indoor: 'Both' },
+        { name: 'Clover', type: 'Grass eater', indoor: 'Outdoor' },
+      ],
+    };
+    expect(personalizePetAdvisory('Keep people and pets off the lawn until then.', dogPlusGrazer))
+      .toBe('Keep people and pets off the lawn until then.');
   });
 
   test('upgrades legacy "Keep pets..." advisories cleanly and stays generic when no pets are on file', () => {
