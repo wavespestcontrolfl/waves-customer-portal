@@ -750,4 +750,30 @@ describe('restrictionNote: the watering-time line (owner 2026-12-20, 4-6 AM)', (
     expect(after.restriction_note).toBe(`${before.restriction_note} ${MORNING_ONE_DAY}`);
     expect({ ...after, restriction_note: before.restriction_note }).toEqual(before);
   });
+
+  test('yearRound policies omit ", through <expiresOn>" while keeping 4-6 AM wording and distinguishing policyIdentity', () => {
+    const manatee = {
+      ...ONE_DAY,
+      maxDaysPerWeek: 2,
+      yearRound: true,
+      expiresOn: '2027-12-31',
+      label: 'SWFWMD year-round watering rules',
+      hoursNote: 'before 10 AM or after 4 PM',
+      allowedHours: [{ start: '00:00', end: '10:00' }, { start: '16:00', end: '23:59' }],
+    };
+    const sarasota = {
+      ...manatee,
+      maxDaysPerWeek: 1,
+      label: 'Sarasota County year-round watering rules',
+    };
+    expect(note(manatee)).toBe(
+      `SWFWMD year-round watering rules: lawn watering is limited to 2 days a week, before 10 AM or after 4 PM. Water on your assigned days only. ${MORNING_MULTI}`,
+    );
+    expect(note(sarasota)).toBe(
+      `Sarasota County year-round watering rules: lawn watering is limited to one day a week, before 10 AM or after 4 PM. Water on your assigned day only. ${MORNING_ONE_DAY}`,
+    );
+    expect(note(manatee)).not.toMatch(/through 2027-12-31/);
+    expect(_private.samePolicy(ONE_DAY, { ...ONE_DAY })).toBe(true);
+    expect(_private.samePolicy(ONE_DAY, { ...ONE_DAY, yearRound: true })).toBe(false);
+  });
 });

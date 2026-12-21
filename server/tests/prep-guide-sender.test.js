@@ -1773,6 +1773,20 @@ describe('sprinkler timer guide', () => {
     // No policy at all: the fail-closed copy, no line.
     mockRestrictionPolicy = null;
     expect(await buildWateringBlock(customerRow)).not.toMatch(/between 4 and 6 AM|between 6 and 8/);
+    // Year-round policy omits ", through <date>" while keeping 4-6 AM wording.
+    mockRestrictionPolicy = {
+      ...ORDER,
+      maxDaysPerWeek: 2,
+      yearRound: true,
+      expiresOn: '2027-12-31',
+      label: 'SWFWMD year-round watering rules',
+      hoursNote: 'before 10 AM or after 4 PM',
+      allowedHours: [{ start: '00:00', end: '10:00' }, { start: '16:00', end: '23:59' }],
+      noHourRestriction: false,
+    };
+    const yrBlock = await buildWateringBlock(customerRow);
+    expect(yrBlock).toBe(`Right now your area allows 2 watering days a week (SWFWMD year-round watering rules), before 10 AM or after 4 PM. On each of those days, run each grass zone about 35 minutes. ${MORNING_LINE}`);
+    expect(yrBlock).not.toMatch(/through/i);
   });
 
   test('watering block: no minutes on file → Monday\'s email carries the number', async () => {

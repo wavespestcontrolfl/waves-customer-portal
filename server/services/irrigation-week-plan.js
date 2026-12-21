@@ -255,12 +255,13 @@ function decideWeekPlan({
 function restrictionNote(restriction) {
   if (!restriction) return '';
   const days = Number(restriction.maxDaysPerWeek);
+  const through = restriction.yearRound || !restriction.expiresOn ? '' : `, through ${restriction.expiresOn}`;
   if (days === 0) {
-    return `${restriction.label}: lawn irrigation is not permitted, through ${restriction.expiresOn}.`;
+    return `${restriction.label}: lawn irrigation is not permitted${through}.`;
   }
   const dayWord = days === 1 ? 'one day' : `${days} days`;
   const hours = restriction.hoursNote ? `, ${restriction.hoursNote}` : '';
-  const base = `${restriction.label}: lawn watering is limited to ${dayWord} a week${hours}, through ${restriction.expiresOn}. Water on your assigned ${days === 1 ? 'day' : 'days'} only.`;
+  const base = `${restriction.label}: lawn watering is limited to ${dayWord} a week${hours}${through}. Water on your assigned ${days === 1 ? 'day' : 'days'} only.`;
   // The watering-time line (owner 2026-11-14, decision 1A, ungated), the same sentence as the visit card and the lawn
   // prep guide. It needs allowedHours or noHourRestriction in the rule in force; without either the note is today's,
   // byte for byte.
@@ -924,7 +925,9 @@ function etDateStringPlusDays(ymd, days) {
 // note under the rule in force, so it shows an hours change at once; a sent email keeps the note it was sent with.
 const POLICY_IDENTITY_FIELDS = ['maxDaysPerWeek', 'effectiveFrom', 'expiresOn', 'label', 'hoursNote', 'county'];
 function policyIdentity(p) {
-  return JSON.stringify(POLICY_IDENTITY_FIELDS.map((k) => (k === 'maxDaysPerWeek' ? Number(p?.[k]) : String(p?.[k] ?? ''))));
+  const parts = POLICY_IDENTITY_FIELDS.map((k) => (k === 'maxDaysPerWeek' ? Number(p?.[k]) : String(p?.[k] ?? '')));
+  if (p?.yearRound === true) parts.push('yearRound');
+  return JSON.stringify(parts);
 }
 function samePolicy(a, b) {
   if (!a && !b) return true;

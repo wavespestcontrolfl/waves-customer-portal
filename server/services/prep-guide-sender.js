@@ -234,7 +234,9 @@ function renderWateringBlock({ minutes, policy }) {
     return `Before you run, check your county\'s watering rules for your assigned day and hours. Then ${minutesLine}`;
   }
   const days = Number(policy.maxDaysPerWeek);
-  const through = policy.expiresOn ? `, through ${formatDisplayDate(policy.expiresOn, { fallback: policy.expiresOn })}` : '';
+  const through = policy.yearRound || !policy.expiresOn
+    ? ''
+    : `, through ${formatDisplayDate(policy.expiresOn, { fallback: policy.expiresOn })}`;
   if (days === 0) {
     return `Right now lawn watering is not allowed in your area (${policy.label})${through}. Wait for Monday\'s email to tell you when it opens back up.`;
   }

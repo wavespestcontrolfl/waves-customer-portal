@@ -124,10 +124,11 @@ function buildUnscheduledVerdict({ rainInches, forecastRainInches, targetInches,
   }
   const timeNote = wateringTimeLine(restriction);
   const timeSuffix = timeNote ? ` ${timeNote}` : '';
+  const dayRef = Number(restriction.maxDaysPerWeek) === 1 ? 'your allowed day' : 'one of your allowed days';
   if (forecast >= 0.5) {
-    return `This week: watch the rain first — about ${fmtIn(forecast)}" is in the forecast. If ½" or more falls before your allowed day, skip your run. Otherwise run one normal watering cycle on your allowed day.${timeSuffix}`;
+    return `This week: watch the rain first — about ${fmtIn(forecast)}" is in the forecast. If ½" or more falls before ${dayRef}, skip your run. Otherwise run one normal watering cycle on ${dayRef}.${timeSuffix}`;
   }
-  return `This week: run one normal watering cycle on your allowed day.${timeSuffix} Rain fell short of your ${grass}'s ${fmtIn(target)}" need this week. Want exact minutes for your yard? Ask your Waves tech on your next visit.`;
+  return `This week: run one normal watering cycle on ${dayRef}.${timeSuffix} Rain fell short of your ${grass}'s ${fmtIn(target)}" need this week. Want exact minutes for your yard? Ask your Waves tech on your next visit.`;
 }
 
 function applyWeeklyVerdictEnhancements(decision, args = {}) {

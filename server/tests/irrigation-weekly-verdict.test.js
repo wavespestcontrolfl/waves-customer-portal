@@ -125,6 +125,13 @@ describe('irrigation-weekly-verdict & water-saved fixes', () => {
     const rainyForecast = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.8, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: oneDayPolicy });
     expect(rainyForecast).toContain('watch the rain first');
     expect(rainyForecast).toContain('run one normal watering cycle');
+
+    const twoDayPolicy = { ...oneDayPolicy, maxDaysPerWeek: 2, allowedHours: [{ start: '00:00', end: '10:00' }] };
+    const dryTwoDay = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.1, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: twoDayPolicy });
+    expect(dryTwoDay).toContain('This week: run one normal watering cycle on one of your allowed days.');
+    expect(dryTwoDay).toContain('On your watering days, start watering between 4 and 6 AM');
+    const forecastTwoDay = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.8, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: twoDayPolicy });
+    expect(forecastTwoDay).toContain('before one of your allowed days, skip your run. Otherwise run one normal watering cycle on one of your allowed days.');
   });
 
   test('customerHasActiveNewSod uses Eastern calendar days (0..45) and respects rooted date', () => {

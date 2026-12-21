@@ -250,3 +250,62 @@ describe('resolveRestrictionCounty after a KNOWN move (hook P1 on ad0b1ed31)', (
     expect(assessment).not.toMatch(/COUNTY_CONFIRMED_FIELD/);
   });
 });
+
+describe('per-county policy array and yearRound flag in IRRIGATION_RESTRICTION_POLICY', () => {
+  const HOURS = [{ start: '00:00', end: '10:00' }, { start: '16:00', end: '23:59' }];
+  const MANATEE = {
+    maxDaysPerWeek: 2,
+    effectiveFrom: '2026-12-14',
+    expiresOn: '2027-12-31',
+    yearRound: true,
+    label: 'SWFWMD year-round watering rules',
+    hoursNote: 'before 10 AM or after 4 PM',
+    coverage: { counties: ['Manatee'], partial: ['Charlotte'] },
+    allowedHours: HOURS,
+  };
+  const SARASOTA = {
+    maxDaysPerWeek: 1,
+    effectiveFrom: '2026-12-14',
+    expiresOn: '2027-12-31',
+    yearRound: true,
+    label: 'Sarasota County year-round watering rules',
+    hoursNote: 'before 10 AM or after 4 PM',
+    coverage: { counties: ['Sarasota'] },
+    allowedHours: HOURS,
+  };
+  const DEC21 = new Date('2026-12-21T12:00:00Z');
+
+  beforeEach(() => { logger.error.mockClear(); _private._lastLogged.clear(); });
+
+  test('resolves distinct county rules from a JSON array and preserves partial/unknown fail-closed', () => {
+    const env = { IRRIGATION_RESTRICTION_POLICY: JSON.stringify([MANATEE, SARASOTA]) };
+    expect(currentRestrictionPolicy(DEC21, { env, county: 'Manatee', horizonEnd: '2026-12-27' }))
+      .toMatchObject({ maxDaysPerWeek: 2, yearRound: true, label: 'SWFWMD year-round watering rules', county: 'Manatee' });
+    expect(currentRestrictionPolicy(DEC21, { env, county: 'Manatee County', horizonEnd: '2026-12-27' }))
+      .toMatchObject({ maxDaysPerWeek: 2, yearRound: true });
+    expect(currentRestrictionPolicy(DEC21, { env, county: 'Sarasota', horizonEnd: '2026-12-27' }))
+      .toMatchObject({ maxDaysPerWeek: 1, yearRound: true, label: 'Sarasota County year-round watering rules', county: 'Sarasota' });
+    expect(currentRestrictionPolicy(DEC21, { env, county: 'Charlotte', horizonEnd: '2026-12-27' })).toBeNull();
+    expect(currentRestrictionPolicy(DEC21, { env, county: null, horizonEnd: '2026-12-27' })).toBeNull();
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
+  test('fails closed on empty arrays, any invalid entry, or overlapping county coverage (including partial/County suffix/all)', () => {
+    const badLists = [
+      [],
+      [MANATEE, { ...SARASOTA, maxDaysPerWeek: 9 }],
+      [MANATEE, { ...SARASOTA, coverage: { counties: ['Sarasota', 'Manatee County'] } }],
+      [MANATEE, { ...SARASOTA, coverage: { counties: ['Sarasota', 'Charlotte'] } }],
+      [MANATEE, { ...SARASOTA, coverage: 'all' }],
+      [{ ...MANATEE, coverage: { counties: ['Manatee'], partial: ['Manatee'] } }],
+    ];
+    for (const list of badLists) {
+      logger.error.mockClear();
+      _private._lastLogged.clear();
+      const env = { IRRIGATION_RESTRICTION_POLICY: JSON.stringify(list) };
+      expect(currentRestrictionPolicy(DEC21, { env, county: 'Manatee' })).toBeNull();
+      expect(currentRestrictionPolicy(DEC21, { env, county: 'Sarasota' })).toBeNull();
+      expect(logger.error).toHaveBeenCalled();
+    }
+  });
+});

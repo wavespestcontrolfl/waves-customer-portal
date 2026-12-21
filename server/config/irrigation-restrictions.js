@@ -114,12 +114,17 @@ function validCoverage(coverage) {
   return true;
 }
 
+function normalizeCounty(v) {
+  return String(v || '').trim().toLowerCase().replace(/\s+county$/, '');
+}
+
 function coversCounty(policy, county) {
   const coverage = policy.coverage;
   if (coverage === 'all') return !!county; // explicit all-jurisdictions marker still needs a known county
   if (!county) return false;
-  const norm = (v) => String(v || '').trim().toLowerCase();
-  const inList = (list) => (Array.isArray(list) ? list : []).some((x) => norm(x) === norm(county));
+  const target = normalizeCounty(county);
+  if (!target) return false;
+  const inList = (list) => (Array.isArray(list) ? list : []).some((x) => normalizeCounty(x) === target);
   if (inList(coverage.partial)) return false;
   return inList(coverage.counties);
 }
@@ -162,11 +167,60 @@ function parseEnvPolicy(raw) {
   if (!raw || !String(raw).trim()) return { configured: false, policy: null };
   try {
     const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      const ok = parsed.length > 0 && parsed.every((p) => p && typeof p === 'object' && !Array.isArray(p));
+      return { configured: true, policy: ok ? parsed : null };
+    }
     return { configured: true, policy: parsed && typeof parsed === 'object' ? parsed : null };
   } catch (err) {
     logOnce(`[irrigation-restrictions] IRRIGATION_RESTRICTION_POLICY is not valid JSON: ${err.message}`);
     return { configured: true, policy: null };
   }
+}
+
+function entryCountyKeys(entry) {
+  if (entry.coverage === 'all') return null;
+  const counties = entry.coverage.counties.map(normalizeCounty);
+  const partial = (entry.coverage.partial || []).map(normalizeCounty);
+  return [...counties, ...partial];
+}
+
+function addUniqueKeys(seen, keys) {
+  for (const k of keys) {
+    if (!k || seen.has(k)) return false;
+    seen.add(k);
+  }
+  return true;
+}
+
+function validPolicyList(list) {
+  if (!Array.isArray(list) || list.length === 0) return false;
+  const seen = new Set();
+  for (const entry of list) {
+    if (!validPolicy(entry)) return false;
+    const keys = entryCountyKeys(entry);
+    if (keys === null) {
+      if (list.length > 1) return false;
+      continue;
+    }
+    if (!addUniqueKeys(seen, keys)) return false;
+  }
+  return true;
+}
+
+function selectCandidatePolicy(candidate, county) {
+  if (!Array.isArray(candidate)) {
+    if (!validPolicy(candidate)) {
+      logOnce('[irrigation-restrictions] restriction policy is malformed — weekly watering plan unavailable');
+      return null;
+    }
+    return coversCounty(candidate, county) ? candidate : null;
+  }
+  if (!validPolicyList(candidate)) {
+    logOnce('[irrigation-restrictions] restriction policy list is malformed or has overlapping counties — weekly watering plan unavailable');
+    return null;
+  }
+  return candidate.find((entry) => coversCounty(entry, county)) || null;
 }
 
 function validPolicy(p) {
@@ -191,39 +245,42 @@ function validPolicy(p) {
   return true;
 }
 
+function policyWithinWindow(candidate, today, horizonEnd) {
+  if (candidate.effectiveFrom && today < candidate.effectiveFrom) return false;
+  // A plan speaks for a whole week: a policy that expires inside the plan
+  // horizon (before the plan week's Sunday) does not cover the instruction —
+  // no plan until a successor policy is configured (fail closed, logged).
+  if (horizonEnd && /^\d{4}-\d{2}-\d{2}$/.test(String(horizonEnd)) && String(horizonEnd) > candidate.expiresOn) {
+    logOnce(`[irrigation-restrictions] restriction policy "${candidate.label}" expires ${candidate.expiresOn}, inside the plan week ending ${horizonEnd} — set IRRIGATION_RESTRICTION_POLICY for the successor rule; weekly watering plan unavailable until then`);
+    return false;
+  }
+  if (today > candidate.expiresOn) {
+    logOnce(`[irrigation-restrictions] restriction policy "${candidate.label}" expired ${candidate.expiresOn} — set IRRIGATION_RESTRICTION_POLICY; weekly watering plan unavailable until then`);
+    return false;
+  }
+  return true;
+}
+
 /**
  * The policy in force on `now` (ET calendar date) FOR `county` — and, when
  * `horizonEnd` (YYYY-MM-DD) is given, in force through that date — or null
  * when none is configured, its coverage of the county cannot be established,
  * or it expires inside the horizon.
  */
-function currentRestrictionPolicy(now = new Date(), { env = process.env, county = null, horizonEnd } = {}) {
+function currentRestrictionPolicy(now = new Date(), opts = {}) {
+  const { env = process.env, county = null, horizonEnd } = opts;
   const today = etDateString(now);
   const envPolicy = parseEnvPolicy(env.IRRIGATION_RESTRICTION_POLICY);
-  const candidate = envPolicy.configured ? envPolicy.policy : DEFAULT_POLICY;
-  if (!validPolicy(candidate)) {
-    logOnce('[irrigation-restrictions] restriction policy is malformed — weekly watering plan unavailable');
-    return null;
-  }
-  if (!coversCounty(candidate, county)) return null;
-  if (candidate.effectiveFrom && today < candidate.effectiveFrom) return null;
-  // A plan speaks for a whole week: a policy that expires inside the plan
-  // horizon (before the plan week's Sunday) does not cover the instruction —
-  // no plan until a successor policy is configured (fail closed, logged).
-  if (horizonEnd && /^\d{4}-\d{2}-\d{2}$/.test(String(horizonEnd)) && String(horizonEnd) > candidate.expiresOn) {
-    logOnce(`[irrigation-restrictions] restriction policy "${candidate.label}" expires ${candidate.expiresOn}, inside the plan week ending ${horizonEnd} — set IRRIGATION_RESTRICTION_POLICY for the successor rule; weekly watering plan unavailable until then`);
-    return null;
-  }
-  if (today > candidate.expiresOn) {
-    logOnce(`[irrigation-restrictions] restriction policy "${candidate.label}" expired ${candidate.expiresOn} — set IRRIGATION_RESTRICTION_POLICY; weekly watering plan unavailable until then`);
-    return null;
-  }
+  const rawCandidate = envPolicy.configured ? envPolicy.policy : DEFAULT_POLICY;
+  const candidate = selectCandidatePolicy(rawCandidate, county);
+  if (!candidate || !policyWithinWindow(candidate, today, horizonEnd)) return null;
   const allowedHours = normalizeAllowedHours(candidate.allowedHours);
   const allowedHoursMalformed = candidate.allowedHours != null && allowedHours === null;
   return {
     maxDaysPerWeek: Number(candidate.maxDaysPerWeek),
     effectiveFrom: candidate.effectiveFrom || null,
     expiresOn: candidate.expiresOn,
+    yearRound: candidate.yearRound === true,
     label: String(candidate.label || 'local watering restrictions'),
     source: candidate.source || null,
     hoursNote: candidate.hoursNote || null,
