@@ -6,7 +6,9 @@
  * banner via the shared reminder sweep (lead-reminder-sweep.js). A row marked
  * Done / Called back, or whose caller has been reached (outbound call back,
  * answered inbound call, outbound text, Gmail reply, booked visit, or visit
- * underway), sends nothing. Sends nothing to a lead or customer. Never throws
+ * underway), sends nothing. So does whatever the Communications Voicemail tab
+ * counts as done (owner 2026-12-21): Mark done on the voicemail's call, or a
+ * later call from the caller that the AI answered. Sends nothing to a lead or customer. Never throws
  * into the sweep.
  */
 
@@ -105,6 +107,21 @@ async function latestCalledBackAt(conn, { digits, cid, since, before = null }) {
   return row?.last_at || null;
 }
 
+// The Voicemail tab's two ways a voicemail is done that the bundle does not
+// read: its call marked done, or the caller's later call the AI answered.
+async function doneInVoicemailTab(conn, callLogId, { digits, cid, since }) {
+  if (callLogId && await conn('call_log').where('id', callLogId).whereNotNull('voicemail_done_at').first('id')) return true;
+  if (digits.length !== 10 && !cid) return false;
+  const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
+  const aiAnswered = await conn('call_log')
+    .where({ direction: 'inbound', status: 'completed', answered_by: 'ai_agent' })
+    .where('created_at', '>', since)
+    .modify((q) => whereNotSandboxCall(q, 'source'))
+    .modify((q) => applyCallerMatch(q, 'from_phone', digits, cid))
+    .first('id');
+  return Boolean(aiAnswered);
+}
+
 async function stillWaiting(items) {
   if (!items.length) return [];
   const { loadContactBundles } = require('./admin-alert-contact-witnesses');
@@ -132,8 +149,9 @@ async function stillWaiting(items) {
   const waiting = [];
   for (const { item, bundle } of afterEmail) {
     const digits = String(item.refs.phone || '').replace(/\D/g, '').slice(-10);
-    const cbAt = await latestCalledBackAt(db, { digits, cid: item.customerId, since: bundle.anchor });
-    if (!cbAt) waiting.push(item);
+    const who = { digits, cid: item.customerId, since: bundle.anchor };
+    if (await latestCalledBackAt(db, who) || await doneInVoicemailTab(db, item.refs.callLogId, who)) continue;
+    waiting.push(item);
   }
   return waiting;
 }
