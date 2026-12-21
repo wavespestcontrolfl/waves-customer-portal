@@ -60,13 +60,24 @@ describe('dictation-score-storage', () => {
     expect(first.audioKey).toBe(`${SCORE_CLIP_PREFIX}${sid}/owner/filters_on/line-01.webm`);
     expect(s3.store.get(first.audioKey).ServerSideEncryption).toBe('AES256');
 
-    // Re-recording the same slot as mp4 removes the old .webm audio object.
+    // Re-recording the same slot as mp4 writes new clip before removing old .webm, and delete errors surface.
+    const ops = [];
+    const origSend = s3.send.bind(s3);
+    s3.send = async (cmd) => {
+      ops.push(cmd.constructor.name);
+      return origSend(cmd);
+    };
     const redo = await saveScoreClip({
       sessionId: sid, speaker: 'owner', pass: 'filters_on', lineNumber: 1,
       buffer: Buffer.from('mp4-audio'), mimeType: 'audio/mp4', ext: 'mp4', durationSeconds: 6.9,
     }, deps);
+    expect(ops.indexOf('DeleteObjectsCommand')).toBeGreaterThan(ops.lastIndexOf('PutObjectCommand'));
     expect(s3.store.has(first.audioKey)).toBe(false);
     expect((await loadClipAudio(redo.audioKey, deps)).toString()).toBe('mp4-audio');
+
+    // Partial DeleteObjectsCommand error throws instead of reporting deleted.
+    const errS3 = { send: async (cmd) => (cmd.constructor.name === 'ListObjectsV2Command' ? { Contents: [{ Key: first.audioKey }], IsTruncated: false } : { Errors: [{ Key: first.audioKey, Code: 'AccessDenied' }] }) };
+    await expect(deleteSessionClips(sid, { s3: errS3, bucket: 'waves-private-test' })).rejects.toThrow(/Failed to delete/);
 
     const listed = await listSessionClips(sid, deps);
     expect(listed).toHaveLength(1);
@@ -136,5 +147,15 @@ describe('admin-mic-test route auth & validation', () => {
     expect(sessRes.status).toBe(201);
     const sessBody = await sessRes.json();
     expect(sessBody.sessionId).toMatch(/^[0-9a-f-]{36}$/);
+
+    // Missing numeric telemetry headers must remain null, not coerce to 0.
+    const { parseSafeCaptureMeta } = require('../routes/admin-mic-test');
+    expect(parseSafeCaptureMeta({})).toBeNull();
+    expect(parseSafeCaptureMeta({ 'x-dictation-audio-ec': '0', 'x-dictation-peak-level': '' })).toMatchObject({
+      echoCancellation: false,
+      peakLevel: null,
+      tapToStartMs: null,
+      firstAudioMs: null,
+    });
   });
 });

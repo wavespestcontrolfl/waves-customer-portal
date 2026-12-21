@@ -31,7 +31,8 @@ const micTestUploadLimiter = rateLimit({
 
 const ALLOWED_ROUTES = new Set(['builtin', 'bluetooth', 'other']);
 const intHdr = (v, min, max) => {
-  const n = Number(String(v ?? '').trim());
+  if (v === undefined || v === null || String(v).trim() === '') return null;
+  const n = Number(String(v).trim());
   return Number.isFinite(n) && Math.round(n) >= min && Math.round(n) <= max ? Math.round(n) : null;
 };
 const boolHdr = (v) => (String(v ?? '').trim() === '1' ? true : String(v ?? '').trim() === '0' ? false : null);
@@ -134,4 +135,5 @@ router.delete('/sessions/:sessionId', async (req, res, next) => {
   }
 });
 
+router.parseSafeCaptureMeta = parseSafeCaptureMeta;
 module.exports = router;

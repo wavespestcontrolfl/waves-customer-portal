@@ -75,7 +75,10 @@ async function deleteKeyList(keys, { s3 = defaultS3(), bucket } = {}) {
   let deleted = 0;
   for (let i = 0; i < keys.length; i += 1000) {
     const chunk = keys.slice(i, i + 1000).map((Key) => ({ Key }));
-    await s3.send(new DeleteObjectsCommand({ Bucket: b, Delete: { Objects: chunk, Quiet: true } }));
+    const res = await s3.send(new DeleteObjectsCommand({ Bucket: b, Delete: { Objects: chunk, Quiet: true } }));
+    if (Array.isArray(res?.Errors) && res.Errors.length) {
+      throw storageError(502, `Failed to delete ${res.Errors.length} clip object(s) from storage`);
+    }
     deleted += chunk.length;
   }
   return deleted;
@@ -105,7 +108,6 @@ async function saveScoreClip(input, deps = {}) {
   const metaKey = `${slotPrefix}json`;
   const existing = await listKeysUnder(slotPrefix, { s3, bucket });
   const staleKeys = existing.map((o) => o.Key).filter((k) => k !== audioKey && k !== metaKey);
-  if (staleKeys.length) await deleteKeyList(staleKeys, { s3, bucket });
   const now = deps.now instanceof Date ? deps.now : new Date();
   const meta = {
     sessionId: slot.sessionId,
@@ -129,6 +131,7 @@ async function saveScoreClip(input, deps = {}) {
     Bucket: bucket, Key: metaKey, Body: Buffer.from(JSON.stringify(meta)), ContentType: 'application/json',
     CacheControl: 'no-store', ServerSideEncryption: 'AES256',
   }));
+  if (staleKeys.length) await deleteKeyList(staleKeys, { s3, bucket });
   return meta;
 }
 
