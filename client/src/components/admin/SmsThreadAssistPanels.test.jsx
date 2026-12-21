@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../utils/admin-fetch', () => ({
@@ -11,9 +11,9 @@ import { adminFetch } from '../../utils/admin-fetch';
 import { SmsCustomerContextStrip, SmsInlinePendingDrafts } from './SmsThreadAssistPanels';
 
 beforeEach(() => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   adminFetch.mockReset();
   adminFetch.mockResolvedValue({ ok: true });
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
 });
 
 afterEach(() => {
@@ -85,6 +85,12 @@ describe('SmsInlinePendingDrafts', () => {
     expect(dismissBtn.className).not.toContain('#C8312F');
 
     fireEvent.click(approveBtn);
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    });
+    expect(adminFetch).not.toHaveBeenCalled();
+    fireEvent.click(approveBtn);
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-photo/approve', {
       method: 'PUT',
       body: JSON.stringify({ fromNumber: '+19412973334' }),
@@ -115,6 +121,12 @@ describe('SmsInlinePendingDrafts', () => {
       target: { value: 'Quick check: is there a screen cage on the lanai?' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Send revised' }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    });
+    expect(adminFetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Send revised' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
 
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-clarify/revise', {
       method: 'PUT',
@@ -144,6 +156,12 @@ describe('SmsInlinePendingDrafts', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    });
+    expect(adminFetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss draft' }));
     await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/drafts/d-dismiss/reject', { method: 'PUT' }));
     expect(onActioned).toHaveBeenCalledWith('d-dismiss', 'rejected');
   });
@@ -170,6 +188,12 @@ describe('SmsInlinePendingDrafts', () => {
     );
 
     fireEvent.click(screen.getByRole('button', { name: 'Approve & send' }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    });
+    expect(adminFetch).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Approve & send' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Pricing updated.');
     expect(onActioned).toHaveBeenCalledWith('d-reprice', 'refresh');
     expect(screen.getByTestId('sms-inline-draft')).toBeInTheDocument();

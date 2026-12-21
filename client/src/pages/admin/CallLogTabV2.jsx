@@ -21,6 +21,7 @@
 //   silent truncation that hides recent calls.
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import {
   describeMatchedRecipient,
@@ -621,6 +622,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
+  const { ask, dialog } = useAdminDialogs(active && calls);
   const [currentMonth, setCurrentMonth] = useState(null);
   const [historySort, setHistorySort] = useState(receivedNewest);
   const [loadedSearch, setLoadedSearch] = useState("");
@@ -895,7 +897,10 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     const to = getCallBackTarget(call);
     if (!to || callbackCallingId) return;
     const displayName = getCallDisplayName(call);
-    if (!window.confirm(`Call ${displayName} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`)) return;
+    const ok = await ask(`Call ${displayName} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`, {
+      confirmLabel: "Call",
+    });
+    if (!ok) return;
     setCallbackCallingId(call.id);
     setCallbackResult(null);
     try {
@@ -985,9 +990,9 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     let note = "";
     const wrongFields = [];
     if (verdict === "deny") {
-      const response = window.prompt(
+      const response = await ask(
         "What was wrong with the call routing decision?",
-        "routing",
+        { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" },
       );
       if (response === null) return;
       note = response.trim();
@@ -1108,6 +1113,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
 
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-x-hidden">
+      {dialog}
       {pinnedError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-14 md:text-12 text-alert-fg">
           <span>{pinnedError}</span>

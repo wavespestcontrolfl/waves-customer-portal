@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ExternalLink,
@@ -258,6 +259,7 @@ function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsSave, onSms
 
 export default function NotificationEventsTabV2({ isAdminRole }) {
   const [events, setEvents] = useState([]);
+  const { ask, dialog } = useAdminDialogs(isAdminRole && events);
   const [loadError, setLoadError] = useState("");
   const [smsDrafts, setSmsDrafts] = useState({});
   const [pending, setPending] = useState({});
@@ -329,7 +331,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   };
 
   const deleteSms = async (template) => {
-    if (!window.confirm("Delete this SMS template? This can't be undone.")) return;
+    if (!(await ask("Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
     const key = `delete-sms:${template.id}`;
     markPending(key, true);
     setToast("");
@@ -358,6 +360,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
 
   return (
     <div className="space-y-5">
+      {dialog}
       {toast ? <div className="text-12 text-ink-secondary">{toast}</div> : null}
 
       <div className="space-y-5">

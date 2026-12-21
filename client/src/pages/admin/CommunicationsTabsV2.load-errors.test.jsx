@@ -4,7 +4,7 @@
 // Synthetic data only; fetch is stubbed, nothing is sent anywhere.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CSRCoachTabV2, SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
@@ -414,8 +414,7 @@ describe("SMS template edits and failures stay on screen", () => {
   });
 
   it("says on the page when a template or a variant could not be deleted", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    stubFetch(({ path, method }) => {
+    const requests = stubFetch(({ path, method }) => {
       if (method === "DELETE") return json({ error: "Still in use" }, 409);
       if (path === "/api/admin/sms-templates") return json({ templates: [{ ...two[0], can_delete: true }] });
       if (path.endsWith("/variants")) return json({ variants: [{ id: 1, variant_key: "b", name: "Variant B", body: "B body", status: "active", weight: 1 }] });
@@ -424,8 +423,20 @@ describe("SMS template edits and failures stay on screen", () => {
     render(<SmsTemplatesTabV2 />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete Variant B" }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
+    });
+    expect(requests.filter((r) => r.method === "DELETE")).toHaveLength(0);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Variant B" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete variant" }));
     expect(await screen.findByText("Still in use")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Delete Template A" }));
+    await act(async () => {
+      fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
+    });
+    expect(requests.filter((r) => r.method === "DELETE")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Delete Template A" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete template" }));
     expect(await screen.findByText("Could not delete Template A: Still in use")).toBeInTheDocument();
   });
 });

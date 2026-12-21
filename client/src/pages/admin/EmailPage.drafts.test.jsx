@@ -79,7 +79,7 @@ describe("Email draft and navigation preservation", () => {
     const { result } = renderHook(() => useEmailEditor("fixture-owner"));
     act(() => result.current.setComposeForm(() => ({ to: "fixture@example.invalid", subject: "Fixture", body: "Submitted" })));
     await act(async () => result.current.handleComposeSend(async () => { throw new Error("Refresh failed"); }));
-    expect(window.alert).toHaveBeenCalledWith("Gmail accepted the email. The inbox could not refresh; do not resend it.");
+    expect(result.current.sendFeedback.compose).toMatchObject({ error: true, message: "Gmail accepted the email. The inbox could not refresh; do not resend it." });
     expect(result.current.sendAttempts.compose).toMatchObject({ status: "provider_accepted", messageId: "synthetic-gmail-id" });
     expect(result.current.composeForm.body).toBe("");
     act(() => result.current.setComposeForm(() => ({ to: "fixture@example.invalid", subject: "Fixture", body: "Submitted" })));
@@ -129,7 +129,7 @@ describe("Email draft and navigation preservation", () => {
     mount(); const dialog = await compose();
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Quota"); });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
-    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("Send was not started"));
+    expect(await screen.findByText(/Send was not started/)).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(0);
   });
 
@@ -511,7 +511,7 @@ describe("Email draft and navigation preservation", () => {
     sendResponse = () => response({ error: "Admin authentication required" }, 401);
     mount(); const dialog = await compose();
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("not authorized to send email")));
+    expect(await screen.findByText(/not authorized to send email/)).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     expect(screen.getByLabelText("Message *")).toHaveValue("Unsent compose text");
     expect(JSON.parse(sessionStorage.getItem("waves_admin_email_drafts_v1")).attempts).toEqual({});
@@ -526,7 +526,7 @@ describe("Email draft and navigation preservation", () => {
     sendResponse = () => response({ error: "Synthetic send failure", status: "failed" }, 502);
     const view = mount(); const dialog = await compose();
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith("Failed to send: Synthetic send failure"));
+    expect(await screen.findByText("Failed to send: Synthetic send failure")).toBeInTheDocument();
     view.unmount(); mount(); fireEvent.click(await screen.findByRole("button", { name: "Resume draft" }));
     expect(screen.getByLabelText("Message *")).toHaveValue("Unsent compose text");
     sendResponse = null;

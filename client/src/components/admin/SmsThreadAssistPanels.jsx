@@ -1,4 +1,6 @@
-import { useEffect, useState } from 'react';
+// admin-ui-standard: v1
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
+import { useEffect, useMemo, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
@@ -241,6 +243,11 @@ export function SmsInlinePendingDrafts({
   }, [recipientKey]);
 
   const composerDraftId = loadedMessageDraft?.id || null;
+  const subject = useMemo(
+    () => ({ drafts, fromNumber, recipientKey, composerDraftId }),
+    [drafts, fromNumber, recipientKey, composerDraftId],
+  );
+  const { ask, dialog } = useAdminDialogs(subject);
   const list = (Array.isArray(drafts) ? drafts : []).filter((d) => !composerDraftId || d.id !== composerDraftId);
   if (list.length === 0 && !error) return null;
 
@@ -264,7 +271,7 @@ export function SmsInlinePendingDrafts({
     }
   };
 
-  const handleApprove = (draft) => {
+  const handleApprove = async (draft) => {
     if (isBrowserOffline()) {
       setError(offlineBlockMessage('sms'));
       return;
@@ -273,7 +280,7 @@ export function SmsInlinePendingDrafts({
     const prompt = draft.intent === 'estimate_clarify'
       ? `Send this clarify ask to ${to}? If the customer already answered part of it, only the still-missing questions are sent.`
       : `Send this draft to ${to} as-is?`;
-    if (!window.confirm(prompt)) return;
+    if (!(await ask(prompt, { confirmLabel: 'Send' }))) return;
     const payload = fromNumber ? { fromNumber } : {};
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/approve`, {
       method: 'PUT',
@@ -281,13 +288,13 @@ export function SmsInlinePendingDrafts({
     }));
   };
 
-  const handleRevise = (draft, revisedResponse) => {
+  const handleRevise = async (draft, revisedResponse) => {
     if (isBrowserOffline()) {
       setError(offlineBlockMessage('sms'));
       return;
     }
     const to = draft.recipientPhone || 'the customer';
-    if (!window.confirm(`Send the revised text to ${to}?`)) return;
+    if (!(await ask(`Send the revised text to ${to}?`, { confirmLabel: 'Send' }))) return;
     const payload = fromNumber ? { revisedResponse, fromNumber } : { revisedResponse };
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/revise`, {
       method: 'PUT',
@@ -295,8 +302,8 @@ export function SmsInlinePendingDrafts({
     }));
   };
 
-  const handleDismiss = (draft) => {
-    if (!window.confirm('Dismiss this draft? Nothing is sent.')) return;
+  const handleDismiss = async (draft) => {
+    if (!(await ask('Dismiss this draft? Nothing is sent.', { confirmLabel: 'Dismiss draft' }))) return;
     void runAction(draft, 'rejected', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/reject`, {
       method: 'PUT',
     }));
@@ -304,6 +311,7 @@ export function SmsInlinePendingDrafts({
 
   return (
     <div>
+      {dialog}
       {error && (
         <div role="alert" className="mb-2 text-14 font-bold text-[#C8312F]">
           {error}
