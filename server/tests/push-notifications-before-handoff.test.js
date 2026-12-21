@@ -153,3 +153,25 @@ test('staff milestones never route through customer Android channels or spend th
   expect(mockFcmSend).not.toHaveBeenCalled();
   expect(beforeHandoff).not.toHaveBeenCalled();
 });
+
+test('only browser registrations with an endpoint and both push keys can claim a milestone', async () => {
+  const endpoint = 'https://push.example.test/device';
+  const keys = { auth: Buffer.alloc(16, 1).toString('base64url'), p256dh: Buffer.alloc(65, 4).toString('base64url') };
+  const records = ['{', JSON.stringify({ endpoint }), JSON.stringify({ keys }),
+    JSON.stringify({ endpoint, keys: { auth: keys.auth } }), JSON.stringify({ endpoint, keys })];
+  primeSubs(records.map((subscription_data, i) => ({
+    id: String(i), admin_user_id: 'tech-1', role: 'technician', platform: 'web', subscription_data,
+  })));
+  const beforeHandoff = jest.fn(async () => true);
+  const mockWeb = { setVapidDetails: jest.fn(), sendNotification: jest.fn(async () => ({})) };
+  const env = jest.replaceProperty(process, 'env', { ...process.env, VAPID_PUBLIC_KEY: 'sample', VAPID_PRIVATE_KEY: 'sample' });
+  try {
+    jest.doMock('web-push', () => mockWeb);
+    await jest.isolateModulesAsync(async () => {
+      const service = require('../services/push-notifications');
+      await service.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff });
+    });
+    expect(beforeHandoff.mock.calls.map(([device]) => device.id)).toEqual(['4']);
+    expect(mockWeb.sendNotification).toHaveBeenCalledTimes(1);
+  } finally { env.restore(); }
+});

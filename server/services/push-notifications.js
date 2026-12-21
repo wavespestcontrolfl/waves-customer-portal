@@ -106,7 +106,12 @@ function milestoneDeviceReady(sub, opts) {
   if (sub.customer_id != null || sub.role !== 'technician') return false;
   if (sub.platform === 'ios') return Boolean(sub.device_token && staffAppRouteArgs(sub).length
     && opts.permittedDevices?.has(String(sub.id)) && apns.status().configured);
-  return Boolean(!opts.pushOnly && sub.platform !== 'android' && webpush && vapidConfigured && sub.subscription_data);
+  if (opts.pushOnly || sub.platform === 'android' || !webpush || !vapidConfigured) return false;
+  try {
+    const { endpoint, keys } = JSON.parse(sub.subscription_data);
+    return new URL(endpoint).protocol === 'https:' && Buffer.from(keys.auth, 'base64url').length === 16
+      && Buffer.from(keys.p256dh, 'base64url').length === 65;
+  } catch { return false; }
 }
 
 async function sendSubscription(sub, notification, options) {

@@ -344,7 +344,11 @@ const log = require('../services/logger');
     expect(await sources()).toEqual([]);
     const credit = { technician_id: id, google_review_id: reviewId, customer_id: customer, source: 'google_review', amount_cents: 1500, status: 'earned', earned_at: now, created_at: now };
     await conn('review_incentive_payouts').insert([credit, credit]);
-    await sweep();
+    const queries = [];
+    const track = ({ sql }) => queries.push(sql);
+    conn.on('query', track);
+    try { await sweep(); } finally { conn.removeListener('query', track); }
+    expect(queries.some((q) => q.includes('pg_advisory_xact_lock_shared'))).toBe(true);
     expect(await cards()).toHaveLength(1);
     expect(banners[0].title).toBe('Google review credited');
     await conn('google_reviews').update({ missing_since: now });
@@ -496,6 +500,12 @@ const log = require('../services/logger');
     expect(await sources()).toEqual([]);
     await conn('scheduled_services').insert({ source_estimate_id: sale, created_at: now, status: 'scheduled' });
     expect((await sources()).map((e) => e.kind)).toEqual(['tier']);
+    const queries = [];
+    const track = ({ sql }) => queries.push(sql);
+    conn.on('query', track);
+    try { await sweep(); } finally { conn.removeListener('query', track); }
+    expect(banners[0]?.title).toBe('New commission tier');
+    expect(queries.some((q) => /ss.status <> 'cancelled'[^)]*for share nowait/i.test(q))).toBe(true);
     await conn('estimates').update({ status: 'draft', archived_at: now });
     expect((await sources()).map((e) => e.kind)).toEqual(['tier']);
     await conn('estimates').update({ source: 'office' });
