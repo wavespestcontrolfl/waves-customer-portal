@@ -77,7 +77,7 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
       .select(
         'prr.*',
         'pc.name as product_name',
-        'pc.display_name',
+        db.raw("coalesce(nullif(pc.display_name, ''), pc.name) as short_name"),
         'pc.container_size',
         'pc.category as product_category',
         'pc.inventory_on_hand',
@@ -106,7 +106,7 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
         id: row.id,
         productId: row.product_id,
         productName: row.product_name,
-        shortName: row.display_name || row.product_name,
+        shortName: row.short_name,
         productCategory: row.product_category,
         status: row.status,
         priority: row.priority,
@@ -229,7 +229,9 @@ async function listUsualForOrder({ isAdmin = false, actorId = null } = {}) {
   const products = await orderProducts(isAdmin).join(recent, 'recent.product_id', 'pc.id')
     .whereRaw('(recent.buys >= 2 or (recent.uses > 0 and pc.inventory_on_hand <= pc.low_stock_threshold))')
     .orderBy('recent.buys', 'desc').orderBy('recent.uses', 'desc').orderBy('pc.name').limit(12);
-  return decorateOrderProducts(products, { isAdmin, actorId });
+  const usual = await decorateOrderProducts(products, { isAdmin, actorId });
+  // The office has the list itself right above; a technician must also see that someone else already asked.
+  return isAdmin ? usual.filter((product) => !product.onList) : usual;
 }
 
 // The Order screen's search box: every word must match the product's name, category or active ingredient.

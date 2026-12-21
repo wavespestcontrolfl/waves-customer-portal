@@ -77,11 +77,9 @@ describe('the office', () => {
   });
 
   it('adds a product in two taps, with one more container per plus', async () => {
-    data.usual = [product(SPRAY, 'Synthetic spray'), product(BAIT, 'Synthetic bait', { onList: 'Asked by Sam' })];
+    data.usual = [product(SPRAY, 'Synthetic spray')];
     mount('admin');
     fireEvent.click(await screen.findByRole('button', { name: 'Add Synthetic spray' }));
-    // What is on the list shows once, in the list above.
-    expect(screen.queryByTestId(`order-product-${BAIT}`)).not.toBeInTheDocument();
     expect(row(SPRAY).getByLabelText('How many')).toHaveValue(1);
     expect(posts('/restock-requests')).toHaveLength(0);
     fireEvent.click(row(SPRAY).getByRole('button', { name: 'One more' }));

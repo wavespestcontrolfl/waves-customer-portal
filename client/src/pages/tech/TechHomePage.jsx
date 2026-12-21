@@ -1250,8 +1250,7 @@ export default function TechHomePage({ section = 'today' }) {
     setSearchParams((params) => { params.delete('visit'); return params; });
   };
   const openProtocolsReference = () => {
-    if (navigationBusy) return;
-    navigate(`${base}/reference${visitSearch}`);
+    if (!navigationBusy) navigate(`${base}/reference${visitSearch}`);
   };
   const fieldTools = [
     { group: 'reference', label: 'Protocols', description: 'Mix amounts, safety rules, and full SOPs', icon: 'reference', onClick: openProtocolsReference },

@@ -2224,9 +2224,9 @@ const EVIDENCE_LINK_TTL_MS = 55 * 60 * 1000;
 function RestockRequestsTab({
   showToast,
   onUpdate,
-  canAuthor = false,
+  canAuthor,
   refreshId,
-  requestId = null,
+  requestId,
 }) {
   const [, setSearchParams] = useSearchParams();
 
@@ -2376,9 +2376,7 @@ function RestockRequestsTab({
   }, [onUpdate]);
   const listTitle = canAuthor ? "To buy" : "My asks";
   // What is still to buy comes first; a bought line stays below it until its stock is in.
-  const lines = queueStatus === "active"
-    ? [...(requests || [])].sort((a, b) => (a.status === "ordered") - (b.status === "ordered"))
-    : requests || [];
+  const lines = [...(requests || [])].sort((a, b) => REQUEST_ORDER.indexOf(a.status) - REQUEST_ORDER.indexOf(b.status));
   const list = (
     <Card className="p-4 mb-3">
       {requestId ? (
@@ -2403,11 +2401,9 @@ function RestockRequestsTab({
           ))}
         </div>
       )}
-      {loadError && <LoadRetry what="restock requests" error={loadError} onRetry={load} />}
-      {!requests && !loadError && <ActionFeedback>Loading restock requests...</ActionFeedback>}
-      {requests?.length === 0 && !loadError && (
-        <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>
-      )}
+      {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
+        : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
+          : !lines.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
       <ul className="m-0 list-none p-0" aria-label={listTitle}>
         {lines.map((request) => (
           <RestockRequestRow
@@ -2429,9 +2425,7 @@ function RestockRequestsTab({
     </Card>
   );
   const add = !requestId && (
-    // The office reads what is on the list right above; a technician must also see that someone else asked.
-    <OrderAddCard usual={canAuthor ? usual?.filter((product) => !product.onList) : usual} canAuthor={canAuthor}
-      refreshKey={ordersRefreshId} onAdded={onAdded} showToast={showToast} />
+    <OrderAddCard usual={usual} canAuthor={canAuthor} refreshKey={ordersRefreshId} onAdded={onAdded} showToast={showToast} />
   );
   return (
     <>
@@ -2476,6 +2470,7 @@ function emptyListText(canAuthor, requestId) {
 }
 
 const REQUEST_STATE = { open: "Asked", ordered: "Bought", received: "Received", cancelled: "Not buying" };
+const REQUEST_ORDER = Object.keys(REQUEST_STATE);
 const shortDay = (value) => formatETDate(value, { month: "short", day: "numeric" });
 
 // "1 \u00d7 78 fl oz \u00b7 Matt \u00b7 Dec 21". A technician's list is all their own, so it carries no name.

@@ -211,6 +211,11 @@ describe('GET /restock-requests & GET /order-catalog role isolation', () => {
       { id: PROD_CYPER_ID, name: 'Cyper TC', inventoryOnHand: 90, inventoryUnit: 'fl_oz', low: false, orderSize: expect.objectContaining({ key: 'pack:78:fl_oz' }), onList: 'On the list' },
     ]);
     expect(JSON.stringify(res.body)).not.toMatch(/99\.99|Secret Vendor|Adam/);
+
+    // The office has the list itself right above, so what is on it does not show a second time.
+    mockAuthUser = { technicianId: ADMIN_ADAM_ID, techRole: 'admin', name: 'Adam' };
+    const office = await callRoute('GET', '/restock-requests?includeUsual=1');
+    expect(office.body.usual.map((product) => product.name)).toEqual(['Taurus SC']);
   });
 
   test.each([
@@ -238,7 +243,7 @@ describe('GET /restock-requests & GET /order-catalog role isolation', () => {
   test('the office list says how much in containers and when it was bought', async () => {
     mockAuthUser = { technicianId: ADMIN_ADAM_ID, techRole: 'admin', name: 'Adam' };
     db.state.answer = (sql) => (sql.includes('from "product_restock_requests" as "prr"') ? [{
-      id: REQ_MATT_ID, product_id: PROD_TAURUS_ID, product_name: 'Taurus SC', display_name: null, container_size: '78 fl oz bottle', inventory_unit: 'fl_oz',
+      id: REQ_MATT_ID, product_id: PROD_TAURUS_ID, product_name: 'Taurus SC long catalog name', short_name: 'Taurus SC', container_size: '78 fl oz bottle', inventory_unit: 'fl_oz',
       status: 'ordered', requested_quantity: '156.0000', unit: 'fl_oz', metadata: { lastManualAction: { action: 'mark_ordered', recordedAt: '2026-12-21T18:00:00.000Z' } },
     }] : []);
     const res = await callRoute('GET', '/restock-requests?status=active');
