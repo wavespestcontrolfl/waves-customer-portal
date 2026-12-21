@@ -379,25 +379,22 @@ function buildCapacityPool(campaigns) {
   };
 }
 
-function shadowCampaignSignature(c) {
-  const cpa = c.cpa_guard?.tripped ? 1 : 0;
-  const cap = c.monthly_cap_guard?.tripped ? 1 : 0;
-  return `${c.budget_mode || ''}|${cpa}|${cap}`;
+function resolveShadowMode(c, prevMode) {
+  if (c.budget_mode === 'base' || c.budget_mode === 'stop') return c.budget_mode;
+  return prevMode || 'base';
 }
 
-function isStopSignature(c) {
-  return c.budget_mode === 'stop' || Boolean(c.cpa_guard?.tripped) || Boolean(c.monthly_cap_guard?.tripped);
-}
-
-function didShadowRunChange(run, prevSignatures) {
+function didShadowRunChange(run, prevStates) {
   let changed = false;
   for (const c of run.campaigns || []) {
     const cid = String(c.campaign_id || c.line || '');
-    const sig = shadowCampaignSignature(c);
-    const prev = prevSignatures.get(cid);
-    const transitioned = prev === undefined ? isStopSignature(c) : prev !== sig;
+    const prev = prevStates.get(cid);
+    const mode = resolveShadowMode(c, prev?.mode);
+    const guardTripped = Boolean(c.cpa_guard?.tripped) || Boolean(c.monthly_cap_guard?.tripped);
+    const sig = `${mode}|${guardTripped ? 1 : 0}`;
+    const transitioned = prev === undefined ? (mode === 'stop' || guardTripped) : prev.sig !== sig;
     if (transitioned) changed = true;
-    prevSignatures.set(cid, sig);
+    prevStates.set(cid, { mode, sig });
   }
   return changed;
 }

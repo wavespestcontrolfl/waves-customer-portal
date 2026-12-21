@@ -386,8 +386,11 @@ describe('buildRouteFillStatus (read-only snapshot states)', () => {
       settings: {
         'ads.route_fill.last': lastRun,
         'ads.route_fill.history': [
+          { at: '2026-12-20T11:00:00.000Z', tick: '2026-12-20T06', mode: 'shadow', campaigns: [{ campaign_id: 'c-pest', line: 'pest', budget_mode: 'base' }] },
+          { at: '2026-12-20T12:00:00.000Z', tick: '2026-12-20T07', mode: 'shadow', campaigns: [{ campaign_id: 'c-pest', line: 'pest', budget_mode: null }] },
           { at: '2026-12-20T13:00:00.000Z', tick: '2026-12-20T08', mode: 'shadow', campaigns: [{ campaign_id: 'c-pest', line: 'pest', budget_mode: 'base' }] },
           ...repeatedStops,
+          { at: '2026-12-20T22:00:00.000Z', tick: '2026-12-20T17', mode: 'shadow', campaigns: [{ campaign_id: 'c-pest', line: 'pest', budget_mode: null, cpa_guard: { tripped: true } }] },
         ],
       },
       jobHealth: { job_name: 'ads-route-fill', last_status: 'failed', last_started_at: '2026-12-20T23:00:00Z', last_finished_at: '2026-12-20T23:00:02Z', last_error: 'capacity read timeout', consecutive_failures: 1 },
@@ -396,7 +399,7 @@ describe('buildRouteFillStatus (read-only snapshot states)', () => {
 
     const res = await buildRouteFillStatus({ now: NOW, conn });
     expect(res.status).toBe('failed');
-    expect(res.watchOnlySummary).toMatchObject({ totalChecks: 5, wouldChangeCount: 1 });
+    expect(res.watchOnlySummary).toMatchObject({ totalChecks: 8, wouldChangeCount: 1 });
     expect(res.campaigns[0].config).toMatchObject({ ok: false, verified: false, stopEligible: true, searchVerified: true, currentZips: 0 });
   });
 
