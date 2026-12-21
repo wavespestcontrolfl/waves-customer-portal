@@ -9,15 +9,12 @@
  * Outbound calls that reached the other party's voicemail are listed in the tab
  * but are not counted: nobody is waiting on Waves.
  *
- * Done is either the 1-tap stamp (call_log.voicemail_done_at) or a return the
- * caller got after the voicemail (owner 2026-12-21: "if you call someone back
- * or text back, this should be marked done", and "what if they call us back and
- * we answer"): a staff call back that reached the person, a staff text that was
- * delivered, or a later call from the caller that a person answered, by the
- * rules the voicemail callback reminder uses (staff-contact.js and
- * admin-alert-contact-witnesses.js: inbound, completed, answered_by 'human'). A return is read, never stamped,
- * so a call or text from any screen counts. Reopen clears the stamp and sets
- * voicemail_reopened_at: only a return after it counts again.
+ * Done is the 1-tap stamp (voicemail_done_at) or a return after the voicemail
+ * (owner 2026-12-21): a staff call back that reached the person, a delivered
+ * staff text (staff-contact.js, as the voicemail callback reminder reads them),
+ * or the caller's later call a person or the AI answered. A return is read,
+ * never stamped, so one from any screen counts. Reopen sets
+ * voicemail_reopened_at: only a later return counts again.
  *
  * This module never sends a text, email or call.
  */
@@ -70,12 +67,13 @@ const textedBack = () => db('sms_log as s')
   .modify((q) => excludeUnresolvedSendReservations(q, 's'))
   .modify(withCallerSince, 's');
 
-const answeredCall = () => db('call_log as a')
-  .where({ 'a.direction': 'inbound', 'a.status': 'completed', 'a.answered_by': 'human' })
-  .modify((q) => whereNotSandboxCall(q, 'a.source'))
-  .modify(withCallerSince, 'a', 'from_phone');
+const answeredBy = (who, t) => () => db(`call_log as ${t}`)
+  .where({ [`${t}.direction`]: 'inbound', [`${t}.status`]: 'completed', [`${t}.answered_by`]: who })
+  .modify((q) => whereNotSandboxCall(q, `${t}.source`))
+  .modify(withCallerSince, t, 'from_phone');
 
-const RETURNS = [['call', calledBack, 'r'], ['text', textedBack, 's'], ['answered', answeredCall, 'a']];
+const RETURNS = [['call', calledBack, 'r'], ['text', textedBack, 's'],
+  ['answered', answeredBy('human', 'a'), 'a'], ['ai_answered', answeredBy('ai_agent', 'b'), 'b']];
 
 async function summary() {
   const row = await db('call_log')
@@ -91,7 +89,7 @@ async function summary() {
 }
 
 // The returns of the given open inbound voicemails: [{ id, via, at }], via
-// 'call', 'text' or 'answered', at the first return after the voicemail (or its reopen).
+// 'call', 'text', 'answered' or 'ai_answered', at the first return after the voicemail (or its reopen).
 async function returned(ids) {
   const wanted = [...new Set(ids)].slice(0, RETURNED_IDS_MAX);
   if (!wanted.length) return [];

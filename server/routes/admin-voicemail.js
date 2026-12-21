@@ -24,7 +24,7 @@ router.get('/summary', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/voicemail/returned?ids=a,b -> { returned: [{ id, via: 'call'|'text'|'answered', at }] }
+// GET /api/admin/voicemail/returned?ids=a,b -> { returned: [{ id, via: 'call'|'text'|'answered'|'ai_answered', at }] }
 // Which of these open voicemails a call back, text back or answered call already returned (they count as done).
 router.get('/returned', async (req, res, next) => {
   const ids = String(req.query.ids || '').split(',').filter(Boolean);
