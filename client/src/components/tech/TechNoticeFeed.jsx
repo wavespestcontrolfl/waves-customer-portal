@@ -876,7 +876,7 @@ function WateringNoteCard({ n, onDismiss }) {
   );
 }
 
-const TRACKING_ACTION_TILE = { minWidth: 0, minHeight: 44, whiteSpace: 'nowrap' };
+const TRACKING_ACTION_TILE = { flex: '0 0 132px', minHeight: 44, whiteSpace: 'nowrap' };
 function TrackingCardActions({ actions }) {
   if (!actions) return null;
   const buttons = [
@@ -887,7 +887,7 @@ function TrackingCardActions({ actions }) {
   ].filter(Boolean);
   if (!buttons.length) return null;
   return (
-    <div data-testid="tracking-notice-actions" style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(132px, 1fr))', gap: 8, marginBottom: 8 }}>
+    <div data-testid="tracking-notice-actions" className="u-scroll-strip" style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
       {buttons.map((b) => <button key={b.label} type="button" onClick={b.onClick} style={{ ...b.style, ...TRACKING_ACTION_TILE }}>{b.label}</button>)}
     </div>
   );
