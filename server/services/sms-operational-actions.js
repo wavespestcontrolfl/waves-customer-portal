@@ -1125,6 +1125,15 @@ async function lockLiveCommitment(trx, row, message) {
   return live && smsCommitmentsEnabled() && live.status === 'open' && live.human_state == null ? { source, live, customer } : null;
 }
 
+async function hasMixedOwnerOpenAlert(trx, commitmentId, customerId) {
+  const openAlerts = await trx('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
+    .whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[commitmentId], [commitmentId]]).forUpdate().select('id', 'metadata');
+  const listedIds = [...new Set(openAlerts.flatMap((a) => listedOn(alertMeta(a))))];
+  if (!listedIds.length) return false;
+  const openListed = await alertPromises(trx, { ids: listedIds });
+  return openListed.some((item) => item.id !== commitmentId && item.owner_id !== customerId);
+}
+
 async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
   const precheck = await evaluateObsoleteCommitment(conn, {
     row, customerId: message.customer_id, direction: message.direction, now,
@@ -1135,9 +1144,12 @@ async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
     const locked = await lockLiveCommitment(trx, row, message);
     if (!locked) return;
     const confirmed = await evaluateObsoleteCommitment(trx, {
-      row: locked.live, customer: locked.customer, direction: locked.source.direction, now,
+      row: locked.live, customer: locked.customer, direction: locked.source.direction, now, lockRows: true,
     });
     if (!confirmed) return;
+    // Skip automatic dismissal if an open alert listing this commitment also
+    // carries another customer's open promise (e.g. after a merge undo).
+    if (await hasMixedOwnerOpenAlert(trx, row.id, locked.source.customer_id)) return;
     // Fold once while the commitment is still status='open' (so a former
     // owner's alert is adopted and surviving promises from both alerts stay in
     // `folded.known`), then dismiss and pass `folded` into closeSmsCommitmentAlerts.
@@ -1394,10 +1406,7 @@ async function customerAlertsToClose(trx, { customerId, commitmentId, openOnly, 
   // settled (a settled promise's "kept late" must not stay on the alert).
   const remaining = await needingAlert(trx, known.filter((item) => item.id !== commitmentId), customerId, now);
   if (stands && remaining.length) await writeCustomerAlert(trx, { customerId, members: remaining, stands, verdict: { verdict: 'open' }, refreshOnly: true });
-  // After a merge undo, a mixed-owner alert can still carry another customer's
-  // open promise — never close `stands` while another owner's promise is open.
-  const hasOtherOwnerOpen = Boolean(stands?.promises?.some((item) => item.id !== commitmentId && item.owner_id !== customerId));
-  const closing = stands && !remaining.length && !hasOtherOwnerOpen ? [stands.id] : [];
+  const closing = stands && !remaining.length ? [stands.id] : [];
   if (openOnly) return closing;
   const done = await trx('notifications').where({ recipient_type: 'admin' }).whereNotNull('done_at')
     .whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[commitmentId], [commitmentId]]).select('id', 'metadata');

@@ -5072,10 +5072,13 @@ postgres('SMS commitments on PostgreSQL', () => {
         }),
       }).returning('id');
 
-      const out2 = await refreshSmsCommitments({ conn: mockPg, now, verify: jest.fn() });
-      expect(out2.dismissed).toBe(1);
-      expect((await mockPg('call_commitments').where({ id: obsoleteId2 }).first()).status).toBe('dismissed');
-      // Mixed-owner alert MUST remain open because otherCustomerId's promise is still open.
+      // Use real notifyAdmin so refreshing mixedAlert updates in-place instead of returning a mock UUID.
+      const actualNotifications = jest.requireActual('../services/notification-service');
+      NotificationService.notifyAdmin.mockImplementation(actualNotifications.notifyAdmin.bind(actualNotifications));
+      const out2 = await refreshSmsCommitments({ conn: mockPg, now, verify: jest.fn(async () => ({ verdict: 'open', reason: 'open', evidence_hash: 'x', retry_after: null })) });
+      expect(out2.dismissed || 0).toBe(0);
+      // Mixed-owner alert AND its commitment stay untouched so neither owner's alert is corrupted or closed.
+      expect((await mockPg('call_commitments').where({ id: obsoleteId2 }).first()).status).toBe('open');
       expect((await mockPg('notifications').where({ id: mixedAlert.id }).first()).done_at).toBeNull();
     });
   });

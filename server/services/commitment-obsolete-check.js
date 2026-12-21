@@ -74,6 +74,14 @@ function resolveCommitmentCustomerId(row, customer, customerId) {
   return customer?.id || customerId || row.email_customer_id || row.sms_context?.customer_id || null;
 }
 
+// Inside a dismissal transaction (lockRows: true), lock the customer's existing
+// visits and schedule_change requests alongside the customer row so concurrent
+// reschedules or reopened requests serialize cleanly against dismissal.
+async function lockSchedulingRecords(conn, customerId) {
+  await conn('scheduled_services').where({ customer_id: customerId }).forUpdate().select('id');
+  await conn('service_requests').where({ customer_id: customerId, category: 'schedule_change' }).forUpdate().select('id');
+}
+
 async function evaluateObsoleteCommitment(conn, opts = {}) {
   const { row, customer, customerId, direction } = opts;
   const now = opts.now || new Date();
@@ -84,6 +92,7 @@ async function evaluateObsoleteCommitment(conn, opts = {}) {
   const cust = await loadCustomerActivity(conn, customer, cid);
   if (!cust || cust.active !== false) return null;
   if (!hasPostCommitmentChurn(cust, sourceDateOf(row))) return null;
+  if (opts.lockRows) await lockSchedulingRecords(conn, cid);
   if (await hasUpcomingOrRescheduledVisits(conn, cid, etDateString(now))) return null;
   if (await hasOpenScheduleChangeRequest(conn, cid)) return null;
   return {

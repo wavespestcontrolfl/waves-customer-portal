@@ -601,20 +601,30 @@ async function hasEmailBellSpokenFor(trx, { rowId, threadDedupeKey }) {
     ).first('id'));
 }
 
-function emailDirection(email) {
+function hasAgentEvidence(row) {
+  let ev = row?.evidence;
+  if (typeof ev === 'string') {
+    try { ev = JSON.parse(ev); } catch { ev = null; }
+  }
+  return Array.isArray(ev) && ev.some((item) => item?.speaker === 'agent');
+}
+
+// Archived inbound emails drop Gmail's INBOX label during sync, so judge
+// inbound direction from SENT absence + intake classification + non-agent evidence.
+function emailDirection(email, row) {
   let labels = email?.label_ids;
   if (typeof labels === 'string') {
     try { labels = JSON.parse(labels); } catch { labels = null; }
   }
-  if (!Array.isArray(labels)) return 'unknown';
-  if (labels.includes('SENT')) return 'outbound';
-  if (labels.includes('INBOX')) return 'inbound';
+  if ((Array.isArray(labels) && labels.includes('SENT')) || hasAgentEvidence(row)) return 'outbound';
+  if (email?.customer_id && CLASSIFICATIONS.includes(email.classification)) return 'inbound';
+  if (Array.isArray(labels) && labels.includes('INBOX')) return 'inbound';
   return 'unknown';
 }
 
 async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {
   const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
-  const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids');
+  const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids', 'classification');
   const live = source && await trx('call_commitments').where({ id: row.id }).forUpdate().first();
   const sameCustomer = !!live && (source.customer_id || live.email_customer_id) === expectedCustomerId;
   return sameCustomer && enabled() && live.status === 'open' && live.human_state == null ? { live, source, customer } : null;
@@ -622,7 +632,7 @@ async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {
 
 async function dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now }) {
   const precheck = await evaluateObsoleteCommitment(conn, {
-    row, customer, customerId, direction: emailDirection(email), now,
+    row, customer, customerId, direction: emailDirection(email, row), now,
   });
   if (!precheck) return false;
   let dismissed = false;
@@ -630,7 +640,7 @@ async function dismissObsoleteEmailCommitment(conn, { row, email, customer, cust
     const lockedPair = await lockLiveEmailCommitment(trx, row, customerId);
     if (!lockedPair) return;
     const confirmed = await evaluateObsoleteCommitment(trx, {
-      row: lockedPair.live, customer: lockedPair.customer, direction: emailDirection(lockedPair.source), now,
+      row: lockedPair.live, customer: lockedPair.customer, direction: emailDirection(lockedPair.source, lockedPair.live), now, lockRows: true,
     });
     if (!confirmed) return;
     const proof = buildObsoleteFulfillment(confirmed, now);
@@ -657,7 +667,7 @@ async function dismissObsoleteEmailCommitment(conn, { row, email, customer, cust
 // One open row: verify (deadline passed, or an admissible witness already
 // exists), then close or bell — no SMS-style event-page/watermark scan.
 async function refreshEmailCommitment(conn, row, now, verify) {
-  const email = await conn('emails').where({ id: row.email_id }).first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids');
+  const email = await conn('emails').where({ id: row.email_id }).first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids', 'classification');
   if (!email) return { outcome: 'ineligible' };
   // Resolve the customer FRESH, never trusting the join alone (coordinator
   // correction #1, 2026-09-29 — the bug this fixes): an ASK row's
