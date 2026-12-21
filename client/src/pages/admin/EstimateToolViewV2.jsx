@@ -5256,9 +5256,7 @@ function EstimateToolViewV2({
       // null for a NONE type — so without this the estimate regenerated at
       // full price with no error and the discount vanished. Fail loudly.
       if (manualDiscountType === "NONE" && manualDiscountValue > 0) {
-        await inform(
-          "Pick a discount type (Percent % or Dollar $) — a discount amount with no type is not applied.",
-        );
+        await inform("Pick a discount type (Percent % or Dollar $) — a discount amount with no type is not applied.");
         return null;
       }
       if (manualDiscountType !== "NONE" && (form.manualDiscountPreset || manualDiscountValue > 0) && manualDiscountValue <= 0) {
@@ -5404,9 +5402,7 @@ function EstimateToolViewV2({
       const standaloneRoachFeeOverrideRelevant =
         form.svcRoach && form.roachType === "REGULAR" && !standaloneRoachDuplicate;
       if (roachFeeOverrideRelevant && roachFeeOverrideRaw && !roachFeeOverride) {
-        await inform(
-          "Roach one-time fee override must be a positive dollar amount — leave it blank to use the engine price.",
-        );
+        await inform("Roach one-time fee override must be a positive dollar amount — leave it blank to use the engine price.");
         return null;
       }
       if (
@@ -5414,9 +5410,7 @@ function EstimateToolViewV2({
         standaloneRoachFeeOverrideRaw &&
         !standaloneRoachFeeOverride
       ) {
-        await inform(
-          "Standalone roach fee override must be a positive dollar amount — leave it blank to use the engine price.",
-        );
+        await inform("Standalone roach fee override must be a positive dollar amount — leave it blank to use the engine price.");
         return null;
       }
       // Per-line price overrides / upward-only price raises.
@@ -6090,11 +6084,9 @@ function EstimateToolViewV2({
         const preflight = await pf.json();
         const preNotice = serverRecomputeNotice(preflight, monthlyTotal, onetimeTotal);
         if (preNotice) {
-          const proceed = await ask(
-            `The server recomputed the final price: ${describeRecomputeNotice(preNotice)}.\n\n` +
-              "Saving publishes this recomputed price to the customer's existing link. Save it?",
-            { confirmLabel: "Save price" },
-          );
+          const question = `The server recomputed the final price: ${describeRecomputeNotice(preNotice)}.\n\n` +
+            "Saving publishes this recomputed price to the customer's existing link. Save it?";
+          const proceed = await ask(question, { confirmLabel: "Save price" });
           if (!proceed) return null;
         }
       }

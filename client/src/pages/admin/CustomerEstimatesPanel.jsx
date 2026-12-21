@@ -356,9 +356,7 @@ export default function CustomerEstimatesPanel({
                       });
                       const res = await r.json().catch(() => ({}));
                       if (!res?.success)
-                        await inform(
-                          "Call failed: " + (res?.error || "unknown error"),
-                        );
+                        await inform("Call failed: " + (res?.error || "unknown error"));
                     } catch (e) {
                       await inform("Call failed: " + e.message);
                     } finally {
@@ -536,6 +534,8 @@ export default function CustomerEstimatesPanel({
   );
 }
 
+const DELETE_DRAFT_QUESTION = "Delete this draft estimate?\n\nThis permanently removes it from the admin portal.";
+
 // Humanize lead_source enum values for display.
 function EstimateHistoryRow({ estimate: e, onDeleted }) {
   const [deleting, setDeleting] = useState(false);
@@ -603,11 +603,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
               title="Delete this draft estimate"
               onClick={async () => {
                 if (deletingRef.current) return;
-                const ok = await ask(
-                  "Delete this draft estimate?\n\nThis permanently removes it from the admin portal.",
-                  { confirmLabel: "Delete draft" },
-                );
-                if (!ok) return;
+                if (!(await ask(DELETE_DRAFT_QUESTION, { confirmLabel: "Delete draft" }))) return;
                 deletingRef.current = true;
                 setDeleting(true);
                 try {
