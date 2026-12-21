@@ -1224,7 +1224,6 @@ describe('review request follow-up flow', () => {
   describe('sendInlineEmailCopy', () => {
     const EmailLib = require('../services/email-template-library');
     let rrUpdate;
-    const CLAIM_STAMP = expect.objectContaining({ email_leg_owed_at: null, channel: 'both', sent_at: expect.anything() });
     const wire = ({ prefs, prefsThrow = false, email = 'megan@example.com', customerRow = {}, requestRow = {}, technicianName = null } = {}) => {
       rrUpdate = jest.fn().mockResolvedValue(1);
       // The claim's sent_at is COALESCE(sent_at, now) — a raw binding.
@@ -1259,215 +1258,15 @@ describe('review request follow-up flow', () => {
       });
     };
 
-    test('the email names the technician createInline persisted on the row; else the row\'s technician_id; else a neutral label — never a hardcoded person (r30 P2, Field Team Phase 0)', async () => {
-      wire({ prefs: { review_request: true, email_enabled: true }, requestRow: { tech_name: 'Alex' } });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => { await opts.onQueued({ id: 'em-1' }); return { sent: true }; });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: true });
-      expect(EmailLib.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({ payload: expect.objectContaining({ tech_name: 'Alex' }) }));
-
-      // tech_name missing but the row points at a technician → their first name
-      EmailLib.sendTemplate.mockClear();
-      wire({ prefs: { review_request: true, email_enabled: true }, requestRow: { tech_name: null, technician_id: 'tech-9' }, technicianName: 'Jordan Reyes' });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => { await opts.onQueued({ id: 'em-2' }); return { sent: true }; });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: true });
-      expect(EmailLib.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({ payload: expect.objectContaining({ tech_name: 'Jordan' }) }));
-
-      // nothing on the row → neutral copy, and no technician lookup is attempted
-      EmailLib.sendTemplate.mockClear();
-      wire({ prefs: { review_request: true, email_enabled: true }, requestRow: { tech_name: null, technician_id: null } });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => { await opts.onQueued({ id: 'em-3' }); return { sent: true }; });
-      const callsBefore = db.mock.calls.length;
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: true });
-      expect(EmailLib.sendTemplate).toHaveBeenCalledWith(expect.objectContaining({ payload: expect.objectContaining({ tech_name: 'Your technician' }) }));
-      expect(db.mock.calls.slice(callsBefore).map((c) => c[0])).not.toContain('technicians');
-    });
-
-    test('emails the SAME ask (same token) and stamps sent_at once — status untouched', async () => {
+    test('clears any legacy owed-leg marker and returns email_review_requests_disabled with zero SendGrid calls (owner 2026-12-21)', async () => {
       wire({ prefs: { review_request: true, email_enabled: true } });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => {
-        expect(await opts.onQueued({ id: 'em-1' })).toBe(true);
-        return { sent: true };
-      });
-
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: true });
-      // The owed leg is cleared durably BEFORE dispatch (r9 P2) — and the
-      // row texted AND emailed is recorded as channel 'both' + sent_at in
-      // that same write, so the outreach analytics count the email leg and
-      // the follow-up / cooldown clock can never be left on the text's date
-      // by a lost post-send stamp (r22 P2).
-      expect(rrUpdate).toHaveBeenNthCalledWith(1, CLAIM_STAMP);
-      const claimPatch = rrUpdate.mock.calls[0][0];
-      expect(claimPatch.sent_at).toEqual({ sql: 'COALESCE(sent_at, ?)', bindings: [expect.any(Date)] });
-      // The dispatch claim itself carries the terminal + customer predicates.
-      const rrQ = db.mock.results.map((r) => r.value).find((v) => v && v.whereExists && v.whereExists.mock.calls.length);
-      expect(rrQ.whereNotIn).toHaveBeenCalledWith('status', ['completed', 'stopped', 'suppressed', 'failed', 'rated']);
-      expect(rrQ.whereNull).toHaveBeenCalledWith('submitted_at');
-      expect(rrQ.whereExists).toHaveBeenCalledWith(expect.any(Function));
-      // …and re-checks consent as of the write, the last fence before the
-      // provider (r23 P1): a prefs row for the customer with review_request
-      // and email_enabled not false — the recipient read's predicate.
-      const consent = rrQ.whereExists.mock.calls.map(([fn]) => fn).find((fn) => fn.name === 'emailConsent');
-      const sub = { select: jest.fn(() => sub), from: jest.fn(() => sub), whereRaw: jest.fn(() => sub) };
-      consent.call(sub);
-      expect(sub.from).toHaveBeenCalledWith('notification_prefs');
-      expect(sub.whereRaw.mock.calls.map(([sql]) => sql)).toEqual([
-        'notification_prefs.customer_id = review_requests.customer_id',
-        'COALESCE(notification_prefs.review_request, true) = true',
-        'COALESCE(notification_prefs.email_enabled, true) = true',
-      ]);
-      // The dispatch claim excludes a non-promoter draft score too (r19 P2).
-      const claimDraft = rrQ.where.mock.calls.map(([a]) => a).filter((a) => typeof a === 'function').pop();
-      const qb2 = { whereNull: jest.fn(() => qb2), orWhere: jest.fn(() => qb2) };
-      claimDraft(qb2);
-      expect(qb2.whereNull).toHaveBeenCalledWith('score');
-      expect(qb2.orWhere).toHaveBeenCalledWith({ category: 'promoter' });
-      const call = EmailLib.sendTemplate.mock.calls[0][0];
-      expect(call).toMatchObject({
-        templateKey: 'review_request_email',
-        to: 'megan@example.com',
-        recipientId: 'cust-1',
-        // Per attempt (r10 P2): a blocked attempt must not dedupe a corrected address.
-        idempotencyKey: expect.stringMatching(/^review_touch:rr-1:email:[0-9a-z]+$/),
-        suppressProviderErrorLog: true,
-      });
-      expect(call.payload.first_name).toBe('Megan');
-      expect(call.payload.review_url).toContain('tok-1');
-      // No second write: nothing after the provider call is left to lose.
-      expect(rrUpdate).toHaveBeenCalledTimes(1);
-    });
-
-    test('the dispatch claim re-applies the contact\'s OWN email switch as of the write (contact login; codex #6363 r20 P2) — nothing with the gate off', async () => {
-      process.env.GATE_CONTACT_LOGIN = 'true';
-      try {
-        wire({ prefs: { review_request: true, email_enabled: true } });
-        getServiceContact.mockReturnValue({ email: 'megan@example.com', name: 'Megan Example', phone: '+19415550202', role: 'service_contact' });
-        // The recipient read's own-switch check: no row → allowed.
-        const wired = db.getMockImplementation();
-        db.mockImplementation((table) => (table === 'service_contact_notification_prefs' ? chain({ select: jest.fn().mockResolvedValue([]) }) : wired(table)));
-        EmailLib.sendTemplate.mockImplementation(async (opts) => { await opts.onQueued({ id: 'em-1' }); return { sent: true }; });
-        expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: true });
-        const rrQ = db.mock.results.map((r) => r.value).find((v) => v && v.whereNotExists && v.whereNotExists.mock.calls.length);
-        const fence = rrQ.whereNotExists.mock.calls.map(([fn]) => fn).find((fn) => fn.name === 'contactEmailConsent');
-        const sub = { select: jest.fn(() => sub), from: jest.fn(() => sub), whereRaw: jest.fn(() => sub), where: jest.fn(() => sub) };
-        fence.call(sub);
-        expect(sub.from).toHaveBeenCalledWith('service_contact_notification_prefs');
-        expect(sub.whereRaw).toHaveBeenCalledWith('service_contact_notification_prefs.customer_id = review_requests.customer_id');
-        expect(sub.where).toHaveBeenCalledWith({ 'service_contact_notification_prefs.phone_key': '9415550202', 'service_contact_notification_prefs.email_enabled': false });
-        // …and, as of the same write, the contact must still occupy a slot of
-        // the customer row with the resolved address (codex r27 P2).
-        const live = rrQ.whereExists.mock.calls.map(([fn]) => fn).find((fn) => fn.name === 'contactSlotLive');
-        const liveSub = { select: jest.fn(() => liveSub), from: jest.fn(() => liveSub), whereRaw: jest.fn(() => liveSub), where: jest.fn(() => liveSub), orWhere: jest.fn(() => liveSub) };
-        live.call(liveSub);
-        expect(liveSub.from).toHaveBeenCalledWith('customers');
-        expect(liveSub.whereRaw).toHaveBeenCalledWith('customers.id = review_requests.customer_id');
-        const listed = liveSub.where.mock.calls.map(([fn]) => fn).find((fn) => typeof fn === 'function' && fn.name === 'contactStillListed');
-        const listedSub = { whereRaw: jest.fn(() => listedSub), orWhere: jest.fn(() => listedSub) };
-        listed.call(listedSub);
-        expect(listedSub.whereRaw).toHaveBeenCalledWith(expect.stringContaining('customers.phone'), ['9415550202']);
-        expect(listedSub.orWhere).toHaveBeenCalledTimes(3);
-        const slotSub = { whereRaw: jest.fn(() => slotSub) };
-        listedSub.orWhere.mock.calls[0][0].call(slotSub);
-        expect(slotSub.whereRaw).toHaveBeenCalledWith(expect.stringContaining('customers.service_contact_phone'), ['9415550202']);
-        // The slot's own address, else the holder's current one (never a stale address a cleared slot once had — codex r28 security P2).
-        expect(slotSub.whereRaw).toHaveBeenCalledWith(expect.stringMatching(/customers\.service_contact_email.*customers\.email/), ['megan@example.com']);
-      } finally {
-        delete process.env.GATE_CONTACT_LOGIN;
-      }
-      db.mockClear();
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => { await opts.onQueued({ id: 'em-2' }); return { sent: true }; });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: true });
-      const rrQ = db.mock.results.map((r) => r.value).find((v) => v && v.whereExists && v.whereExists.mock.calls.length);
-      expect(rrQ.whereNotExists).not.toHaveBeenCalled();
-    });
-
-    test('a failed pre-dispatch owed clear aborts the provider call — retryable, leg still owed (r9 P2)', async () => {
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      rrUpdate.mockRejectedValueOnce(new Error('db down'));
-      EmailLib.sendTemplate.mockImplementation(async (opts) => {
-        const keep = await opts.onQueued({ id: 'em-1' });
-        if (keep === false) return { sent: false, aborted: true, reason: 'aborted_by_caller_before_dispatch' };
-        throw new Error('must not dispatch');
-      });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_send_failed' });
-      expect(rrUpdate).toHaveBeenCalledTimes(1);
-
-      // A sibling attempt already cleared the owed leg (conditional update hit
-      // no row): this attempt aborts before the provider — never two emails.
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      rrUpdate.mockResolvedValueOnce(0);
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_send_failed' });
-      expect(rrUpdate).toHaveBeenCalledTimes(1);
-    });
-
-    test('a lost post-send write cannot strand a Both row on its text date: sent_at + channel are the pre-dispatch claim itself (r22 P2)', async () => {
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      // The only write fails on its first try → the dispatch is aborted, the
-      // leg stays owed; there is no separate stamp left to lose after a send.
-      rrUpdate.mockRejectedValueOnce(new Error('db down'));
-      EmailLib.sendTemplate.mockImplementation(async (opts) => {
-        const keep = await opts.onQueued({ id: 'em-1' });
-        if (keep === false) return { sent: false, aborted: true, reason: 'aborted_by_caller_before_dispatch' };
-        return { sent: true };
-      });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_send_failed' });
-      expect(rrUpdate).toHaveBeenCalledTimes(1);
-      expect(rrUpdate).toHaveBeenCalledWith(CLAIM_STAMP);
-    });
-
-    test('the inline email copy is click-guarded by default; skipClickGuard (staff composer Quick Links) sends anyway', async () => {
-      const ClickGuard = require('../services/review-click-guard');
-      const spy = jest.spyOn(ClickGuard, 'askSuppressedByClick').mockResolvedValue(true);
-      try {
-        wire({ prefs: { review_request: true, email_enabled: true }, requestRow: { template_key: 'day0_ask' } });
-        EmailLib.sendTemplate.mockImplementation(async (opts) => { await opts.onQueued({ id: 'em-1' }); return { sent: true }; });
-        expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'review_link_clicked' });
-        expect(EmailLib.sendTemplate).not.toHaveBeenCalled();
-        wire({ prefs: { review_request: true, email_enabled: true }, requestRow: { template_key: 'day0_ask' } });
-        spy.mockClear();
-        expect(await ReviewService.sendInlineEmailCopy('rr-1', { skipClickGuard: true })).toEqual({ sent: true });
-        expect(spy).not.toHaveBeenCalled();
-      } finally { spy.mockRestore(); }
-    });
-
-    test('refuses when review or email notifications are off, or prefs cannot be read (fail closed)', async () => {
-      wire({ prefs: { review_request: false, email_enabled: true } });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_off' });
-      wire({ prefs: { review_request: true, email_enabled: false } });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_off' });
-      wire({ prefsThrow: true });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'prefs_unavailable' });
-      wire({ prefs: { review_request: true, email_enabled: true }, email: '' });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'no_email' });
-      // No prefs row = no recorded email consent (same as sendOutreachTouch's canEmail).
-      wire({ prefs: null });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_off' });
+      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_review_requests_disabled' });
+      expect(rrUpdate).toHaveBeenCalledWith({ email_leg_owed_at: null });
       expect(EmailLib.sendTemplate).not.toHaveBeenCalled();
-    });
 
-    test('a blocked send reports the library reason and never throws', async () => {
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      EmailLib.sendTemplate.mockResolvedValue({ sent: false, reason: 'suppressed' });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'suppressed' });
-      // A throw BEFORE dispatch (onQueued never fired) reached no one: a
-      // plain, retryable failure — the owed leg stays.
-      EmailLib.sendTemplate.mockRejectedValue(new Error('boom'));
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_send_failed' });
+      rrUpdate.mockClear();
+      expect(await ReviewService.sendInlineEmailCopy(null)).toEqual({ sent: false, reason: 'no_request' });
       expect(rrUpdate).not.toHaveBeenCalled();
-    });
-
-    test('a throw AFTER dispatch is uncertain: the owed leg is cleared so no retry re-sends it (r8 P2)', async () => {
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => {
-        await opts.onQueued({ id: 'em-1' });
-        throw new Error('post-dispatch bookkeeping failed');
-      });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_uncertain' });
-      // Cleared once, before dispatch — no second write after the throw. The
-      // provider may hold the email, so the claim's sent_at (the cooldown
-      // and follow-up anchor) stays: conservative.
-      expect(rrUpdate).toHaveBeenCalledTimes(1);
-      expect(rrUpdate).toHaveBeenCalledWith(CLAIM_STAMP);
     });
 
     test('_sendOutreachEmail re-reads the contact\'s OWN email switch at the dispatch boundary: a decline that lands during the library\'s awaits aborts before the provider, terminal opted_out (codex #6363 r22)', async () => {
@@ -1581,56 +1380,9 @@ describe('review request follow-up flow', () => {
       expect(await ReviewService._sendOutreachEmail({ ...args, manageRetryVia: 'sequence' })).toEqual({ ok: false, retryable: true, channel: 'email', requestId: 'rr-7' });
     });
 
-    test('a definite SendGrid 4xx after dispatch is a plain failure: the owed leg is handed back (r16 P2)', async () => {
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => {
-        await opts.onQueued({ id: 'em-1' });
-        const err = new Error('SendGrid 400: bad address');
-        err.status = 400;
-        throw err;
-      });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_send_failed' });
-      // Cleared pre-dispatch, restored on the definite rejection — with the
-      // claim's analytics stamp reverted: no email went out, so the row is
-      // texted-only again (the mock row carries no channel → 'sms').
-      expect(rrUpdate).toHaveBeenNthCalledWith(1, CLAIM_STAMP);
-      expect(rrUpdate).toHaveBeenNthCalledWith(2, { email_leg_owed_at: expect.any(Date), channel: 'sms', sent_at: null });
-      // Restore lost twice → this row cannot be retried from here (r17 P2).
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      rrUpdate.mockResolvedValueOnce(1).mockRejectedValueOnce(new Error('db down')).mockRejectedValueOnce(new Error('db down'));
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_retry_lost' });
-      // A 408 (timeout-style — the provider may have processed the POST)
-      // stays uncertain like a 5xx; only conclusive 4xx codes are definite.
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => {
-        await opts.onQueued({ id: 'em-1' });
-        const err = new Error('SendGrid 408');
-        err.status = 408;
-        throw err;
-      });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_uncertain' });
-      // A 5xx stays uncertain.
-      wire({ prefs: { review_request: true, email_enabled: true } });
-      EmailLib.sendTemplate.mockImplementation(async (opts) => {
-        await opts.onQueued({ id: 'em-1' });
-        const err = new Error('SendGrid 503');
-        err.status = 503;
-        throw err;
-      });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'email_uncertain' });
-      expect(rrUpdate).toHaveBeenCalledTimes(1);
-    });
-
-    test('re-checks the live customer: already reviewed or removed refuses before any send (r8 P2)', async () => {
-      wire({ prefs: { review_request: true, email_enabled: true }, customerRow: { has_left_google_review: true } });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'already_reviewed' });
-      wire({ prefs: { review_request: true, email_enabled: true }, customerRow: { deleted_at: new Date() } });
-      expect(await ReviewService.sendInlineEmailCopy('rr-1')).toEqual({ sent: false, reason: 'no_customer' });
-      expect(EmailLib.sendTemplate).not.toHaveBeenCalled();
-    });
   });
 
-  test('sendOutreachTouch strictChannel: an unavailable chosen channel refuses instead of swapping', async () => {
+  test('sendOutreachTouch strictChannel: email channel refuses instead of swapping to SMS', async () => {
     const insert = jest.fn();
     getServiceContact.mockReturnValue({ email: '', name: 'Megan' });
     getServiceContactSmsRecipient.mockReturnValue({ phone: '+19415550101', name: 'Megan' });
@@ -1643,9 +1395,9 @@ describe('review request follow-up flow', () => {
     });
     const customer = { id: 'cust-1', first_name: 'Megan', city: 'Bradenton' };
 
-    // Email chosen, no email on file: strict = refused, no text goes out.
+    // Email review requests are off: refused without falling back to SMS.
     const strict = await ReviewService.sendOutreachTouch({ customer, channel: 'email', strictChannel: true });
-    expect(strict).toMatchObject({ ok: false, reason: 'no_contact', terminal: true });
+    expect(strict).toMatchObject({ ok: false, reason: 'email_review_requests_disabled', terminal: true });
     expect(sendCustomerMessage).not.toHaveBeenCalled();
     expect(insert).not.toHaveBeenCalled();
   });

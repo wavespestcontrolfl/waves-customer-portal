@@ -878,14 +878,6 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
       : [];
     const suppressedSet = new Set(suppressedRows.map(r => r.phone));
 
-    // The sender's email identity is the service contact as themselves, and
-    // their OWN email master switch (contact login) blocks the email leg
-    // (review-request.js sendOutreachTouch) — so a contact who turned email
-    // off is not offered a cadence that cannot deliver (codex #6363 r20 P2).
-    const { contactEmailOffPhoneKeys } = require('../services/contact-notification-prefs');
-    const emailOffByCustomer = await contactEmailOffPhoneKeys(customerIds);
-    const contactEmailOff = (c, emailContact) => !!emailOffByCustomer.get(String(c.id))?.has(phoneKeyOf(emailContact.phone));
-
     const sequenceMap = await ReviewService.getActiveSequencesForCustomers(customerIds).catch(() => ({}));
 
     const satRows = customerIds.length
@@ -907,52 +899,33 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
       // page never renders a plan against an unknown gate (codex #4140 r15 P2).
       reviewSequencesEnabled: isEnabled('reviewSequences') && isEnabled('cronJobs'),
       customers: customers.map(c => {
-        // SMS eligibility is consent-gated; EMAIL eligibility is not (the
-        // #2948 artifact covers texting only) — resolve separately so an
-        // unstamped contact's email still counts as cadenceable.
+        // Email review requests are off (owner 2026-12-21): eligibility is SMS-only.
         const contact = smsRecipient(c);
         const phone = contact.phone || c.phone || null;
         const emailContact = getServiceContact(c);
         const email = emailContact.email || c.email || null;
-        const emailOff = contactEmailOff(c, emailContact);
         const ls = lastSvcMap[c.id];
         const ask = askMap[c.id] || { askCount: 0, lastAsked: null };
         const prefs = prefsMap[c.id];
         const reviewOptedOut = !!prefs && prefs.review_request === false; // review-wide opt-out
         const smsPrefOff = !!prefs && prefs.sms_enabled === false;
-        const emailPrefOff = !!prefs && prefs.email_enabled === false;
-        // Mirror the sender's channel-preference exclusivity (round-4/6): an
-        // explicit 'email' preference disables the SMS-only manual Send; 'sms'
-        // (the backfill default) does NOT disable email.
         const emailPreferred = !!prefs && prefs.review_request_channel === 'email';
         const suppressed = phone ? suppressedSet.has(toE164(phone) || phone) : false;
         const inCooldown = ask.lastAsked ? (new Date(ask.lastAsked).getTime() >= thirtyDaysAgo) : false;
         const atCap = ask.askCount >= 3;
         const smsable = !!phone && !reviewOptedOut && !smsPrefOff && !suppressed && !emailPreferred;
-        // Email fails closed like the sender: requires an existing prefs row
-        // (parity with SMS's NO_CONSENT_RECORD on a missing row).
-        const emailable = !!email && !!prefs && !reviewOptedOut && !emailPrefOff && !emailOff;
+        // Email review requests are disabled (owner 2026-12-21): cadences are SMS-only.
         const sequence = sequenceMap[c.id] || null;
-        // `sendable` gates the SMS-only manual Send; `cadenceable` gates
-        // Start-Cadence (can use email). A customer who turned OFF review SMS but
-        // still allows email must STAY visible for the email cadence — so only
-        // the row-hiding reasons (opted_out / suppressed) are emitted when NO
-        // review channel remains; an SMS-only block uses a soft `sms_*` reason.
         const baseBlocked = atCap || inCooldown || !!sequence;
         const sendable = smsable && !baseBlocked;
-        const cadenceable = (smsable || emailable) && !baseBlocked;
+        const cadenceable = smsable && !baseBlocked;
         const eligibilityReasons = [];
-        if (!smsable && !emailable) {
+        if (!smsable) {
           if (reviewOptedOut) eligibilityReasons.push('opted_out');
           else if (suppressed) eligibilityReasons.push('suppressed');
-          // The contact's email switch is the opt-out the sender reports
-          // (blocked: true, reason 'opted_out').
-          else if (emailOff) eligibilityReasons.push('opted_out');
+          else if (emailPreferred) eligibilityReasons.push('email_preferred');
+          else if (smsPrefOff) eligibilityReasons.push('sms_opted_out');
           else eligibilityReasons.push('no_contact');
-        } else if (!smsable && emailable) {
-          eligibilityReasons.push(
-            emailPreferred ? 'email_preferred' : suppressed ? 'sms_suppressed' : smsPrefOff ? 'sms_opted_out' : 'no_phone',
-          );
         }
         if (atCap) eligibilityReasons.push('at_cap');
         if (inCooldown) eligibilityReasons.push('cooldown');
@@ -991,6 +964,11 @@ router.get('/outreach-candidates', requireAdmin, async (req, res, next) => {
     });
   } catch (err) { next(err); }
 });
+
+const BLOCKED_SEND_REASONS = {
+  review_link_clicked: REVIEW_LINK_CLICKED_REASON,
+  email_review_requests_disabled: 'Email review requests are turned off and this customer prefers email.',
+};
 
 // POST /api/admin/reviews/send-request — send a single review-request SMS.
 // Sends the chosen outreach template/body (audit O2) through the tokenized NPS
@@ -1061,7 +1039,9 @@ router.post('/send-request', requireAdmin, async (req, res, next) => {
         });
       case 'blocked':
         return res.status(result.httpStatus || 409).json({
-          error: (result.reason === 'review_link_clicked' && REVIEW_LINK_CLICKED_REASON) || result.reason || `Review request was not sent (${result.code || 'blocked'}). Check the customer's messaging consent / suppression.`,
+          error: BLOCKED_SEND_REASONS[result.reason]
+            || result.reason
+            || `Review request was not sent (${result.code || 'blocked'}). Check the customer's messaging consent / suppression.`,
         });
       case 'error':
         // NON-durable failure (lock never ran, or no scheduled_for was
@@ -1135,7 +1115,7 @@ router.get('/outreach-activity', requireAdmin, async (req, res, next) => {
 // GET /api/admin/reviews/outreach-templates — template registry for the composer.
 router.get('/outreach-templates', requireAdmin, (req, res) => {
   res.json({
-    templates: OUTREACH.OUTREACH_TEMPLATES,
+    templates: OUTREACH.OUTREACH_TEMPLATES.filter((t) => t.id !== 'final_nudge'),
     defaultPlan: OUTREACH.DEFAULT_SEQUENCE_PLAN,
   });
 });
@@ -1151,11 +1131,20 @@ router.post('/outreach/start-sequence', requireAdmin, async (req, res, next) => 
     if (!isEnabled('reviewSequences')) {
       return res.status(409).json({ error: 'Review cadences are disabled (GATE_REVIEW_SEQUENCES is off). Use a one-off send instead.' });
     }
-    const ids = Array.isArray(req.body?.customerIds)
-      ? req.body.customerIds
-      : (req.body?.customerId ? [req.body.customerId] : []);
+    const body = req.body || {};
+    const ids = Array.isArray(body.customerIds) ? body.customerIds : (body.customerId ? [body.customerId] : []);
     if (!ids.length) return res.status(400).json({ error: 'customerId or customerIds required' });
-    const plan = Array.isArray(req.body?.plan) && req.body.plan.length ? req.body.plan : null;
+    const rawPlan = Array.isArray(body.plan) ? body.plan : [];
+    // Strip disabled email ask steps from stale client plans rather than
+    // failing the request; if every step was an email ask, stop without texting.
+    const plan = rawPlan.filter((s) => !OUTREACH.isEmailAskStep(s));
+    if (rawPlan.length && !plan.length) {
+      return res.json({
+        success: true, started: 0, total: ids.length,
+        results: ids.map((customerId) => ({ customerId, started: false, reason: 'email_review_requests_disabled' })),
+      });
+    }
+    const explicitPlan = plan.length ? plan : null;
 
     const results = [];
     for (const customerId of ids) {
@@ -1168,7 +1157,7 @@ router.post('/outreach/start-sequence', requireAdmin, async (req, res, next) => 
           // classification as post-service enrollment (codex #3235 r19 P1):
           // a recurring customer gets the one-touch plan here too. An
           // explicit plan in the request body still wins.
-          let effectivePlan = plan;
+          let effectivePlan = explicitPlan;
           let seriesFinal = false;
           if (!effectivePlan) {
             const resolved = await ReviewService.resolveSequencePlanForEnrollment({ customerId });

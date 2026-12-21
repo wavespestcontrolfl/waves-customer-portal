@@ -682,7 +682,7 @@ describe('POST /admin/communications/customer-link', () => {
 
     test.each([
       ['prep_guide', {}],
-      ['review_request', { channel: 'email' }],
+      ['review_request', { channel: 'sms' }],
     ])('%s: 409 when the visit is not this customer\'s — nothing built or sent', async (kind, extra) => {
       const visits = visitLookup(null);
       wireDb({ customers: selectedCustomer(), visits });
@@ -712,167 +712,29 @@ describe('POST /admin/communications/customer-link', () => {
   });
 
   describe('review_request channel', () => {
-    test('sms (default) and both mint the inline link; both echoes its channel', async () => {
+    test('sms (default and explicit) mints the inline link', async () => {
       wireDb({ customers: soloCustomer() });
       builders.buildReviewRequestLink.mockResolvedValue({
         url: 'https://portal.wavespestcontrol.com/l/rv333', line: 'x', requestId: 'rr-1',
       });
       await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'both' });
+        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'sms' });
         expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ channel: 'both', requestId: 'rr-1' });
+        expect(await res.json()).toMatchObject({ channel: 'sms', requestId: 'rr-1' });
         expect(ReviewService.sendGatedAsk).not.toHaveBeenCalled();
       });
     });
 
-    test('email sends the review email now through the gated engine path — nothing to insert', async () => {
+    test.each(['email', 'both'])('%s is refused with 400 — email review requests are turned off (owner 2026-12-21)', async (channel) => {
       wireDb({ customers: soloCustomer() });
-      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'sent', requestId: 'rr-9' });
       await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(200);
-        const body = await res.json();
-        expect(body).toMatchObject({ kind: 'review_request', channel: 'email', sent: true, requestId: 'rr-9' });
-        expect(body.url).toBeUndefined();
-        expect(ReviewService.sendGatedAsk).toHaveBeenCalledWith(
-          expect.objectContaining({ customerId: CUSTOMER_UUID, channel: 'email', triggeredBy: 'admin', strictChannel: true, staffComposer: true }),
-        );
-        expect(builders.buildReviewRequestLink).not.toHaveBeenCalled();
-      });
-    });
-
-    test('email: an unresolved prior review send still surfaces as 409 REVIEW_SEND_UNRESOLVED', async () => {
-      wireDb({ customers: soloCustomer() });
-      const reason = 'A review text to this customer is still being confirmed. Check the thread before sending again.';
-      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'blocked', code: 'REVIEW_SEND_UNRESOLVED', reason, httpStatus: 409 });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(409);
-        expect(await res.json()).toMatchObject({ outcome: 'blocked', code: 'REVIEW_SEND_UNRESOLVED', error: reason });
-      });
-    });
-
-    test('email after a Both whose email leg failed re-sends the SAME inline row copy (no cooldown refusal)', async () => {
-      wireDb({ customers: soloCustomer() });
-      ReviewService.findInlineAwaitingEmail.mockResolvedValueOnce({ id: 'rr-texted' });
-      const lock = require('../utils/cron-lock');
-      let heldAtSend = null;
-      ReviewService.sendInlineEmailCopy.mockImplementationOnce(async () => { heldAtSend = lock.held; return { sent: true }; });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ channel: 'email', sent: true, requestId: 'rr-texted', retriedInline: true });
-        expect(ReviewService.sendInlineEmailCopy).toHaveBeenCalledWith('rr-texted', { skipClickGuard: true });
+        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel });
+        expect(res.status).toBe(400);
+        expect((await res.json()).error).toMatch(/Email review requests are turned off/i);
         expect(ReviewService.sendGatedAsk).not.toHaveBeenCalled();
-      });
-      // Codex #5367 r8 P1: the retry sends under the review-send lock.
-      expect(heldAtSend).toBe(true);
-      expect(lock.runExclusive).toHaveBeenCalledWith(expect.stringMatching(/^review-send:/), expect.any(Function), { recordHealth: false, waitForSlot: false });
-
-      // Another review send holds the lock: a 409, and no email.
-      wireDb({ customers: soloCustomer() });
-      ReviewService.findInlineAwaitingEmail.mockResolvedValueOnce({ id: 'rr-texted' });
-      ReviewService.sendInlineEmailCopy.mockClear();
-      lock.runExclusive.mockResolvedValueOnce({ skipped: true, reason: 'lease_held' });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(409);
-        expect(await res.json()).toMatchObject({ code: 'REVIEW_SEND_BUSY' });
+        expect(ReviewService.findInlineAwaitingEmail).not.toHaveBeenCalled();
         expect(ReviewService.sendInlineEmailCopy).not.toHaveBeenCalled();
-      });
-
-      // A failed retry keeps the leg's own reason.
-      wireDb({ customers: soloCustomer() });
-      ReviewService.findInlineAwaitingEmail.mockResolvedValueOnce({ id: 'rr-texted' });
-      ReviewService.sendInlineEmailCopy.mockResolvedValueOnce({ sent: false, reason: 'prefs_unavailable' });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(409);
-        expect((await res.json()).error).toMatch(/could not be read — try again/);
-      });
-
-      // The owed-leg lookup fails CLOSED: never fall through to a fresh ask (r11 P2).
-      wireDb({ customers: soloCustomer() });
-      ReviewService.findInlineAwaitingEmail.mockRejectedValueOnce(new Error('db down'));
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(409);
-        expect(await res.json()).toMatchObject({ reason: 'owed_lookup_failed' });
-        expect(ReviewService.sendGatedAsk).not.toHaveBeenCalled();
-      });
-
-      // An uncertain leg (post-dispatch throw) is never "try again" — the
-      // provider may hold it (GH Codex #3856 r8 P2).
-      wireDb({ customers: soloCustomer() });
-      ReviewService.findInlineAwaitingEmail.mockResolvedValueOnce({ id: 'rr-texted' });
-      ReviewService.sendInlineEmailCopy.mockResolvedValueOnce({ sent: false, reason: 'email_uncertain' });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(409);
-        expect((await res.json()).error).toMatch(/may or may not have gone out — check the customer's email log/);
-      });
-    });
-
-    test('email: the toast names the resolved email contact, not the phone owner', async () => {
-      const customers = soloCustomer();
-      customers.first = jest.fn(() => Promise.resolve({
-        first_name: 'PersonA', email: 'a@example.com', phone: '+15551234567',
-        service_contact_name: 'Jamie Onsite', service_contact_email: 'jamie@example.com',
-      }));
-      wireDb({ customers });
-      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'sent', requestId: 'rr-9' });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(200);
-        expect((await res.json()).firstName).toBe('Jamie');
-      });
-    });
-
-    test('email: a blocked outcome keeps the touch\'s own reason (transient ≠ no email on file)', async () => {
-      wireDb({ customers: soloCustomer() });
-      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'blocked', reason: 'prefs_unavailable' });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(409);
-        expect((await res.json()).error).toMatch(/could not be read — try again/);
-      });
-      wireDb({ customers: soloCustomer() });
-      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'blocked', reason: 'opted_out' });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect((await res.json()).error).toMatch(/turned off/);
-      });
-    });
-
-    test('email: a spacing refusal exposes the retry date without claiming a queued email', async () => {
-      wireDb({ customers: soloCustomer() });
-      const nextAllowedAt = '2026-09-12T14:00:00.000Z';
-      const reason = 'The next ask can be sent after September 12 at 10:00 AM Eastern.';
-      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'blocked', code: 'REVIEW_ASK_SPACING', reason, nextAllowedAt });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(409);
-        expect(await res.json()).toMatchObject({ outcome: 'blocked', code: 'REVIEW_ASK_SPACING', error: reason, nextAllowedAt });
-      });
-    });
-
-    test('email: unavailable review history remains a retryable service failure', async () => {
-      wireDb({ customers: soloCustomer() });
-      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'blocked', code: 'REVIEW_HISTORY_UNAVAILABLE', httpStatus: 503, reason: 'Could not verify review history.' });
-      await withServer(async baseUrl => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(503);
-        expect(await res.json()).toMatchObject({ code: 'REVIEW_HISTORY_UNAVAILABLE' });
-      });
-    });
-
-    test('email: a gate refusal is a 409 with the shared gate copy', async () => {
-      wireDb({ customers: soloCustomer() });
-      ReviewService.sendGatedAsk.mockResolvedValue({ outcome: 'cooldown' });
-      await withServer(async (baseUrl) => {
-        const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel: 'email' });
-        expect(res.status).toBe(409);
-        expect(await res.json()).toMatchObject({ outcome: 'cooldown', error: expect.stringMatching(/last 30 days/) });
+        expect(builders.buildReviewRequestLink).not.toHaveBeenCalled();
       });
     });
 
@@ -1240,19 +1102,16 @@ describe('POST /admin/communications/customer-link', () => {
     });
   });
 
-  test.each(['email', 'both'])('review_request by %s: 409 when two live siblings on the account share the phone — the emailed ask goes to the owner\'s own inbox, never an arbitrary row\'s (GH Codex #3856 r21 P1)', async (channel) => {
+  test.each(['email', 'both'])('review_request by %s is rejected with 400 before customer lookup even when siblings share a phone', async (channel) => {
     wireDb({ customers: makeCustomersBuilder({
       selectResults: [
-        [{ id: CUSTOMER_UUID, account_id: CUSTOMER_UUID }, { id: 'bbbb2222-0000-4000-8000-000000000002', account_id: CUSTOMER_UUID }], // number → one account
-        [{ id: CUSTOMER_UUID }, { id: 'bbbb2222-0000-4000-8000-000000000002' }], // account expansion
-        [{ first_name: 'PersonA' }, { first_name: 'PersonA' }], // greeting name
-        [{ id: CUSTOMER_UUID }, { id: 'bbbb2222-0000-4000-8000-000000000002' }], // phone rows on the account
+        [{ id: CUSTOMER_UUID, account_id: CUSTOMER_UUID }, { id: 'bbbb2222-0000-4000-8000-000000000002', account_id: CUSTOMER_UUID }],
       ],
     }) });
     await withServer(async (baseUrl) => {
       const res = await post(baseUrl, 'customer-link', { phone: '+15551234567', kind: 'review_request', channel });
-      expect(res.status).toBe(409);
-      expect((await res.json()).error).toMatch(/more than one customer on this account/);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(/Email review requests are turned off/i);
     });
   });
 
