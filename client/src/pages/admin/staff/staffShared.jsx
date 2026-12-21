@@ -2,35 +2,6 @@ import { formatETDate, formatETDateOnly, formatETTime } from "../../../lib/timez
 import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
 
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
-export const D = {
-  bg: "var(--staff-bg, #F4F4F5)",
-  card: "var(--staff-card, #FFFFFF)",
-  subtle: "var(--staff-subtle, #F1F5F9)",
-  border: "var(--staff-border, #E4E4E7)",
-  teal: "var(--staff-accent, #18181B)",
-  green: "var(--staff-green, #15803D)",
-  greenBg: "var(--staff-green-bg, #DCFCE7)",
-  amber: "var(--staff-amber, #A16207)",
-  amberBg: "var(--staff-amber-bg, #FEF3C7)",
-  amberInk: "var(--staff-amber-ink, #78350F)",
-  red: "var(--staff-red, #991B1B)",
-  redBg: "var(--staff-red-bg, #FEF2F2)",
-  purple: "var(--staff-accent, #18181B)",
-  text: "var(--staff-text, #27272A)",
-  muted: "var(--staff-muted, #71717A)",
-  white: "var(--staff-on-solid, #FFFFFF)",
-  input: "var(--staff-input, #FFFFFF)",
-  heading: "var(--staff-heading, #09090B)",
-  inputBorder: "var(--staff-input-border, #D4D4D8)",
-  docIconBg: "var(--staff-doc-icon-bg, #e3f5fd)",
-  docIconBorder: "var(--staff-doc-icon-border, #b8e3fa)",
-  docIconFg: "var(--staff-doc-icon-fg, #065a8c)",
-  gold: "var(--waves-gold, #ffd700)",
-  goldBorder: "var(--waves-gold-border, #e0bd00)",
-  goldInk: "var(--waves-gold-ink, #04395e)",
-};
-export const tint = (color, pct = 14) => `color-mix(in srgb, ${color} ${pct}%, transparent)`;
-export const MONO = "'JetBrains Mono', monospace";
 // Fallback only when the API does not supply defaultLaborRate (company_financials / pricing_config).
 export const DEFAULT_LABOR_RATE = 35;
 
@@ -76,18 +47,6 @@ export function adminFetch(path, opts = {}) {
   });
 }
 
-export const sInput = {
-  width: "100%",
-  minHeight: 44,
-  padding: "0 12px",
-  background: D.input,
-  border: `1px solid ${D.inputBorder}`,
-  borderRadius: 10,
-  color: D.text,
-  fontSize: 16,
-  outline: "none",
-  boxSizing: "border-box",
-};
 export const fmt = (n) =>
   n != null
     ? "$" +

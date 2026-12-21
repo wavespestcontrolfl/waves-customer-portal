@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -16,7 +17,8 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { AdminMobileAction, AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import "./TimeTrackingPage.css";
-import { D, isErrorToastText, readStaffProfile } from "./staff/staffShared";
+import { cn } from "../../components/ui";
+import { isErrorToastText, readStaffProfile } from "./staff/staffShared";
 import { DashboardTab } from "./staff/DashboardTab";
 import { TimesheetTab } from "./staff/TimesheetTab";
 import { EntriesTab } from "./staff/EntriesTab";
@@ -128,14 +130,10 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
     onOpenLegacyDocs();
   };
   if (available === null) {
-    return <p role="status" style={{ color: D.muted }}>Checking document library…</p>;
+    return <p role="status" className="m-0 text-ui-body text-ink-secondary">Checking document library…</p>;
   }
   if (!available) {
-    return (
-      <div className="staff-legacy">
-        <DocumentsTab showToast={showToast} mobileActionTarget={mobileActionTarget} />
-      </div>
-    );
+    return <DocumentsTab showToast={showToast} mobileActionTarget={mobileActionTarget} />;
   }
   return (
     <>
@@ -145,25 +143,23 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
       <StaffDocumentLibrary manage />
       <details
         open={detailsOpen}
-        style={{ marginTop: 24 }}
+        className="mt-6"
         onToggle={(e) => {
           const isOpen = e.currentTarget.open;
           setDetailsOpen(isOpen);
           if (isOpen) onOpenLegacyDocs();
         }}
       >
-        <summary style={{ fontSize: 16, fontWeight: 700, padding: "16px 0", cursor: "pointer" }}>
+        <summary className="cursor-pointer py-4 text-16 font-bold">
           Uploaded files and historical attachments
         </summary>
         {legacyDocsOpened && (
-          <div className="staff-legacy">
-            <DocumentsTab
-              showToast={showToast}
-              mobileActionTarget={mobileActionTarget}
-              initialShowUpload={openUploadOnMount}
-              onRevealUpload={() => setDetailsOpen(true)}
-            />
-          </div>
+          <DocumentsTab
+            showToast={showToast}
+            mobileActionTarget={mobileActionTarget}
+            initialShowUpload={openUploadOnMount}
+            onRevealUpload={() => setDetailsOpen(true)}
+          />
         )}
       </details>
     </>
@@ -172,7 +168,7 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
 
 function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, setTab, mobileActionTarget }) {
   return (
-    <div className="staff-legacy">
+    <>
       {tab === "analytics" && <AnalyticsTab />}
       {tab === "team" && (
         <TeamTab
@@ -183,39 +179,24 @@ function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, setTa
           mobileActionTarget={mobileActionTarget}
         />
       )}
-    </div>
+    </>
   );
 }
 
+// The page's one toast, clear of the phone tab bar (56 px plus the safe area). It never takes a tap.
 function StaffToast({ toast }) {
   return (
     <div
       role="status"
       aria-live="polite"
-      style={{
-        position: "fixed",
-        bottom: 20,
-        right: 20,
-        background: D.card,
-        border: `1px solid ${toast?.isError ? D.red : D.green}`,
-        borderRadius: 8,
-        padding: "10px 16px",
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        boxShadow: "0 8px 32px rgba(0,0,0,.4)",
-        zIndex: 300,
-        fontSize: 14,
-        transform: toast ? "translateY(0)" : "translateY(80px)",
-        opacity: toast ? 1 : 0,
-        transition: "all .3s",
-        pointerEvents: "none",
-      }}
+      className={cn(
+        "pointer-events-none fixed inset-x-4 bottom-[calc(68px+env(safe-area-inset-bottom))] z-[300] flex items-center gap-2 rounded-md border bg-surface-card px-4 py-2.5 text-ui-body text-ink-primary shadow-lg transition-all duration-300 md:inset-x-auto md:bottom-5 md:right-5",
+        toast?.isError ? "border-alert-fg" : "border-zinc-200",
+        toast ? "translate-y-0 opacity-100" : "translate-y-20 opacity-0",
+      )}
     >
-      <span style={{ color: toast?.isError ? D.red : D.green, fontWeight: 600 }}>
-        {toast?.isError ? "Error" : "OK"}
-      </span>
-      <span style={{ color: D.text }}>{toast?.message || ""}</span>
+      {toast?.isError && <span className="font-bold text-alert-fg">Error</span>}
+      <span>{toast?.message || ""}</span>
     </div>
   );
 }
@@ -312,7 +293,7 @@ export default function TimeTrackingPage() {
         />
       )}
       {ModernTab && <ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} weekStartParam={searchParams.get("weekStart")} mobileActionTarget={mobileActionSlot} />}
-      {tab === null && <p role="status" style={{ color: D.muted }}>{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
+      {tab === null && <p role="status" className="m-0 text-ui-body text-ink-secondary">{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
       <StaffToast toast={toast} />
     </div>
   );
