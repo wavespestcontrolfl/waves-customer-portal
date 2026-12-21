@@ -86,11 +86,12 @@ const rowText = (...words) => {
 };
 const LAWN_NAMES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
 const LAWN_TIERS = [["standard", 6], ["enhanced", 9], ["premium", 12]]; // tier, visits a year
-// "9 times a year" names the 9-visit lawn price: a lawn row matches by having that price, never by
-// a price that starts with 9. Other rows, and dollar searches ("$9"), read the words as before.
-const VISITS = /(?<![$\d.])\b(6|9|12)\s+(?:times|applications|apps)\b/i;
+// "9 times a year" names the 9-visit lawn price: a lawn price row matches by having that price, never
+// by a price that starts with 9. Rows with no price table (settings, also the lawn ones, and discount
+// rules) and dollar searches ("$9") read the words as before.
+const VISITS = /(?<![$\d.])\b(6|9|12)\s+(?:times|applications)\b/i;
 const inSearch = (row, query) => {
-  const visits = row.category === "lawn" && query.match(VISITS);
+  const visits = row.prices && query.match(VISITS);
   if (!visits) return matchesSearch(row.text, query);
   const [tier] = LAWN_TIERS.find(([, times]) => times === Number(visits[1]));
   return row.prices[tier] != null && matchesSearch(row.text, query.replace(VISITS, (phrase, count) => phrase.slice(count.length)));

@@ -145,6 +145,16 @@ describe("Prices search", () => {
     expect(screen.getByText("No prices match.")).toBeInTheDocument();
   });
 
+  it("reads a visit count as plain words on a lawn setting, which has no price table", async () => {
+    const lists = globalThis.fetch;
+    const lawnSetting = { config_key: "lawn_times_cap", name: "Lawn Times a Year Cap", category: "lawn", data: { value: 9 } };
+    vi.stubGlobal("fetch", vi.fn(async (url) => url === "/api/admin/pricing-config" ? response({ configs: [...CONFIGS, lawnSetting] }) : lists(url)));
+    renderPanel();
+    search("9 times a year");
+    expect(await screen.findByText("Lawn Times a Year Cap")).toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Monthly lawn prices" })).not.toBeInTheDocument();
+  });
+
   it("opens the lawn table on the grass that has the price, and says so when nothing matches", async () => {
     renderPanel();
     search("64");
