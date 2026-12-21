@@ -255,7 +255,7 @@ function MapStopButton({ compact, service, className, style }) {
       rel="noopener noreferrer"
       onClick={(e) => e.stopPropagation()}
       className={`${className} box-border no-underline`}
-      style={compact ? style : { ...style, minWidth: 112 }}
+      style={style}
       title="Open in Google Maps"
       aria-label={`Open ${service.address} in Google Maps`}
     >
@@ -299,7 +299,7 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
   const [open, setOpen] = useState(false);
   const anchor = useRef(null);
   return (
-    <div className="relative flex" style={{ flex: '0 0 auto', minWidth: 84 }} ref={anchor}>
+    <div className="relative flex" style={{ flex: '0 0 auto' }} ref={anchor}>
       <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
         className={primaryBtnClass} style={{ ...btnStyle, fontSize: 14 }}
         title={name ? `${name}, tap to reassign` : 'Assign technician'}
@@ -403,7 +403,7 @@ function EnRouteStopButton({ service, compact, showEnRoute, onEnRoute, className
       type="button"
       onClick={(e) => { e.stopPropagation(); onEnRoute(service); }}
       className={compact ? `${className} phone-en-route-btn` : className}
-      style={compact ? btnStyle : { ...btnStyle, minWidth: 120 }}
+      style={btnStyle}
       title="Tech En Route"
       aria-label="Tech En Route"
     >
@@ -451,7 +451,7 @@ function StopActionSlider(props) {
   const { service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
   const { showEnRoute, showAudit, showProtocol, canAssignTechnician, hasActions } = stopActionFlags(props);
   if (!hasActions) return null;
-  const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 auto', minWidth: 88, paddingInline: 14 };
+  const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 120px', width: 120, paddingInline: 14 };
   return (
     <div className={compact ? 'phone-stop-actions u-mobile-slider' : 'u-mobile-slider flex items-stretch gap-2 md:flex-wrap'} style={{ marginTop: 10 }}>
       <MapStopButton compact={compact} service={service} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
