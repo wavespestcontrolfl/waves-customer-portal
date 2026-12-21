@@ -276,7 +276,7 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     await waitFor(() => expect(screen.getByLabelText('Review text preview').textContent).toContain('mud daubers'));
   });
 
-  test('AI 5-option rewrite fetches once, cycles options locally, switches to Email preview, and posts channel + follow-up count', async () => {
+  test('AI 5-option rewrite fetches once, cycles options locally, hides Send by Email and Follow-ups 2, and posts SMS follow-up count', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'admin-1', role: 'admin' }));
     let aiCalls = 0;
     const request = vi.fn(async (path) => {
@@ -287,11 +287,10 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
           visitFollowupComposerEnabled: true,
           reviewComposerEnabled: true,
           aiRewriteEnabled: true,
-          composerHasEmail: true,
+          composerHasEmail: false,
           composerServiceName: 'Quarterly Pest Control Service',
           pendingFollowups: [],
           composerFirstName: 'Pat',
-          composerEmailFirstName: 'Jordan',
           composerTechName: 'Adam',
           composerClosing: 'Share how it went:',
           composerServiceDate: '2026-12-18',
@@ -330,12 +329,17 @@ describe('VisitFollowUpComposer and visit-followup-composer logic', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try another (1/3)' }));
     expect(screen.getByRole('button', { name: 'Try another (2/3)' })).toBeTruthy();
     expect(aiCalls).toBe(1);
-    fireEvent.click(screen.getByRole('button', { name: 'Email' }));
-    expect(screen.getByLabelText('Review email preview').textContent).toContain('A quick favor, Jordan?');
+    // Email channel toggle and 2-follow-up (old email slot) option are removed (owner 2026-12-21).
+    expect(screen.queryByRole('button', { name: 'Email' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'Review ask channel' })).toBeNull();
+    const followupGroup = screen.getByRole('group', { name: 'Review follow-up count' });
+    expect(followupGroup.textContent).not.toContain('2');
     expect(visitComposerProblem({ composerMeta: { enabled: true }, willReview: true, aiSkipReason: 'Customer sounded upset' })).toContain('AI flagged an issue');
     expect(visitComposerProblem({ composerMeta: { enabled: true }, willReview: true, aiBusy: true })).toContain('finish generating');
     fireEvent.click(screen.getByRole('button', { name: '1' }));
-    expect(latestWrapUp.fields({})).toMatchObject({ reviewChannel: 'email', reviewFollowupCount: 1 });
+    const posted = latestWrapUp.fields({});
+    expect(posted).toMatchObject({ reviewFollowupCount: 1 });
+    expect(posted).not.toHaveProperty('reviewChannel');
   });
 
   test('FastCompleteWrapUp.check blocks completion when AI flags a complaint cue', async () => {

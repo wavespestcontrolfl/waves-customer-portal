@@ -15527,7 +15527,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 3010,
+        "line": 3339,
         "handler": "handleInsertCustomerLink"
       },
       "operation": {
@@ -15539,7 +15539,7 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "BV6pKwsUYXbTO9mkNL8nVgoFCmQJ2B-yCGwgujy1qSU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "lzAoDzleTL_pHJ_30w6lv_8-0OkuZTYil0f-deMv2Iw",
+      "reviewedFingerprint": "-04spXohkL0lro7inpp5kvOM3shFM3d-vAeGfxQjoZ4",
       "tools": [
         "create_customer_link"
       ],
@@ -15598,7 +15598,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/useStopQuickLinks.js",
-        "line": 34,
+        "line": 30,
         "handler": "useStopQuickLinks"
       },
       "operation": {
@@ -15607,13 +15607,13 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "WY7j4rEO8r3kfKR4A-c90YfscBweYsdOzAI8rPwkoXQ",
+      "reviewedFingerprint": "IGoRG6yvbq7FlN1xC8sz7_sSgRPLApIOxtQTnEVHH14",
       "tools": [
         "create_customer_link"
       ],
       "permission": "admin; the schedule stop menu shows Quick links only to a verified admin login, the route is requireAdmin, and the IB executor refuses technician tokens.",
-      "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send. The one exception is Review request by Email, a second tap labeled \"Sends the review email now\", which sends the review email at once, as in Communications. IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
-      "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), the review channel (sms, email or both) and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write or review email. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row, and channel email sends the review email.",
+      "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send (email review requests were turned off by owner ruling 2026-12-21, so review_request is 1-tap SMS only). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
+      "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), channel sms for review_request, and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row for SMS only.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
@@ -15629,7 +15629,7 @@
       "remainingScopes": [
         {
           "scope": "review_request",
-          "reason": "The IB review ask is trigger_review_request (its own gated row and send). The stop menu Text or Both link rides the person own send from the message sheet, which names the inline review row; the Email channel sends the review email at once, which create_customer_link never does."
+          "reason": "The IB review ask is trigger_review_request (its own gated row and send). The stop menu SMS link rides the person own send from the message sheet, which names the inline review row."
         }
       ]
     },
@@ -24899,7 +24899,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 2800,
+        "line": 2669,
         "handler": "handleSend"
       },
       "operation": {
@@ -24908,7 +24908,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "mafKpG3pki8CablKRQWK9MXGO0DWrFHGdAPYuoUJ-7U",
+      "reviewedFingerprint": "yTAo7I2CDzkoWj4TphxfLZfuH9pOfQvOpZuZ6WWV6VE",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
