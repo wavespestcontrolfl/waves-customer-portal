@@ -6,7 +6,7 @@
 // and a week with none looks exactly as it did.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
 
@@ -47,13 +47,13 @@ afterEach(() => {
   localStorage.clear();
 });
 
-function stub({ weekly, entries }) {
+function stub({ weekly, entries, dailies = [] }) {
   const calls = [];
   vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => {
     const u = String(url);
     calls.push([u, options]);
     if (u.includes("/confirm-auto-close")) return json({ success: true });
-    if (u.includes("/week-detail")) return json({ dailies: [], entries });
+    if (u.includes("/week-detail")) return json({ dailies, entries });
     return json({ techs: [weekly] });
   }));
   return calls;
@@ -122,6 +122,52 @@ describe("automatic clock-outs on the approvals tab", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Hide" })).toBeInTheDocument());
     expect(screen.queryByText("Automatic clock-outs to review")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm clock-out" })).not.toBeInTheDocument();
+  });
+});
+
+describe("the week detail", () => {
+  const disputed = {
+    id: "admin-1", entry_type: "admin_time", clock_in: "2026-10-21T12:00:00Z", clock_out: "2026-10-21T13:30:00Z",
+    duration_minutes: 90, approval_status: "disputed", approval_notes: "Synthetic note: wrong start time",
+  };
+  const plain = {
+    id: "shift-2", entry_type: "shift", clock_in: "2026-10-22T11:00:00Z", clock_out: "2026-10-23T05:00:00Z",
+    duration_minutes: 1080, approval_status: "pending",
+  };
+  const dailies = [{
+    id: "d-1", work_date: "2026-10-20T00:00:00.000Z", total_shift_minutes: 575, overtime_minutes: 35,
+    job_count: 4, revenue_generated: "800.00", status: "pending",
+  }];
+  const open = async (status) => {
+    stub({ weekly: week({ status, auto_close_pending: 1 }), entries: [flagged, disputed, plain], dailies });
+    render(<ApprovalsTab showToast={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Details" }));
+    return screen.findByRole("table", { name: "Entries" });
+  };
+
+  it("shows each day as a phone card named by its date, and each entry with its own short buttons", async () => {
+    const entries = await open("pending");
+    const days = screen.getByRole("table", { name: "Daily breakdown" });
+    expect(days.parentElement).toHaveClass("ui-records-table");
+    const cells = within(days).getAllByRole("cell");
+    expect(cells.map((cell) => cell.getAttribute("data-label"))).toEqual([null, "Shift", "Jobs", "OT", "Revenue", "Status"]);
+    expect(cells[0]).toHaveTextContent("Tue, Oct 20");
+
+    expect(within(entries).getAllByRole("row")).toHaveLength(4);
+    expect(within(entries).getByRole("button", { name: "Confirm clock-out" })).toBeInTheDocument();
+    const dispute = within(entries).getByRole("button", { name: "Dispute shift, Tue, Oct 20, 7:30 AM to 5:05 PM" });
+    expect(dispute).toHaveTextContent(/^Dispute$/);
+    expect(within(entries).getByRole("button", { name: "Dispute shift, Thu, Oct 22, 7:00 AM to Fri, Oct 23, 1:00 AM" })).toBeInTheDocument();
+    expect(within(entries).getByText("Synthetic note: wrong start time")).toBeInTheDocument();
+    expect(within(entries).queryByRole("button", { name: /^Dispute admin time/ })).not.toBeInTheDocument();
+  });
+
+  it("lists only the entries still to act on once the week is approved, with no Dispute button", async () => {
+    const entries = await open("approved");
+    expect(within(entries).getAllByRole("row")).toHaveLength(3);
+    expect(within(entries).getByRole("button", { name: "Confirm clock-out" })).toBeInTheDocument();
+    expect(within(entries).getByText("Synthetic note: wrong start time")).toBeInTheDocument();
+    expect(within(entries).queryByRole("button", { name: /^Dispute/ })).not.toBeInTheDocument();
   });
 });
 

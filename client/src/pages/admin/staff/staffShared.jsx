@@ -1,3 +1,5 @@
+import { formatETDateOnly } from "../../../lib/timezone";
+
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // STATUS_COLORS / TYPE_COLORS / DOC_CAT_COLORS pulled out of palette into
 // explicit hex maps so completed/exported, shift/drive, and sop/offer_letter
@@ -159,6 +161,15 @@ export const effectivePayRate = (tech, fallbackRate = DEFAULT_LABOR_RATE) => {
   return resolveLaborRate(fallbackRate);
 };
 export const ymdOnly = (v) => (v == null ? "" : String(v).slice(0, 10));
+// The new-look Staff tabs. Tag tones: amber waits for a person, red was refused or disputed.
+export const STATUS_TONE = { pending: "warn", edited: "warn", rejected: "alert", disputed: "alert", voided: "alert", approved: "strong", exported: "strong", active: "strong" };
+// A stored value in plain words: "admin_time" -> "Admin time".
+export const sentenceCase = (value) => {
+  const text = String(value || "").replace(/_/g, " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+// A work date in plain words: "Mon, Dec 14".
+export const dayWords = (value) => formatETDateOnly(ymdOnly(value), { weekday: "short", month: "short", day: "numeric" });
 
 export const STATUS_COLORS = {
   active: "var(--staff-green, #15803D)", // green-700
