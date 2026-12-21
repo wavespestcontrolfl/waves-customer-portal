@@ -319,7 +319,8 @@ async function main() {
             const text = [...node.querySelectorAll("div")].find(
               (element) => element.children.length === 0 && element.textContent.trim() === label,
             );
-            const tile = text && text.closest(".ui-card");
+            // The label sits directly in its tile: a Card, or a tinted box when the models disagree.
+            const tile = text && text.parentElement;
             const input = tile && tile.querySelector("input");
             return { label, tile: tile ? box(tile) : null, input: input ? box(input) : null };
           });
