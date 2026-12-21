@@ -1,43 +1,17 @@
 // Scoped transport and engine-inputs-only payload shaping for Quote QR walk-up estimates.
 
 const DISALLOWED_WALKUP_KEYS = [
-  'manualDiscount',
-  'manualDiscountPreset',
-  'manualDiscountValue',
-  'manualDiscountLabel',
-  'manualDiscountInternalReason',
-  'linePriceOverrides',
-  'operatorPriceAdjustment',
-  'firstVisitDiscount',
-  'firstVisitDiscountAmount',
-  'operatorFirstVisitDiscount',
-  'operatorSetupFeeWaiver',
-  'serviceSpecificDiscounts',
-  'serviceSpecificCredits',
-  'serviceSpecificDiscountKeys',
-  'customLines',
-  'customItems',
-  'waiveSetupFee',
-  'waiveWaveGuardSetupFee',
-  'waiveInspection',
-  'exclWaiveInspection',
-  'dethatchingManagerApproved',
-  'dethatchingManagerApprovalReason',
-  'managerApproved',
-  'managerApprovalReason',
-  'initialRoachPriceOverride',
-  'standaloneRoachPriceOverride',
-  'roachFeeOverride',
-  'standaloneRoachFeeOverride',
-  'customPricePerPalm',
-  'palmCustomPricePerPalm',
-  'bedbugSubcontractCost',
-  'subcontractCost',
-  'priceOverride',
-  'approvedTotal',
-  'specialtyCustomTotal',
-  'pestProgramFloorArmed',
-  'pestProgramFloorPerVisit',
+  'manualDiscount', 'manualDiscountPreset', 'manualDiscountValue', 'manualDiscountLabel',
+  'manualDiscountInternalReason', 'linePriceOverrides', 'operatorPriceAdjustment',
+  'firstVisitDiscount', 'firstVisitDiscountAmount', 'operatorFirstVisitDiscount',
+  'operatorSetupFeeWaiver', 'serviceSpecificDiscounts', 'serviceSpecificCredits',
+  'serviceSpecificDiscountKeys', 'customLines', 'customItems', 'waiveSetupFee',
+  'waiveWaveGuardSetupFee', 'waiveInspection', 'exclWaiveInspection',
+  'dethatchingManagerApproved', 'dethatchingManagerApprovalReason', 'managerApproved',
+  'managerApprovalReason', 'initialRoachPriceOverride', 'standaloneRoachPriceOverride',
+  'roachFeeOverride', 'standaloneRoachFeeOverride', 'customPricePerPalm',
+  'palmCustomPricePerPalm', 'bedbugSubcontractCost', 'subcontractCost', 'priceOverride',
+  'approvedTotal', 'specialtyCustomTotal', 'pestProgramFloorArmed', 'pestProgramFloorPerVisit',
 ];
 
 export function OfficeOnly({ hide, children }) {
@@ -54,19 +28,21 @@ function stripDisallowedKeys(obj) {
 }
 
 export function sanitizeWalkupCalculateBody(body) {
-  const cleanOptions = stripDisallowedKeys(body?.options || {});
-  if (cleanOptions?.palmInjection && typeof cleanOptions.palmInjection === 'object') {
+  const src = body || {};
+  const cleanOptions = stripDisallowedKeys(src.options || {});
+  if (cleanOptions.palmInjection && typeof cleanOptions.palmInjection === 'object') {
     cleanOptions.palmInjection = stripDisallowedKeys(cleanOptions.palmInjection);
   }
   return {
-    profile: stripDisallowedKeys(body?.profile || {}),
-    selectedServices: Array.isArray(body?.selectedServices) ? body.selectedServices : [],
+    profile: stripDisallowedKeys(src.profile || {}),
+    selectedServices: Array.isArray(src.selectedServices) ? src.selectedServices : [],
     options: cleanOptions,
   };
 }
 
-export function sanitizeWalkupSavePayload(payload, opts = {}) {
-  const ed = payload?.estimateData || {};
+export function sanitizeWalkupSavePayload(payload, opts) {
+  const src = payload || {};
+  const ed = src.estimateData || {};
   const estimateData = {
     engineRequest: ed.engineRequest ? sanitizeWalkupCalculateBody(ed.engineRequest) : null,
   };
@@ -75,18 +51,18 @@ export function sanitizeWalkupSavePayload(payload, opts = {}) {
   }
   const out = {
     estimateData,
-    satelliteUrl: payload?.satelliteUrl || null,
-    showOneTimeOption: Boolean(payload?.showOneTimeOption),
-    offerTiers: Boolean(payload?.offerTiers),
-    offerTiersDeclined: Boolean(payload?.offerTiersDeclined),
+    satelliteUrl: src.satelliteUrl || null,
+    showOneTimeOption: Boolean(src.showOneTimeOption),
+    offerTiers: Boolean(src.offerTiers),
+    offerTiersDeclined: Boolean(src.offerTiersDeclined),
   };
-  if (payload?.expectedEditVersion) out.expectedEditVersion = payload.expectedEditVersion;
-  if (opts?.dryRun || payload?.dryRun) out.dryRun = true;
+  if (src.expectedEditVersion) out.expectedEditVersion = src.expectedEditVersion;
+  if ((opts && opts.dryRun) || src.dryRun) out.dryRun = true;
   return out;
 }
 
 export function createEstimateTransport(walkupScope, officeOpenSend) {
-  const intakeId = walkupScope?.intakeId || null;
+  const intakeId = walkupScope ? walkupScope.intakeId : null;
   const isWalkupScope = Boolean(intakeId);
   const prefix = isWalkupScope ? `/api/tech/walkup-estimates/intakes/${encodeURIComponent(intakeId)}` : null;
   return {
@@ -104,11 +80,11 @@ export function createEstimateTransport(walkupScope, officeOpenSend) {
     buildSaveBody: (payload, opts) => (
       isWalkupScope
         ? sanitizeWalkupSavePayload(payload, opts)
-        : (opts?.dryRun ? { ...payload, dryRun: true } : payload)
+        : (opts && opts.dryRun ? { ...payload, dryRun: true } : payload)
     ),
     openSend: (id, opts) => (
       isWalkupScope
-        ? (walkupScope.openWalkupSend?.(id, opts) ?? Promise.resolve(null))
+        ? (walkupScope.openWalkupSend ? walkupScope.openWalkupSend(id, opts) : Promise.resolve(null))
         : officeOpenSend(id, opts)
     ),
     canAddressMatch: (alreadyLinked) => !isWalkupScope && !alreadyLinked,

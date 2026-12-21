@@ -49,21 +49,19 @@ function partialChannelNote(sms, email) {
 }
 
 function summarizeWalkupSendOutcome(data) {
-  const sms = data?.channels?.sms || null;
-  const email = data?.channels?.email || null;
-  if (data?.uncertain) {
+  const d = data || {};
+  const ch = d.channels || {};
+  if (d.uncertain) {
     return { isError: true, text: 'Delivery outcome is uncertain. Check delivery records or ask the office before sending again.' };
   }
-  if (data?.sent !== true && data?.ok !== true) {
-    return { isError: true, text: failedSendReason(data, sms, email) };
-  }
-  if (data?.fallbackEmailed) {
+  if (!d.sent && !d.ok) return { isError: true, text: failedSendReason(d, ch.sms, ch.email) };
+  if (d.fallbackEmailed) {
     return { isError: false, text: 'Customer previously opted out of SMS (STOP), so Waves emailed the estimate and alerted the office.' };
   }
-  if (data?.stoppedSms) {
+  if (d.stoppedSms) {
     return { isError: false, text: 'Email sent. SMS was skipped because this customer previously opted out (STOP), and the office was alerted.' };
   }
-  return { isError: false, text: partialChannelNote(sms, email) };
+  return { isError: false, text: partialChannelNote(ch.sms, ch.email) };
 }
 
 function shouldDropAttemptKeyOnError(err) {

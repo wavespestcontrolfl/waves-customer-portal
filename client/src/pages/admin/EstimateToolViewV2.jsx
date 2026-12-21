@@ -2461,7 +2461,7 @@ function EstimateToolViewV2({
   moveId = "",
   // What "Next estimate", "Add another property" or an offline note starts this quote with (NO_SEED).
   seed,
-  walkupScope = null,
+  walkupScope,
   onDraftSaved,
   onBack,
   onStartNew,
@@ -6649,16 +6649,9 @@ function EstimateToolViewV2({
             <section tabIndex={-1} id="estimate-customer" className="estimate-workflow-section space-y-4" aria-label="Customer and property">
             <h2 className="text-18 font-bold">Customer & property</h2>
             <RestoredQuoteDraftNotice restoredAt={restoredAt} onDiscard={() => startNew("Discard this restored quote draft?")} />
-            <OfficeOnly hide={isWalkupScope}>
-              <OfflineQuoteNotesBar
-                editEstimateId={editEstimateId}
-                form={form}
-                onLoadNote={(note, lookUpAddress) => startNew("Load this note and discard unsaved changes?", { form: note, unsaved: true, lookUpAddress })}
-              />
-            </OfficeOnly>
+            <OfficeOnly hide={isWalkupScope}><OfflineQuoteNotesBar editEstimateId={editEstimateId} form={form} onLoadNote={(note, lookUpAddress) => startNew("Load this note and discard unsaved changes?", { form: note, unsaved: true, lookUpAddress })} /></OfficeOnly>
             {/* Customer Lookup */}
-            <OfficeOnly hide={isWalkupScope}>
-            <div>
+            <OfficeOnly hide={isWalkupScope}><div>
               {" "}
               <PanelTitle>Customer Lookup</PanelTitle>{" "}
               <SearchInput
@@ -6731,8 +6724,7 @@ function EstimateToolViewV2({
                   </div>
                 </div>
               )}
-            </div>
-            </OfficeOnly>
+            </div></OfficeOnly>
             {/* Contact on the estimate. Owner 2026-10-04: nobody types these to start
                 an estimate, the search fills them. They stay closed behind one line
                 that says who the estimate goes to, and open on request (a person who
@@ -6745,12 +6737,7 @@ function EstimateToolViewV2({
                     ? <>Estimate goes to: <strong>{contactSummary}</strong></>
                     : "No one is selected yet."}
                 </span>
-                <OfficeOnly hide={isWalkupScope}>
-                  <Button aria-controls="estimate-contact-fields"
-                    onClick={() => setContactOpen((open) => !open)} className="h-auto min-h-11 max-w-full whitespace-normal text-left">
-                    {contactOpen ? "Hide contact details" : contactSummary ? "Edit contact details" : "Add a person by hand"}
-                  </Button>
-                </OfficeOnly>
+                <OfficeOnly hide={isWalkupScope}><Button aria-controls="estimate-contact-fields" onClick={() => setContactOpen((open) => !open)} className="h-auto min-h-11 max-w-full whitespace-normal text-left">{contactOpen ? "Hide contact details" : contactSummary ? "Edit contact details" : "Add a person by hand"}</Button></OfficeOnly>
               </div>
               <div id="estimate-contact-fields" hidden={!contactOpen} className={contactOpen ? "grid grid-cols-1 sm:grid-cols-2 gap-x-3" : "hidden"}>
                 <Field label="Customer name" id="estimate-customerName" className="mb-4">
@@ -6798,12 +6785,7 @@ function EstimateToolViewV2({
                   {addressUnverified.nearestNumbers?.length ? ` Nearest on the roll: ${addressUnverified.nearestNumbers.join(", ")}.` : ""}
                   {" "}The customer link stays off until the address is corrected or confirmed.
                   <OfficeOnly hide={!isWalkupScope}><p className="mt-2 mb-0">Ask the office to confirm this address before sending.</p></OfficeOnly>
-                  <OfficeOnly hide={isWalkupScope}>
-                    <label className="flex items-center gap-2 mt-2">
-                      <input type="checkbox" checked={confirmAddress} onChange={(e) => setConfirmAddress(e.target.checked)} />
-                      <span>I confirmed this address with the customer — save to clear the block</span>
-                    </label>
-                  </OfficeOnly>
+                  <OfficeOnly hide={isWalkupScope}><label className="flex items-center gap-2 mt-2"><input type="checkbox" checked={confirmAddress} onChange={(e) => setConfirmAddress(e.target.checked)} /><span>I confirmed this address with the customer — save to clear the block</span></label></OfficeOnly>
                 </div>
               )}
               {form.leadServiceInterest && (
@@ -6818,8 +6800,7 @@ function EstimateToolViewV2({
                 <Button onClick={() => doLookup()} variant="primary" size="md" disabled={lookupStatus.type === "loading"}>
                   Property Lookup
                 </Button>{" "}
-                <OfficeOnly hide={isWalkupScope}>
-                <Button
+                <OfficeOnly hide={isWalkupScope}><Button
                   variant="primary"
                   size="md"
                   onClick={() => {
@@ -6924,8 +6905,7 @@ function EstimateToolViewV2({
                   }}
                 >
                   Clear All
-                </Button>
-                </OfficeOnly>{" "}
+                </Button></OfficeOnly>{" "}
               </div>{" "}
               <StatusLine status={satelliteStatus} />
               {/* Above the property card: for a business inside a shared
@@ -7438,23 +7418,7 @@ function EstimateToolViewV2({
               {commercialDetected && (
                 <div className="mb-3 px-3 py-2 bg-alert-bg border-hairline border-alert-fg rounded-xs text-14 text-alert-fg">
                   {COMMERCIAL_WARNING_TEXT}
-                  <OfficeOnly hide={isWalkupScope}>
-                    <div className="mt-2">
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={saving || generating}
-                        title="Generates and saves a draft estimate, then opens the line-item proposal builder"
-                        onClick={openProposalBuilder}
-                      >
-                        {generating
-                          ? "Generating…"
-                          : saving
-                            ? "Saving…"
-                            : "Save draft & build commercial proposal"}
-                      </Button>
-                    </div>
-                  </OfficeOnly>
+                  <OfficeOnly hide={isWalkupScope}><div className="mt-2"><Button variant="primary" size="sm" disabled={saving || generating} title="Generates and saves a draft estimate, then opens the line-item proposal builder" onClick={openProposalBuilder}>{generating ? "Generating…" : saving ? "Saving…" : "Save draft & build commercial proposal"}</Button></div></OfficeOnly>
                 </div>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -7999,11 +7963,7 @@ function EstimateToolViewV2({
                       )}
                     </div>
                   )}
-                  <OfficeOnly hide={isWalkupScope}>
-                  <Field label="Custom $/palm" id="estimate-palmCustomPricePerPalm" className="mb-4">
-                    <InputV2 k="palmCustomPricePerPalm" type="number" placeholder="Optional" />
-                  </Field>
-                  </OfficeOnly>
+                  <OfficeOnly hide={isWalkupScope}><Field label="Custom $/palm" id="estimate-palmCustomPricePerPalm" className="mb-4"><InputV2 k="palmCustomPricePerPalm" type="number" placeholder="Optional" /></Field></OfficeOnly>
                   {palmMeasurementWarning && (
                     <div className="px-3 py-2 bg-alert-bg border-hairline border-alert-fg rounded-xs text-14 text-alert-fg">
                       {palmMeasurementWarning}
@@ -9345,17 +9305,7 @@ function EstimateToolViewV2({
                       <InputV2 k="exclMeshConcreteLF" type="number" min="0" />
                     </Field>
                   </div>
-                  <OfficeOnly hide={isWalkupScope}>
-                  <Field label="Waive Inspection ($75)?" id="estimate-exclWaive" className="mb-4">
-                    <SelectV2
-                      k="exclWaive"
-                      options={[
-                        { value: "NO", label: "No — charge $75 (credits toward treatment)" },
-                        { value: "YES", label: "Yes — booking work" },
-                      ]}
-                    />
-                  </Field>
-                  </OfficeOnly>
+                  <OfficeOnly hide={isWalkupScope}><Field label="Waive Inspection ($75)?" id="estimate-exclWaive" className="mb-4"><SelectV2 k="exclWaive" options={[{ value: "NO", label: "No — charge $75 (credits toward treatment)" }, { value: "YES", label: "Yes — booking work" }]} /></Field></OfficeOnly>
                 </div>
               )}
               <CheckboxV2 k="svcRodentGuarantee" label="Rodent Guarantee Service" />
@@ -9377,11 +9327,7 @@ function EstimateToolViewV2({
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>
-            <OfficeOnly hide={isWalkupScope}>
-            <Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record.">
-              <Textarea rows={4} value={form.notes || ""} onChange={(event) => set("notes", event.target.value)} />
-            </Field>
-            </OfficeOnly>
+            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record."><Textarea rows={4} value={form.notes || ""} onChange={(event) => set("notes", event.target.value)} /></Field></OfficeOnly>
                 <div className="mb-3 p-3 border-hairline border-zinc-300 rounded-xs bg-zinc-50">
                   {" "}
                   <div className="text-14 font-medium text-zinc-900 mb-2">
@@ -9449,8 +9395,7 @@ function EstimateToolViewV2({
                       </span>
                     </label>
                   )}
-                  <OfficeOnly hide={isWalkupScope}>
-                  <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none">
+                  <OfficeOnly hide={isWalkupScope}><label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none">
                     {" "}
                     <Checkbox
                       type="checkbox"
@@ -9466,8 +9411,7 @@ function EstimateToolViewV2({
                         due immediately when the customer accepts.
                       </span>{" "}
                     </span>{" "}
-                  </label>
-                  </OfficeOnly>{" "}
+                  </label></OfficeOnly>{" "}
                 </div>{" "}
             <OfficeOnly hide={isWalkupScope}>{E && (
               <LinePriceOverridesCard
@@ -9496,8 +9440,7 @@ function EstimateToolViewV2({
                 />
               )}
             {/* Manual / Custom Discount */}
-            <OfficeOnly hide={isWalkupScope}>
-            <div>
+            <OfficeOnly hide={isWalkupScope}><div>
               {" "}
               <PanelTitle>Manual / Custom Discount (optional)</PanelTitle>{" "}
               <Field label="Preset" className="mb-4">
@@ -9574,8 +9517,7 @@ function EstimateToolViewV2({
                 Applies after bundle/WaveGuard discounts to both recurring and
                 one-time services. Re-click Generate Estimate to recalculate.
               </div>{" "}
-            </div>
-            </OfficeOnly>
+            </div></OfficeOnly>
             {isAdminOperator
               && (hasAnyRecurringServiceSelected(form) || String(form.firstVisitDiscountAmount || "").trim() !== "") && (
                 <FirstVisitDiscountControl
@@ -9759,11 +9701,7 @@ function EstimateToolViewV2({
                   {" "}
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <h2 className="text-18 font-medium">Pricing summary</h2>
-                    <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}>
-                    <Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}>
-                      <ExternalLink size={16} aria-hidden /> Preview saved estimate
-                    </Button>
-                    </OfficeOnly>
+                    <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}><Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}><ExternalLink size={16} aria-hidden /> Preview saved estimate</Button></OfficeOnly>
                   </div>
                   <p className="text-14 text-zinc-600 mb-4">{savedId ? "Saved pricing. Preview shows the customer document." : "Working pricing. Save this version before previewing or sending."}</p>
                   {presentQuoteRequired ? <p role="status" className="text-14 mb-4">This scope requires a quote review before a firm price can be sent.</p> : (
@@ -10057,11 +9995,7 @@ function EstimateToolViewV2({
                       </div>
                     )}
 
-                    <OfficeOnly hide={isWalkupScope}>
-                      <PestProductionDiagnosticsPanel
-                        diagnostics={E.productionDiagnostics}
-                      />
-                    </OfficeOnly>
+                    <OfficeOnly hide={isWalkupScope}><PestProductionDiagnosticsPanel diagnostics={E.productionDiagnostics} /></OfficeOnly>
                     {/* Recurring Programs */}
                     {E.hasRecurring && (
                       <>
