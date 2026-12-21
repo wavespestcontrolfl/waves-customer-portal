@@ -24,6 +24,7 @@ import {
   UiSurface,
 } from "../../components/ui";
 import { changedFields } from "../../lib/formChanges";
+import DiscountList from "./service-library/DiscountList";
 import SaveActions from "./service-library/SaveActions";
 import useRecords from "./service-library/useRecords";
 
@@ -44,14 +45,6 @@ function af(path, opts = {}) {
     });
   });
 }
-
-const TYPE_LABELS = {
-  percentage: "Percentage (%)",
-  fixed_amount: "Amount ($)",
-  variable_amount: "Variable ($)",
-  variable_percentage: "Variable (%)",
-  free_service: "Free Service",
-};
 
 const EMPTY = {
   discount_key: "",
@@ -176,13 +169,14 @@ const fetchDiscounts = () =>
 
 function DiscountsSection() {
   const { records: discounts, loading, error: loadError, reload: load } = useRecords(fetchDiscounts);
-  const [tab, setTab] = useState("catalog");
+  const [tab, setTab] = useState("list");
+  const [query, setQuery] = useState("");
   // The discount as it was read when the form opened; null for a new one.
   const [editing, setEditing] = useState(null);
   const [saved, setSaved] = useState({});
   const [form, setForm] = useState({ ...EMPTY });
   const [outdated, setOutdated] = useState(false);
-  // "form" while it saves, "latest" while the newer copy loads, or the id of the discount being switched.
+  // "form" while it saves, or "latest" while the newer copy loads.
   const [pending, setPending] = useState(null);
   const { feedback, show, showError, clear } = useFeedback();
   const [stats, setStats] = useState(null);
@@ -208,7 +202,7 @@ function DiscountsSection() {
         show("Discount created");
       }
       await load();
-      setTab("catalog");
+      setTab("list");
     } catch (error) {
       showError(error);
       setOutdated(error.code === "record_changed");
@@ -229,24 +223,6 @@ function DiscountsSection() {
     if (!latest) return showError(new Error("the latest values did not load"));
     openForm(latest);
     show("Latest values loaded");
-  };
-
-  const toggleActive = async (d) => {
-    setPending(d.id);
-    try {
-      await af(`/admin/discounts/${d.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_active: !d.is_active, expected_updated_at: d.updated_at }),
-      });
-      show(`${d.name} is ${d.is_active ? "off" : "on"}`);
-      await load();
-    } catch (error) {
-      showError(error);
-      // Show the new terms before it can be switched again.
-      if (error.code === "record_changed") await load();
-    } finally {
-      setPending(null);
-    }
   };
 
   // A message is about what is on screen, so it goes when that is left.
@@ -291,11 +267,8 @@ function DiscountsSection() {
       onChange={(event) => update(key, event.target.checked)}
     />
   );
-  const sortedDiscounts = [...discounts].sort((a, b) =>
-    (a.name || "").localeCompare(b.name || ""),
-  );
   const visibleTabs = [
-    { key: "catalog", label: "Catalog" },
+    { key: "list", label: "List" },
     ...(tab === "form"
       ? [{ key: "form", label: editing ? "Edit" : "Create" }]
       : []),
@@ -319,139 +292,17 @@ function DiscountsSection() {
           ))}
         </TabList>
 
-        <TabPanel value="catalog">
-          {loadError ? (
-            <Card>
-              <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <ActionFeedback error className="flex-1">
-                  {loadError}
-                </ActionFeedback>
-                <Button variant="secondary" loading={loading} onClick={load}>
-                  Retry
-                </Button>
-              </CardBody>
-            </Card>
-          ) : sortedDiscounts.length === 0 ? (
-            <Card>
-              <CardBody className="py-10 text-center text-ink-secondary">
-                {loading ? "Loading discounts…" : (
-                  <>No discounts yet. Click <strong>+ New Discount</strong> to add your first one.</>
-                )}
-              </CardBody>
-            </Card>
-          ) : (
-            <Card className="overflow-hidden">
-              <Table layout="records" aria-label="Discount catalog">
-                <THead>
-                  <TR>
-                    <TH>Name</TH>
-                    <TH>Type</TH>
-                    <TH align="right">Amount</TH>
-                    <TH>Eligibility</TH>
-                    <TH>Stack</TH>
-                    <TH>Auto</TH>
-                    <TH align="right">Used</TH>
-                    <TH align="right">Total given</TH>
-                    <TH align="center">Active</TH>
-                    <TH aria-label="Actions" />
-                  </TR>
-                </THead>
-                <TBody>
-                  {sortedDiscounts.map((discount) => {
-                    const rules = [
-                      discount.requires_military && "Military",
-                      discount.requires_senior && "Senior",
-                      discount.requires_multi_home && "Multi-home",
-                      discount.requires_new_customer && "New",
-                      discount.requires_prepayment && "Prepay",
-                      discount.requires_referral && "Referral",
-                      discount.requires_waveguard_tier &&
-                        discount.requires_waveguard_tier,
-                    ].filter(Boolean);
-                    const amount = discount.discount_type.includes("percentage")
-                      ? `${discount.amount}%`
-                      : discount.discount_type.includes("amount") ||
-                          discount.discount_type === "fixed_amount"
-                        ? `$${Number(discount.amount).toFixed(2)}`
-                        : "Free";
-                    return (
-                      <TR
-                        key={discount.id}
-                        className={
-                          discount.is_active ? undefined : "opacity-50"
-                        }
-                      >
-                        <TD
-                          data-label="Name"
-                          className="font-medium text-zinc-950"
-                        >
-                          {discount.name}
-                        </TD>
-                        <TD data-label="Type">
-                          <Badge>
-                            {TYPE_LABELS[discount.discount_type] ||
-                              discount.discount_type}
-                          </Badge>
-                        </TD>
-                        <TD
-                          data-label="Amount"
-                          align="right"
-                          nums
-                          className="font-medium"
-                        >
-                          {amount}
-                        </TD>
-                        <TD data-label="Eligibility">
-                          {rules.length ? (
-                            rules.join(", ")
-                          ) : (
-                            <span className="text-ink-secondary">None</span>
-                          )}
-                        </TD>
-                        <TD data-label="Stack">
-                          {discount.stack_group || (
-                            <span className="text-ink-secondary">—</span>
-                          )}
-                        </TD>
-                        <TD data-label="Auto">
-                          {discount.is_auto_apply ? (
-                            <Badge tone="strong">Auto</Badge>
-                          ) : (
-                            <span className="text-ink-secondary">Manual</span>
-                          )}
-                        </TD>
-                        <TD data-label="Used" align="right" nums>
-                          {discount.times_applied || 0}
-                        </TD>
-                        <TD data-label="Total given" align="right" nums>
-                          $
-                          {Number(discount.total_discount_given || 0).toFixed(
-                            2,
-                          )}
-                        </TD>
-                        <TD data-label="Active" align="center">
-                          <Button
-                            variant="secondary" disabled={pending !== null}
-                            onClick={() => toggleActive(discount)}
-                          >
-                            {discount.is_active ? "On" : "Off"}
-                          </Button>
-                        </TD>
-                        <TD data-label="Actions" align="right">
-                          <Button
-                            variant="ghost" disabled={pending !== null}
-                            onClick={() => openForm(discount)}
-                          >
-                            Edit
-                          </Button>
-                        </TD>
-                      </TR>
-                    );
-                  })}
-                </TBody>
-              </Table>
-            </Card>
-          )}
+        <TabPanel value="list">
+          <DiscountList
+            discounts={discounts}
+            loading={loading}
+            error={loadError}
+            onRetry={load}
+            query={query}
+            onQuery={setQuery}
+            onOpen={(id) => openForm(discounts.find((discount) => String(discount.id) === id))}
+            returnTo={editing?.id}
+          />
         </TabPanel>
 
         <TabPanel value="form" keepMounted={tab === "form"}>
@@ -651,7 +502,7 @@ function DiscountsSection() {
                 onSave={save}
                 saving={pending !== null}
                 disabled={!Object.keys(changedFields(saved, form)).length}
-                onCancel={() => goTo("catalog")}
+                onCancel={() => goTo("list")}
               />
             </fieldset>
           </Card>
