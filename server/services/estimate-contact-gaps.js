@@ -261,21 +261,8 @@ function phoneTypedByCustomer(estimate) {
 // follow-up texts, and the capture is not the estimate's created_at consent.
 // Email follow-up is unaffected. After the accept the number is the
 // customer's own record and texts as any customer phone does.
-function walkupTypedByTechEmailOnly(estimate) {
-  if (!estimate) return false;
-  try {
-    const data = typeof estimate.estimate_data === 'string'
-      ? JSON.parse(estimate.estimate_data)
-      : estimate.estimate_data;
-    return data?.walkupTypedByTechEmailOnly === true;
-  } catch {
-    return false;
-  }
-}
-
 function typedPhoneBlocksPreAcceptSms(estimate) {
-  if (!estimate || estimate.status === 'accepted') return false;
-  return phoneTypedByCustomer(estimate) || walkupTypedByTechEmailOnly(estimate);
+  return phoneTypedByCustomer(estimate) && estimate.status !== 'accepted';
 }
 
 const CALL_OFFICE_REFUSAL = {

@@ -481,6 +481,18 @@ async function runBeforeLiveLookupHook(options, address) {
   if (typeof options?.onBeforeLiveLookup === 'function') await options.onBeforeLiveLookup(address);
 }
 
+function resolveAddressStatusSafe(address) {
+  return require('../services/property-lookup/address-status').resolveAddressStatus(address).catch(() => null);
+}
+
+function startAddressStatusBeforeLookup(req, address) {
+  return typeof req?._onBeforeLiveLookup === 'function' ? null : resolveAddressStatusSafe(address);
+}
+
+function finishAddressStatusAfterLookup(earlyPromise, address) {
+  return earlyPromise || resolveAddressStatusSafe(address);
+}
+
 function answerPropertyLookupError(res, err) {
   if (err?.status >= 400 && err?.status < 500 && err?.code) {
     return res.status(err.status).json({ error: err.message, code: err.code, ...(err.extra || {}) });
@@ -704,8 +716,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   // profile alone. BEFORE the attempt stamp: a probe that declines the
   // live pipeline is not a lookup attempt, and stamping it 'pending' would
   // leave a permanently pending row.
-  if (cacheOnly) return null;
-  await runBeforeLiveLookupHook(options, address);
+  if (cacheOnly) return null; await runBeforeLiveLookupHook(options, address);
   // Attempt stamp BEFORE geocoding (owner ruling 2026-08-11); skipped in write-nothing mode.
   if (persist) await stampLookupAttempt(address, 'pending', null, attemptId);
   const result = {
@@ -1478,7 +1489,7 @@ router.post('/property-lookup', async (req, res) => {
     // Address status line (PR 4, GATE_LOOKUP_ADDRESS_STATUS): asked beside the
     // lookup, never ahead of it; resolves null while the gate is off and
     // never rejects.
-    const addressStatusPromise = require('../services/property-lookup/address-status').resolveAddressStatus(address).catch(() => null);
+    const addressStatusPromise = startAddressStatusBeforeLookup(req, address);
     // Scope decision: lookup-callers.js (admin_estimate_tool opts in; a
     // whole-property association job turns the suite leg off for this call).
     const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
@@ -1487,7 +1498,7 @@ router.post('/property-lookup', async (req, res) => {
     if (typeof req._onBeforeLiveLookup === 'function') callerOptions.onBeforeLiveLookup = req._onBeforeLiveLookup;
     const result = await performPropertyLookup(address, callerOptions);
     result.meta.providerStatus ||= buildProviderStatus();
-    const addressStatus = await addressStatusPromise;
+    const addressStatus = await finishAddressStatusAfterLookup(addressStatusPromise, address);
     if (addressStatus) {
       // The county roll's own answer rides beside it, never folded into it:
       // an address Google confirms can still be missing from the roll.

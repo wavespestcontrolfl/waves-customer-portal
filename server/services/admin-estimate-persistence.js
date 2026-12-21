@@ -2928,7 +2928,7 @@ async function resolveEstimateWritePayload({
   }
   const { showOneTimeOption, billByInvoice, estimateData } = body;
   const trustedEstimateData = normalizeEstimateDethatchingManagerApproval(estimateData, { technician, technicianId, now });
-  enforceEstimateSavePolicy({ savePolicy, requireServerPricing, disallowPriceAdjustments }, body, trustedEstimateData, storedEstimateData);
+  enforceEstimateSavePolicy({ savePolicy, requireServerPricing, disallowPriceAdjustments }, body, trustedEstimateData);
   // Delivery receipts are authored only under the send claim. A browser
   // cannot forge a completed attempt or clear the retry guard on revision.
   if (trustedEstimateData) {
@@ -3484,8 +3484,7 @@ async function createOrReuseAdminEstimate({
       // customer lock after the lead lock would invert the order other
       // customer writers use.
       if (leadCustomerId) {
-        const customerStillLive = String(lead.customer_id || '') === leadCustomerId
-          && await trx('customers').where({ id: leadCustomerId }).whereNull('deleted_at').first('id');
+        const customerStillLive = String(lead.customer_id || '') === leadCustomerId && await trx('customers').where({ id: leadCustomerId }).whereNull('deleted_at').first('id');
         if (!customerStillLive) throw errorWithStatus('This lead changed while saving; refresh and try again.', 409);
       }
       if (lead.estimate_id) {

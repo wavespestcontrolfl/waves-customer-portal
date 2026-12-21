@@ -110,7 +110,10 @@ function validateIntakeContact(body) {
   if (!firstName || !lastName) throw new WalkupError(400, 'First and last name are required.', 'NAME_REQUIRED');
   const normalizedPhone = normalizeLeadWebhookPhone(body.phone || '');
   if (!normalizedPhone) throw new WalkupError(400, 'Valid phone number is required.', 'INVALID_PHONE');
-  const typedByTech = body.typedByTech === true;
+  if (typeof body.typedByTech !== 'boolean') {
+    throw new WalkupError(400, 'typedByTech must be an explicit boolean (true or false).', 'INVALID_TYPED_BY_TECH');
+  }
+  const typedByTech = body.typedByTech;
   const email = cleanEmail(body.email || '') || null;
   if (email && !EMAIL_RE.test(email)) throw new WalkupError(400, 'Valid email address is required.', 'INVALID_EMAIL');
   if (typedByTech && !email) {
@@ -151,9 +154,9 @@ function validateIntakeInput(body = {}) {
 }
 
 async function findAddressMatchInSavepoint(trx, fullAddress, zip) {
-  if (!fullAddress) return { matches: [], lookupFailed: false };
+  if (!fullAddress) return { matches: [], lookupFailed: true };
   try {
-    const run = (conn) => findCustomersAtAddress(conn, fullAddress, { zip: zip || null });
+    const run = (conn) => findCustomersAtAddress(conn, fullAddress, { strict: true, zip: zip || null });
     const res = typeof trx.transaction === 'function' ? await trx.transaction(run) : await run(trx);
     return { matches: Array.isArray(res) ? res : [], lookupFailed: false };
   } catch (err) {
@@ -216,8 +219,29 @@ function pickCorroboratedWalkupCustomer(candidates, input) {
   return { matchedCustomer: null, collidedCustomer: candidates[0], phoneConflict: true };
 }
 
+function normalizedPhoneWhereClause(phoneFormatted) {
+  const trimmed = String(phoneFormatted || '').trim();
+  const digits = trimmed.replace(/\D/g, '');
+  if (!digits) return null;
+  const nanp10 = trimmed.startsWith('+1') && digits.length === 11
+    ? digits.slice(1)
+    : (!trimmed.startsWith('+') && digits.length === 10 ? digits : null);
+  if (nanp10) {
+    return {
+      sql: "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') IN (?, ?) AND (TRIM(COALESCE(phone, '')) NOT LIKE '+%' OR TRIM(COALESCE(phone, '')) LIKE '+1%')",
+      bindings: [nanp10, `1${nanp10}`],
+    };
+  }
+  return {
+    sql: "regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ?",
+    bindings: [digits],
+  };
+}
+
 async function findAllCustomersByPhone(trx, phoneFormatted) {
-  const query = trx('customers').where({ phone: phoneFormatted }).whereNull('deleted_at');
+  const clause = normalizedPhoneWhereClause(phoneFormatted);
+  if (!clause) return [];
+  const query = trx('customers').whereRaw(clause.sql, clause.bindings).whereNull('deleted_at');
   if (typeof query.forUpdate === 'function') query.forUpdate();
   const rows = typeof query.select === 'function' ? await query.select() : [];
   return Array.isArray(rows) ? rows : [];
@@ -328,6 +352,13 @@ async function createWalkupNewCustomer(trx, { input, phoneFormatted, resolvedCit
       metadata: { source: 'tech_walkup', technicianId: technician.id, typedByTech: input.typedByTech },
     },
   });
+  if (created.account?.existingCustomer || created.account?.matchType || created.account?.created === false) {
+    throw new WalkupError(
+      409,
+      'This phone number matched an existing customer account while saving. Please submit again.',
+      'CONCURRENT_ACCOUNT_REUSE',
+    );
+  }
   return created.customer.id;
 }
 
@@ -368,6 +399,19 @@ async function resolveOrCreateWalkupRecords(trx, { input, leadSource, resolvedCi
   };
 }
 
+function intakeMatchesIdempotentRequest(prior, input, technicianId) {
+  if (String(prior.technician_id) !== String(technicianId)) return 'session';
+  const sameFields = normLower(prior.submitted_first_name) === normLower(input.firstName)
+    && normLower(prior.submitted_last_name) === normLower(input.lastName)
+    && consentedPhoneMatches(prior.consent_phone_normalized, input.normalizedPhone.phoneFormatted)
+    && normLower(prior.submitted_email) === normLower(input.email)
+    && normLower(prior.submitted_address) === normLower(input.fullAddress)
+    && normLower(prior.submitted_unit) === normLower(input.unit)
+    && Boolean(prior.typed_by_tech) === Boolean(input.typedByTech)
+    && String(prior.consent_text_version || '') === WALKUP_CONSENT_VERSION;
+  return sameFields ? 'ok' : 'payload';
+}
+
 async function createWalkupIntake({ database = db, technician, body, now = () => new Date() }) {
   const input = validateIntakeInput(body);
   const at = now();
@@ -378,8 +422,12 @@ async function createWalkupIntake({ database = db, technician, body, now = () =>
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['walkup-intake-idem', input.idempotencyKey]);
     const prior = await trx('tech_walkup_intakes').where({ idempotency_key: input.idempotencyKey }).first();
     if (prior) {
-      if (String(prior.technician_id) !== String(technician.id)) {
+      const verdict = intakeMatchesIdempotentRequest(prior, input, technician.id);
+      if (verdict === 'session') {
         throw new WalkupError(409, 'This request key belongs to another session.', 'IDEMPOTENCY_CONFLICT');
+      }
+      if (verdict !== 'ok') {
+        throw new WalkupError(409, 'This request key was already used for a different walk-up submission.', 'IDEMPOTENCY_PAYLOAD_MISMATCH');
       }
       return { intake: prior, replayed: true, addressMatchUnknown: false };
     }
@@ -436,21 +484,17 @@ function intakeContactSnapshot(intake) {
 
 async function resolveIntakeCustomerBinding(intake, database = db) {
   if (!intake?.customer_id) return { effectiveCustomerId: null, identityConflict: false };
-  if (intake.customer_was_created !== false || intake.had_existing_customer_match !== true) {
+  const target = await database('customers').where({ id: intake.customer_id }).whereNull('deleted_at').first();
+  if (!target || !consentedPhoneMatches(target.phone, intake.consent_phone_normalized)) {
+    return { effectiveCustomerId: null, identityConflict: true };
+  }
+  if (intake.customer_was_created === true && intake.had_existing_customer_match !== true) {
     return { effectiveCustomerId: intake.customer_id, identityConflict: false };
   }
   const phoneRows = await findAllCustomersByPhone(database, intake.consent_phone_normalized);
-  if (phoneRows.length > 1) {
-    const contact = intakeContactSnapshot(intake);
-    const hits = phoneRows.filter((row) => isCustomerCorroboratedByContact(row, contact));
-    if (hits.length === 1 && String(hits[0].id) === String(intake.customer_id)) {
-      return { effectiveCustomerId: intake.customer_id, identityConflict: false };
-    }
-    return { effectiveCustomerId: null, identityConflict: true };
-  }
-  const customer = phoneRows[0] || await database('customers').where({ id: intake.customer_id }).whereNull('deleted_at').first();
-  if (!customer) return { effectiveCustomerId: null, identityConflict: true };
-  if (isCustomerCorroboratedByContact(customer, intakeContactSnapshot(intake))) {
+  const contact = intakeContactSnapshot(intake);
+  const hits = phoneRows.filter((row) => isCustomerCorroboratedByContact(row, contact));
+  if (hits.length === 1 && String(hits[0].id) === String(intake.customer_id)) {
     return { effectiveCustomerId: intake.customer_id, identityConflict: false };
   }
   return { effectiveCustomerId: null, identityConflict: true };
@@ -489,16 +533,32 @@ async function resolveSafeLeadIdForWalkupCreate(database, intake, identityConfli
   return intake.lead_id;
 }
 
-function applyWalkupEstimateMarkers(ed, intake, identityConflict) {
-  if (intake?.id) ed.walkupIntakeId = intake.id;
-  if (intake?.typed_by_tech === true) ed.walkupTypedByTechEmailOnly = true;
-  if (identityConflict) ed.walkupIdentityConflictPending = true;
-  else delete ed.walkupIdentityConflictPending;
+const TECH_ALLOWED_ESTIMATE_DATA_KEYS = Object.freeze([
+  'inputs',
+  'result',
+  'summary',
+  'engineRequest',
+  'engineInputs',
+]);
+
+function sanitizeCallerEstimateData(rawEstimateData, isAdmin) {
+  if (!isPlainObject(rawEstimateData)) return {};
+  if (!isAdmin) {
+    const clean = {};
+    for (const key of TECH_ALLOWED_ESTIMATE_DATA_KEYS) {
+      if (rawEstimateData[key] !== undefined) clean[key] = rawEstimateData[key];
+    }
+    return clean;
+  }
+  const adminCopy = {};
+  for (const [key, val] of Object.entries(rawEstimateData)) {
+    if (!key.toLowerCase().startsWith('walkup')) adminCopy[key] = val;
+  }
+  return adminCopy;
 }
 
-function scopeEstimateDataToIntake(rawEstimateData, intake, { isAdmin, leadIdForCreate, isRevise, effectiveCustomerId, identityConflict }) {
-  const ed = isPlainObject(rawEstimateData) ? { ...rawEstimateData } : {};
-  applyWalkupEstimateMarkers(ed, intake, identityConflict);
+function scopeEstimateDataToIntake(rawEstimateData, intake, { isAdmin, leadIdForCreate, isRevise, effectiveCustomerId }) {
+  const ed = sanitizeCallerEstimateData(rawEstimateData, isAdmin);
   if (isPlainObject(ed.engineRequest)) {
     const rawOpts = isPlainObject(ed.engineRequest.options) ? ed.engineRequest.options : {};
     ed.engineRequest = {
@@ -550,7 +610,7 @@ function resolveEffectiveCustomerForScope(intake, opts) {
 }
 
 function buildScopedEstimateBody(intake, rawBody = {}, opts = {}) {
-  const { isAdmin = false, leadIdForCreate = undefined, isRevise = false, identityConflict = false } = opts;
+  const { isAdmin = false, leadIdForCreate = undefined, isRevise = false } = opts;
   const effectiveCustomerId = resolveEffectiveCustomerForScope(intake, opts);
   const raw = isPlainObject(rawBody) ? rawBody : {};
   assertAdjustmentPolicyForTech(raw, isAdmin);
@@ -558,13 +618,15 @@ function buildScopedEstimateBody(intake, rawBody = {}, opts = {}) {
     customerId: _c, leadId: _l, customerName: _n, customerPhone: _p, customerEmail: _e,
     propertyId: _pr, groupWithEstimateId: _g, estimateGroupId: _eg, estimate_group_id: _eg2,
     moveId: _m, moveEstimateId: _m2, tierExtensionKeys: _tk, tierExtensionKeptKeys: _tkk,
-    clientDraftId: _cd,
+    clientDraftId: _cd, confirmAddress: _ca,
     ...rest
   } = raw;
   const draftField = !isRevise && intake.id ? { clientDraftId: walkupDraftEstimateId(intake.id) } : {};
+  const adminConfirmField = isAdmin && raw.confirmAddress === true ? { confirmAddress: true } : {};
   return {
     ...rest,
     ...draftField,
+    ...adminConfirmField,
     customerId: effectiveCustomerId,
     leadId: isRevise ? undefined : leadIdForCreate,
     customerName: intakeCustomerName(intake),
@@ -575,7 +637,7 @@ function buildScopedEstimateBody(intake, rawBody = {}, opts = {}) {
     billByInvoice: false,
     notes: isAdmin ? String(raw.notes || '') : '',
     estimateData: scopeEstimateDataToIntake(raw.estimateData, intake, {
-      isAdmin, leadIdForCreate, isRevise, effectiveCustomerId, identityConflict,
+      isAdmin, leadIdForCreate, isRevise, effectiveCustomerId,
     }),
   };
 }
@@ -595,10 +657,11 @@ function formatWalkupSaveResponse(estimate, persistence, opts = {}) {
   const { stripInternalMarginFieldsDeep } = require('../routes/estimate-public');
   const raw = stripInternalMarginFieldsDeep(estimate);
   const editVersion = persistence.estimateEditVersion(estimate);
+  const isAdmin = opts.isAdmin === true;
   return {
     ...(opts.dryRun ? { dryRun: true } : {}),
     id: raw.id,
-    token: raw.token || null,
+    token: isAdmin ? (raw.token || null) : null,
     status: raw.status,
     editVersion,
     monthlyTotal: numericColumnOrCamel(raw, 'monthly_total', 'monthlyTotal'),
@@ -606,10 +669,10 @@ function formatWalkupSaveResponse(estimate, persistence, opts = {}) {
     onetimeTotal: numericColumnOrCamel(raw, 'onetime_total', 'onetimeTotal'),
     pricingAuthority: raw.pricing_authority || raw.pricingAuthority || null,
     pricingDrift: raw.pricing_drift || raw.pricingDrift || null,
-    memberLinkageWarning: opts.isAdmin ? (opts.memberLinkageWarning || null) : null,
+    memberLinkageWarning: isAdmin ? (opts.memberLinkageWarning || null) : null,
     addressUnverified: parseStoredEstimateJson(estimate.estimate_data).addressUnverified === true,
     address: raw.address,
-    viewUrl: raw.token ? `/estimate/${raw.token}` : null,
+    viewUrl: isAdmin && raw.token ? `/estimate/${raw.token}` : null,
     reused: opts.reused === true,
   };
 }
@@ -620,16 +683,18 @@ function intakeEarnsCreatorCredit(intake) {
     && intake.had_open_lead_match !== true;
 }
 
-function assertOwnedWalkupEstimateResult(intake, saved) {
+async function assertOwnedWalkupEstimateResult(trx, intake, saved) {
   const est = saved?.estimate;
   if (!est?.id) return;
   const expectedId = walkupDraftEstimateId(intake.id);
   if (String(est.id) !== expectedId) {
     throw new WalkupError(409, 'Walk-up save resolved to an unrelated estimate draft.', 'UNRELATED_DRAFT_REUSE');
   }
-  if (!saved.reused) return;
-  const storedData = parseStoredEstimateJson(est.estimate_data);
-  if (storedData.walkupIntakeId && String(storedData.walkupIntakeId) !== String(intake.id)) {
+  const otherIntake = await trx('tech_walkup_intakes')
+    .where({ estimate_id: est.id })
+    .whereNotIn('id', [intake.id])
+    .first('id');
+  if (otherIntake) {
     throw new WalkupError(409, 'Walk-up draft belongs to a different walk-up intake.', 'UNRELATED_DRAFT_REUSE');
   }
 }
@@ -713,7 +778,7 @@ async function runLockedCreateSave(trx, { intake, body, technician, isAdmin, now
       persistence, scopedBody: makeScoped(undefined), technician, isAdmin, now,
     });
   }
-  assertOwnedWalkupEstimateResult(intake, saved);
+  await assertOwnedWalkupEstimateResult(trx, intake, saved);
   if (saved.estimate?.id) {
     await trx('tech_walkup_intakes')
       .where({ id: intake.id })
@@ -795,7 +860,7 @@ function buildScopedEditSourcePayload({ intake, estimate, estData, block, editVe
     : false;
   return {
     id: estimate.id,
-    token: estimate.token || null,
+    token: isAdmin ? (estimate.token || null) : null,
     status: estimate.status,
     editable: !block,
     editVersion,
@@ -920,10 +985,12 @@ function estimateMatchesConsentedRecipients(estimate, sendMethod, consentedPhone
   return true;
 }
 
-function isIdentityConflictResolvedByOffice(estimate, estData, binding) {
+async function isIdentityConflictResolvedByOffice(trx, estimate, intake, binding) {
   if (!binding.identityConflict) return true;
-  if (estData?.walkupIdentityResolvedByOffice === true) return true;
-  return Boolean(estimate?.customer_id && String(estimate.customer_id) !== String(binding.collidedCustomerId || ''));
+  const linkedCustomerId = estimate?.customer_id;
+  if (!linkedCustomerId || String(linkedCustomerId) === String(intake.customer_id || '')) return false;
+  const liveCustomer = await trx('customers').where({ id: linkedCustomerId }).whereNull('deleted_at').first('id');
+  return Boolean(liveCustomer);
 }
 
 function lockedRowMatchesExpectedCustomer(verdictRow, expectedCustomerId) {
@@ -940,7 +1007,7 @@ function verifyWalkupDeliveryUnderClaim(verdictRow, data, sendMethod, options) {
   const ctx = options?.walkupTechEstimateSend;
   if (!ctx) return null;
   if (ctx.forcedReason) return ctx.forcedReason;
-  if (ctx.identityConflictUnresolved && data?.walkupIdentityResolvedByOffice !== true) {
+  if (ctx.identityConflictUnresolved) {
     return 'walkup_identity_review_required';
   }
   if (!verdictRow || !lockedRowMatchesExpectedCustomer(verdictRow, ctx.expectedCustomerId)) {
@@ -966,6 +1033,26 @@ function throwWalkupClaimAbort(reason) {
       { statusCode: 409, code: 'CUSTOMER_IDENTITY_REVIEW_REQUIRED' },
     );
   }
+}
+
+async function isEmailOnlyWalkupPreAccept(conn, est) {
+  if (!est?.id || est.status === 'accepted' || typeof conn !== 'function') return false;
+  const query = conn('tech_walkup_intakes');
+  if (!query || typeof query.where !== 'function') return false;
+  const filtered = query.where({ estimate_id: est.id, typed_by_tech: true });
+  if (!filtered || typeof filtered.first !== 'function') return false;
+  const row = await filtered.first('id', 'estimate_id', 'typed_by_tech');
+  return Boolean(row && row.typed_by_tech === true && String(row.estimate_id) === String(est.id));
+}
+
+async function walkupEmailOnlySmsPreBlock(conn, est) {
+  if (!(await isEmailOnlyWalkupPreAccept(conn, est))) return null;
+  return {
+    ok: false,
+    blocked: true,
+    code: 'EMAIL_ONLY_TYPED_BY_TECH',
+    error: 'Technician-entered walk-up estimates may be sent by email only before acceptance.',
+  };
 }
 
 function walkupEstimateSmsOverrides(options) {
@@ -995,6 +1082,15 @@ async function mutateManualAttemptOnDb(dbConn, estimateId, attempt, mutator, onL
   });
 }
 
+async function dispatchCustomSenderWithEmailOnlyGuard(dbConn, customSendFn, estimate, sendMethod, options) {
+  if (sendMethod === 'email') return customSendFn(estimate, sendMethod, options);
+  const smsBlock = await walkupEmailOnlySmsPreBlock(dbConn, estimate);
+  if (!smsBlock) return customSendFn(estimate, sendMethod, options);
+  if (sendMethod === 'sms') return { sent: false, channels: { sms: smsBlock } };
+  const emailOut = await customSendFn(estimate, 'email', options);
+  return { ...emailOut, channels: { ...(emailOut?.channels || {}), sms: smsBlock } };
+}
+
 function wrapCustomSenderForAttempt(dbConn, customSendFn) {
   return async (estimate, sendMethod, options = {}) => {
     const attempt = options.manualAttempt;
@@ -1006,7 +1102,7 @@ function wrapCustomSenderForAttempt(dbConn, customSendFn) {
       const reason = verifyWalkupDeliveryUnderClaim(row, data, sendMethod, options);
       if (reason) throwWalkupClaimAbort(reason);
     });
-    const result = await customSendFn(estimate, sendMethod, options);
+    const result = await dispatchCustomSenderWithEmailOnlyGuard(dbConn, customSendFn, estimate, sendMethod, options);
     const uncertain = Object.values(result?.channels || {}).some((ch) => ch?.uncertain);
     const patch = uncertain
       ? { channels: result?.channels || {} }
@@ -1023,9 +1119,9 @@ function resolveWalkupAttemptKey(body) {
   return typeof raw === 'string' && SEND_KEY_RE.test(raw) ? raw : crypto.randomUUID();
 }
 
-function assertWalkupEstimateSendableForIntake(intake, estimate, estData, binding, channel) {
-  const bindingCheck = { ...binding, collidedCustomerId: intake.customer_id };
-  if (!isIdentityConflictResolvedByOffice(estimate, estData, bindingCheck)) {
+async function assertWalkupEstimateSendableForIntake(trx, intake, estimate, binding, channel) {
+  const resolvedByOffice = await isIdentityConflictResolvedByOffice(trx, estimate, intake, binding);
+  if (!resolvedByOffice) {
     throw new WalkupError(
       409,
       'This phone number matches an existing customer with different details. The office has been notified to confirm the customer before sending.',
@@ -1043,7 +1139,7 @@ function assertWalkupEstimateSendableForIntake(intake, estimate, estData, bindin
       'INTAKE_RECIPIENT_MISMATCH',
     );
   }
-  return { expectedCustomerId, identityConflictUnresolved: !isIdentityConflictResolvedByOffice(estimate, estData, bindingCheck) };
+  return { expectedCustomerId, identityConflictUnresolved: !resolvedByOffice };
 }
 
 async function reserveWalkupSendSlot({ database, intakeId, technician, isAdmin, channel, attemptKey, now, at }) {
@@ -1060,8 +1156,8 @@ async function reserveWalkupSendSlot({ database, intakeId, technician, isAdmin, 
     }
     const estData = parseStoredEstimateJson(estimate.estimate_data);
     const binding = await resolveIntakeCustomerBinding(intake, trx);
-    const { expectedCustomerId, identityConflictUnresolved } = assertWalkupEstimateSendableForIntake(
-      intake, estimate, estData, binding, channel,
+    const { expectedCustomerId, identityConflictUnresolved } = await assertWalkupEstimateSendableForIntake(
+      trx, intake, estimate, binding, channel,
     );
     const attempts = estData?.manualSendAttempts;
     const isReplayKey = Array.isArray(attempts) && attempts.some((entry) => entry?.key === attemptKey);
@@ -1086,12 +1182,12 @@ async function refundWalkupSendSlot(database, intakeId) {
     .catch(() => {});
 }
 
-function buildOfficeHandlerSendBody(channel, attemptKey, rawBody) {
+function buildOfficeHandlerSendBody(channel, attemptKey, rawBody, isAdmin = false) {
   return {
     sendMethod: channel,
     idempotencyKey: attemptKey,
     ...(rawBody?.expectedEditVersion ? { expectedEditVersion: rawBody.expectedEditVersion } : {}),
-    ...(rawBody?.acknowledgeEngineReview === true ? { acknowledgeEngineReview: true } : {}),
+    ...(isAdmin && rawBody?.acknowledgeEngineReview === true ? { acknowledgeEngineReview: true } : {}),
     ...(rawBody?.confirmedPalmCount !== undefined ? { confirmedPalmCount: rawBody.confirmedPalmCount } : {}),
   };
 }
@@ -1207,7 +1303,7 @@ async function sendWalkupEstimate(opts) {
     estimateId: reserved.intake.estimate_id,
     technicianId: technician.id,
     sendFn: sendEstimate,
-    body: buildOfficeHandlerSendBody(channel, attemptKey, body),
+    body: buildOfficeHandlerSendBody(channel, attemptKey, body, isAdmin),
     extraSendOptions,
   });
 
@@ -1287,6 +1383,8 @@ module.exports = {
   hasDurablePriorDeliveryEvidence,
   verifyWalkupDeliveryUnderClaim,
   throwWalkupClaimAbort,
+  isEmailOnlyWalkupPreAccept,
+  walkupEmailOnlySmsPreBlock,
   walkupEstimateSmsOverrides,
   wrapCustomSenderForAttempt,
   validateIntakeInput,

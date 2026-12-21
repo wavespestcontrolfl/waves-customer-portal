@@ -39,12 +39,19 @@ const ENGINE_PRICE_ADJUSTMENT_KEYS = Object.freeze({
     'hasServiceOptIn',
     'managerApproved',
     'dethatchingManagerApproved',
+    'dethatchingManagerApprovalTrusted',
+    'managerApprovalTrusted',
     'useLawnCostFloor',
     'costPlusList',
     'lawnCostPlusList',
   ]),
   valueCarriers: Object.freeze([
     'priceOverride',
+    'approvedTotal',
+    'specialtyCustomTotal',
+    'costPlusListBasis',
+    'lawnCostPlusListBasis',
+    'routeDriveMinutes',
     'initialRoachPriceOverride',
     'standaloneRoachPriceOverride',
     'roachFeeOverride',
@@ -220,18 +227,7 @@ function resolveSavePolicyFlags(policyArg) {
   };
 }
 
-function preserveWalkupPolicyMarkers(trustedEstimateData, storedEstimateData) {
-  if (!isObj(trustedEstimateData) || !isObj(storedEstimateData)) return;
-  if (storedEstimateData.walkupTypedByTechEmailOnly === true) {
-    trustedEstimateData.walkupTypedByTechEmailOnly = true;
-  }
-  if (storedEstimateData.walkupIntakeId && !trustedEstimateData.walkupIntakeId) {
-    trustedEstimateData.walkupIntakeId = storedEstimateData.walkupIntakeId;
-  }
-}
-
-function enforceEstimateSavePolicy(policyArg, body, trustedEstimateData, storedEstimateData) {
-  preserveWalkupPolicyMarkers(trustedEstimateData, storedEstimateData);
+function enforceEstimateSavePolicy(policyArg, body, trustedEstimateData) {
   const { requireServerPricing, disallowPriceAdjustments } = resolveSavePolicyFlags(policyArg);
   if (disallowPriceAdjustments) {
     assertNoOperatorPriceAdjustments({ ...(isObj(body) ? body : {}), estimateData: trustedEstimateData });

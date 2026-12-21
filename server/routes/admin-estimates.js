@@ -2291,6 +2291,11 @@ async function checkClaimLinkageAndWalkup(trx, verdictRow, data, sendMethod, opt
     || require('../services/tech-walkup-estimates').verifyWalkupDeliveryUnderClaim(verdictRow, data, sendMethod, options);
 }
 
+async function resolveEstimateSmsPreBlock(dbConn, estimate, options) {
+  return (await fieldFindingPub.smsChannelPreBlock(dbConn, estimate, options))
+    || require('../services/tech-walkup-estimates').walkupEmailOnlySmsPreBlock(dbConn, estimate);
+}
+
 async function throwIfPreDeliveryAborted(invalidatedNow, claimedGroupSiblings) {
   if (invalidatedNow === 'saved_offer_changed') {
     await releaseGroupSiblingClaims(claimedGroupSiblings);
@@ -4062,7 +4067,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
 
   // Send SMS
   if (sendMethod === 'sms' || sendMethod === 'both') {
-    const smsPreBlock = await fieldFindingPub.smsChannelPreBlock(db, estimate, options);
+    const smsPreBlock = await resolveEstimateSmsPreBlock(db, estimate, options);
     if (smsPreBlock) { channels.sms = smsPreBlock; } else {
       // Shared NANP rule (utils/phone): a ten-digit number whose area code or
       // exchange starts with 0/1 can never be texted, so refuse the leg here,
@@ -7583,3 +7588,4 @@ module.exports.markEstimateAcceptedAsStaff = markEstimateAcceptedAsStaff;
 module.exports.sendEstimateFromBar = sendEstimateFromBar;
 module.exports.estimateSendPreviewForBar = estimateSendPreviewForBar;
 module.exports.executeEstimateSend = executeEstimateSend;
+module.exports.resolveEstimateSmsPreBlock = resolveEstimateSmsPreBlock;

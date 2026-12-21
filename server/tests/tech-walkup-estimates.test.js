@@ -102,10 +102,14 @@ function makeFakeDb() {
         return [];
       };
       const chain = {
+        join: jest.fn(() => chain),
+        innerJoin: jest.fn(() => chain),
         leftJoin: jest.fn((joined) => {
           if (String(joined).includes('estimates')) state.joinsEstimates = true;
           return chain;
         }),
+        columnInfo: jest.fn(async () => ({})),
+        whereNotNull: jest.fn(() => chain),
         where: jest.fn((a, b, c) => {
           if (typeof a === 'function') {
             const sub = {
@@ -140,6 +144,17 @@ function makeFakeDb() {
                 return !(Array.isArray(ed.manualSendAttempts) && ed.manualSendAttempts.some((e) => e?.key === key));
               });
             }
+          } else if (s.includes('regexp_replace') && s.includes('phone')) {
+            state.rawPredicates.push((r) => {
+              const trimmed = String(r.phone || '').trim();
+              const rowDigits = trimmed.replace(/\D/g, '');
+              if (s.includes('IN (?, ?)')) {
+                const [d10, d11] = bindings.map(String);
+                const okPrefix = !trimmed.startsWith('+') || trimmed.startsWith('+1');
+                return okPrefix && (rowDigits === d10 || rowDigits === d11);
+              }
+              return rowDigits === String(bindings[0] || '');
+            });
           }
           return chain;
         }),
@@ -194,6 +209,7 @@ function makeFakeDb() {
     };
     const dbFn = jest.fn((table) => makeChain(table));
     dbFn.fn = { now: () => new Date() };
+    dbFn.schema = { hasTable: jest.fn(async () => false) };
     dbFn.raw = jest.fn(async (sql, bindings) => {
       if (String(sql).includes('tech_property_lookup_daily')) {
         const [techId, etDate, cap] = bindings;
@@ -326,6 +342,22 @@ function makeSendableEstimateRow(overrides = {}) {
   };
 }
 
+function pushSeededIntake(intakeRow) {
+  if (intakeRow.customer_id && !mockState.customers.some((c) => c.id === intakeRow.customer_id)) {
+    mockState.customers.push({
+      id: intakeRow.customer_id,
+      first_name: intakeRow.submitted_first_name || 'Walkup',
+      last_name: intakeRow.submitted_last_name || 'Customer',
+      phone: intakeRow.consent_phone_normalized || '+19415550199',
+      email: intakeRow.submitted_email || null,
+      address: intakeRow.submitted_address || '200 Main St, Bradenton, FL 34205',
+      deleted_at: null,
+    });
+  }
+  mockState.intakes.push(intakeRow);
+  return intakeRow;
+}
+
 beforeEach(() => {
   jest.clearAllMocks();
   mockState.intakes = [];
@@ -426,7 +458,7 @@ describe('GUARD 1: any-hour SMS exemption (send-window + twilio isStillValid bou
 describe('GUARD 2: prior STOP / opt-out falls back to email + office alert via shared send handler', () => {
   test('SMS blocked by SUPPRESSED_OPT_OUT falls back to email + office alert', async () => {
     const now = new Date('2026-12-21T03:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -469,7 +501,7 @@ describe('GUARD 2: prior STOP / opt-out falls back to email + office alert via s
 
   test('SMS blocked by SMS_OPTED_OUT routes to email and rings office alert', async () => {
     const now = new Date('2026-12-21T03:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -524,7 +556,7 @@ describe('GUARD 3: typed_by_tech enforces email-only', () => {
 
   test('rejects sms and both when intake.typed_by_tech is true, allows email', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -660,7 +692,7 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
 
   test('1. $1 client result refused (missing server inputs -> 422 rollback; any adjustment input -> 403 from canonical engine list)', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -894,7 +926,7 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
 
   test('5. uncertain send persists unresolved manualSendAttempts and blocks a second send from BOTH tech AND office', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -966,7 +998,7 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
 
   test('6. two concurrent creates on the same intake (even with had_open_lead_match=true and no clientDraftId) yield ONE estimate', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1005,7 +1037,7 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
 
   test('7. reopen returns builder inputs, stripped result, and engineProfile after tech save', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1054,6 +1086,8 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
       body: saveBody,
       now: () => now,
     });
+    expect(saved.token).toBeNull();
+    expect(saved.viewUrl).toBeNull();
 
     const reopened = await walkup.loadScopedEditSource({
       intakeId: INTAKE_ID,
@@ -1062,6 +1096,16 @@ describe('CARBON RETHINK: direct office persistence & send reuse (all 7 required
       isAdmin: false,
       now: () => now,
     });
+    expect(reopened.token).toBeNull();
+
+    const reopenedAdmin = await walkup.loadScopedEditSource({
+      intakeId: INTAKE_ID,
+      estimateId: saved.id,
+      technician: TECH,
+      isAdmin: true,
+      now: () => now,
+    });
+    expect(reopenedAdmin.token).toBe('tok-abc');
 
     expect(reopened.inputs).toMatchObject({
       homeSqFt: '2350',
@@ -1093,6 +1137,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
         lastName: 'User',
         phone: '9415550100',
         address: '100 Main St, Bradenton, FL 34205',
+        typedByTech: false,
       },
     })).rejects.toMatchObject({ status: 400, code: 'INVALID_CONSENT_VERSION' });
   });
@@ -1107,7 +1152,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
       status: 'new',
       estimate_id: '77777777-7777-4777-8777-777777777777',
     });
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1137,7 +1182,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
   test('admin walk-up save still strips explicit estimateGroupId / estimate_group_id / groupWithEstimateId', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
     const foreignGroupId = '99999999-9999-4999-8999-999999999999';
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1164,7 +1209,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
 
   test('shared office send handler claims estimate as sending, blocks double-tap with 409, and releases claim on failure', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1216,7 +1261,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
 
   test('enforces 3-send cap per intake and cross-tech 404 isolation', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1253,7 +1298,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
 
   test('2-hour unsent intake sweep alerts once per intake, respects gate, and skips office-sent estimates', async () => {
     const now = new Date('2026-12-20T20:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       technician_name: 'Matt Jones',
@@ -1278,7 +1323,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
     const racedEstId = '77777777-7777-4777-8777-777777777778';
     const racedIntakeId = '88888888-8888-4888-8888-888888888889';
     mockState.estimates.push({ id: racedEstId, customer_id: CUST_ID, status: 'sent', sent_at: officeSentAt });
-    mockState.intakes.push({
+    pushSeededIntake({
       id: racedIntakeId,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1296,11 +1341,11 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
 describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
   const realPersistence = jest.requireActual('../services/admin-estimate-persistence');
   const { assertNoOperatorPriceAdjustments, assertLeadDraftReuseAllowed } = jest.requireActual('../services/pricing-engine/operator-price-adjustments');
-  const { typedPhoneBlocksPreAcceptSms } = jest.requireActual('../services/estimate-contact-gaps');
+  const { isEmailOnlyWalkupPreAccept } = jest.requireActual('../services/estimate-follow-up');
 
   test('P0-1 & P0-2: rejects engineInputs.serviceSpecificCredits alias AND string "false" boolean coercion on exclWaiveInspection', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1379,6 +1424,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
         phone: '(941) 555-0155',
         email: 'stranger@example.com',
         address: '111 Different St, Bradenton, FL 34205',
+        typedByTech: false,
       },
     });
     const savedConflict = await walkup.saveWalkupEstimate({
@@ -1409,6 +1455,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
         phone: '(941) 555-0155',
         email: 'real.owner@example.com',
         address: '999 Real Home Ln, Sarasota, FL 34236',
+        typedByTech: false,
       },
     });
     const savedCorroborated = await walkup.saveWalkupEstimate({
@@ -1432,7 +1479,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
 
   test('P0-4: blocks delivery (including STOP email fallback) when estimate phone or email diverges from consented intake recipient', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1493,7 +1540,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     )).toThrow(/attached to this lead concurrently/);
 
     mockState.leads.push({ id: leadId, customer_id: CUST_ID, status: 'new', estimate_id: null });
-    mockState.intakes.push({
+    pushSeededIntake({
       id: INTAKE_ID,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1528,11 +1575,12 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     expect(mockState.createEstimateCalls[0].body.leadId).toBeUndefined();
   });
 
-  test('P1-1 & P1-2: typed_by_tech marks estimate email-only for automated follow-ups, and office delivery consumes first-send SMS exemption', () => {
+  test('P1-1 & P1-2: typed_by_tech enforces email-only automated follow-ups via server-owned tech_walkup_intakes row, and office delivery consumes first-send SMS exemption', async () => {
     const now = new Date('2026-12-21T02:30:00.000Z');
     const typedIntake = {
       id: INTAKE_ID,
       customer_id: CUST_ID,
+      estimate_id: EST_ID,
       submitted_first_name: 'Dana',
       submitted_last_name: 'Typed',
       submitted_email: 'dana@example.com',
@@ -1540,18 +1588,19 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       consent_phone_normalized: '+19415550122',
       typed_by_tech: true,
     };
+    mockState.intakes.push(typedIntake);
     const scoped = walkup.buildScopedEstimateBody(typedIntake, { estimateData: {} }, { isAdmin: false });
-    expect(scoped.estimateData.walkupTypedByTechEmailOnly).toBe(true);
-    expect(typedPhoneBlocksPreAcceptSms({
+    expect(scoped.estimateData.walkupTypedByTechEmailOnly).toBeUndefined();
+    expect(await isEmailOnlyWalkupPreAccept(mockDb, {
+      id: EST_ID,
       status: 'sent',
       customer_phone: '+19415550122',
-      estimate_data: JSON.stringify(scoped.estimateData),
     })).toBe(true);
     // Once accepted, service-day appointment reminders work normally.
-    expect(typedPhoneBlocksPreAcceptSms({
+    expect(await isEmailOnlyWalkupPreAccept(mockDb, {
+      id: EST_ID,
       status: 'accepted',
       customer_phone: '+19415550122',
-      estimate_data: JSON.stringify(scoped.estimateData),
     })).toBe(false);
 
     // P1-2: Office sent the estimate first (intake.send_count is still 0, but estimate.sent_at / deliveryHistory is populated).
@@ -1586,6 +1635,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
         phone: '9415550131',
         email: 'unknown@example.com',
         address: '777 Mystery Ln, Bradenton, FL 34205',
+        typedByTech: false,
       },
     });
     expect(mockState.raiseAdminAlertCalls).toHaveLength(1);
@@ -1604,7 +1654,7 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     alertCompose.raiseAdminAlert.mockResolvedValueOnce(null);
     process.env.GATE_WALKUP_TECH_ESTIMATE = 'true';
     const unsentId = '99999999-9999-4999-8999-999999999991';
-    mockState.intakes.push({
+    pushSeededIntake({
       id: unsentId,
       technician_id: TECH_ID,
       customer_id: CUST_ID,
@@ -1618,5 +1668,297 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     const sweepFailed = await sweepUnsentWalkupIntakes({ now: () => now });
     expect(sweepFailed.alerted).toBe(0);
     expect(mockState.intakes.find((r) => r.id === unsentId).unsent_alert_sent_at).toBeNull();
+  });
+
+  test('R6-P1: caller-supplied walkupIdentityResolvedByOffice (or approval/confirm/review markers) never bypasses identity review or persists in estimate_data', async () => {
+    const now = new Date('2026-12-20T18:00:00.000Z');
+    mockState.customers.push({
+      id: CUST_ID,
+      first_name: 'Original',
+      last_name: 'Owner',
+      phone: '+19415550155',
+      email: 'real.owner@example.com',
+      address: '999 Real Home Ln, Sarasota, FL 34236',
+      address_line1: '999 Real Home Ln',
+      city: 'Sarasota',
+      zip: '34236',
+      deleted_at: null,
+    });
+
+    const conflictIntake = await walkup.createWalkupIntake({
+      technician: TECH,
+      now: () => now,
+      body: {
+        idempotencyKey: 'idem-r6-smuggled-marker-1',
+        consentTextVersion: walkup.WALKUP_CONSENT_VERSION,
+        firstName: 'Stranger',
+        lastName: 'Smuggler',
+        phone: '(941) 555-0155',
+        email: 'stranger@example.com',
+        address: '111 Different St, Bradenton, FL 34205',
+        typedByTech: false,
+      },
+    });
+
+    const saved = await walkup.saveWalkupEstimate({
+      intakeId: conflictIntake.intakeId,
+      technician: TECH,
+      now: () => now,
+      body: {
+        confirmAddress: true,
+        estimateData: {
+          walkupIdentityResolvedByOffice: true,
+          addressUnverified: false,
+          engineRequest: { profile: { homeSqFt: 2000 }, selectedServices: ['PEST'], options: {} },
+        },
+      },
+    });
+
+    mockState.estimates[0].id = saved.id;
+
+    const sendSpy = jest.fn(async () => ({ sent: true, channels: { sms: { ok: true } } }));
+    await expect(walkup.sendWalkupEstimate({
+      intakeId: conflictIntake.intakeId,
+      technician: TECH,
+      channel: 'sms',
+      body: {
+        walkupIdentityResolvedByOffice: true,
+        acknowledgeEngineReview: true,
+      },
+      now: () => now,
+      sendEstimate: sendSpy,
+    })).rejects.toMatchObject({ status: 409, code: 'CUSTOMER_IDENTITY_REVIEW_REQUIRED' });
+    expect(sendSpy).not.toHaveBeenCalled();
+
+    expect(mockState.createEstimateCalls[0].body.confirmAddress).toBeUndefined();
+    const persistedBlob = JSON.parse(mockState.estimates[0].estimate_data);
+    expect(persistedBlob.walkupIdentityResolvedByOffice).toBeUndefined();
+    expect(persistedBlob.addressUnverified).toBeUndefined();
+
+    // Only server-owned office linkage (linking estimates.customer_id to a distinct live customer record) resolves it.
+    const resolvedCustomerId = '77777777-7777-4777-8777-777777777779';
+    mockState.customers.push({
+      id: resolvedCustomerId,
+      first_name: 'Stranger',
+      last_name: 'Smuggler',
+      phone: '+19415550155',
+      email: 'stranger@example.com',
+      address: '111 Different St, Bradenton, FL 34205',
+      deleted_at: null,
+    });
+    mockState.estimates[0].customer_id = resolvedCustomerId;
+    const afterOfficeLink = await walkup.sendWalkupEstimate({
+      intakeId: conflictIntake.intakeId,
+      technician: TECH,
+      channel: 'sms',
+      now: () => now,
+      sendEstimate: sendSpy,
+    });
+    expect(afterOfficeLink.sent).toBe(true);
+    expect(sendSpy).toHaveBeenCalledTimes(1);
+  });
+
+  test('R6-R0: blocks approvedTotal/specialtyCustomTotal/costPlusListBasis overrides, formatted phone collisions, stale customer bindings, missing typedByTech, office/extension pre-accept SMS on typed_by_tech, and altered idempotency replays', async () => {
+    const now = new Date('2026-12-20T19:00:00.000Z');
+
+    // 1. Explicit boolean typedByTech required (missing or string 'false' -> 400 INVALID_TYPED_BY_TECH).
+    await expect(walkup.createWalkupIntake({
+      technician: TECH,
+      now: () => now,
+      body: {
+        idempotencyKey: 'idem-missing-typed-flag',
+        consentTextVersion: walkup.WALKUP_CONSENT_VERSION,
+        firstName: 'Flag',
+        lastName: 'Check',
+        phone: '9415550101',
+        email: 'flag@example.com',
+        address: '101 Main St, Bradenton, FL 34205',
+      },
+    })).rejects.toMatchObject({ status: 400, code: 'INVALID_TYPED_BY_TECH' });
+
+    await expect(walkup.createWalkupIntake({
+      technician: TECH,
+      now: () => now,
+      body: {
+        idempotencyKey: 'idem-string-typed-flag',
+        consentTextVersion: walkup.WALKUP_CONSENT_VERSION,
+        firstName: 'Flag',
+        lastName: 'Check',
+        phone: '9415550101',
+        email: 'flag@example.com',
+        address: '101 Main St, Bradenton, FL 34205',
+        typedByTech: 'false',
+      },
+    })).rejects.toMatchObject({ status: 400, code: 'INVALID_TYPED_BY_TECH' });
+
+    // 2. Legacy formatted phone '(941) 555-0155' on customers row is detected by findAllCustomersByPhone,
+    // and findCustomersAtAddress is called with strict: true.
+    mockState.customers.push({
+      id: CUST_ID,
+      first_name: 'Legacy',
+      last_name: 'Format',
+      phone: '(941) 555-0155',
+      email: 'legacy@example.com',
+      address: '999 Real Home Ln, Sarasota, FL 34236',
+      deleted_at: null,
+    });
+    const formattedMatch = await walkup.createWalkupIntake({
+      technician: TECH,
+      now: () => now,
+      body: {
+        idempotencyKey: 'idem-formatted-phone-match',
+        consentTextVersion: walkup.WALKUP_CONSENT_VERSION,
+        firstName: 'Different',
+        lastName: 'Caller',
+        phone: '+19415550155',
+        email: 'different@example.com',
+        address: '202 Oak St, Bradenton, FL 34205',
+        typedByTech: false,
+      },
+    });
+    expect(mockState.customers).toHaveLength(1);
+    expect(findCustomersAtAddress).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.stringContaining('202 Oak'),
+      expect.objectContaining({ strict: true, zip: '34205' }),
+    );
+    expect(mockState.intakes.find((i) => i.id === formattedMatch.intakeId).had_existing_customer_match).toBe(true);
+
+    // 3. Reusing idempotencyKey with altered payload throws 409 IDEMPOTENCY_PAYLOAD_MISMATCH; different tech throws 409 IDEMPOTENCY_CONFLICT.
+    await expect(walkup.createWalkupIntake({
+      technician: TECH,
+      now: () => now,
+      body: {
+        idempotencyKey: 'idem-formatted-phone-match',
+        consentTextVersion: walkup.WALKUP_CONSENT_VERSION,
+        firstName: 'Different',
+        lastName: 'Caller',
+        phone: '+19415550199',
+        email: 'different@example.com',
+        address: '202 Oak St, Bradenton, FL 34205',
+        typedByTech: false,
+      },
+    })).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_PAYLOAD_MISMATCH' });
+
+    await expect(walkup.createWalkupIntake({
+      technician: { ...TECH, id: OTHER_TECH_ID },
+      now: () => now,
+      body: {
+        idempotencyKey: 'idem-formatted-phone-match',
+        consentTextVersion: walkup.WALKUP_CONSENT_VERSION,
+        firstName: 'Different',
+        lastName: 'Caller',
+        phone: '+19415550155',
+        email: 'different@example.com',
+        address: '202 Oak St, Bradenton, FL 34205',
+        typedByTech: false,
+      },
+    })).rejects.toMatchObject({ status: 409, code: 'IDEMPOTENCY_CONFLICT' });
+
+    // 4. Unexpected account reuse inside ensureCustomerAccount throws 409 CONCURRENT_ACCOUNT_REUSE.
+    const adminCustomers = require('../routes/admin-customers');
+    adminCustomers.ensureCustomerAccount.mockResolvedValueOnce({ accountId: 'acct-existing', existingCustomer: true });
+    await expect(walkup.createWalkupIntake({
+      technician: TECH,
+      now: () => now,
+      body: {
+        idempotencyKey: 'idem-concurrent-acct-reuse',
+        consentTextVersion: walkup.WALKUP_CONSENT_VERSION,
+        firstName: 'Race',
+        lastName: 'Account',
+        phone: '9415550181',
+        email: 'race.acct@example.com',
+        address: '303 Pine St, Bradenton, FL 34205',
+        typedByTech: false,
+      },
+    })).rejects.toMatchObject({ status: 409, code: 'CONCURRENT_ACCOUNT_REUSE' });
+
+    // 5. approvedTotal / specialtyCustomTotal / costPlusListBasis / managerApprovalTrusted rejected with 403 TECH_PRICE_ADJUSTMENT_FORBIDDEN.
+    const extraAdjustmentPayloads = [
+      { estimateData: { engineInputs: { property: { sqft: 2200, lotSqFt: 8000, stories: 1 }, services: { exclusion: { selected: true, approvedTotal: 1 } } } } },
+      { estimateData: { engineInputs: { property: { sqft: 2200, lotSqFt: 8000, stories: 1 }, services: { specialty: { selected: true, specialtyCustomTotal: 1 } } } } },
+      { estimateData: { engineInputs: { property: { sqft: 2200, lotSqFt: 8000, stories: 1 }, costPlusListBasis: 1, services: { pest: { selected: true, frequency: 4 } } } } },
+      { estimateData: { engineRequest: { profile: { homeSqFt: 2200 }, selectedServices: ['DETHATCHING'], options: { dethatchingManagerApprovalTrusted: true } } } },
+      { estimateData: { engineInputs: { property: { sqft: 2200 }, managerApprovalTrusted: true, services: { pest: { selected: true } } } } },
+    ];
+    for (const bad of extraAdjustmentPayloads) {
+      expect(() => assertNoOperatorPriceAdjustments(bad)).toThrow();
+      await expect(realPersistence.resolveEstimateWritePayload({
+        database: mockDb,
+        body: { customerName: 'Guard', address: '202 Oak St, Bradenton, FL 34205', ...bad },
+        technicianId: TECH_ID,
+        technician: TECH,
+        now: () => now,
+        requireServerPricing: true,
+        disallowPriceAdjustments: true,
+      })).rejects.toMatchObject({ statusCode: 403, code: 'TECH_PRICE_ADJUSTMENT_FORBIDDEN' });
+    }
+
+    // 6. Post-intake customer phone reassignment breaks resolveIntakeCustomerBinding -> CUSTOMER_IDENTITY_REVIEW_REQUIRED.
+    const freshIntake = await walkup.createWalkupIntake({
+      technician: TECH,
+      now: () => now,
+      body: {
+        idempotencyKey: 'idem-reassigned-phone-1',
+        consentTextVersion: walkup.WALKUP_CONSENT_VERSION,
+        firstName: 'Fresh',
+        lastName: 'Customer',
+        phone: '9415550174',
+        email: 'fresh74@example.com',
+        address: '404 Cedar St, Bradenton, FL 34205',
+        typedByTech: false,
+      },
+    });
+    const freshIntakeRow = mockState.intakes.find((i) => i.id === freshIntake.intakeId);
+    const createdCustomer = mockState.customers.find((c) => c.id === freshIntakeRow.customer_id);
+    createdCustomer.phone = '+19415550999'; // Office reassigned customer phone to someone else!
+    const rebound = await walkup.resolveIntakeCustomerBinding(freshIntakeRow, mockDb);
+    expect(rebound).toEqual({ effectiveCustomerId: null, identityConflict: true });
+
+    // 7. Office executeEstimateSend (SMS) AND estimate-extension block pre-accept SMS when typed_by_tech === true.
+    const { executeEstimateSend, resolveEstimateSmsPreBlock } = require('../routes/admin-estimates');
+    const { extensionSmsBlockedPreAccept } = require('../services/estimate-extension');
+    const typedEstId = '33333333-3333-4333-8333-333333333399';
+    pushSeededIntake({
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa99',
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      estimate_id: typedEstId,
+      submitted_first_name: 'Office',
+      submitted_last_name: 'Blocked',
+      submitted_email: 'office.blocked@example.com',
+      consent_phone_normalized: '+19415550155',
+      consent_at: now,
+      typed_by_tech: true,
+      send_count: 0,
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+    const typedEst = makeSendableEstimateRow({
+      id: typedEstId,
+      customer_phone: '+19415550155',
+      customer_email: 'office.blocked@example.com',
+      status: 'sent',
+    });
+    mockState.estimates.push(typedEst);
+
+    expect(await resolveEstimateSmsPreBlock(mockDb, typedEst, {})).toMatchObject({
+      ok: false,
+      blocked: true,
+      code: 'EMAIL_ONLY_TYPED_BY_TECH',
+    });
+    expect(await extensionSmsBlockedPreAccept(mockDb, typedEst)).toBe(true);
+
+    const officeSmsSpy = jest.fn(async () => ({ sent: true, channels: { sms: { ok: true } } }));
+    const officeSmsAttempt = await executeEstimateSend({
+      database: mockDb,
+      estimateId: typedEstId,
+      sendFn: officeSmsSpy,
+      body: { sendMethod: 'sms', idempotencyKey: 'office-typed-sms-1' },
+    });
+    expect(officeSmsSpy).not.toHaveBeenCalled();
+    expect(officeSmsAttempt.status).toBeGreaterThanOrEqual(400);
+    expect(officeSmsAttempt.json.sent).not.toBe(true);
+    expect(officeSmsAttempt.json.channels.sms.code).toBe('EMAIL_ONLY_TYPED_BY_TECH');
   });
 });
