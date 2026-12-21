@@ -246,7 +246,7 @@ it("says how many photos did not fit instead of dropping them", async () => {
 it.each([["Copied", () => Promise.resolve()], ["Copy failed", () => Promise.reject(new Error("denied"))]])("Log Copy answers %s", async (label, writeText) => {
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(writeText) } });
   await setup();
-  fireEvent.click(screen.getByRole("button", { name: "Log View" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Log" }));
   fireEvent.click(screen.getByText("Please check the gate"));
   fireEvent.click(screen.getByRole("button", { name: "Copy" })); await tick();
   expect(screen.getByRole("button", { name: label })).toBeInTheDocument();

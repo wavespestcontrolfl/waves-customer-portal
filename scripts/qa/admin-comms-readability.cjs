@@ -97,9 +97,11 @@ async function main() {
 
       await page.goto(`${server.baseUrl}/admin/communications#tab=sms`);
       const preview = page.getByText(smsBody, { exact: true }); await preview.waitFor(); await waitForFonts(page);
-      await page.locator("button").filter({ hasText: "Log View" }).first().evaluate((button) => button.click());
-      const logBody = page.locator("div.text-ui-body.break-words").filter({ hasText: smsBody }); await logBody.waitFor(); await fontAtLeast14(logBody, "SMS log body"); await logBody.scrollIntoViewIfNeeded(); await shot("sms-log");
-      await page.locator("button").filter({ hasText: "Conversations" }).first().evaluate((button) => button.click());
+      if (spec.width >= 768) { // The Log is a desktop view.
+        await page.locator('[role="tab"]').filter({ hasText: /^Log$/ }).evaluate((button) => button.click());
+        const logBody = page.locator("div.text-ui-body.break-words").filter({ hasText: smsBody }); await logBody.waitFor(); await fontAtLeast14(logBody, "SMS log body"); await logBody.scrollIntoViewIfNeeded(); await shot("sms-log");
+        await page.locator('[role="tab"]').filter({ hasText: /^All$/ }).evaluate((button) => button.click());
+      }
       await preview.click(); const bubble = page.locator("#sms-message-sms-readable").getByText(smsBody, { exact: true }); await fontAtLeast14(bubble, "SMS conversation body"); await bubble.scrollIntoViewIfNeeded(); await shot("sms-conversation");
 
       await page.goto(`${server.baseUrl}/admin/communications#tab=triage`); await page.getByRole("button", { name: "Needs review", exact: true }).waitFor();
