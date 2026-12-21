@@ -705,7 +705,6 @@ function FeatureGatesList({ gates, query, setQuery, flipAvailable, written, setF
       <SearchInput
         className="mb-3"
         aria-label="Search feature gates"
-        placeholder="Search by gate name or description"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
       />
