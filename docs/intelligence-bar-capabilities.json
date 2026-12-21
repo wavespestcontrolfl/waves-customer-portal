@@ -30984,12 +30984,12 @@
       }
     },
     {
-      "id": "b70976736a491b16757bddbe",
+      "id": "4f0bfee55b15820efe13114f",
       "module": "ProductLabelReview.jsx",
       "ui": {
         "file": "client/src/components/admin/ProductLabelReview.jsx",
-        "line": 214,
-        "handler": "ProductLabelReview"
+        "line": 282,
+        "handler": "useLabelReview"
       },
       "operation": {
         "method": "GET",
@@ -30999,8 +30999,8 @@
       "status": "reviewed_exception",
       "reviewedFingerprint": "5hWunM1vETNz9Sw86fGysTymyZ3_cK4hcfXqq1A3cJo",
       "exception": {
-        "review": "PR label rate review (SOP knowledge bar PR 1) 2026-10-03: traced ProductLabelReview request()/load/act through /admin/inventory/:id/label-review and /label-rate-review (GET, extract, decision, revoke) in server/routes/admin-inventory.js to server/services/product-label-review.js; both route sets are requireAdmin (not in STAFF_INVENTORY_REQUEST), the rate set is dark behind GATE_LABEL_PIPELINE + GATE_LABEL_RATE_REVIEW; tests in server/tests/admin-inventory-label-review.test.js, server/tests/product-label-rate-review.test.js and client/src/components/admin/ProductLabelReview.test.jsx.",
-        "reason": "Owner-only label evidence review: a person reads the EPA label page and confirms identity before a weather limit or rate direction is approved or revoked. Approval must stay a human decision on the Inventory screen, so it is deliberately not an Intelligence Bar action. Writes only products_catalog.label_weather_review / label_rate_review plus an audit event; no customer communication, no money movement, no catalog rate or pricing change."
+        "review": "The initial Inventory GET moved from ProductLabelReview to useLabelReview with the same request fingerprint. Both label-review and label-rate-review still require an admin in server/routes/admin-inventory.js. Covered by admin-inventory-label-review.test.js and ProductLabelReview.test.jsx.",
+        "reason": "Inventory displays draft and active evidence for manual source review. The Intelligence Bar can show approved passages only. It cannot load drafts or decide which passages to approve."
       }
     },
     {
