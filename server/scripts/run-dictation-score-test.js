@@ -43,15 +43,17 @@ async function loadBankContext({ requireBank = false, getBank } = {}) {
   return terms;
 }
 
-async function resolveOpenAiPrompt(arm, line, bankTerms, buildHints) {
-  if (arm !== 'openai_bank') return 'Waves Pest Control staff dictation.';
+const EMPTY_WORD_BANK = Object.freeze({ terms: [], productUsage: new Map(), serviceUsage: new Map(), size: 0 });
+
+async function resolveOpenAiHints(arm, line, bankTerms, buildHints) {
+  const channel = line?.channel === 'text' ? 'sms' : 'tech_note';
   if (typeof buildHints === 'function') {
-    const channel = line?.channel === 'text' ? 'sms' : 'tech_note';
-    const built = await buildHints({ channel });
-    if (built?.prompt) return built.prompt;
+    const built = await buildHints(arm === 'openai_bank' ? { channel, scope: {} } : { channel, scope: {}, wordBank: EMPTY_WORD_BANK });
+    if (built?.prompt) return { prompt: built.prompt, keywords: Array.isArray(built.keywords) && built.keywords.length ? built.keywords : undefined };
   }
+  if (arm !== 'openai_bank') return { prompt: 'Waves Pest Control staff dictation.', keywords: undefined };
   if (!bankTerms.length) throw new Error('Missing bank vocabulary for openai_bank arm');
-  return `Waves Pest Control staff dictation. Terms: ${bankTerms.slice(0, 120).join(', ')}.`;
+  return { prompt: `Waves Pest Control staff dictation. Terms: ${bankTerms.slice(0, 120).join(', ')}.`, keywords: undefined };
 }
 
 async function runOpenAiArm({ arm, clip, line, buffer, bankTerms, deps }) {
@@ -60,9 +62,9 @@ async function runOpenAiArm({ arm, clip, line, buffer, bankTerms, deps }) {
     || deps.defaultOpenAiModel
     || require('../services/fast-complete-voice-fill').VOICE_FILL_TRANSCRIBE_MODEL;
   const buildHints = deps.buildDictationHints || require('../services/dictation-word-list').buildDictationHints;
-  const prompt = await resolveOpenAiPrompt(arm, line, bankTerms, buildHints);
+  const { prompt, keywords } = await resolveOpenAiHints(arm, line, bankTerms, buildHints);
   const res = await transcribeOpenAI(buffer, {
-    model, prompt, mimeType: clip.mimeType, filename: `line-${clip.lineNumber}.${clip.ext || 'webm'}`, emptyOk: true,
+    model, prompt, ...(keywords ? { keywords } : {}), mimeType: clip.mimeType, filename: `line-${clip.lineNumber}.${clip.ext || 'webm'}`, emptyOk: true,
   });
   if (!res || typeof res.text !== 'string') {
     throw new Error(`OpenAI transcription request failed for ${arm} line ${clip.lineNumber}`);
@@ -142,4 +144,4 @@ if (require.main === module) {
   main().catch((err) => { console.error(err.message || err); process.exit(1); });
 }
 
-module.exports = { loadBankContext, runArmOnClip, resolveOpenAiPrompt };
+module.exports = { loadBankContext, runArmOnClip, resolveOpenAiHints };

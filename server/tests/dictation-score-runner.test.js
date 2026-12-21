@@ -201,10 +201,29 @@ describe('dictation-score-runner', () => {
       deps: { transcribeWithOpenAI: async () => null, defaultOpenAiModel: 'gpt-transcribe', buildDictationHints: async () => ({ prompt: 'p' }) },
     })).rejects.toThrow(/request failed/i);
 
+    const seenHints = [];
+    const seenOpenAiOpts = [];
     const silent = await runArmOnClip({
-      arm: 'openai_bank', clip, line: SCORE_SCRIPT.lines[0], buffer: Buffer.from('a'), bankTerms: ['Taurus SC'], guard,
-      deps: { transcribeWithOpenAI: async () => ({ text: '' }), defaultOpenAiModel: 'gpt-transcribe', buildDictationHints: async () => ({ prompt: 'Terms: Taurus SC' }) },
+      arm: 'openai_today', clip, line: SCORE_SCRIPT.lines[0], buffer: Buffer.from('a'), bankTerms: ['Taurus SC'], guard,
+      deps: {
+        transcribeWithOpenAI: async (_buf, opts) => { seenOpenAiOpts.push(opts); return { text: '' }; },
+        defaultOpenAiModel: 'gpt-transcribe',
+        buildDictationHints: async (ctx) => { seenHints.push(ctx); return { prompt: 'Prod baseline', keywords: ['Smith'] }; },
+      },
     });
     expect(silent.text).toBe('');
+    expect(seenHints[0].wordBank.size).toBe(0);
+    expect(seenOpenAiOpts[0]).toMatchObject({ prompt: 'Prod baseline', keywords: ['Smith'] });
+
+    await runArmOnClip({
+      arm: 'openai_bank', clip, line: SCORE_SCRIPT.lines[0], buffer: Buffer.from('a'), bankTerms: ['Taurus SC'], guard,
+      deps: {
+        transcribeWithOpenAI: async (_buf, opts) => { seenOpenAiOpts.push(opts); return { text: 'Taurus SC' }; },
+        defaultOpenAiModel: 'gpt-transcribe',
+        buildDictationHints: async (ctx) => { seenHints.push(ctx); return { prompt: 'Bank prompt', keywords: ['Smith'] }; },
+      },
+    });
+    expect(seenHints[1].wordBank).toBeUndefined();
+    expect(seenOpenAiOpts[1]).toMatchObject({ prompt: 'Bank prompt', keywords: ['Smith'] });
   });
 });
