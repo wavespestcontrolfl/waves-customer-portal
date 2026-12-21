@@ -240,7 +240,6 @@ export default function DashboardPageV2() {
           buyerView={buyerView}
           cashForecast={cashForecast}
           cashForecastForbidden={isForbiddenError(errors.cashForecast)}
-          isMobile={isMobile}
           {...kpiStripProps}
         />
       )}
