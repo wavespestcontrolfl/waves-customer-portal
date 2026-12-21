@@ -13,7 +13,7 @@ const logger = require('../logger');
 const { autoDispatchSharedModelLive } = require('../../config/feature-gates');
 const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
-const { loadDayBlocks, blocksForTechDate, hasBlockCoords } = require('../scheduling/day-blocks');
+const dayBlocks = require('../scheduling/day-blocks');
 const { recordAuditEvent } = require('../audit-log');
 const { SHIFT } = require('../scheduling/policy');
 const { toDateStr } = require('./dates');
@@ -126,9 +126,9 @@ function liveLoneRowValid(rows, service, techId, expectedRouteOrder) {
   return expectedRouteOrder !== undefined && routeOrder !== expectedRouteOrder ? null : { routeOrder };
 }
 
-async function sourceHasLocatedBlock(dbc, techId, sourceDate) {
-  const blocks = await loadDayBlocks(dbc, { date: sourceDate, technicianId: techId });
-  return blocksForTechDate(blocks, techId, sourceDate).some(hasBlockCoords);
+async function techDayHasLocatedBlock(dbc, techId, dateStr) {
+  const blocks = await dayBlocks.loadDayBlocks(dbc, { date: dateStr, technicianId: techId });
+  return dayBlocks.blocksForTechDate(blocks, techId, dateStr).some(dayBlocks.hasBlockCoords);
 }
 
 async function verifyExactOneStopDay(dbc, entry, { expectedRouteOrder = undefined } = {}) {
@@ -143,7 +143,7 @@ async function verifyExactOneStopDay(dbc, entry, { expectedRouteOrder = undefine
     .where(bookedVisitOrLiveHold)
     .select('id', 'technician_id', 'customer_id', 'route_order', 'status', 'visit_id', 'window_start');
   const checked = liveLoneRowValid(rows, service, techId, expectedRouteOrder);
-  if (!checked || await sourceHasLocatedBlock(dbc, techId, sourceDate)) return null;
+  if (!checked || await techDayHasLocatedBlock(dbc, techId, sourceDate)) return null;
   return { techId, sourceDate, ...checked };
 }
 
@@ -165,7 +165,8 @@ async function loadPriorLoneStopClearIds(dbc, serviceIds) {
 async function verifyLoneDestInTrx(trx, destExpected, excludeIds) {
   if (!destExpected) return false;
   const rows = await cs().loadDayStopRows(trx, { technicianIds: [destExpected.techId], dates: [destExpected.date], excludeIds });
-  return hasAssignedTechStop(rows, destExpected.techId) && ts().routeSignatureOf(rows) === destExpected.signature;
+  if (!hasAssignedTechStop(rows, destExpected.techId) || ts().routeSignatureOf(rows) !== destExpected.signature) return false;
+  return !(await techDayHasLocatedBlock(trx, destExpected.techId, destExpected.date));
 }
 
 function groupLoneCandidateBuckets(pairEligible, quarantinedIds, claimedIds, priorLoneStopIds) {
@@ -199,8 +200,12 @@ async function evaluateLoneCandidates({ entry, top, sourceInfo, floor, run, dryR
   const allDestDates = [...new Set(top.map((r) => r.cand.date).filter(Boolean))];
   const allDestTechs = [...new Set(top.map((r) => r.cand.technician_id).filter(Boolean))];
   const excludeIds = new Set([String(service.id), ...(dryRunMovedIds || [])]);
-  const dayStopRows = allDestDates.length
-    ? await cs().loadDayStopRows(db, { technicianIds: allDestTechs, dates: allDestDates, excludeIds }) : [];
+  const [dayStopRows, destBlocks] = allDestDates.length
+    ? await Promise.all([
+      cs().loadDayStopRows(db, { technicianIds: allDestTechs, dates: allDestDates, excludeIds }),
+      dayBlocks.loadDayBlocks(db, { dates: allDestDates, technicianIds: allDestTechs }),
+    ])
+    : [[], []];
   await cs().loadStartPoints(entry.ctx, allDestTechs);
   const stop = cs().serviceToRouteStop(service, geo, hhmmToMin(service.window_start), [], null, false, null);
   const wetCache = new Map();
@@ -208,6 +213,7 @@ async function evaluateLoneCandidates({ entry, top, sourceInfo, floor, run, dryR
   for (const row of top) {
     const destStops = cs().stopsForTechDay(dayStopRows, row.cand.technician_id, row.cand.date);
     if (!hasAssignedTechStop(destStops, row.cand.technician_id)) continue;
+    if (dayBlocks.blocksForTechDate(destBlocks, row.cand.technician_id, row.cand.date).some(dayBlocks.hasBlockCoords)) continue;
     if (await isWetDestCached(wetCache, run, service, row.cand.date)) continue;
     const ev = ts().singleDestEvaluation(
       destStops, stop, row.cand, cs().homeFor(entry.ctx, row.cand.technician_id),
@@ -407,5 +413,5 @@ module.exports = {
   isEnabled, isEligibleEntry, loneClearFloor, loadPriorLoneStopClearIds, runLoneStopClearPass,
   hasAssignedTechStop, loneStopSourceDrive, loneCandidateAdmissible, filterLoneCandidates,
   liveLoneRowValid, verifyExactOneStopDay, verifyLoneDestInTrx, groupLoneCandidateBuckets,
-  evaluateLoneCandidates, loneConstraintNote, sourceHasLocatedBlock, recordLoneStopClearMarkerInTrx,
+  evaluateLoneCandidates, loneConstraintNote, techDayHasLocatedBlock, recordLoneStopClearMarkerInTrx,
 };

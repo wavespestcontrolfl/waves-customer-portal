@@ -33,6 +33,7 @@ const {
   filterLoneCandidates,
   liveLoneRowValid,
   verifyExactOneStopDay,
+  verifyLoneDestInTrx,
   loadPriorLoneStopClearIds,
   recordLoneStopClearMarkerInTrx,
   groupLoneCandidateBuckets,
@@ -260,12 +261,17 @@ describe('lone-stop-clear pure rules & guards', () => {
     expect(pairBucketsClean.map(([k]) => k)).toEqual(['tech-1|2027-01-13']);
   });
 
-  test('evaluateLoneCandidates skips unassigned-only and forecast-wet destinations', async () => {
+  test('evaluateLoneCandidates skips unassigned-only, forecast-wet, and located-block destinations', async () => {
     jest.spyOn(candidateSlots._internals, 'loadDayStopRows').mockResolvedValue([
       { id: 'u1', technician_id: null, dateStr: '2027-01-12', window_start: '09:00', startMin: 540, estimated_duration_minutes: 60, geo: NORTH_EXIST },
       { id: 'w1', technician_id: 'tech-1', dateStr: '2027-01-13', window_start: '09:00', startMin: 540, estimated_duration_minutes: 60, geo: NORTH_EXIST },
+      { id: 'b1', technician_id: 'tech-1', dateStr: '2027-01-15', window_start: '09:00', startMin: 540, estimated_duration_minutes: 60, geo: NORTH_EXIST },
       { id: 'd1', technician_id: 'tech-1', dateStr: '2027-01-14', window_start: '09:00', startMin: 540, estimated_duration_minutes: 60, geo: NORTH_EXIST },
     ]);
+    jest.spyOn(dayBlocks, 'loadDayBlocks').mockResolvedValue([{
+      id: 'rem-dest', source: 'calendar_reminder', date: '2027-01-15', technician_id: 'tech-1',
+      startMin: 600, endMin: 630, lat: SOUTH_B.lat, lng: SOUTH_B.lng,
+    }]);
     jest.spyOn(candidateSlots._internals, 'loadStartPoints').mockResolvedValue();
     jest.spyOn(candidateSlots._internals, 'homeFor').mockReturnValue(HQ);
     jest.spyOn(rainTerm, 'isForecastWetDestination').mockImplementation(async (_s, _svc, date) => date === '2027-01-13');
@@ -280,13 +286,17 @@ describe('lone-stop-clear pure rules & guards', () => {
     });
     const out = await evaluateLoneCandidates({
       entry: { service, ctx: { startPoints: new Map() } },
-      top: [mkRow('2027-01-12', 0), mkRow('2027-01-13', 1), mkRow('2027-01-14', 2)],
+      top: [mkRow('2027-01-12', 0), mkRow('2027-01-13', 1), mkRow('2027-01-15', 2), mkRow('2027-01-14', 3)],
       sourceInfo: { driveMinutes: 32 },
       floor: 6,
       run: { config: { departureMinutes: 480 }, rainTerm: { mode: 'live' }, today: '2026-12-21' },
       dryRunMovedIds: new Set(),
     });
     expect(out.map((c) => c.slot.date)).toEqual(['2027-01-14']);
+    // Transactional re-check also rejects a destination once a located block lands on it (even with matching stop signature).
+    const sig15 = twoStopClear._internals.routeSignatureOf([{ id: 'b1', technician_id: 'tech-1', dateStr: '2027-01-15', window_start: '09:00', startMin: 540, estimated_duration_minutes: 60, geo: NORTH_EXIST }]);
+    candidateSlots._internals.loadDayStopRows.mockResolvedValueOnce([{ id: 'b1', technician_id: 'tech-1', dateStr: '2027-01-15', window_start: '09:00', startMin: 540, estimated_duration_minutes: 60, geo: NORTH_EXIST }]);
+    expect(await verifyLoneDestInTrx(db, { techId: 'tech-1', date: '2027-01-15', signature: sig15 }, new Set(['svc-lone']))).toBe(false);
     jest.restoreAllMocks();
   });
 
