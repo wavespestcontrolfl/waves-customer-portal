@@ -1,12 +1,10 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import ServiceLinesCard from "../ServiceLinesCard";
 import TerritoryReadoutCard from "../TerritoryReadoutCard";
 import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
-import {
-  API_BASE, D,
-  adminFetch, sBtn, errMessage,
-  readStaffProfile, LoadFailedNotice,
-} from "./staffShared";
+import { Button, UiSurface } from "../../../components/ui";
+import { API_BASE, adminFetch, errMessage, readStaffProfile } from "./staffShared";
 import { CapabilitiesDialog, DeactivateStaffDialog, EarningsDialog, HireStaffDialog } from "./TeamDialogs";
 import { TechnicianFormDialog, visitWarningText } from "./TeamForm";
 import { TeamRoster } from "./TeamRoster";
@@ -195,54 +193,26 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
     }
   };
 
-  if (loading)
-    return (
-      <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-        Loading team...
-      </div>
-    );
-
   const openAdd = () => setFormFor({ tech: null });
 
   return (
-    <div>
-      {" "}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 16,
-        }}
-      >
-        {" "}
-        <div style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>
-          Technicians
-        </div>{" "}
-        {isAdmin && (
-          <AdminMobileAction target={mobileActionTarget} label="Add Technician" onClick={openAdd}>
-            <button onClick={openAdd} style={sBtn(D.teal, D.white)}>
-              + Add Technician
-            </button>
-          </AdminMobileAction>
-        )}{" "}
-      </div>
+    <UiSurface density="comfortable" className="grid gap-4">
+      {isAdmin && (
+        <AdminMobileAction target={mobileActionTarget} label="Add technician" onClick={openAdd}>
+          <div className="flex justify-end">
+            <Button onClick={openAdd}>Add technician</Button>
+          </div>
+        </AdminMobileAction>
+      )}
       {loadFailed && (
-        <LoadFailedNotice onRetry={load}>
-          {techs.length === 0
-            ? "Could not load the team."
-            : "Could not refresh the team. This list may be out of date."}
-        </LoadFailedNotice>
+        <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
+          {techs.length === 0 ? "Could not load the team." : "Could not refresh the team. This list may be out of date."}
+          <Button variant="ghost" onClick={load}>Retry</Button>
+        </p>
       )}
       {/* Hidden file input shared across all photo-upload buttons.
           Triggered via fileInputRef + photoTargetId state. */}
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*"
-        style={{ display: "none" }}
-        onChange={handlePhotoSelected}
-      />
+      <input ref={fileInputRef} type="file" accept="image/*" className="hidden" onChange={handlePhotoSelected} />
       <TeamRoster
         techs={techs}
         loading={loading}
@@ -306,7 +276,7 @@ export function TeamTab({ showToast, staffProfile, payrollAvailable = false, onO
           onConfirm={() => handleDeactivate(deactivateTech)}
         />
       )}
-    </div>
+    </UiSurface>
   );
 }
 

@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from "react";
+import { Button, Card, CardBody, CardFooter, CardHeader, CardTitle, Select, UiSurface } from "../../components/ui";
 
 // Service lines (GATE_SERVICE_LINE_MAP=shadow|live, owner 2026-10-25 / 2026-10-30): which
 // technician is the home tech and which covers the gaps for each service line. In shadow,
@@ -7,17 +9,6 @@ import { useCallback, useEffect, useState } from "react";
 // Team tab renders this card only while the server marks the roster response
 // `serviceLinesEnabled`; the line read says which mode it is (`mode`).
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-
-const D = {
-  card: "var(--surface-primary)",
-  border: "var(--border-default)",
-  text: "var(--text-primary)",
-  muted: "var(--text-secondary)",
-  heading: "var(--text-primary)",
-  input: "var(--surface-primary)",
-  inputBorder: "var(--border-strong)",
-  red: "#991B1B",
-};
 
 export const SERVICE_LINES = [
   { key: "general", label: "General pest" },
@@ -51,18 +42,10 @@ function lineFetch(path, opts = {}) {
   });
 }
 
-const selectStyle = {
-  minHeight: 44,
-  width: "100%",
-  padding: "0 10px",
-  background: D.input,
-  color: D.text,
-  border: `1px solid ${D.inputBorder}`,
-  borderRadius: 4,
-  fontSize: 14,
-};
-
-const labelStyle = { display: "block", fontSize: 12, color: D.muted, marginBottom: 4 };
+const PICKS = [
+  ["home_technician_id", "Home tech"],
+  ["gap_technician_id", "Gap tech"],
+];
 
 function techOptions(techs, selectedIds) {
   const wanted = new Set(selectedIds.filter(Boolean));
@@ -142,91 +125,49 @@ export default function ServiceLinesCard({ techs = [], showToast = () => {} }) {
     setSaving(false);
   };
 
+  // The pick names show once above the lines. A phone puts each line's name over its two picks; a wider screen puts all three on one row.
   return (
-    <section
-      aria-label="Service lines"
-      style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 6, padding: 16, marginBottom: 12 }}
-    >
-      <h3 style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 600, color: D.heading }}>Service lines</h3>
-      <p style={{ margin: "0 0 12px", fontSize: 14, color: D.muted }}>
-        The home tech takes the line; the gap tech covers days the home tech is off or out.{" "}
-        {mode === "live"
-          ? "New bookings for a line go to its home technician, else its gap technician."
-          : "Shadow only: this records what it would pick and changes no booking."}
-      </p>
-      {error && (
-        <p role="alert" style={{ margin: "0 0 12px", fontSize: 14, color: D.red }}>
-          {error}
-        </p>
-      )}
-      {rows && (
-        <div style={{ display: "grid", gap: 12 }}>
-          {SERVICE_LINES.map(({ key, label }) => {
+    <UiSurface density="comfortable">
+      <Card role="region" aria-label="Service lines">
+        <CardHeader className="grid gap-1">
+          <CardTitle className="m-0">Service lines</CardTitle>
+          <p className="m-0 text-ui-caption text-ink-secondary">
+            {mode === "live"
+              ? "New bookings for a line go to its home technician, else its gap technician."
+              : "Shadow only: saving records what it would pick and changes no booking."}
+          </p>
+        </CardHeader>
+        <CardBody className="grid gap-3">
+          {error && <p role="alert" className="m-0 text-ui-body text-alert-fg">{error}</p>}
+          {rows && (
+            <div aria-hidden="true" className="grid grid-cols-2 gap-2 text-ui-caption text-ink-secondary sm:grid-cols-3">
+              <span className="hidden sm:block">Service line</span>
+              {PICKS.map(([field, title]) => <span key={field}>{title}</span>)}
+            </div>
+          )}
+          {rows && SERVICE_LINES.map(({ key, label }) => {
             const row = rows.find((r) => r.service_category === key);
             const options = techOptions(techs, [row.home_technician_id, row.gap_technician_id]);
             return (
-              <div
-                key={key}
-                role="group"
-                aria-label={label}
-                style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 8, alignItems: "end" }}
-              >
-                <div style={{ fontSize: 14, fontWeight: 500, color: D.heading, alignSelf: "center" }}>{label}</div>
-                {[
-                  ["home_technician_id", "Home tech"],
-                  ["gap_technician_id", "Gap tech"],
-                ].map(([field, title]) => (
-                  <div key={field}>
-                    <label htmlFor={`line-${key}-${field}`} style={labelStyle}>
-                      {title}
-                    </label>
-                    <select
-                      id={`line-${key}-${field}`}
-                      aria-label={`${label} ${title}`}
-                      value={row[field]}
-                      onChange={(e) => setField(key, field, e.target.value)}
-                      style={selectStyle}
-                    >
-                      <option value="">None</option>
-                      {options.map((o) => (
-                        <option key={o.id} value={o.id}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+              <div key={key} role="group" aria-label={label} className="grid grid-cols-2 items-center gap-x-2 gap-y-1 sm:grid-cols-3">
+                <p className="col-span-2 m-0 text-ui-body font-medium sm:col-span-1">{label}</p>
+                {PICKS.map(([field, title]) => (
+                  <Select key={field} aria-label={`${label} ${title}`} value={row[field]} onChange={(e) => setField(key, field, e.target.value)}>
+                    <option value="">None</option>
+                    {options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+                  </Select>
                 ))}
               </div>
             );
           })}
-        </div>
-      )}
-      {duplicateLine && (
-        <p role="alert" style={{ margin: "10px 0 0", fontSize: 14, color: D.red }}>
-          Home tech and gap tech on the same service line must be different technicians.
-        </p>
-      )}
-      <div style={{ marginTop: 12 }}>
-        <button
-          type="button"
-          onClick={save}
-          disabled={saving || !rows || !!duplicateLine}
-          style={{
-            minHeight: 44,
-            padding: "0 16px",
-            background: D.heading,
-            color: D.card,
-            border: `1px solid ${D.heading}`,
-            borderRadius: 4,
-            fontSize: 14,
-            fontWeight: 500,
-            cursor: saving || !rows || duplicateLine ? "default" : "pointer",
-            opacity: saving || !rows || duplicateLine ? 0.5 : 1,
-          }}
-        >
-          {saving ? "Saving…" : "Save service lines"}
-        </button>
-      </div>
-    </section>
+          {duplicateLine && (
+            <p role="alert" className="m-0 text-ui-body text-alert-fg">Home tech and gap tech on the same service line must be different technicians.</p>
+          )}
+        </CardBody>
+        <CardFooter className="flex justify-end">
+          <Button onClick={save} disabled={saving || !rows || !!duplicateLine}>{saving ? "Saving…" : "Save"}</Button>
+        </CardFooter>
+      </Card>
+    </UiSurface>
   );
 }
