@@ -9,11 +9,6 @@ import AdsPage from "./AdsPage";
 vi.mock("../../lib/adminUsage", () => ({ trackAdminPageView: vi.fn() }));
 vi.mock("./PPCDashboardPage", () => ({ default: () => <div>Existing PPC dashboard</div> }));
 
-const CAMPAIGN = {
-  id: "c1", campaign_name: "Waves Pest Control - GBP Search", campaign_type: "2", target_area: null,
-  budget_mode: "stop", daily_budget_current: "0.05", daily_budget_base: "5.00",
-  last7d: { spend: 0.3, conversionValue: 12, conversions: 1, clicks: 4, roas: 40, cpa: 0.3 },
-};
 const ROUTE_FILL = {
   status: "watch_only",
   gates: { routeFillLive: false, budgetLivePush: true, effectiveMode: "watch_only", lastRunMode: "watch_only", mismatch: false },
@@ -39,15 +34,45 @@ const ROUTE_FILL = {
   }],
 };
 
+const SERVICE_LINES = {
+  totalLeads: 14,
+  byBucket: [{
+    bucket: "recurring", leads: 14, booked: 10, leadToBookRate: 71.4, bookToCompleteRate: 90,
+    adSpend: 600, costPerLead: 42.86, costPerBookedJob: 60, completedRevenue: 2400,
+    roas: 4, avgTicket: 267, grossMargin: 65, ltvToCAC: 14, verdict: "Strong return",
+    services: ["General Pest"],
+  }],
+  bySpecificService: [{
+    service: "General Pest", leads: 14, booked: 10, closeRate: 71.4, adSpend: 600,
+    cpa: 60, avgTicket: 267, roas: 4, ltvROAS: 14, margin: 65,
+  }],
+};
+
+const CALL_BRIDGE = {
+  configured: true,
+  targetNumber: { formatted: "(941) 318-7612" },
+  summary: { googleCalls: 4, ready: 1, alreadyBridged: 2, crmMainLineCalls: 5 },
+  matches: [{
+    confidence: 95, status: "ready",
+    googleCall: { resourceName: "gc/1", startLabel: "Dec 20, 2:10 PM", durationSeconds: 95, callerAreaCode: "941", campaignName: "Pest Search", adGroupName: "Ants" },
+    callLog: { fromPhone: "(941) 555-0100", customerName: "Test Caller" },
+  }],
+  recentMainLineCalls: [{ id: 1, fromPhone: "(941) 555-0100", customerName: "Test Caller", durationSeconds: 95, source: "google_ads" }],
+};
+
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => "fixture-token" });
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     if (url.endsWith("/admin/ads/gap-rule")) {
       return { ok: false, status: 404, json: async () => ({ error: "gap_rule_off" }) };
     }
-    const data = url.endsWith("/campaigns")
-      ? { campaigns: [CAMPAIGN, { ...CAMPAIGN, id: "c2", campaign_name: "Display test", campaign_type: "OUTCOME_LEADS", target_area: "Venice" }] }
-      : url.endsWith("/route-fill") ? ROUTE_FILL : null;
+    const data = url.endsWith("/route-fill")
+      ? ROUTE_FILL
+      : url.includes("/service-lines?")
+        ? SERVICE_LINES
+        : url.includes("/call-bridge?")
+          ? CALL_BRIDGE
+          : null;
     if (!data) throw new Error(`Unexpected fixture request: ${url}`);
     return { ok: true, json: async () => data };
   }));
@@ -58,20 +83,10 @@ const open = async (tab) => {
   render(<MemoryRouter initialEntries={[`/admin/ppc?tab=${tab}`]}><AdsPage /></MemoryRouter>);
 };
 
-it("Overview labels ad-platform value as reported, not revenue, drops Trend, and hides the numeric campaign type", async () => {
+it("maps legacy ?tab=overview to Dashboard", async () => {
   await open("overview");
-  expect(await screen.findByText("Reported value (7d)")).toBeInTheDocument();
-  expect(screen.getByText("Google/Meta conversion value, not booked revenue")).toBeInTheDocument();
-  expect(screen.getByText("Reported ROAS (7d)")).toBeInTheDocument();
-  expect(screen.getByRole("columnheader", { name: "7d reported value" })).toBeInTheDocument();
-  expect(screen.getByRole("columnheader", { name: "Reported ROAS" })).toBeInTheDocument();
-  expect(screen.queryByRole("columnheader", { name: "Trend" })).not.toBeInTheDocument();
-  expect(screen.queryByText("7-Day Revenue")).not.toBeInTheDocument();
-  expect(screen.queryByText("Blended ROAS")).not.toBeInTheDocument();
-  // enum digit "2" is mapped to its name; a null area prints nothing; a text type stays
-  expect(screen.getByText("Search")).toBeInTheDocument();
-  expect(screen.getByText("Venice • OUTCOME_LEADS")).toBeInTheDocument();
-  expect(screen.queryByText(/•\s*2$/)).not.toBeInTheDocument();
+  expect(await screen.findByText("Existing PPC dashboard")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Overview" })).not.toBeInTheDocument();
 });
 
 it("Route Fill (and ?tab=capacity alias) shows watch-only status, shared pool, paused honesty, and stacked changes", async () => {
@@ -84,5 +99,23 @@ it("Route Fill (and ?tab=capacity alias) shows watch-only status, shared pool, p
   expect(screen.getByText("Oct 27, 2:00 PM ET")).toBeInTheDocument();
   expect(screen.getByText(/Spent to 1% stop \(\$5 to \$0\.05\/day\)/)).toBeInTheDocument();
   expect(screen.getByText("Sent to Google")).toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+it("Services renders stacked buckets, stacked per-service list, and collapsed Funnel & sources with zero tables", async () => {
+  await open("service-lines");
+  expect(await screen.findByText("Recurring programs")).toBeInTheDocument();
+  expect(screen.getByText("Per-Service Breakdown")).toBeInTheDocument();
+  expect(screen.getByText("General Pest")).toBeInTheDocument();
+  expect(screen.getByText("Funnel & sources (30d)")).toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
+});
+
+it("Call Bridge sub-view stays reachable via ?tab=call-bridge and renders stacked lists with zero tables", async () => {
+  await open("call-bridge");
+  expect(await screen.findByText("Bridge Queue")).toBeInTheDocument();
+  expect(screen.getByText("Pest Search")).toBeInTheDocument();
+  expect(screen.getByText("Ready · 95%")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Back to Dashboard" })).toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });

@@ -243,9 +243,9 @@ export default function WdoIntelligenceBar({
     : 0;
 
   return (
-    <UiSurface density="touch" className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3 text-14">
+    <UiSurface density="touch" className="grid min-w-0 gap-3 rounded-[14px] border border-solid border-zinc-200 p-3 text-14">
       <h3 className="m-0 text-16 font-semibold">WDO Intelligence</h3>
-      <div className="flex flex-wrap gap-2">
+      <div role="group" aria-label="WDO report actions" className="u-mobile-slider u-scroll-strip flex min-w-0 gap-2 whitespace-nowrap">
         <Button className="shrink-0" onClick={analyze} disabled={disabled || analyzing}>{analyzing ? 'Analyzing...' : 'Analyze'}</Button>
         <PhotoPickButton className="shrink-0" label="Take prior treatment photo" camera disabled={disabled || analyzing} onPick={pickPhoto} />
         <PhotoPickButton className="shrink-0" label="Choose prior treatment photo" disabled={disabled || analyzing} onPick={pickPhoto} />

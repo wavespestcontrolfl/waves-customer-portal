@@ -6432,6 +6432,13 @@ means "4.59 acres or more": it is never priced as 4.59 acres. It still answers `
 `reason: "mosquito_lot_above_2_acres"` with no price fields, and the office bell reads "Lot is 4.59 acres or more
 (property records stop there): enter the real lot size to price mosquito, or set the price by hand".
 Commercial manual-only gate (`GATE_COMMERCIAL_MANUAL_ONLY`, `commercialManualOnlyLive()` in `server/config/feature-gates.js`, default OFF): when enabled, new commercial recurring estimates (`commercial_pest`, `commercial_lawn`, `commercial_tree_shrub`, `commercial_mosquito`, `commercial_termite_bait`, `commercial_rodent_bait`) emit `manual_quote` (`quoteRequired: true`, `price: null`) with no auto-pricing or `$99` rodent setup line, while saved auto-priced commercial estimates preserve their stored pricing for those already-priced commercial services on `/api/estimates/:token/*` replay via server-derived `legacyCommercialAutoPriceServices` (`applyCommercialReplayPins` in `server/services/commercial-floor-replay.js`, set even when empty and stripped from client inputs alongside `legacyCommercialAutoPrice` in `sanitizeClientIdentityFields`). No auth, rate-limit, header, or residential payload change.
+
+`GATE_INVENTORY_MANUAL_PRICE_COSTS` keeps stated shipping and tax on manual
+edits to the same vendor item at the signed-in admin route
+`PUT /api/admin/inventory/:productId/pricing`. Inventory still estimates unknown
+shipping when a manual price lists zero tax alone. Public routes and token
+links keep their existing access rules and response fields.
+
 A `leadId` that names a web-form lead (`lead_type` `form_submission`; its
 id reaches a visitor only through the quiz hand-off) is written only while
 that lead passes the hand-off's rule: open, not deleted, not commercial
