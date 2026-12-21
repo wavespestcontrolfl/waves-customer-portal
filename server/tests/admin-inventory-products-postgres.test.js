@@ -249,6 +249,26 @@ postgres('Inventory products (live Postgres)', () => {
       });
     });
 
+    test('an expired offer keeps its ordering identifiers without inheriting old costs', async () => {
+      const product = await addProduct();
+      const url = 'https://example.com/item';
+      const price = await addOffer(product, {}, { ...saved, vendor_product_url: url, expires_at: '2020-01-01T00:00:00Z' });
+      const row = await reprice(product, price.vendor_id);
+      expect(row).toMatchObject({ vendor_sku: 'A', vendor_product_url: url, shipping_cost: null, tax_rate: null, quantity: '' });
+    });
+
+    test('job costs use the same four rounded packs as the count catalog', async () => {
+      const { costLineFromUsage } = require('../services/product-costing');
+      const product = await addProduct({ unit_size_oz: null, container_size: '40 stations' });
+      const price = await addOffer(product, { name: 'Synthetic SiteOne Supply' }, { price: 12, quantity: '10 stations' });
+      await reprice(product, price.vendor_id, { price: 10.075, taxRate: 0 });
+      const catalog = await trx('products_catalog').where({ id: product.id }).first();
+      const job = costLineFromUsage({ ...catalog, usage_amount: 40, usage_unit: 'each' });
+      expect(Number(catalog.best_price)).toBe(40.32);
+      expect(job.source).toBe('cost_per_unit');
+      expect(job.cost).toBeCloseTo(40.32, 6);
+    });
+
     test('a price-only save uses the saved shipping and tax rate on the new price throughout', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const price = await addOffer(product, {}, saved);

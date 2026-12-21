@@ -2316,14 +2316,10 @@ async function priceListing(trx, existing, skuColumn, url, manualCosts) {
   const replaced = sku && priorSku ? sku !== priorSku : (sku || link) && !sameLink;
   // Eligibility must match the catalog and reordering. The row is locked.
   const eligible = !replaced && await eligibleVendorPricing(trx('vendor_pricing').where({ id: existing.id })).first('id');
-  if (!eligible) {
-    // Clear omitted identifiers so an old order SKU cannot pass to a new offer.
-    return {
-      columns: { vendor_sku: sku || null, vendor_product_url: link, hazmat_fee_estimate: null, rebate_estimate: null },
-      previous: null,
-    };
-  }
-  return { columns, previous: existing };
+  if (eligible) return { columns, previous: existing };
+  // Expiration invalidates the charges, not the item's ordering identifiers.
+  const identity = replaced ? { vendor_sku: sku || null, vendor_product_url: link } : columns;
+  return { columns: { ...identity, hazmat_fee_estimate: null, rebate_estimate: null }, previous: null };
 }
 
 function manualLandedPerOz(manualCosts, sizeOz, perOz, landed, shipping, tax) {
@@ -3723,6 +3719,11 @@ async function recalcBestPriceLocked(productId, dbc) {
   // stated landed_unit_price) so job COGS reflects real delivered spend instead
   // of stripping shipping back off; unverified heuristic estimates on 'silent'
   // rows stay ranking-only, and best_price_amount_cached stays raw sticker.
+  // Use the same rounded pack for the container total and per-item job cost.
+  if (best.shipping && manualCostsEnabled(best.row.source_type)) {
+    const field = countScalable ? 'statedPerUnit' : 'statedPerOz';
+    best[field] *= manualTotal(best.price, 0, 0) / best.price;
+  }
   const bestPrice = countScalable
     ? catalogAmount(best, best.statedPerUnit * catalogCount)
     : scalable

@@ -33,12 +33,10 @@ function manualDelivery(body, previous) {
   return { shippingCost: ship, taxRate: tax, quantity: quantity ?? null };
 }
 
-// Round a manual pack before scaling. Exclude ranking-only shipping from
-// catalog cost. Remove division noise before rounding the catalog container.
+// Remove division noise before rounding the scaled catalog container.
 function catalogAmount(best, total) {
   if (!manualCostsEnabled(best.row.source_type)) return Math.round(total * 100) / 100;
-  const scaledTotal = best.shipping ? total * (manualTotal(best.price, 0, 0) / best.price) : total;
-  return Number(twoPlaces.format(scaledTotal.toPrecision(15)));
+  return Number(twoPlaces.format(total.toPrecision(15)));
 }
 
 // Inputs from the columns or manual form have at most four places each.
