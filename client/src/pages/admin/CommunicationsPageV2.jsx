@@ -2797,8 +2797,7 @@ export function SmsTab({
         if (sent.recruiting) applicantContext = replyContext;
         else partnerHeadsUp.recordAcceptedSend(msgBody, sent);
       }
-      // the text the translation card answered has now been answered
-      setTranslationAssist(null);
+      smsDict.markSubmitted(msgBody.trim()); setTranslationAssist(null);
       notifyUnreadChanged();
       const { cleared, persisted } = clearDraft(draftRevision);
       if (cleared && persisted) resetComposer(applicantContext);
@@ -2824,7 +2823,7 @@ export function SmsTab({
     approvalDraftRequestRef.current += 1;
     const { cleared, persisted } = clearDraft(draftRevision);
     if (!cleared) return;
-    for (const attachment of attachments) {
+    smsDict.markDiscarded(msgBody); for (const attachment of attachments) {
       if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
     }
     const url = new URL(window.location.href);
@@ -2840,7 +2839,7 @@ export function SmsTab({
   };
 
   const discardAgentDraft = () => {
-    setMsgBody("");
+    smsDict.markDiscarded(); setMsgBody("");
     setSelectedAgentDraft(null);
     setSendResult({ ok: true, text: "Agent draft discarded." });
   };
