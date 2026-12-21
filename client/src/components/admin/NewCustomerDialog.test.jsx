@@ -45,6 +45,8 @@ describe('NewCustomerDialog', () => {
   it('needs only a first name and a phone number', () => {
     open();
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+    // On a phone the footer keeps the lowest 140 px clear (tab bar and Safari).
+    expect(screen.getByRole('button', { name: 'Save' }).closest('.ui-dialog-footer')).toHaveClass('max-md:portrait:pb-[140px]');
     expect(box('Phone number')).toBeRequired();
     fillNeeded();
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
@@ -114,7 +116,8 @@ describe('NewCustomerDialog', () => {
     open({}, answer(409, { code: 'PHONE_MATCH_CONFIRM', match: { accountId: 'acct-a', name: 'Blake Sample' } }));
     fillNeeded();
     press('Save');
-    await screen.findByRole('button', { name: 'Attach as additional property' });
+    const attach = await screen.findByRole('button', { name: 'Attach as additional property' });
+    expect(attach.closest('.ui-dialog-footer')).toHaveClass('max-md:portrait:pb-[140px]');
     type('Phone number', '9415550101');
     expect(screen.queryByRole('button', { name: 'Attach as additional property' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();

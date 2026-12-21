@@ -698,6 +698,8 @@ describe('CustomersPageV2 workflow state', () => {
     await screen.findByRole('button', { name: 'Open Page 2 Customer customer profile' });
     fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
     dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
+    // On a phone the footer keeps the lowest 140 px clear (tab bar and Safari).
+    expect(dialog.getByRole('button', { name: 'Clear all' }).closest('.ui-dialog-footer')).toHaveClass('max-md:portrait:pb-[140px]');
     fireEvent.click(dialog.getByRole('button', { name: 'Clear all' }));
     await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
     expect(requestedPages).toEqual([1, 2, 1, 2, 1]);

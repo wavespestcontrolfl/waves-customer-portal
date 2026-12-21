@@ -230,8 +230,13 @@ describe('a refused answer gets one retry with the reason', () => {
 describe('no text from a model: the fixed sentence', () => {
   test('NONE means nothing in the note is for the customer', async () => {
     answers('NONE');
-    await expect(clean('tell the office to bill the card on file')).resolves.toEqual({ text: FIXED, source: 'fixed', reason: 'nothing_for_customer' });
+    await expect(clean('bill the card on file')).resolves.toEqual({ text: FIXED, source: 'fixed', reason: 'nothing_for_customer' });
     expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
+  });
+
+  test('explicit office marker skips the model and uses the fixed sentence', async () => {
+    await expect(clean('tell the office to bill the card on file')).resolves.toEqual({ text: FIXED, source: 'fixed', reason: 'no_note' });
+    expect(dispatchWithFallback).not.toHaveBeenCalled();
   });
 
   test('both providers missed, or the call threw', async () => {
