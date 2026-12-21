@@ -414,7 +414,7 @@ describe("BillingRecoveryPage invoice aging section", () => {
       : answer(url, options)));
     renderPage("unpaid");
     const bill = await screen.findByRole("link", { name: /AR Customer/ });
-    expect([...bill.querySelectorAll("span")].map((tag) => tag.textContent)).toEqual(tags);
+    expect([...bill.querySelectorAll("span.ui-tag")].map((tag) => tag.textContent)).toEqual(tags);
   });
 });
 
