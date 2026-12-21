@@ -31789,12 +31789,11 @@ router.delete('/blackout-dates/:id', requireAdmin, async (req, res, next) => {
       return { row: existing, deleted: count };
     });
     if (!deleted) return res.status(404).json({ error: 'Not found' });
-    const removedDate = blackoutDateString(row && row.date);
     await auditScheduleSettings(req, 'scheduling.blackout_dates.remove', 'schedule_blackout_date', req.params.id, {
-      date: removedDate,
+      date: blackoutDateString(row && row.date),
     });
     flushEstimateSlotCaches();
-    await refreshQualityForBlackoutChange([removedDate]);
+    await refreshQualityForBlackoutChange([blackoutDateString(row && row.date)]);
     res.json({ success: true });
   } catch (err) { next(err); }
 });
