@@ -271,4 +271,22 @@ describe('every word passes the customer-copy checks', () => {
       expect(new Set(labels).size).toBe(labels.length);
     }
   });
+
+  test('IRRIGATION_RESTRICTION_POLICY=none hides the one-day watering-order tile in Tree & Shrub outlines', async () => {
+    const prev = process.env.IRRIGATION_RESTRICTION_POLICY;
+    try {
+      delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      const restricted = await build({ jurisdictionId: 'manatee_county_fl', month: 12 });
+      const restrictedYourPart = restricted.content.sections.find((s) => s.key === 'your_part');
+      expect(restrictedYourPart.visual.items.some((i) => i.until)).toBe(true);
+
+      process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+      const free = await build({ jurisdictionId: 'manatee_county_fl', month: 12 });
+      const freeYourPart = free.content.sections.find((s) => s.key === 'your_part');
+      expect(freeYourPart.visual.items.some((i) => i.until)).toBe(false);
+    } finally {
+      if (prev === undefined) delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      else process.env.IRRIGATION_RESTRICTION_POLICY = prev;
+    }
+  });
 });

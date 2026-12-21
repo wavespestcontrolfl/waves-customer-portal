@@ -163,3 +163,14 @@ test('the app plan card keeps today\'s note when the policy has no hours', async
   expect(result.restrictionNote).toBe(decision.payload.restriction_note);
   expect(result.restrictionNote).not.toContain('between 4 and 6 AM');
 });
+
+test('unrestricted mode nulls legalMaxEvents in the customer response and preserves unrestricted for late-push scheduling', async () => {
+  process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+  fixture();
+  const result = await loadCustomerWateringPlan('fixture-customer', { now });
+  expect(result).not.toBeNull();
+  expect(result.legalMaxEvents).toBeNull();
+  expect(result.unrestricted).toBe(true);
+  expect(result.restrictionNote).toBe('Start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
+  expect(result.instruction).not.toMatch(/permitted|SWFWMD|assigned/i);
+});

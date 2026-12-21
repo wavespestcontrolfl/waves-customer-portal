@@ -141,6 +141,24 @@ function buildUnscheduledVerdict({ rainInches, forecastRainInches, targetInches,
 }
 
 const RESTRICTED_FOOTER_NOTE = 'Local watering restrictions still apply — check your county\'s assigned days.';
+const ACTIONABLE_FALLBACK_TEMPLATES = new Set([
+  'irrigation.weekly_add_water',
+  'irrigation.weekly_on_track',
+  'irrigation.weekly_cut_back',
+]);
+
+function rerouteZeroDayFallback(decision) {
+  const rainVal = decision.payload.rain_last_week || '0';
+  const rainLine = Number(rainVal) > 0
+    ? `About ${rainVal}" of rain fell near your home last week.`
+    : 'No measurable rain fell near your home last week.';
+  decision.templateKey = 'irrigation.weekly_rain_report';
+  decision.reason = 'restriction_prohibits';
+  decision.payload.rain_preview = rainLine;
+  decision.payload.rain_sentence = rainLine;
+  decision.payload.verdict_callout = 'This week: skip your turf watering. Lawn irrigation is not permitted in your area under the current water shortage order.';
+  return decision;
+}
 
 function applyWeeklyVerdictEnhancements(decision, args = {}) {
   if (!decision?.shouldSend || !decision.payload) return decision;
@@ -153,6 +171,9 @@ function applyWeeklyVerdictEnhancements(decision, args = {}) {
     horizonEnd: args.planWeekEnd || null,
   });
   decision.payload.restriction_footer_note = restriction?.unrestricted === true ? '' : RESTRICTED_FOOTER_NOTE;
+  if (restriction && Number(restriction.maxDaysPerWeek) === 0 && ACTIONABLE_FALLBACK_TEMPLATES.has(decision.templateKey)) {
+    return rerouteZeroDayFallback(decision);
+  }
   if (UNSCHEDULED_TEMPLATES.has(decision.templateKey)) {
     decision.payload.verdict_callout = buildUnscheduledVerdict({
       rainInches: args.rainfallInches7d,

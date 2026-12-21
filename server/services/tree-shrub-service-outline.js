@@ -8,6 +8,7 @@
 // the protocol before the owner's word check (decision page "Tree & Shrub Outline", choices T1-T6 at their
 // recommended answers). No rate, price, tier, visit count or visit date; product names only in the product list.
 const { inferEstimateServiceLines } = require('./estimate-service-lines');
+const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const {
   PRODUCT_REGISTRY_VERSION,
   TEMPLATE_VERSION,
@@ -311,7 +312,8 @@ function monthLines(visual) {
 }
 
 function yourPartTiles(jurisdictionId, now) {
-  const orderLive = WATERING_ORDER.jurisdictions.includes(jurisdictionId) && etDateString(now) <= WATERING_ORDER.until;
+  const unrestricted = currentRestrictionPolicy(now)?.unrestricted === true;
+  const orderLive = !unrestricted && WATERING_ORDER.jurisdictions.includes(jurisdictionId) && etDateString(now) <= WATERING_ORDER.until;
   return [TS_COPY.keepDryTile, ...(orderLive ? [{ ...TS_COPY.wateringOrderTile, until: WATERING_ORDER.until }] : []), ...TS_COPY.yourPartTiles];
 }
 

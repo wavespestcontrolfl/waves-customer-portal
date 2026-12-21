@@ -361,5 +361,22 @@ describe('irrigation.weekly_plan template', () => {
     });
     expect(restrictedFallback.templateKey).toBe('irrigation.weekly_add_water');
     expect(restrictedFallback.payload.restriction_footer_note).toBe('Local watering restrictions still apply — check your county\'s assigned days.');
+
+    // 4. Zero-day ban on fallback path (weekPlanEnabled=false) reroutes to explicit no-watering guidance, never weekly_add_water.
+    process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({
+      maxDaysPerWeek: 0, expiresOn: '2027-12-31', label: 'Emergency Ban', hoursNote: 'no irrigation', coverage: 'all',
+    });
+    let zeroDayFallback;
+    try {
+      zeroDayFallback = buildWeeklyEmailDecision({
+        ...BASE, weekPlanEnabled: false, irrigationInchesPerWeek: 0.4, rainfallInches7d: 0.1, forecastRainInches: 0.0,
+      });
+    } finally {
+      delete process.env.IRRIGATION_RESTRICTION_POLICY;
+    }
+    expect(zeroDayFallback.templateKey).toBe('irrigation.weekly_rain_report');
+    expect(zeroDayFallback.reason).toBe('restriction_prohibits');
+    expect(zeroDayFallback.payload.verdict_callout).toMatch(/skip your turf watering.*not permitted/i);
+    expect(zeroDayFallback.payload.rain_sentence).toContain('0.1"');
   });
 });

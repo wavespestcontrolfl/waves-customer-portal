@@ -279,15 +279,40 @@ describe('unrestricted mode (IRRIGATION_RESTRICTION_POLICY=none, owner 2026-12-2
     expect(logger.error).toHaveBeenCalled();
   });
 
-  test('lawn-service-outline v13WateringOrderTile hides the SWFWMD 1-day/12:01-4 AM tile when IRRIGATION_RESTRICTION_POLICY=none', () => {
+  test('lawn and tree-shrub outlines drop the SWFWMD order tile and allowed-day FAQ wording when IRRIGATION_RESTRICTION_POLICY=none', () => {
     const { v13WateringOrderTile } = require('../services/lawn-service-outline');
+    const { buildTreeShrubOutline } = require('../services/tree-shrub-service-outline');
+    const { visualSections } = require('../services/lawn-outline-visual');
     const prev = process.env.IRRIGATION_RESTRICTION_POLICY;
+    const makeKit = () => ({
+      wateringOrderTile: v13WateringOrderTile,
+      detailCopy: { wateringTitle: '', wateringBody: '', mowingTitle: '', mowingBody: '', mowingTiles: [], problemsTitle: '', problemsBody: '', problemTiles: [] },
+      makeSection: (key, title, body, bullets, visual) => ({ key, title, body, bullets, visual }),
+      productsSection: () => null,
+      problemsSection: () => null,
+      v13YearVisual: () => ({ months: [], steps: [] }),
+      v13MonthLines: () => [],
+      fertilizerSetbackTiles: () => [],
+    });
     try {
       delete process.env.IRRIGATION_RESTRICTION_POLICY;
       expect(v13WateringOrderTile('manatee_county_fl', new Date('2026-12-21T12:00:00Z'))).not.toBeNull();
       process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
       expect(v13WateringOrderTile('manatee_county_fl', new Date('2026-12-21T12:00:00Z'))).toBeNull();
       expect(v13WateringOrderTile('sarasota_county_fl', new Date('2026-12-21T12:00:00Z'))).toBeNull();
+      const faq = visualSections({
+        plan: 'months12',
+        trackKey: 'st_augustine_9',
+        jurisdictionRule: { jurisdiction_id: 'manatee_county_fl' },
+        productList: [],
+        now: new Date('2026-12-21T12:00:00Z'),
+        kit: makeKit(),
+        parts: { monthList: () => ({ visual: { months: [] } }), typicalVisit: null, notIncluded: null },
+      }).find((s) => s.key === 'faq');
+      const waterFaq = faq.visual.items.find((item) => item.q === 'How much should I water?');
+      expect(waterFaq.a).toContain('on your next watering day');
+      expect(waterFaq.a).not.toMatch(/allowed watering day/i);
+      expect(typeof buildTreeShrubOutline).toBe('function');
     } finally {
       if (prev === undefined) delete process.env.IRRIGATION_RESTRICTION_POLICY;
       else process.env.IRRIGATION_RESTRICTION_POLICY = prev;
