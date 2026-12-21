@@ -281,15 +281,19 @@ postgres('Inventory products (live Postgres)', () => {
       expect(catalog.best_vendor_pricing_id).toBe(cheaper.id);
     });
 
-    test.each([1, 32])('fractional cents never make a tax-exempt %i oz pack ship free', async (size) => {
+    test.each([
+      [1, 100.001, '100.0010', '100.00'],
+      [32, 100.001, '100.0010', '100.00'],
+      [128, 100.00499, '100.0050', '100.01'],
+    ])('fractional cents never make a tax-exempt %i oz pack ship free', async (size, input, stored, landed) => {
       const product = await addProduct({ unit_size_oz: size });
       const quantity = String(size) + ' oz';
       const price = await addPrice(product, {}, { price: 90, quantity });
       const cheaper = await addPrice(product, { name: 'Other Synthetic Supply' }, {
         price: 110, quantity, shipping_cost: 0, approval_status: 'approved',
       });
-      const row = await reprice(product, price.vendor_id, { price: 100.001, taxRate: 0 });
-      expect(row).toMatchObject({ price_amount: '100.0010', landed_cost: '100.00', is_best_price: false });
+      const row = await reprice(product, price.vendor_id, { price: input, taxRate: 0 });
+      expect(row).toMatchObject({ price_amount: stored, landed_cost: landed, is_best_price: false });
       const catalog = await trx('products_catalog').where({ id: product.id }).first();
       expect(catalog.best_vendor_pricing_id).toBe(cheaper.id);
     });
@@ -327,12 +331,14 @@ postgres('Inventory products (live Postgres)', () => {
       expect(plan()).toMatchObject({ packCents: 10000, plusShipping: false });
     });
 
-    test('the same listing without an item number keeps its pack and delivery charges', async () => {
+    test.each([{}, { vendorSku: 'FIRST' }])('the same link keeps its pack and delivery charges (%j)', async (fields) => {
       const product = await addProduct({ unit_size_oz: 32 });
       const url = 'https://example.com/item';
       const price = await addPrice(product, {}, { ...saved, vendor_sku: null, vendor_product_url: url });
-      const row = await reprice(product, price.vendor_id, { url });
-      expect(row).toMatchObject({ quantity: '32 oz', shipping_cost: '10.00', tax_rate: '0.0500', landed_cost: '115.50' });
+      const row = await reprice(product, price.vendor_id, { url, ...fields });
+      expect(row).toMatchObject({
+        vendor_sku: fields.vendorSku ?? null, quantity: '32 oz', shipping_cost: '10.00', tax_rate: '0.0500', landed_cost: '115.50',
+      });
     });
 
     test('saving zero tax without shipping still uses estimated shipping on both saves', async () => {

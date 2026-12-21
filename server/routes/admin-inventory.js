@@ -2309,7 +2309,10 @@ function priceListing(existing, skuColumn, url, manualCosts) {
   if (!manualCosts || !existing) return { columns, previous: null };
   const sku = skuColumn.vendor_sku;
   const link = cleanString(url);
-  const replaced = sku ? sku !== existing.vendor_sku : link && link !== cleanString(existing.vendor_product_url);
+  const priorSku = cleanString(existing.vendor_sku);
+  // The first item number can identify an already priced listing by its link.
+  const sameLink = link && link === cleanString(existing.vendor_product_url);
+  const replaced = sku && priorSku ? sku !== priorSku : (sku || link) && !sameLink;
   if (replaced) {
     // Set the missing half to NULL. Knex otherwise keeps a stale link or order SKU.
     return {
@@ -2382,7 +2385,7 @@ async function recordManualPriceSnapshot(tx, productId, vendorId, offer, costs, 
 
 router.put('/:productId/pricing', async (req, res, next) => {
   try {
-    const { vendorId, price, url, sourceType = 'manual', vendorSku } = req.body;
+    const { vendorId, price: inputPrice, url, sourceType = 'manual', vendorSku } = req.body;
     const productId = req.params.productId;
     if (!UUID_RE.test(String(vendorId))) return res.status(400).json({ error: 'vendorId must be a uuid' });
     // The vendor's own item identifier (SiteOne item number, Sticker Mule item
@@ -2394,8 +2397,11 @@ router.put('/:productId/pricing', async (req, res, next) => {
       if (!sku || sku.length > 50) return res.status(400).json({ error: 'vendorSku must be 1-50 characters' });
       skuColumn = { vendor_sku: sku };
     }
-    const priceNum = Number(price);
-    if (!Number.isFinite(priceNum) || priceNum <= 0) return res.status(400).json({ error: 'price must be greater than 0' });
+    const manualCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
+    const priceNum = Number(inputPrice);
+    // Use price_amount's four decimals for every derivative, including the cent-rounded pack total.
+    const price = manualCosts ? Math.round(priceNum * 10000) / 10000 : inputPrice;
+    if (!Number.isFinite(priceNum) || price <= 0) return res.status(400).json({ error: 'price must be greater than 0' });
     const confidence = numberOrNull(req.body.confidenceScore);
     const branch = req.body.branchLocation || null;
     const offer = {
@@ -2421,9 +2427,8 @@ router.put('/:productId/pricing', async (req, res, next) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['inventory.best_price', String(productId)]);
       const existing = await trx('vendor_pricing')
         .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
-      const manualCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
       const { columns, previous } = priceListing(existing, skuColumn, url, manualCosts);
-      const fields = manualPriceCosts(req.body, previous, manualCosts);
+      const fields = manualPriceCosts({ ...req.body, price }, previous, manualCosts);
       // Knex skips undefined. Do not retain an unpriced placeholder or replaced item's pack.
       if (manualCosts && fields.quantity === undefined) fields.quantity = null;
       const priceColumns = {
