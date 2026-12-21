@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import React from "react";
-import { Badge, Card, Table, TBody, TD, TH, THead, TR } from "../../../components/ui";
+import { Badge, Card, Table, TBody, TD, TH, THead, TR, cn } from "../../../components/ui";
 import { nf, pct, usd } from "./Metric";
 
 // The Overview's first screen: one row per product area with the window's
@@ -10,6 +10,8 @@ import { nf, pct, usd } from "./Metric";
 // needs attention.
 
 const WIDE = "hidden md:table-cell";
+// Number columns sit closer together on a phone, so an area name keeps one line beside three of them.
+const NUMBER = "px-2 last:pr-3 md:px-3";
 
 function change(delta) {
   if (!delta) return null;
@@ -40,7 +42,7 @@ function AreaRow({ area, columns, onOpen }) {
         ) : null}
       </TD>
       {columns.map((c) => (
-        <TD key={c.key} align="right" nums className={`whitespace-nowrap ${c.className || ""}`}>
+        <TD key={c.key} align="right" nums className={cn("whitespace-nowrap", NUMBER, c.className)}>
           {c.value(area) ?? "—"}
         </TD>
       ))}
@@ -58,7 +60,7 @@ export default function AreaBoard({ areas, costed, onOpen }) {
           <TR>
             <TH scope="col">Area</TH>
             {columns.map((c) => (
-              <TH key={c.key} scope="col" align="right" className={c.className}>
+              <TH key={c.key} scope="col" align="right" className={cn(NUMBER, c.className)}>
                 {c.label}
               </TH>
             ))}
