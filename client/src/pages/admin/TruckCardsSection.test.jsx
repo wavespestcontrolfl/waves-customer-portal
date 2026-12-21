@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
+import "@testing-library/jest-dom/vitest";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import TruckCardsSection from "./TruckCardsSection";
 
 afterEach(() => {
@@ -64,6 +68,20 @@ const SAMPLE_PAYLOAD = {
 };
 
 describe("TruckCardsSection", () => {
+  it("leaves the colours on the screen to the theme, so the rates stay readable in dark mode", () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "truck-cards.css"), "utf8");
+    const [screenRules] = css.split("@media print");
+    expect(screenRules).toContain(".truck-card-table");
+    expect(screenRules).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|:\s*(?:white|black)\b/i);
+  });
+
+  it("stacks the rows on a phone screen only, so wide screens and the paper keep their tables", () => {
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "truck-cards.css"), "utf8");
+    // "not" negates a whole media query: "not print and (max-width: ...)" also matches paper and wide screens.
+    expect(css).toContain("@media screen and (max-width: 767px)");
+    expect(css).not.toMatch(/@media not print and/);
+  });
+
   it("renders all live sheets, mounts print portal, filters in-stock items, and triggers print", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue({
       ok: true,
@@ -89,5 +107,45 @@ describe("TruckCardsSection", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Print \/ Save PDF/i }));
     expect(printSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows and prints only the chosen sheet", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, json: async () => SAMPLE_PAYLOAD });
+    render(<TruckCardsSection />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Spreader" }));
+    expect(screen.getByRole("tab", { name: "Spreader" })).toHaveAttribute("aria-selected", "true");
+    const paper = document.querySelector(".truck-cards-print-sheet");
+    expect(screen.getAllByTestId(/^truck-card-/).map((sheet) => sheet.dataset.testid)).toEqual(["truck-card-spreader", "truck-card-spreader"]);
+    expect(within(paper).getAllByTestId(/^truck-card-/)).toHaveLength(1);
+  });
+
+  it("names every amount, so a stacked row on a phone still says which tank it is for", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({ ok: true, json: async () => SAMPLE_PAYLOAD });
+    render(<TruckCardsSection />);
+    const [sheet] = await screen.findAllByTestId("truck-card-inventory");
+    const amounts = [...sheet.querySelectorAll("tbody tr:first-child td[data-label]")].map((cell) => [cell.dataset.label, cell.textContent]);
+    expect(amounts).toEqual([["1 gal", "1.5 fl oz"], ["4 gal", "6 fl oz"], ["100 gal", "150 fl oz"], ["Mix order", "liquid flowable sc"], ["Stock", "2 qt"]]);
+  });
+
+  it("keeps the sheets while it refreshes, and never shows old rates after a failed refresh", async () => {
+    let answer;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({ ok: true, json: async () => SAMPLE_PAYLOAD });
+    render(<TruckCardsSection />);
+    const refresh = await screen.findByRole("button", { name: "Refresh" });
+    fetchSpy.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(refresh);
+    expect(refresh).toBeDisabled();
+    expect(screen.getAllByText(/LESCO 10-0-22/).length).toBeGreaterThan(0);
+
+    await act(async () => answer({ ok: false, json: async () => ({ error: "Catalog is down" }) }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Catalog is down");
+    expect(screen.queryByText(/LESCO 10-0-22/)).not.toBeInTheDocument();
+
+    fetchSpy.mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Loading…");
+    expect(screen.queryByText(/LESCO 10-0-22/)).not.toBeInTheDocument();
+    await act(async () => answer({ ok: true, json: async () => SAMPLE_PAYLOAD }));
+    expect(screen.getAllByText(/LESCO 10-0-22/).length).toBeGreaterThan(0);
   });
 });
