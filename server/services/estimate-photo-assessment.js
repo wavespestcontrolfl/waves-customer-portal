@@ -160,7 +160,7 @@ function copyServable(link, estimate) {
   return String(link.address || '') === String(estimate.address || '') || sameHome(link.address, estimate.address);
 }
 
-async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRenderPass = false, regulatedSurface = false, knex = db } = {}) {
+async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRenderPass = false, regulatedSurface, knex = db } = {}) {
   if (!enabled() || isPdfRenderPass || regulatedSurface === true || !estimate?.id) return {};
   try {
     const link = await knex(TABLE).where({ estimate_id: estimate.id }).first();
