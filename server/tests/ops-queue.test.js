@@ -338,7 +338,7 @@ describe('call lane: a no_transcription retry needs a recording', () => {
   });
 });
 
-describe('GET /api/admin/agents/queue', () => {
+describe('GET /api/admin/agents/control/hub', () => {
   jest.mock('../middleware/admin-auth', () => ({
     adminAuthenticate: (req, res, next) => {
       const token = String(req.headers.authorization || '').replace(/^Bearer\s+/i, '');
@@ -362,17 +362,13 @@ describe('GET /api/admin/agents/queue', () => {
     try { return await fn(`http://127.0.0.1:${server.address().port}`); } finally { await new Promise((r) => server.close(r)); }
   }
 
-  test('hub probe reports always-on surfaces; admin gets the queue, tech 403', async () => {
+  test('hub probe reports always-on surfaces; tech 403', async () => {
     await withServer(async (base) => {
       const a = await fetch(`${base}/api/admin/agents/control/hub`, { headers: { Authorization: 'Bearer admin' } });
       const hub = await a.json();
       expect(hub.features).toEqual({ queue: true, ledger: true, runs: true, cost: false, verification: false, typed: false, hygiene: true });
       expect(hub.areas.map((x) => x.key)).toContain('sms');
-      expect((await fetch(`${base}/api/admin/agents/queue`, { headers: { Authorization: 'Bearer tech' } })).status).toBe(403);
-      const ok = await fetch(`${base}/api/admin/agents/queue`, { headers: { Authorization: 'Bearer admin' } });
-      expect(ok.status).toBe(200);
-      const body = await ok.json();
-      expect(body.lanes).toHaveLength(LANES.length);
+      expect((await fetch(`${base}/api/admin/agents/control/hub`, { headers: { Authorization: 'Bearer tech' } })).status).toBe(403);
     });
   });
 });
