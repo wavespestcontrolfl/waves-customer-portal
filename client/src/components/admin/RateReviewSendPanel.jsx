@@ -194,8 +194,8 @@ export default function RateReviewSendPanel({ batchKey, disabled = false, refres
           <p className="m-0">
             {view.counts.email} by email and {view.counts.sms} by text go out now. Each letter names the date its new rate
             starts: the first application, the first monthly charge or the prepaid renewal on or after that date. Every date
-            is at least 30 days from today (32 for a prepaid renewal). The 30 days count from delivery: a letter that goes
-            out later holds its rate change.
+            is at least 30 days from today (32 for a prepaid renewal). The notice counts from delivery: a letter delivered
+            with less notice holds its rate change.
           </p>
           <p className="m-0 text-ink-secondary">
             Held back and not sent: {plural(view.counts.suppressedLines, "line")}. If the list or the cost block changed
