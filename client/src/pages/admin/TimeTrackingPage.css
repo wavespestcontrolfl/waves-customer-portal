@@ -59,7 +59,7 @@ html.admin-app {
   color: var(--staff-text, #27272a);
 }
 
-/* Legacy inline-styled Staff tabs (Dashboard, Time, Roster, Legacy Docs).
+/* Legacy inline-styled Staff tabs (Time, Roster, Legacy Docs).
    Scoped strictly to .staff-legacy so modern Tailwind components/ui tabs
    (Payroll, Controlled Documents, Protocol Audit, Scoreboard, Pay Stubs)
    are never overridden by !important element rules. A part already drawn with

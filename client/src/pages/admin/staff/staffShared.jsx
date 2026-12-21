@@ -231,42 +231,19 @@ export function readStaffRole() {
   return readStaffProfile().role || null;
 }
 
-export function MiniStat({ label, value }) {
+const STAT_TONE = { warn: "text-warn-fg", alert: "text-alert-fg" };
+// Labelled numbers, each [label, value, tone?] with tone "warn" or "alert": three to a row on a
+// phone, more on wider screens.
+export function StatList({ stats }) {
   return (
-    <div style={{ textAlign: "center" }}>
-      {" "}
-      <div
-        style={{
-          fontSize: 14,
-          fontWeight: 700,
-          color: D.heading,
-          fontFamily: MONO,
-        }}
-      >
-        {value}
-      </div>{" "}
-      <div style={{ fontSize: 14, color: D.muted }}>{label}</div>{" "}
-    </div>
-  );
-}
-
-export function StatCard({ label, value, color }) {
-  return (
-    <div
-      style={{
-        ...sCard,
-        textAlign: "center",
-        borderLeft: `3px solid ${color}`,
-      }}
-    >
-      {" "}
-      <div style={{ fontSize: 20, fontWeight: 700, color, fontFamily: MONO }}>
-        {value}
-      </div>{" "}
-      <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-        {label}
-      </div>{" "}
-    </div>
+    <dl className="m-0 grid grid-cols-3 gap-x-4 gap-y-3 sm:grid-cols-[repeat(auto-fill,minmax(104px,1fr))]">
+      {stats.map(([label, value, tone]) => (
+        <div key={label} className="grid gap-0.5">
+          <dt className="text-ui-caption text-ink-secondary">{label}</dt>
+          <dd className={`m-0 u-nums font-semibold ${STAT_TONE[tone] || ""}`}>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -291,37 +268,5 @@ export function LoadFailedNotice({ children, onRetry }) {
         Retry
       </button>
     </div>
-  );
-}
-
-export function UtilRing({ pct, size = 32 }) {
-  const r = (size - 4) / 2;
-  const circ = 2 * Math.PI * r;
-  const filled = circ * (pct / 100);
-  const color = pct >= 70 ? D.green : pct >= 50 ? D.amber : D.red;
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-      {" "}
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={D.border}
-        strokeWidth={3}
-      />{" "}
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth={3}
-        strokeDasharray={`${filled} ${circ - filled}`}
-        strokeDashoffset={circ / 4}
-        strokeLinecap="round"
-        style={{ transition: "stroke-dasharray 0.5s" }}
-      />{" "}
-    </svg>
   );
 }

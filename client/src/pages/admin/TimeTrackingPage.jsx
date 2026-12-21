@@ -105,9 +105,10 @@ const AVAILABILITY_WORDS = {
   scoreboard: "Checking scoreboard availability…",
 };
 
-const LEGACY_TABS = new Set(["dashboard", "entries", "analytics", "team"]);
+const LEGACY_TABS = new Set(["entries", "analytics", "team"]);
 // The tabs drawn with the new admin parts, outside the legacy styles. Each takes what it needs of the same props.
 const MODERN_TABS = {
+  dashboard: DashboardTab,
   timesheet: TimesheetTab,
   approvals: ApprovalsTab,
   "protocol-audit": ProtocolAudit,
@@ -171,7 +172,6 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
 function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, setTab, mobileActionTarget }) {
   return (
     <div className="staff-legacy">
-      {tab === "dashboard" && <DashboardTab showToast={showToast} />}
       {tab === "entries" && <EntriesTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} mobileActionTarget={mobileActionTarget} />}
       {tab === "analytics" && <AnalyticsTab />}
       {tab === "team" && (
