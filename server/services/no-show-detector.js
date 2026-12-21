@@ -989,7 +989,6 @@ function seriesTold(move, anchorStopPartner) {
 
 function seriesAfterDateOf(occurrence) {
   const raw = occurrence?.after?.scheduled_date;
-  if (typeof raw !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw)) return null;
   return validDateOnly(raw) ? raw : null;
 }
 
