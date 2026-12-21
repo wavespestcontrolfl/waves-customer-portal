@@ -126,6 +126,10 @@ it("scrolls the view row back to Templates when an Issues link opens a template"
   render(<EmailTemplatesPanelV2 />);
   await screen.findByDisplayValue("Subject A");
   const row = screen.getByRole("navigation", { name: "Email template views" });
+  // The views are plain section words, not yellow action buttons.
+  expect(row).toHaveClass("ui-workspace-subnav");
+  expect(within(row).getByRole("button", { name: "Issues" })).toHaveClass("ui-workspace-nav-action");
+  expect(within(row).getByRole("button", { name: "Issues" })).not.toHaveClass("ui-btn-primary");
   fireEvent.click(within(row).getByRole("button", { name: "Issues" }));
   expect(within(row).getByRole("button", { name: "Issues" })).toHaveAttribute("aria-current", "page");
   // A phone-width row swiped to its far end: Templates sits left of the part in view.

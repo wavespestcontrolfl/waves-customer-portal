@@ -146,6 +146,8 @@ const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
 const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
+// These panels draw the Messages header themselves, with their sections as its second row.
+const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates"]);
 const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
 const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
 const Customer360ProfileV2 = lazyPanel(
@@ -4808,7 +4810,7 @@ export default function CommunicationsPageV2() {
           <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
       </div>}
-      {activeTab !== "email" && <AdminCommandHeader {...navigation} />}
+      {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
@@ -4817,7 +4819,7 @@ export default function CommunicationsPageV2() {
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
         {activeTab === "templates" && <SmsTemplatesTabV2 />}
-        {activeTab === "email_templates" && <EmailTemplatesPanelV2 mobileActionTarget={mobileActionSlot} routeHash={location.hash} />}
+        {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>
     </div>

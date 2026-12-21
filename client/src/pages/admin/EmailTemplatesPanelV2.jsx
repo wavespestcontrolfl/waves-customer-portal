@@ -18,8 +18,7 @@ import {
   cn,
   SearchInput,
 } from "../../components/ui";
-import { SectionCreateButton } from "../../components/admin/AdminMobileActionSlot";
-import AdminSectionNav from "../../components/admin/AdminSectionNav";
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 
 // Templates whose preview reports first-visit audience eligibility for an appointment.
 const AUDIENCE_PREVIEW_TEMPLATE_KEYS = ["app_intro"];
@@ -278,8 +277,8 @@ function SendHistoryPanel({ messages, loading }) {
   );
 }
 
-// The five views. The row slides on a phone; the shared section row keeps the picked view in sight
-// when a link elsewhere switches it, and when the screen turns or resizes.
+// The five views: the second row of the Messages header, plain words with the picked one underlined.
+// The row slides on a phone and keeps the picked view in sight when a link elsewhere switches it.
 const TEMPLATE_VIEWS = [
   { key: "templates", label: "Templates" },
   { key: "history", label: "Send History" },
@@ -1174,7 +1173,7 @@ function BlockEditor({ blocks, onChange, variables }) {
   );
 }
 
-export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash }) {
+export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
   const [activeView, setActiveView] = useState("templates");
   const [templates, setTemplates] = useState([]);
   const { ask, dialog } = useAdminDialogs(templates);
@@ -1798,28 +1797,23 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
     }
   };
 
+  // The page header, drawn here as on the Email tab, so it stays in place while the templates load.
+  const header = (
+    <AdminCommandHeader {...navigation}
+      secondarySections={TEMPLATE_VIEWS} secondaryActiveKey={activeView} onSecondaryChange={setActiveView}
+      secondaryAriaLabel="Email template views"
+      action={{ key: "new-template", label: "New Template", onClick: () => { setActiveView("templates"); setNewTemplateOpen(true); } }} />
+  );
+
   if (loading) {
-    return <div className="p-8 text-center text-14 text-ink-secondary">Loading email templates…</div>;
+    return <>{header}<div className="p-8 text-center text-14 text-ink-secondary">Loading email templates…</div></>;
   }
 
   return (
+    <>
+    {header}
     <div className="space-y-4">
       {dialog}
-      <div className="flex items-center gap-2">
-        <AdminSectionNav workspace items={TEMPLATE_VIEWS} active={activeView} label="Email template views" className="u-scroll-strip -m-1 flex min-w-0 flex-1 gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-          {TEMPLATE_VIEWS.map(({ key, label }) => (
-            <Button key={key} aria-current={activeView === key ? "page" : undefined} onClick={() => setActiveView(key)}>{label}</Button>
-          ))}
-        </AdminSectionNav>
-        <SectionCreateButton target={mobileActionTarget}
-          onClick={() => {
-            setActiveView("templates");
-            setNewTemplateOpen(true);
-          }}
-        >
-          New Template
-        </SectionCreateButton>
-      </div>
 
       {toast && <ActionFeedback error={TOAST_ERROR.test(toast)}>{toast}</ActionFeedback>}
       {readErrors[activeView] && <ActionFeedback error onRetry={busy ? undefined : refreshReadView}>{readErrors[activeView]}</ActionFeedback>}
@@ -2139,5 +2133,6 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
         </>
       )}
     </div>
+    </>
   );
 }
