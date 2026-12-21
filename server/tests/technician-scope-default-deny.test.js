@@ -62,6 +62,10 @@ describe('matcher', () => {
     ['GET', '/api/admin/schedule/week', true],
     ['POST', '/api/admin/schedule/11111111-2222-4333-8444-555555555555/update-details', true],
     ['GET', '/api/admin/kb', true],
+    // Schedule > Reports, every customer's past reports, read-only (owner 2026-12-20).
+    ['GET', '/api/admin/report-archive', true],
+    ['POST', '/api/admin/report-archive', false],
+    ['GET', '/api/admin/report-archive/anything', false],
     // /knowledge/queries matches the read pattern but the route itself is requireAdmin.
     ['GET', '/api/admin/kb/11111111-2222-4333-8444-555555555555', true],
     ['POST', '/api/admin/kb', false],

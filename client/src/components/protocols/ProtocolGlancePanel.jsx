@@ -476,7 +476,7 @@ function ProgramReference({ searchParams = null, initialProgram = null, initialV
   const trackData = state.selectedKey ? state.programCache.get(state.selectedKey) : null;
   const searchHits = useMemo(() => (query.trim() && !searchDismissed ? searchEntryMatches(state.programCache, state.catalogItems, query.trim().toLowerCase()) : []), [query, searchDismissed, state.programCache, state.catalogItems]);
   return (
-    <div className="protocol-glance-root space-y-4 font-sans text-[14px]">
+    <div className="protocol-glance-root space-y-4 text-[14px]">
       <SearchBox admin={Boolean(searchParams)} query={query} onChange={updateQuery} hits={searchHits} dismissed={searchDismissed} showResults={!state.loadingCatalog && !state.catalogError} onPick={(hit) => { setSearchDismissed(true); state.loadProgramKey(hit.key, { isLawn: state.lawnKeySet.has(hit.key), targetVisitIdx: hit.monthNum ? null : hit.visitIdx, targetMonth: hit.monthNum }); }} />
       <CatalogBody state={state} trackData={trackData} />
     </div>

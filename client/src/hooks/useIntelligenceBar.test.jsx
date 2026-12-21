@@ -62,6 +62,17 @@ it('the isolated Agent Estimate hook does not load platform task history', async
   expect(fetch.mock.calls.some(([url]) => url.includes('/tasks'))).toBe(false);
 });
 
+it('a technician, refused saved requests, sees no saved requests section and no error', async () => {
+  vi.stubGlobal('fetch', vi.fn(url => Promise.resolve(url.includes('/tasks?')
+    ? { ok: false, status: 403, json: async () => ({ error: 'Admin access required' }) }
+    : { ok: true, json: async () => ({ actions: [] }) })));
+  const { result } = renderHook(() => useIntelligenceBar({ context: 'dispatch' }));
+  await act(async () => {});
+  expect(fetch.mock.calls.some(([url]) => url.includes('/tasks?'))).toBe(true);
+  expect(result.current.tasksAvailable).toBe(false);
+  expect(result.current.taskHistoryError).toBeNull();
+});
+
 it('a delayed history probe survives a concurrent failed query', async () => {
   let settleHistory;
   vi.stubGlobal('fetch', vi.fn(url => url.includes('/tasks?') ? new Promise(resolve => { settleHistory = resolve; })

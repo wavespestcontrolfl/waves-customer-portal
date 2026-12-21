@@ -780,7 +780,7 @@ function MobileDayEntry({ entry, inlineVisit, compactDay, dateStr, statusById, r
       <AppointmentRow
         inlineVisit={inlineVisit?.stop === svc ? inlineVisit : null}
         dayCard={compactDay}
-        compact={compactDay && canAssign && onOpenStopMenu && compactDayStop(svc, dateStr)}
+        compact={compactDay && onOpenStopMenu && compactDayStop(svc, dateStr)}
         service={svc} onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onProtocol={onProtocol}
         onViewAudit={onViewAudit} onMessage={onMessage} owesCompletion={owesCompletion}
         technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}

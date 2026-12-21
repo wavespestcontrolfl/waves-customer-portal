@@ -5,7 +5,7 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { etDateString, addETDays } from '../../lib/timezone';
-import RouteFocus, { PendingDayControls, selectRouteFocus } from './RouteFocus';
+import RouteFocus, { PendingDayControls, selectRouteFocus, selectRouteLayout } from './RouteFocus';
 
 const TODAY = etDateString(new Date());
 const YESTERDAY = etDateString(addETDays(new Date(), -1));
@@ -138,6 +138,12 @@ describe('RouteFocus selection rules', () => {
     });
     expect(unassigned).toBeNull();
   });
+});
+
+// Owner 2026-12-19: the technician's screens mirror the office's.
+it.each(['admin', 'technician'])('puts the first visit of the phone day inline for %s', (verifiedRole) => {
+  const stop = { ...BASE_STOP, status: 'confirmed', technicianName: 'Taylor Sample', scheduledDate: TODAY };
+  expect(selectRouteLayout({ ...BASE_PROPS, verifiedRole, compactDay: true, services: [stop] }).inlineVisit?.stop).toBe(stop);
 });
 
 describe('RouteFocus access rendering and action callbacks', () => {
