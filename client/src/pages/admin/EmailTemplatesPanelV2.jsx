@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1184,6 +1185,7 @@ function BlockEditor({ blocks, onChange, variables }) {
 export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash }) {
   const [activeView, setActiveView] = useState("templates");
   const [templates, setTemplates] = useState([]);
+  const { ask, dialog } = useAdminDialogs(templates);
   const [groups, setGroups] = useState([]);
   const [selectedKey, setSelectedKey] = useState(null);
   const [filter, setFilter] = useState("service");
@@ -1658,13 +1660,14 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
 
   const deleteTemplate = async (template) => {
     if (!template?.template_key) return;
-    if (!window.confirm("Delete this email template? This can't be undone.")) return;
+    const message = `Delete the email template “${template.name || template.template_key}”? This can't be undone.`;
+    if (!(await ask(message, { confirmLabel: "Delete template" }))) return;
     setBusy(true);
     setToast("");
     try {
       await adminFetch(`/admin/email-templates/${template.template_key}`, { method: "DELETE" });
       setTemplates((prev) => prev.filter((row) => row.template_key !== template.template_key));
-      if (selectedKey === template.template_key) {
+      if (selectedKeyRef.current === template.template_key) {
         setSelectedKey(null);
         setDetail(null);
       }
@@ -1812,6 +1815,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
 
   return (
     <div className="space-y-4">
+      {dialog}
       <div className="flex gap-2 flex-wrap">
         <Button
           variant="secondary" aria-pressed={activeView === "templates"}
