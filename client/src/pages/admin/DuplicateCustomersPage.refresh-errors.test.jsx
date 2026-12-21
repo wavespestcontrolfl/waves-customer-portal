@@ -106,6 +106,10 @@ it("retains loaded merge history on a failed secondary poll and accepts a later 
   });
   render(<MemoryRouter><DuplicateCustomersPage /></MemoryRouter>);
   expect(await screen.findByRole("button", { name: "Undo merge" })).toBeInTheDocument();
+  // The kept customer's name opens the record on its card and in the merge list: a 44 px phone tap target.
+  const keptLinks = screen.getAllByRole("link", { name: "Kept Customer" });
+  expect(keptLinks).toHaveLength(2);
+  for (const link of keptLinks) expect(link).toHaveClass("inline-flex", "min-h-11");
   journalMode = "failed";
   await act(async () => refresh.callback());
   expect(screen.getByText("No duplicate customers pending review.")).toBeInTheDocument();

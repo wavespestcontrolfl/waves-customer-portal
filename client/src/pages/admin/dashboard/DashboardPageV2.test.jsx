@@ -714,7 +714,7 @@ describe("DashboardPageV2 sections", () => {
         .find((text) => text.startsWith(label) && text.includes("—"));
       expect(tile, label).toMatch(/unavailable$/);
     }
-    expect(screen.getAllByText("card balance not counted")).toHaveLength(2);
+    expect(screen.getAllByText(/ · card balance not counted$/)).toHaveLength(2);
     expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
   }, 30000);
 
