@@ -124,6 +124,7 @@ html.admin-app[data-admin-theme="dark"] .staff-inbox-sms {
 }
 .phone-sms-heading span:first-child { font-size: 14px; font-weight: 500; color: var(--inbox-accent); }
 .admin-shell-v2 .phone-inbox-list .staff-inbox-row { padding: 6px 10px; gap: 8px; }
+.phone-inbox-list .staff-inbox-row button[title="Open customer profile"] { min-height: 44px; min-width: 44px; }
 .phone-inbox-list .staff-inbox-row button[aria-label^="Mark "] { border-radius: 9px; color: var(--inbox-ink); border-color: var(--inbox-line); }
 @media (max-width: 359px) {
   .staff-inbox-sms .phone-sms-search { gap: 5px; padding: 0 7px; }
