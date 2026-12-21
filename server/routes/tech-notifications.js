@@ -154,7 +154,8 @@ router.get('/', async (req, res, next) => {
     // rescue what the server never returned (codex P2 round 8). Its OWN
     // bucket, ahead of every other fresh row (codex P2 round 17).
     const rows = await q
-      .orderByRaw("CASE WHEN type = 'follow_through_tracking' THEN 0 WHEN type LIKE 'visit\\_%' OR type IN ('tech_line_sms', 'customer_visit_photos') THEN 4 WHEN type = 'storm_watch_alert' THEN 3 WHEN type = 'weather_safety_advisory' THEN 3 WHEN created_at >= now() - interval '6 hours' THEN 2 ELSE 4 END")
+      .whereRaw("(type NOT IN ('scoreboard_win', 'tech_win') OR created_at >= now() - interval '96 hours')")
+      .orderByRaw("CASE WHEN type = 'follow_through_tracking' THEN 0 WHEN type LIKE 'visit\\_%' OR type IN ('tech_line_sms', 'customer_visit_photos') THEN 4 WHEN type IN ('scoreboard_win', 'tech_win') THEN 5 WHEN type = 'storm_watch_alert' THEN 3 WHEN type = 'weather_safety_advisory' THEN 3 WHEN created_at >= now() - interval '6 hours' THEN 2 ELSE 4 END")
       // Stage 2 before stage 1 INSIDE the tracking bucket, before the limit
       // truncates: a tech with more than 20 undismissed tracking cards would
       // otherwise lose an older critical arrival check behind 20 newer
@@ -165,6 +166,9 @@ router.get('/', async (req, res, next) => {
       .limit(20);
     let parsed = await refreshVisitCards(rows.map(parseRow), db);
     if (photoAlerts.isEnabled()) parsed = await photoAlerts.refreshPhotoCardDates(parsed, db);
+    if (parsed.some((row) => ['scoreboard_win', 'tech_win'].includes(row.type))) {
+      parsed = await require('../services/tech-win-alerts').filterWinCards(db, req.technicianId, parsed);
+    }
     parsed = parsed.map((row) => sanitizeNotificationForRole(row, req));
     res.json({ notifications: parsed });
   } catch (err) { next(err); }

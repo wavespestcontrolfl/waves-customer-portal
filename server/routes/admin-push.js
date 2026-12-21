@@ -301,7 +301,9 @@ router.get('/subscription-status', async (req, res, next) => {
 // A technician receives (and so can mute) only the alert types the registry
 // marks techVisible; the Push Settings page lists nothing else for a technician
 // login (owner 2026-11-04). An admin sees every type, as before.
-const techMayMute = (key) => TRIGGER_REGISTRY?.[key]?.techVisible === true;
+// Personal delivery only. Never register these with the shared admin broadcast dispatcher.
+const WIN_PREFERENCE = { key: 'tech_wins', label: 'Sales, reviews and commissions', group: 'Scoreboard', priority: 'low' };
+const techMayMute = (key) => key === WIN_PREFERENCE.key || TRIGGER_REGISTRY?.[key]?.techVisible === true;
 
 function rowUpdatedAtMs(row) {
   if (!row?.updated_at) return 0;
@@ -348,6 +350,7 @@ router.get('/preferences', async (req, res, next) => {
       .filter((t) => !t.ownerOnly || ownerAccess);
     const triggers = req.techRole === 'admin' ? visibleTriggers : visibleTriggers.filter((t) => techMayMute(t.key));
 
+    if (req.techRole === 'technician') triggers.push(WIN_PREFERENCE);
     const rows = await readAdminPreferencesRows(adminUserId);
 
     const byKey = new Map(rows.map((r) => [r.trigger_key, r]));

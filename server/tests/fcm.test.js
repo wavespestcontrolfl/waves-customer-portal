@@ -1,6 +1,10 @@
 const { buildFcmMessage, classifyFcmResponse } = require('../services/fcm');
 
 describe('buildFcmMessage', () => {
+  test('a silent staff banner does not request the default sound', () => {
+    expect(buildFcmMessage('tok', { silent: true }).message.android.notification).not.toHaveProperty('sound');
+  });
+
   test('maps title/body into notification and extra keys into string data', () => {
     const m = buildFcmMessage('tok123', {
       title: 'Visit complete', body: 'Your report is ready', url: '/reports/123', badge: 2,

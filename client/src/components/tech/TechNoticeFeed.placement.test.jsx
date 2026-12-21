@@ -45,6 +45,37 @@ describe('TechNoticeFeed placement', () => {
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
+  it('keeps a private milestone dismissible while the scoreboard is off', async () => {
+    const calls = stubFeed([n('w', 'tech_win', { headline: 'Google review credited', scoreboard: false })]);
+    mount({ placement: 'page' });
+    const card = await screen.findByRole('article', { name: 'Google review credited' });
+    expect(within(card).queryByRole('link')).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Got it' }));
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/w/dismiss'))).toBe(true);
+    expect(card).not.toBeInTheDocument();
+  });
+
+  it('shows one milestone at a time, including when several arrive together', async () => {
+    stubFeed([n('a', 'tech_win', { headline: 'Review credited' }), n('b', 'scoreboard_win', { headline: 'Tier reached' })]);
+    mount({ placement: 'page' });
+    await screen.findByTestId('notice-stack');
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('1 more notice');
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.queryByTestId('visit-notice-more')).toBeNull();
+  });
+
+  it('puts customer texts and visits ahead of a milestone and links to the live scoreboard', async () => {
+    stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true }), FEED[3], FEED[0]]);
+    mount({ placement: 'page' });
+    await screen.findByTestId('tech-line-text');
+    expect(screen.getByTestId('visit-notice')).toBeInTheDocument();
+    expect(screen.queryByText('Estimate accepted')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('visit-notice')).getByRole('button', { name: 'Got it' }));
+    expect(await screen.findByRole('link', { name: 'View scoreboard' })).toHaveAttribute('href', '/admin/timetracking?tab=scoreboard');
+  });
+
   it('Today overview: every card renders in the page flow (no overlay), with the caps and summary lines', async () => {
     stubFeed(FEED);
     mount({ placement: 'page' });

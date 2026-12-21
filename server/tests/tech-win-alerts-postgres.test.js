@@ -1,0 +1,207 @@
+'use strict';
+
+const SKIP = !process.env.DATABASE_URL;
+const knex = require('knex');
+const { randomUUID } = require('node:crypto');
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/push-notifications', () => ({ sendToAdminUser: jest.fn() }));
+jest.mock('../services/logger', () => ({ warn: jest.fn(), info: jest.fn(), error: jest.fn() }));
+const { LADDER_TIERS, SERVICE_RATE_CAPS_BPS } = require('../services/dynamic-sales-ladder');
+const { readWinSources } = require('../services/tech-win-sources');
+const { dispatchTechWins, filterWinCards } = require('../services/tech-win-alerts');
+const { etDateString } = require('../utils/datetime-et');
+const log = require('../services/logger');
+
+(SKIP ? describe.skip : describe)('private win delivery with real PostgreSQL and synthetic staff', () => {
+  let db, conn, push;
+  const id = randomUUID(), other = randomUUID(), customer = randomUUID();
+  const now = new Date('2027-01-11T16:00:00Z'), yesterday = new Date('2027-01-10T16:00:00Z');
+  const old = new Date('2026-12-01T16:00:00Z');
+  const gate = process.env.GATE_TECH_REWARDS_SCOREBOARD;
+  const sweep = (at = now) => dispatchTechWins({ conn, clock: () => at, push });
+  const cards = () => conn('tech_notifications').whereNull('dismissed_at');
+  const sources = () => readWinSources(conn, id, yesterday, now);
+  const estimate = (patch = {}) => ({
+    id: randomUUID(), status: 'accepted', sold_by_technician_id: id, sold_by_set_at: yesterday,
+    accepted_at: now, customer_id: customer, ...patch,
+  });
+  const addSale = async (patch = {}) => {
+    const sale = estimate(patch);
+    await conn('estimates').insert(sale);
+    return sale.id;
+  };
+
+  beforeAll(() => { db = knex({ client: 'pg', connection: process.env.DATABASE_URL }); });
+  afterAll(async () => {
+    if (gate === undefined) delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
+    else process.env.GATE_TECH_REWARDS_SCOREBOARD = gate;
+    await db.destroy();
+  });
+  beforeEach(async () => {
+    delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
+    jest.clearAllMocks();
+    push = { sendToAdminUser: jest.fn(async () => []) };
+    conn = await db.transaction();
+    await conn.raw(`
+      create temp table technicians(id uuid, role text, employment_type text, employment_status text, field_dispatchable boolean);
+      create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
+      create temp table scheduled_services(id serial, technician_id uuid, status text, track_state text);
+      create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean);
+      create temp table tech_notifications(id uuid default gen_random_uuid(), technician_id uuid, type text, payload jsonb, message text, dedupe_key varchar(160) unique, created_at timestamptz default '2027-01-11T16:00:00Z', dismissed_at timestamptz);
+      create temp table estimates(id uuid, customer_id uuid, sold_by_technician_id uuid, sold_by_set_at timestamptz, status text, accepted_at timestamptz, archived_at timestamptz);
+      create temp table commission_plan_events(estimate_id uuid, technician_id uuid, customer_id uuid, quality_floor_applied boolean, is_recurring boolean, cancelled_on date, service_category text, locked_rate_bps int, ladder_tier text, created_at timestamptz);
+      create temp table review_incentive_payouts(technician_id uuid, customer_id uuid, google_review_id uuid, source text, amount_cents int, status text, earned_at timestamptz, created_at timestamptz);
+      create temp table google_reviews(id uuid, customer_id uuid, missing_since timestamptz, link_source text, star_rating int);
+      create temp table payroll_pay_lines(technician_id uuid, source_type text, kind text, check_id uuid, amount_cents int, status text);
+      create temp table payroll_checks(id uuid, run_id uuid, technician_id uuid, commission_cents int, status text, pay_date date);
+      create temp table payroll_runs(id uuid, status text, finalized_at timestamptz);
+    `);
+    await conn('technicians').insert({ id, role: 'technician', employment_type: 'w2', employment_status: 'active', field_dispatchable: true });
+    await conn('time_entries').insert({ technician_id: id, entry_type: 'shift', status: 'active' });
+  });
+  afterEach(async () => { await conn?.rollback(); });
+
+  test('an estimate must belong to this seller before acceptance, independent of route assignment', async () => {
+    const good = await addSale();
+    await conn('estimates').insert([
+      estimate({ sold_by_technician_id: other }), estimate({ sold_by_technician_id: null }),
+      estimate({ sold_by_set_at: now, accepted_at: yesterday }), estimate({ archived_at: now }),
+      estimate({ status: 'declined' }), estimate({ accepted_at: old }), estimate({ sold_by_set_at: null }),
+    ]);
+    expect(await sources()).toEqual([{ kind: 'estimate', sourceId: good, at: now }]);
+    await sweep();
+    await sweep();
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(await cards()).toHaveLength(1);
+    expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
+    const [to, banner, { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
+    expect(to).toBe(id);
+    expect(banner).toMatchObject({ title: 'Estimate accepted', url: '/admin/today', ephemeral: true });
+    expect(JSON.stringify(banner)).not.toMatch(new RegExp(`[$%]|${customer}|${id}|${good}`));
+    const view = await filterWinCards(conn, id, await cards(), now);
+    expect(view[0].payload.scoreboard).toBe(false);
+    expect(JSON.stringify(view)).not.toContain(good);
+    expect(await beforeHandoff()).toBe(true);
+    await conn('estimates').where({ id: good }).update({ sold_by_technician_id: other });
+    expect(await beforeHandoff()).toBe(false);
+    expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
+  });
+
+  test('positive review credit stays matched, no five-star assumption, missing and revoked reviews disappear', async () => {
+    const reviewId = randomUUID();
+    await conn('google_reviews').insert({ id: reviewId, customer_id: customer, link_source: 'manual', star_rating: 4 });
+    expect(await sources()).toEqual([]);
+    const credit = { technician_id: id, google_review_id: reviewId, customer_id: customer, source: 'google_review', amount_cents: 1500, status: 'earned', earned_at: now, created_at: now };
+    await conn('review_incentive_payouts').insert([credit, credit]);
+    await sweep();
+    expect(await cards()).toHaveLength(1);
+    expect(push.sendToAdminUser.mock.calls[0][1].title).toBe('Google review credited');
+    await conn('google_reviews').update({ missing_since: now });
+    expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
+    await conn('google_reviews').update({ missing_since: null, link_source: 'click_auto' });
+    expect(await sources()).toEqual([]);
+    await conn('google_reviews').update({ link_source: 'manual' });
+    await conn('review_incentive_payouts').update({ status: 'voided' });
+    expect(await sources()).toEqual([]);
+  });
+
+  test('only first genuine higher recurring tier, never a quality cap, cancellation or flat plan', async () => {
+    const tier = LADDER_TIERS[1];
+    const plan = { estimate_id: await addSale(), technician_id: id, customer_id: customer, is_recurring: true, service_category: 'pest', quality_floor_applied: false, locked_rate_bps: tier.rateBps, ladder_tier: tier.key, created_at: now };
+    await conn('commission_plan_events').insert(plan);
+    expect((await sources()).map((e) => e.kind)).toEqual(['tier', 'estimate']);
+    await conn('commission_plan_events').update({ service_category: 'lawn' });
+    expect((await sources()).map((e) => e.kind)).toEqual(
+      tier.rateBps <= SERVICE_RATE_CAPS_BPS.lawn ? ['tier', 'estimate'] : ['estimate']);
+    await conn('commission_plan_events').update({ service_category: 'unknown' });
+    expect((await sources()).map((e) => e.kind)).toEqual(['estimate']);
+    for (const change of [{ is_recurring: false }, { quality_floor_applied: true }, { cancelled_on: '2027-01-11' }, { service_category: 'commercial' }, { locked_rate_bps: 1 }]) {
+      await conn('commission_plan_events').update({ ...plan, cancelled_on: null, ...change });
+      expect((await sources()).map((e) => e.kind)).toEqual(['estimate']);
+    }
+    await conn('commission_plan_events').update(plan);
+    await conn('commission_plan_events').insert({ ...plan, estimate_id: randomUUID(), created_at: old });
+    expect((await sources()).map((e) => e.kind)).toEqual(['estimate']);
+  });
+
+  test('one notice per finalized check, only on payday, no drafts, voids or manual lines', async () => {
+    const check = randomUUID(), run = randomUUID();
+    await conn('payroll_runs').insert({ id: run, finalized_at: yesterday, status: 'finalized' });
+    await conn('payroll_checks').insert({ id: check, run_id: run, technician_id: id, status: 'finalized', commission_cents: 3500, pay_date: '2027-01-12' });
+    const line = { technician_id: id, kind: 'commission', check_id: check, status: 'paid', amount_cents: 1750, source_type: 'commission_payment' };
+    await conn('payroll_pay_lines').insert([line, line]);
+    expect(await sources()).toEqual([]);
+    await conn('payroll_checks').update({ pay_date: etDateString(now) });
+    expect((await sources()).map((e) => e.kind)).toEqual(['commission']);
+    await conn('payroll_pay_lines').update({ source_type: null });
+    expect(await sources()).toEqual([]);
+    await conn('payroll_pay_lines').update(line);
+    for (const status of ['voided', 'draft']) {
+      await conn('payroll_runs').update({ status });
+      expect(await sources()).toEqual([]);
+    }
+  });
+
+  test('defer while busy, driving, off duty, at night or on break, then recheck before provider handoff', async () => {
+    await addSale();
+    await sweep(new Date('2027-01-12T01:00:00Z'));
+    await conn('time_entries').update({ status: 'closed' });
+    await sweep();
+    await conn('time_entries').update({ status: 'active' });
+    for (const entry_type of ['drive', 'break', 'job']) {
+      await conn('time_entries').insert({ technician_id: id, entry_type, status: 'active' });
+      await sweep();
+      await conn('time_entries').where({ entry_type }).del();
+    }
+    await conn('scheduled_services').insert({ technician_id: id, status: 'en_route' });
+    await sweep();
+    await conn('scheduled_services').update({ status: 'scheduled', track_state: 'en_route' });
+    await sweep();
+    expect(await cards()).toHaveLength(0);
+    await conn('scheduled_services').update({ status: 'completed', track_state: 'complete' });
+    process.env.GATE_TECH_REWARDS_SCOREBOARD = 'true';
+    await sweep();
+    expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
+    const [, banner, { beforeHandoff }] = push.sendToAdminUser.mock.calls[0];
+    expect(banner.url).toBe('/admin/timetracking?tab=scoreboard');
+    await conn('time_entries').update({ status: 'closed' });
+    expect(await beforeHandoff()).toBe(false);
+    await conn('time_entries').update({ status: 'active' });
+    await conn('technicians').update({ employment_status: 'inactive' });
+    expect(await beforeHandoff()).toBe(false);
+  });
+
+  test('a failed verification drops wins without hiding safety or customer messages', async () => {
+    const otherCards = [{ type: 'tech_line_sms' }, { type: 'weather_safety_advisory' }];
+    const broken = () => { throw new Error('temporary outage'); };
+    expect(await filterWinCards(broken, id, [{ type: 'tech_win' }, ...otherCards], now)).toEqual(otherCards);
+  });
+
+  test('shared cap, grouped pushes and durable additional cards', async () => {
+    await conn('tech_notifications').insert({ technician_id: id, type: 'scoreboard_thu_recap' });
+    await addSale();
+    await addSale();
+    await sweep();
+    await addSale();
+    await sweep();
+    expect(await cards()).toHaveLength(4);
+    expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
+    expect(log.warn).not.toHaveBeenCalled();
+  });
+
+  test('honor mute and sound, never retry a failed banner or fall back to SMS', async () => {
+    await conn('notification_preferences').insert({ admin_user_id: id, trigger_key: 'tech_wins', push_enabled: false, sound_enabled: false, bell_enabled: true });
+    await addSale();
+    await sweep();
+    expect(await cards()).toHaveLength(1);
+    expect(push.sendToAdminUser).not.toHaveBeenCalled();
+    await conn('notification_preferences').update({ push_enabled: true, bell_enabled: false });
+    await addSale();
+    push.sendToAdminUser.mockRejectedValueOnce(new Error('offline'));
+    await sweep();
+    await sweep();
+    expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
+    expect(push.sendToAdminUser.mock.calls[0][1].silent).toBe(true);
+    expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
+  });
+});

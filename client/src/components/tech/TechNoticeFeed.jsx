@@ -108,7 +108,8 @@ const timedNoticeKey = (n) => {
     : '';
   return cats ? `${base}:${cats}` : base;
 };
-const KEPT_TYPES = new Set([...VISIT_TYPES, ...TEXT_TYPES, ...TRACKING_TYPES, ...NUDGE_TYPES, ...PHOTO_TYPES, ...WATERING_NOTE_TYPES]);
+const WIN_TYPES = new Set(['tech_win', 'scoreboard_win']);
+const KEPT_TYPES = new Set([...WIN_TYPES, ...VISIT_TYPES, ...TEXT_TYPES, ...TRACKING_TYPES, ...NUDGE_TYPES, ...PHOTO_TYPES, ...WATERING_NOTE_TYPES]);
 // Waves Admin look: ink and stone, amber for a warning, red only where the
 // notice is a genuine alert (a cancelled visit, a late arrival check).
 const VISIT_ACCENT = {
@@ -156,7 +157,7 @@ async function apiGet(path) {
 
 function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replyStates) {
   const listed = new Set(notifications.map((n) => n.id));
-  const refreshedCards = new Map(notifications.filter((n) => PHOTO_TYPES.has(n.type) || VISIT_TYPES.has(n.type)).map((n) => [n.id, n]));
+  const refreshedCards = new Map(notifications.filter((n) => WIN_TYPES.has(n.type) || PHOTO_TYPES.has(n.type) || VISIT_TYPES.has(n.type)).map((n) => [n.id, n]));
   const gone = prev.filter((n) => !listed.has(n.id) && !replyStates.has(n.id));
   gone.forEach((n) => { seenIds.delete(n.id); seenAt.delete(n.id); });
   let refreshed = false;
@@ -283,11 +284,15 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     // sort before this, and both buckets share MAX_VISIT_CARDS (codex P1).
     const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : 0);
     const visitsRanked = [...visitCards].sort((a, b) => {
+      // A win never displaces a customer text, route change or safety warning.
+      if (WIN_TYPES.has(a.type) !== WIN_TYPES.has(b.type)) return WIN_TYPES.has(a.type) ? 1 : -1;
       const tierDiff = trackingTier(b) - trackingTier(a);
       if (tierDiff !== 0) return tierDiff;
       return new Date(b.created_at || 0) - new Date(a.created_at || 0);
     });
-    const shownVisits = visitsRanked.slice(0, MAX_VISIT_CARDS);
+    // One milestone at a time keeps the route in view on small screens.
+    const shownVisits = visitsRanked.slice(0, MAX_VISIT_CARDS)
+      .filter((n, i) => i === 0 || !WIN_TYPES.has(n.type) || !WIN_TYPES.has(visitsRanked[i - 1].type));
     // A text card with an open Reply stays on screen beside the capped cards:
     // newer cards must not unmount its compose box and lose the draft or a
     // send in flight (pre-push audit P1).
@@ -384,6 +389,9 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
           )}
           {TRACKING_TYPES.has(n.type) && (
             <TrackingCard n={n} onDismiss={() => dismissVisitCard(n.id)} resolveActions={resolveTrackingActions} />
+          )}
+          {WIN_TYPES.has(n.type) && (
+            <WinCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
           )}
           {NUDGE_TYPES.has(n.type) && (
             <OpenVisitsCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
@@ -792,6 +800,31 @@ function MissedTimeReportControl({ workDate }) {
         <button type="button" disabled={sending} onClick={() => setOpen(false)} style={btnSecondary}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+function WinCard({ n, onDismiss }) {
+  const { headline, scoreboard } = n.payload || {};
+  return (
+    <article aria-label={headline} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+      padding: 14, borderRadius: 14, background: '#1b2c5b', color: '#fff' }}>
+      <div style={{ flex: '1 1 270px', minWidth: 0 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="#ffd700" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <path d="M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a6 6 0 0 0 5 6m11-7h4v1a6 6 0 0 1-5 6M12 14v5m-5 2h10m-8 0 1-2h4l1 2"/>
+          </svg>
+          <strong style={{ fontSize: 17, lineHeight: 1.25, overflowWrap: 'anywhere' }}>{headline}</strong>
+        </div>
+        <p style={{ fontSize: 15, lineHeight: 1.4, margin: '6px 0 0', color: '#f0f6ff' }}>{n.message}</p>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap', gap: 10 }}>
+        {scoreboard && <Link to="/admin/timetracking?tab=scoreboard" style={{ background: '#ffd700', color: '#1b2c5b',
+          padding: '0 12px', borderRadius: 9, display: 'flex', alignItems: 'center', minHeight: 46, fontWeight: 700, fontSize: 15 }}>View scoreboard</Link>}
+        <button type="button" onClick={onDismiss} style={{ minHeight: 46, padding: '0 14px', fontSize: 15, fontWeight: 700,
+          color: scoreboard ? 'white' : '#1b2c5b', background: scoreboard ? 'transparent' : '#ffd700',
+          border: '1px solid ' + (scoreboard ? '#b4c2d6' : '#ffd700'), borderRadius: 9 }}>Got it</button>
+      </div>
+    </article>
   );
 }
 

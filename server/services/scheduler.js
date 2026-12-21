@@ -1132,6 +1132,11 @@ async function runAppointmentRemindersAndCatcherTick() {
 
 async function runThreeMinuteInboxAndRescueTick() {
   try {
+    await require('./tech-win-alerts').dispatchTechWins();
+  } catch (err) {
+    logger.error(`[tech-wins] check failed (${err.code || err.name || 'error'})`);
+  }
+  try {
     await runExclusive('messenger-inbox', async () => {
       await require('./messenger-inbox').pollMessenger();
     });
