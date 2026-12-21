@@ -83,10 +83,10 @@ it('a forecast that fails for a new window does not keep the old window\'s count
     ? reply({ forecast: { serviceCount: 41, productCount: 3, products: [], counts: { short: 2 } } })
     : String(url).includes('waveguard-forecast') ? { ok: false, status: 503, json: async () => ({}) } : reply({})));
   mount('tab=forecast');
-  expect(await screen.findByText('41')).toBeInTheDocument();
-  fireEvent.change(screen.getByRole('combobox'), { target: { value: '30' } });
+  expect(await screen.findByText('Visits 41')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: '30 days' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load the forecast: HTTP 503');
-  expect(screen.queryByText('41')).not.toBeInTheDocument();
+  expect(screen.queryByText(/41/)).not.toBeInTheDocument();
 });
 
 it('Units says when the lawn schedule half failed, and never that no issues were found', async () => {

@@ -1979,6 +1979,8 @@ function EditModalCompleteButton({ service, onComplete, busy }) {
   );
 }
 
+import { CardSetupButton, useDiscountEntry, useJobCostRetry } from "../../components/schedule/AppointmentDialogs";
+
 export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
@@ -2521,6 +2523,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // whose pickLineDiscount already prompts inline for a variable preset's
   // amount, the same way Create/Invoices do.
   const [lineDiscountPresets, setLineDiscountPresets] = useState([]);
+  const serviceCustomerId = service.customerId || service.customer_id;
+  const discountEntry = useDiscountEntry({
+    lines: serviceLines, presets: lineDiscountPresets, visitId: service.id, propertyId: selectedPropertyId,
+    customerId: serviceCustomerId, stackingEnabled, stackingKnown,
+  });
+  const { askRetry, retryDialog } = useJobCostRetry(service.id);
   // GitHub Codex round 16 P2 (#4657, :2413): an UNFILTERED id -> row map from
   // the same /admin/discounts response, kept only for resolving a STORED
   // stamp's own catalog metadata (stack_group/is_stackable) when the preset
@@ -2699,12 +2707,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   }, [service.id]);
 
   const sendCardRequestLink = async () => {
-    const who =
-      customerData?.customer?.first_name ||
-      customerData?.customer?.name ||
-      "this customer";
-    if (!window.confirm(`Text ${who} a secure card / Auto Pay setup link?`))
-      return;
     setCardLinkSending(true);
     try {
       const result = await adminFetch(
@@ -2927,31 +2929,9 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     }
     return `$${Number(amount).toFixed(2)}`;
   };
-  // A line-slot pick: the catalog preset, or (for a variable preset) the
-  // operator's own amount — the same inline prompt Create/Invoices use.
-  // Returns undefined on a cancelled/invalid prompt (caller must not act).
-  const pickLineDiscount = (presetId) => {
-    const d = linePresetById(presetId);
+  const pickLineDiscount = (d, customAmount) => {
     if (!d) return null;
-    let amount = d.amount;
-    if (isCustomAmountPreset(d)) {
-      const raw = window.prompt(`Discount amount for ${d.name} ($)`, "");
-      if (raw === null) return undefined;
-      // Codex pre-push audit P2 (round 1, #4657): reject a non-finite typed
-      // amount (e.g. "1e309" -> Infinity) the same way the percentage branch
-      // already does — Infinity survives the old `amount > 0` check, then
-      // JSON.stringify silently drops it to null on the wire, so the save
-      // posts NO discount at all while the preview showed the full line
-      // covered.
-      const parsedAmount = Number(raw);
-      amount = Number.isFinite(parsedAmount) ? Math.round(parsedAmount * 100) / 100 : NaN;
-      if (!Number.isFinite(amount) || !(amount > 0)) return undefined;
-    } else if (isCustomPercentagePreset(d)) {
-      const raw = window.prompt(`Discount percentage for ${d.name} (%)`, "");
-      if (raw === null) return undefined;
-      amount = Number(raw);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 100) return undefined;
-    }
+    const amount = customAmount ?? d.amount;
     return {
       id: d.id,
       name: d.name,
@@ -2962,9 +2942,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       is_stackable: d.is_stackable,
     };
   };
-  const setLineDiscount = (key, presetId) => {
-    const picked = presetId ? pickLineDiscount(presetId) : null;
-    if (picked === undefined) return;
+  const editorBusy = () => savingRef.current || cancellingRef.current || discountEntry.open;
+  const setLineDiscount = (key, presetId, customAmount) => {
+    if (savingRef.current || cancellingRef.current) return;
+    const preset = linePresetById(presetId);
+    if (discountEntry.needsAmount(preset, customAmount, key)) return;
+    const picked = pickLineDiscount(preset, customAmount);
     setServiceLines((lines) =>
       lines.map((l) => {
         if (l._key !== key) return l;
@@ -3572,7 +3555,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     // are in scope here by closure; handleSave itself is only ever invoked
     // after the full render (and every const in it) has completed.
     if (takePayment ? takePaymentBlocksSave : moneyPreviewBlocksSave) return;
-    if (savingRef.current || cancellingRef.current) return;
+    if (editorBusy()) return;
     savingRef.current = true;
     setSaveError("");
     setSaving(true);
@@ -3594,9 +3577,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     // not, which is exactly what round 4's own repro needed), or an
     // existing prepay balance (its reconciliation depends on the exact
     // total the gate itself changes). Ordered AFTER setSaving so the await
-    // cannot widen the double-click window; alert() is how this handler
-    // already reports a blocking validation failure (see the time-on-site
-    // check below).
+    // cannot widen the double-click window.
     const lineDiscountGateSensitive = serviceLines.some((l) => !!effectiveLineDiscount(l));
     // Codex pre-push audit P1 (round 10 on #4657, :2974): serviceLines holds
     // ADD-ON lines only — the PRIMARY line's own stored discount (read-only
@@ -3612,7 +3593,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       if (!fresh.known || fresh.enabled !== stackingEnabled) {
         savingRef.current = false;
         setSaving(false);
-        alert("The discount-stacking setting changed while this was open. Reload before saving so the totals match what will be saved.");
+        setSaveError("The discount-stacking setting changed while this was open. Reload before saving so the totals match what will be saved.");
         return;
       }
       // Round 13 P2 (:3011): a field edited while that probe was pending
@@ -3620,7 +3601,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       if (saveInputsDrifted(inputsAtClick)) {
         savingRef.current = false;
         setSaving(false);
-        alert("Something changed while the discount setting was being checked. Review the form and save again.");
+        setSaveError("Something changed while the discount setting was being checked. Review the form and save again.");
         return;
       }
     }
@@ -3945,7 +3926,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           // clears, and Save never re-invokes this PATCH — so the retry
           // happens HERE, while the correction is still in hand.
           if (patchResult?.costingUpdated === false) {
-            const retryNow = window.confirm(
+            const retryNow = await askRetry(
               "Duration corrected, but the job-cost refresh failed — costs may show the old labor until the next recalculation. Retry the refresh now?",
             );
             let retried = null;
@@ -4104,7 +4085,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         cancelNotificationType === "text" &&
         result?.notificationSent === false
       ) {
-        alert(
+        showScheduleSaveNotice(
           `Appointment cancelled, but the text failed: ${result.notificationError || "customer was not notified"}`,
         );
       }
@@ -4120,7 +4101,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
 
   const customer = customerData?.customer || {};
   const customerDetailsId =
-    service.customerId || service.customer_id || customer.id || null;
+    serviceCustomerId || customer.id || null;
   const customerName =
     service.customerName ||
     `${customer.firstName || ""} ${customer.lastName || ""}`.trim() ||
@@ -5029,6 +5010,8 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         fontFamily: "Roboto, Arial, sans-serif",
       }}
     >
+      {retryDialog}
+      {discountEntry.renderDiscount((preset, amount, key) => setLineDiscount(key, preset.id, amount))}
       {" "}
       <div
         onClick={(e) => e.stopPropagation()}
@@ -5409,26 +5392,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                       </div>
                     )}
                     {showSend && (
-                      <button
-                        type="button"
-                        onClick={sendCardRequestLink}
-                        disabled={cardLinkSending}
-                        style={{
-                          border: `1px solid ${D.border}`,
-                          background: "transparent",
-                          color: D.teal,
-                          fontSize: 14,
-                          fontWeight: 500,
-                          borderRadius: 6,
-                          padding: "6px 10px",
-                          cursor: cardLinkSending ? "default" : "pointer",
-                          opacity: cardLinkSending ? 0.6 : 1,
-                        }}
-                      >
-                        {cardLinkSending
-                          ? "Sending..."
-                          : "Text card / Auto Pay link"}
-                      </button>
+                      <CardSetupButton
+                        key={JSON.stringify([service.id, customerDetailsId])}
+                        customer={customer}
+                        busy={cardLinkSending}
+                        onSend={sendCardRequestLink}
+                      />
                     )}
                   </div>
                 );

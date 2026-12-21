@@ -446,10 +446,9 @@ async function main() {
         await page.getByRole("button", { name: "Board", exact: true }).click();
         await page.getByRole("region", { name: "Lead board" }).waitFor();
       }
-      const tools = page.getByRole("button", { name: /^Tools(, |$)/ });
-      if (width < 768) await tools.click();
-      await page.getByRole("button", { name: "Sources", exact: true }).click();
-      await page.getByText("Lead Sources (1)").waitFor();
+      const tabs = page.getByRole("navigation", { name: "Quotes section" });
+      await tabs.getByRole("button", { name: "Sources", exact: true }).click();
+      await page.getByText("Lead sources (1)").waitFor();
       // is_active: true on the fixture source — assert the active-row
       // presentation (no opacity-50), not just that the row exists, so a
       // regression back to the inactive treatment for active sources would
@@ -461,27 +460,27 @@ async function main() {
         /opacity-50/,
         `active source row rendered opacity-50 at ${width}`,
       );
-      if (width < 768) await tools.click();
-      const analytics = page.getByRole("button", { name: "Analytics", exact: true });
+      const analytics = tabs.getByRole("button", { name: "Analytics", exact: true });
       await analytics.click();
-      const analyticsButton = width < 768 ? tools : analytics;
-      if (width < 768) assert.equal(await tools.innerText(), "Analytics");
       await page.getByText("Channel comparison").waitFor();
       await page.getByText("Organic", { exact: true }).waitFor();
-      async function assertCurrentTool(button, label) {
+      async function assertCurrentTab(button, label) {
         assert.equal(await button.getAttribute("aria-current"), "page");
         await page.mouse.move(0, 0);
         await button.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+        // Phones underline the selected section; wider screens fill it.
         assert.deepEqual(
           await button.evaluate((node) => {
             const style = getComputedStyle(node);
-            return [style.backgroundColor, style.color];
+            return [style.backgroundColor, style.color, style.boxShadow.includes("inset")];
           }),
-          ["rgb(227, 245, 253)", "rgb(6, 90, 140)"],
-          `Selected ${label} control at ${width}`,
+          width < 768
+            ? ["rgba(0, 0, 0, 0)", "rgb(6, 90, 140)", true]
+            : ["rgb(227, 245, 253)", "rgb(6, 90, 140)", false],
+          `Selected ${label} tab at ${width}`,
         );
       }
-      await assertCurrentTool(analyticsButton, "Analytics");
+      await assertCurrentTab(analytics, "Analytics");
       const analyticsShot = path.join(output, `leads-analytics-${width}.png`);
       await page.screenshot({ path: analyticsShot, fullPage: true });
       report.screenshots.push(analyticsShot);
@@ -496,11 +495,10 @@ async function main() {
         ),
         `Leads overflow at ${width}`,
       );
-      const followUp = page.getByRole("navigation", { name: "Lead tools" })
-        .getByRole("button", { name: "Follow-Up", exact: true });
+      const followUp = tabs.getByRole("button", { name: "Follow-Up", exact: true });
       await followUp.click();
       await page.getByText("No unanswered hot clicks right now.", { exact: true }).waitFor();
-      await assertCurrentTool(followUp, "Follow-Up");
+      await assertCurrentTab(followUp, "Follow-Up");
       assert.deepEqual(await page.getByTestId("lead-followup-panel").evaluate(visibleTypography), []);
       if (leadsOnly) {
         report.scenarios.push({

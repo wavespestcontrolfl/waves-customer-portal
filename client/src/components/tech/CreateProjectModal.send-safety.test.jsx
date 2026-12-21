@@ -152,7 +152,7 @@ describe('a send without a clean answer', () => {
     expect(realSends(at)).toHaveLength(1);
     expect(hits(CLOSE)).toHaveLength(0);
     if (way.startsWith('Charge')) {
-      expect(screen.getByText(/^Card payment received\. Check on the State Forms page/)).toBeTruthy();
+      expect(screen.getByText(/^Card payment received\. Check on the Forms page/)).toBeTruthy();
       expect(hits('POST /admin/invoices/inv-1/charge-card')).toHaveLength(1);
     }
   });

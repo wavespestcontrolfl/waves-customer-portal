@@ -55,15 +55,13 @@ export {
 };
 
 const RESPONSIVE_INITIAL_DIMENSION = { width: 1, height: 1 };
-const SPARKLINE_INITIAL_DIMENSION = { width: 88, height: 28 };
 
 // ─── KPI tile w/ sparkline + delta ────────────────────────────────
 
-// Big number, tiny inline area sparkline, period-over-period delta.
+// Big number, small sparkline, period-over-period delta.
 // Pass `series` as an array of numbers (oldest → newest). If `delta`
 // is null, the chip is suppressed.
 export function KpiSparklineTile({ label, value, sub, delta, deltaSuffix, alert, series }) {
-  const data = (series || []).map((v, i) => ({ i, v: Number(v) || 0 }));
   return (
     <Card className="max-md:min-h-[128px]">
       <CardBody className="p-4 max-md:p-4">
@@ -84,33 +82,7 @@ export function KpiSparklineTile({ label, value, sub, delta, deltaSuffix, alert,
           >
             {value}
           </div>
-          {data.length > 1 && (
-            <div className="w-[88px] h-[28px] flex-shrink-0 opacity-90">
-              <ResponsiveContainer
-                width="100%"
-                height="100%"
-                minWidth={0}
-                initialDimension={SPARKLINE_INITIAL_DIMENSION}
-              >
-                <AreaChart data={data} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
-                  <defs>
-                    <linearGradient id="sparkfill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={CHART_PRIMARY} stopOpacity={0.22} />
-                      <stop offset="100%" stopColor={CHART_PRIMARY} stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <Area
-                    type="monotone"
-                    dataKey="v"
-                    stroke={CHART_PRIMARY}
-                    strokeWidth={1.5}
-                    fill="url(#sparkfill)"
-                    isAnimationActive={false}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          <Sparkline series={(series || []).map((v) => ({ value: Number(v) || 0 }))} width={88} height={28} stroke={CHART_PRIMARY} />
         </div>
         {delta != null && (
           <div
@@ -143,7 +115,7 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
     prior: prior[i]?.total ?? null,
   }));
   return (
-    <div style={{ height }}>
+    <div role="img" aria-label="Revenue by day against the month before" style={{ height }}>
       <ResponsiveContainer
         width="100%"
         height="100%"
@@ -160,12 +132,14 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
           <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
           <XAxis
             dataKey="day"
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
+            interval="equidistantPreserveStart"
+            tick={CHART_TICK_STYLE}
             tickLine={false}
+            tickMargin={8}
             axisLine={{ stroke: CHART_GRID }}
           />
           <YAxis
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
+            tick={CHART_TICK_STYLE}
             tickFormatter={fmtMoneyCompact}
             tickLine={false}
             axisLine={false}
@@ -309,9 +283,9 @@ export function ServiceMixBars({ mix = [] }) {
 
 // `funnel` { sent, viewed, accepted, declined, pending } counts what happened in
 // the period; `cohort` counts only the quotes SENT in it. Every row shows the
-// sent quotes' own count with its own share, and quotes sent before the period
-// but viewed or decided in it follow as "+N older", so a count and its percent
-// always describe the same quotes.
+// sent quotes' own count with its own share. The period's other views and
+// decisions (older quotes, or quotes never sent) follow as "+N other", so a
+// count and its percent always describe the same quotes.
 function buildEstimateFunnelStages(funnel, cohort) {
   const all = funnel || {};
   // `pending` already counts only the sent quotes, so the cohort does not carry it.
@@ -322,7 +296,7 @@ function buildEstimateFunnelStages(funnel, cohort) {
     return {
       label,
       count,
-      older: Math.max(0, (all[key] || 0) - count),
+      other: Math.max(0, (all[key] || 0) - count),
       pct: sent > 0 && count <= sent ? Math.round((count / sent) * 100) : null,
       dim,
     };
@@ -343,52 +317,46 @@ export function EstimateFunnel({ funnel = {}, cohort = null, byService }) {
   // sent on an earlier day even when sent === 0; only show empty when every
   // stage is zero.
   const stages = buildEstimateFunnelStages(funnel, cohort);
-  if (!stages.some((s) => s.count + s.older > 0)) return <EmptyState>No estimates sent this period</EmptyState>;
+  if (!stages.some((s) => s.count + s.other > 0)) return <EmptyState>No estimates sent this period</EmptyState>;
   return (
     <div className="space-y-3">
       {stages.map((s) => (
-        <div key={s.label}>
-          <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-            <span className={cn('font-medium', s.dim ? 'text-ink-tertiary' : 'text-ink-secondary')}>{s.label}</span>
-            <span className="u-nums">
-              <span className={cn('font-medium', s.dim ? 'text-ink-tertiary' : 'text-zinc-900')}>{s.count}</span>
-              {s.pct != null && <span className="text-ink-tertiary ml-2">{s.pct}%</span>}
-              {s.older > 0 && <span className="text-ink-tertiary ml-2">+{s.older} older</span>}
-            </span>
-          </div>
-          <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-            <div
-              className="h-full"
-              style={{ width: `${s.pct ?? 0}%`, background: s.dim ? CHART_PRIOR : CHART_PRIMARY }}
-            />
-          </div>
-        </div>
+        <BarRow
+          key={s.label}
+          label={s.label}
+          value={(
+            <>
+              <span className="font-medium text-zinc-900">{s.count}</span>
+              {s.pct != null && <span className="ml-2">{s.pct}%</span>}
+              {s.other > 0 && <span className="ml-2">+{s.other} other</span>}
+            </>
+          )}
+          share={s.pct}
+          color={s.dim ? CHART_PRIOR : CHART_PRIMARY}
+        />
       ))}
 
-      {/* What leads asked for — the sent cohort grouped by requested service,
-          with each row's current outcome. Won/lost colors reuse the documented
-          dashboard triage exception. */}
+      {/* What leads asked for: the sent quotes by requested service, with how each stands now. */}
       {Array.isArray(byService) && byService.length > 0 && (
-        <div className="pt-3 mt-3 border-t border-hairline border-zinc-100">
-          <div className="ui-label mb-2 text-ink-secondary">What leads asked for</div>
-          <div className="space-y-1.5">
+        <div className="border-0 border-t border-solid border-[var(--border-default)] pt-3">
+          <div className="mb-2 text-14 font-medium text-ink-secondary">What leads asked for</div>
+          <ul className="m-0 list-none space-y-2 p-0">
             {byService.map((s) => (
-              <div key={s.service} className="flex items-baseline justify-between gap-3 text-ui-caption">
-                <span className="text-ink-primary truncate">{s.service}</span>
-                <span className="u-nums whitespace-nowrap text-ink-tertiary">
-                  {fmtInt(s.sent)} sent
-                  <span className="ml-2" style={{ color: s.won > 0 ? '#10B981' : undefined }}>{fmtInt(s.won)} won</span>
-                  <span className="ml-2" style={{ color: s.lost > 0 ? '#C8312F' : undefined }}>{fmtInt(s.lost)} lost</span>
-                  {s.open > 0 && <span className="ml-2">{fmtInt(s.open)} open</span>}
-                </span>
-              </div>
+              <li key={s.service} className="flex flex-wrap items-baseline justify-between gap-x-3 text-14">
+                <span className="min-w-0 text-zinc-900 [overflow-wrap:anywhere]">{s.service}</span>
+                <span className="u-nums shrink-0 whitespace-nowrap text-ink-secondary">{serviceOutcome(s)}</span>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
     </div>
   );
 }
+
+const serviceOutcome = ({ sent, won, lost, open }) => [
+  `${fmtInt(sent)} sent`, `${fmtInt(won)} won`, `${fmtInt(lost)} lost`, open > 0 && `${fmtInt(open)} open`,
+].filter(Boolean).join(' · ');
 
 // ─── AR aging stacked bar ─────────────────────────────────────────
 
@@ -443,35 +411,15 @@ export function AgingBar({ aging = {}, totalOutstanding, totalOverdue, height = 
   );
 }
 
-// ─── Revenue by city (horizontal bar list) ────────────────────────
-//
-// ServiceTitan-style geo cut: where the selected period's completed-service
-// revenue comes from. Lightweight div-bar list (no Recharts), matching
-// the ChannelMixBar / AgingBar style already in this file.
+// ─── Revenue by city ──────────────────────────────────────────────
 
-export function RevenueByCity({ cities = [], total = 0 }) {
-  if (!cities.length) {
-    return <EmptyState>No completed-service revenue this period</EmptyState>;
-  }
-  const maxRevenue = Math.max(...cities.map((c) => c.revenue || 0), 1);
+export function RevenueByCity({ cities = [] }) {
+  if (!cities.length) return <EmptyState>No completed-service revenue this period</EmptyState>;
+  const top = Math.max(...cities.map((c) => c.revenue || 0), 1);
   return (
-    <ul className="space-y-2.5">
+    <ul className="m-0 list-none space-y-3 p-0">
       {cities.map((c) => (
-        <li key={c.city} className="flex items-center gap-3 text-ui-caption">
-          <span className="w-24 flex-shrink-0 truncate text-ink-secondary" title={c.city}>
-            {c.city}
-          </span>
-          <div className="flex-1 h-2 rounded-sm overflow-hidden bg-surface-sunken">
-            <div
-              className="h-full rounded-sm"
-              style={{ width: `${(c.revenue / maxRevenue) * 100}%`, background: CHART_PRIMARY }}
-            />
-          </div>
-          <span className="flex-shrink-0 u-nums text-right whitespace-nowrap">
-            <span className="font-medium text-zinc-900">{fmtMoneyCompact(c.revenue)}</span>
-            <span className="text-ink-tertiary"> · {c.jobs} jobs</span>
-          </span>
-        </li>
+        <BarRow as="li" key={c.city} label={c.city} value={`${fmtMoneyCompact(c.revenue)} · ${c.jobs} jobs`} share={(c.revenue / top) * 100} />
       ))}
     </ul>
   );
@@ -544,10 +492,8 @@ function Row({ label, value, fill, dim }) {
 
 // ─── Sales-capture speedometer (semicircle gauge) ─────────────────
 //
-// ServiceTitan-style "captured vs missed" hero gauge: a 180° arc split into
-// three risk zones (red 0–40 / amber 40–70 / green 70–100) with a needle at
-// the capture rate. Pure SVG — no Recharts — matching KpiRing's lightweight,
-// hand-rolled-arc style.
+// A 180° arc split into three zones (red 0–40, amber 40–70, green 70–100) with a
+// needle at the capture rate. The money and the counts are in the line below the card.
 
 // Map a gauge fraction t∈[0,1] to a point on the semicircle. The arc spans the
 // TOP half: t=0 is the left end (180°), t=1 the right end (0°), so the angle
@@ -578,7 +524,7 @@ function captureZoneColor(rate) {
   return CHART_SUCCESS;
 }
 
-export function CaptureGauge({ captureRate, captured = 0, missed = 0, wonCount = 0, lostCount = 0 }) {
+export function CaptureGauge({ captureRate, wonCount = 0, lostCount = 0 }) {
   const present = captureRate != null && Number.isFinite(Number(captureRate));
   const rate = present ? Math.max(0, Math.min(100, Number(captureRate))) : 0;
   const t = rate / 100;
@@ -619,7 +565,6 @@ export function CaptureGauge({ captureRate, captured = 0, missed = 0, wonCount =
           fill="none"
           stroke={CHART_GRID}
           strokeWidth={band}
-          strokeLinecap="round"
         />
         {/* Colored risk zones. */}
         {zones.map((z) => (
@@ -652,21 +597,11 @@ export function CaptureGauge({ captureRate, captured = 0, missed = 0, wonCount =
         <text x={cx + radius} y={cy + 16} textAnchor="middle" fill={CHART_TICK} style={{ fontSize: 14, fontWeight: 400 }}>100%</text>
       </svg>
 
-      {/* Big rate %, toned by zone, with the captured/missed money + counts. */}
       <div className="mt-1 text-center">
-        <div
-          className="u-nums leading-none"
-          style={{ fontSize: 40, fontWeight: 500, letterSpacing: '-0.02em', color: present ? needleColor : CHART_PRIOR }}
-        >
-          {present ? `${Math.round(rate)}%` : '—'}
-        </div>
-        <div className="ui-label mt-1 text-ink-secondary">Capture rate</div>
-        <div className="mt-2 u-nums text-ui-caption text-ink-secondary">
-          {fmtMoneyCompact(captured)} captured · {fmtMoneyCompact(missed)} missed
-        </div>
-        <div className="mt-1 u-nums text-ui-caption text-ink-secondary">
-          {fmtInt(wonCount)} won / {fmtInt(lostCount)} lost
-        </div>
+        <div className="u-nums text-28 font-medium leading-none text-zinc-900">{present ? `${Math.round(rate)}%` : '—'}</div>
+        <div className="mt-1 text-14 text-ink-secondary">Capture rate</div>
+        {/* Without a rate there is no sentence below that names these two. */}
+        {!present && <div className="mt-1 text-14 text-ink-secondary">{fmtInt(wonCount)} won · {fmtInt(lostCount)} lost</div>}
       </div>
     </div>
   );
@@ -861,28 +796,20 @@ export function TechLeaderboardBars({ leaderboard = [] }) {
   );
 }
 
-// Capital allocation — channels banded by LTV:CAC so the owner can see at a glance
-// where to pour cash and where it's leaking. Traffic-light band colors mirror the
-// documented Customers-surface triage palette (the dashboard's color exception).
-const CAP_TONE_COLOR = {
-  great: '#10B981', // pour_in
-  good: '#10B981', // healthy / scale
-  warn: '#F59E0B', // below 3:1
-  bad: '#C8312F', // losing
-  neutral: '#9CA3AF', // no paid spend
-};
-function fmtRatio(v) {
-  return v == null ? '—' : `${v}:1`;
-}
-// Payback display against the ratio's 12-month gross-profit horizon (mirrors
-// scorecard-metrics fmtPayback, kept local so charts.jsx stays page-independent).
+// ─── Where to put ad dollars ──────────────────────────────────────
+
+// Channels banded by lifetime gross profit per marketing dollar (server/services/capital-allocation.js).
+const CAP_TONE_COLOR = { great: CHART_SUCCESS, good: CHART_SUCCESS, warn: CHART_WARN, bad: CHART_ALERT, neutral: CHART_PRIOR };
+const capColor = (tone) => CAP_TONE_COLOR[tone] || CHART_PRIOR;
+const fmtRatio = (v) => (v == null ? '—' : `${v}:1`);
+// The ratio covers 12 months of gross profit, so a longer payback has no exact number.
 function fmtPaybackShort(m) {
   if (m == null || !Number.isFinite(Number(m))) return null;
   if (m > 12) return '>12 mo payback';
   if (m < 1) return '<1 mo payback';
   return `${Math.round(Number(m) * 10) / 10} mo payback`;
 }
-// Visible small-sample pill — the warning IS the badge, never a tooltip.
+// The warning is the badge itself, never a tooltip.
 function LowSamplePill({ n }) {
   return (
     <Badge tone="warn" className="shrink-0 whitespace-nowrap">
@@ -891,99 +818,61 @@ function LowSamplePill({ n }) {
   );
 }
 
+function CapitalHeadline({ h }) {
+  const known = h.blendedLtvCac != null;
+  const facts = [
+    h.blendedCac != null && `CAC ${fmtMoney(h.blendedCac)}`,
+    fmtPaybackShort(h.blendedPaybackMonths),
+    h.blendedCustomers != null && `${fmtInt(h.blendedCustomers)} paid customers`,
+  ].filter(Boolean).join(' · ');
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <div className="text-14 text-ink-secondary">Blended LTV : CAC</div>
+        <div className="mt-1 u-nums text-28 font-medium leading-none" style={{ color: known ? capColor(h.blendedTone) : undefined }}>
+          {fmtRatio(h.blendedLtvCac)}
+        </div>
+        {known && <div className="mt-2 text-14 text-ink-secondary">{facts}</div>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {h.blendedBandLabel && <Badge tone="neutral">{h.blendedBandLabel}</Badge>}
+        {known && h.blendedConfidence === 'low' && <LowSamplePill n={h.blendedCustomers} />}
+      </div>
+    </div>
+  );
+}
+
+function CapitalChannel({ c }) {
+  const spend = c.allInSpend ?? c.adSpend;
+  const facts = [
+    c.bandLabel,
+    c.cac > 0 && `CAC ${fmtMoney(c.cac)}`,
+    fmtPaybackShort(c.paybackMonths),
+    spend > 0 && `${fmtMoney(spend)} spend`,
+    `${fmtInt(c.customers)} customer${c.customers === 1 ? '' : 's'}`,
+  ].filter(Boolean).join(' · ');
+  return (
+    <li className="border-0 border-t border-solid border-[var(--border-default)] py-3">
+      <div className="flex items-center gap-2 text-14">
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: capColor(c.tone) }} />
+        <span className="min-w-0 truncate text-zinc-900">{c.source}</span>
+        {c.confidence === 'low' && c.ltvCac != null && <LowSamplePill n={c.customers} />}
+        <span className="ml-auto shrink-0 u-nums font-medium text-zinc-900">{fmtRatio(c.ltvCac)}</span>
+      </div>
+      <div className="mt-1 pl-4 text-14 text-ink-secondary">{facts}</div>
+    </li>
+  );
+}
+
 export function CapitalAllocationCard({ data }) {
   const channels = data?.channels || [];
   if (!channels.length) return <EmptyState>No ad spend tracked yet</EmptyState>;
-  const h = data.headline || {};
-  const blendedColor = h.blendedLtvCac == null ? undefined : (CAP_TONE_COLOR[h.blendedTone] || CAP_TONE_COLOR.neutral);
-  // Small-sample blends keep the faded number AND a visible pill — the fade
-  // alone is too easy to miss, and the biggest number on the card must not
-  // read as a confident "scale up" when it's really one customer's ratio.
-  const hasBlend = h.blendedLtvCac != null;
-  const blendedLow = hasBlend && h.blendedConfidence === 'low';
-  const blendedPayback = fmtPaybackShort(h.blendedPaybackMonths);
   return (
     <UiSurface density="comfortable">
-      <div className="flex items-end justify-between gap-3">
-        <div style={{ opacity: blendedLow ? 0.55 : 1 }}>
-          <div className="ui-label text-ink-secondary">Blended LTV : CAC</div>
-          <div className="u-nums text-28 font-medium tracking-tight leading-none" style={{ color: blendedColor }}>
-            {fmtRatio(h.blendedLtvCac)}
-          </div>
-          {hasBlend && (
-            <div className="mt-1 text-ui-caption text-ink-secondary">
-              {[
-                h.blendedCac != null ? `CAC ${fmtMoney(h.blendedCac)}` : null,
-                blendedPayback,
-                h.blendedCustomers != null ? `${fmtInt(h.blendedCustomers)} paid customers` : null,
-              ].filter(Boolean).join(' · ')}
-            </div>
-          )}
-        </div>
-        <div className="flex flex-col items-end gap-1 shrink-0">
-          {h.blendedBandLabel && (
-            <Badge
-              tone="neutral"
-              style={{ color: blendedColor || '#71717a', border: `1px solid ${blendedColor || '#d4d4d8'}` }}
-            >
-              {h.blendedBandLabel}
-            </Badge>
-          )}
-          {blendedLow && <LowSamplePill n={h.blendedCustomers} />}
-        </div>
-      </div>
-
-      {h.topOpportunity && (
-        <div className="mt-2 text-ui-caption" style={{ color: CAP_TONE_COLOR.good }}>
-          ▲ <span className="font-medium">{h.topOpportunity.source}</span> {fmtRatio(h.topOpportunity.ltvCac)} —{' '}
-          {h.topOpportunity.band === 'pour_in' ? 'pour cash in' : 'scale up'}
-        </div>
-      )}
-      {h.biggestLeak && (
-        <div className="mt-1 text-ui-caption" style={{ color: CAP_TONE_COLOR.bad }}>
-          ▼ <span className="font-medium">{h.biggestLeak.source}</span> {fmtRatio(h.biggestLeak.ltvCac)} — losing money, cut or fix
-        </div>
-      )}
-
-      <div className="mt-3 divide-y divide-zinc-100">
-        {channels.map((c) => {
-          const color = CAP_TONE_COLOR[c.tone] || CAP_TONE_COLOR.neutral;
-          const spend = c.allInSpend != null ? c.allInSpend : c.adSpend;
-          const low = c.confidence === 'low';
-          // CAC, payback, spend, and customer count live ON the row (the old
-          // tooltip hid them — and hid the small-sample context with them).
-          const detail = [
-            c.cac != null && c.cac > 0 ? `CAC ${fmtMoney(c.cac)}` : null,
-            fmtPaybackShort(c.paybackMonths),
-            spend > 0 ? `${fmtMoney(spend)} spend` : null,
-            `${fmtInt(c.customers)} customer${c.customers === 1 ? '' : 's'}`,
-          ].filter(Boolean).join(' · ');
-          return (
-            <div key={c.sourceKey} className="py-2 first:pt-0 last:pb-0">
-              <div className="flex items-center gap-2" style={{ opacity: low ? 0.7 : 1 }}>
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: color }} />
-                <span className="truncate text-ui-body text-ink-primary">{c.source}</span>
-                {low && c.ltvCac != null && <LowSamplePill n={c.customers} />}
-                <span
-                  className="ml-auto shrink-0 u-nums text-ui-body font-medium"
-                  style={{ color: c.ltvCac == null ? undefined : color }}
-                >
-                  {fmtRatio(c.ltvCac)}
-                </span>
-              </div>
-              <div className="mt-0.5 truncate pl-4 text-ui-caption text-ink-secondary" style={{ opacity: low ? 0.85 : 1 }}>
-                {c.bandLabel} · {detail}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="mt-3 border-t border-hairline border-zinc-100 pt-2 text-ui-caption text-ink-secondary">
-        LTV = 12-month lifetime <span className="font-medium">gross profit</span> (not revenue). CAC = all-in
-        marketing cost — ad spend + retainers + referral rewards (no separate sales
-        payroll exists to include). ≥30:1 pour cash in; under 3:1 fix or cut.
-      </div>
+      <CapitalHeadline h={data.headline || {}} />
+      <ul className="m-0 mt-3 list-none p-0">
+        {channels.map((c) => <CapitalChannel key={c.sourceKey} c={c} />)}
+      </ul>
     </UiSurface>
   );
 }
