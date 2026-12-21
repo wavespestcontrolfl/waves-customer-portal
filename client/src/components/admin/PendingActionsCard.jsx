@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * PendingActionsCard — operator confirmation for Intelligence Bar writes
  * (issue #1568).
@@ -14,19 +15,12 @@
  * the server to propose the same action afresh. Both render the new card right
  * below the old one; neither ever writes anything by itself.
  *
- * variant="dark"  — D-palette inline styles (legacy IB surfaces)
- * variant="light" — Tailwind zinc (V2 IntelligenceBarShell)
+ * All approval hosts use the same controls and follow the active staff theme.
  */
+import { Button } from "../ui/Button";
 import { useEffect, useRef, useState } from "react";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-
-const D = {
-  bg: "#0f1923", card: "#1e293b", border: "#334155",
-  teal: "#0ea5e9", green: "#10b981", amber: "#f59e0b",
-  red: "#ef4444",
-  text: "#e2e8f0", muted: "#94a3b8", white: "#fff",
-};
 
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -110,48 +104,34 @@ function groupEffects(effects) {
   return KIND_ORDER.filter((k) => groups.has(k)).map((k) => [k, groups.get(k)]);
 }
 
-function ContractView({ contract, dark, showApproval = true }) {
+function ContractView({ contract, showApproval = true }) {
   if (!contract) return null;
   const red = contract.tier === "red";
-  const tierStyle = dark
-    ? {
-        display: "inline-block", padding: "2px 8px", borderRadius: 6, fontSize: 14, fontWeight: 600,
-        background: red ? `${D.red}22` : `${D.amber}22`, color: red ? D.red : D.amber,
-        border: `1px solid ${red ? D.red : D.amber}55`,
-      }
-    : undefined;
-  const tierClass = dark
-    ? undefined
-    : `inline-block px-2 py-0.5 rounded-sm text-[14px] font-medium border ${
-        red ? "border-alert-fg text-alert-fg" : "border-zinc-400 text-zinc-700"
-      }`;
+  const tierClass = `inline-block px-2 py-0.5 rounded-sm text-[14px] font-medium border ${
+    red ? "border-alert-fg text-alert-fg" : "border-zinc-400 text-zinc-700"
+  }`;
   return (
-    <div style={dark ? { marginBottom: 10 } : undefined} className={dark ? undefined : "mb-2.5"}>
-      {showApproval && <div style={dark ? { display: "flex", alignItems: "center", gap: 8, marginBottom: 6, flexWrap: "wrap" } : undefined}
-        className={dark ? undefined : "flex items-center gap-2 mb-1.5 flex-wrap"}>
-        <span style={tierStyle} className={tierClass}>{TIER_LABEL[contract.tier] || contract.tier}</span>
+    <div className="mb-2.5">
+      {showApproval && <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+        <span className={tierClass}>{TIER_LABEL[contract.tier] || contract.tier}</span>
         {contract.irreversible && (
-          <span style={dark ? { fontSize: 14, color: D.red, fontWeight: 500 } : undefined}
-            className={dark ? undefined : "text-[14px] text-alert-fg font-medium"}>
+          <span className="text-[14px] text-alert-fg font-medium">
             Cannot be undone
           </span>
         )}
         {contract.notifies_customer && (
-          <span style={dark ? { fontSize: 14, color: D.amber, fontWeight: 500 } : undefined}
-            className={dark ? undefined : "text-[14px] text-zinc-700 font-medium"}>
+          <span className="text-[14px] text-zinc-700 font-medium">
             Contacts the customer
           </span>
         )}
       </div>}
       {groupEffects(contract.effects).map(([kind, items]) => (
-        <div key={kind} style={dark ? { marginBottom: 6 } : undefined} className={dark ? undefined : "mb-1.5"}>
-          <div style={dark ? { fontSize: 14, color: D.muted, textTransform: "uppercase", letterSpacing: "0.04em" } : undefined}
-            className={dark ? undefined : "text-[14px] text-zinc-500 uppercase tracking-wide"}>
+        <div key={kind} className="mb-1.5">
+          <div className="text-[14px] text-zinc-500 uppercase tracking-wide">
             {KIND_LABEL[kind] || kind}
           </div>
           {items.map((e, i) => (
-            <div key={`${kind}-${i}`} style={dark ? { fontSize: 14, color: D.text, wordBreak: "break-word" } : undefined}
-              className={dark ? undefined : "text-[14px] text-zinc-800 break-words"}>
+            <div key={`${kind}-${i}`} className="text-[14px] text-zinc-800 break-words">
               • {e.label}
             </div>
           ))}
@@ -160,14 +140,12 @@ function ContractView({ contract, dark, showApproval = true }) {
       {Array.isArray(contract.more_effects) && contract.more_effects.length > 0 && (
         // Complete text of every capped/overflow line — nothing the operator
         // approves is hidden; the summary above is just the short form.
-        <details style={dark ? { marginTop: 4 } : undefined} className={dark ? undefined : "mt-1"}>
-          <summary style={dark ? { fontSize: 14, color: D.teal, cursor: "pointer" } : undefined}
-            className={dark ? undefined : "text-[14px] text-zinc-700 cursor-pointer underline"}>
+        <details className="mt-1">
+          <summary className="text-[14px] text-zinc-700 cursor-pointer underline">
             Show more ({contract.more_effects.length} full detail{contract.more_effects.length > 1 ? "s" : ""})
           </summary>
           {contract.more_effects.map((e, i) => (
-            <div key={`more-${i}`} style={dark ? { fontSize: 14, color: D.text, wordBreak: "break-word", marginTop: 4 } : undefined}
-              className={dark ? undefined : "text-[14px] text-zinc-800 break-words mt-1"}>
+            <div key={`more-${i}`} className="text-[14px] text-zinc-800 break-words mt-1">
               • {e.label}
             </div>
           ))}
@@ -184,11 +162,10 @@ const SHOW_AGAIN_TOOLS = new Set(["adjust_stock"]);
 // by the server (Show again). A task's card is proposed afresh by continuing
 // its task, so it points at the task's Continue action. Every other card
 // keeps the earlier rule: ask again.
-function ExpiredControls({ dark, tool, reshowing, onShowAgain, inTask }) {
+function ExpiredControls({ tool, reshowing, onShowAgain, inTask }) {
   if (inTask || !SHOW_AGAIN_TOOLS.has(tool)) {
     return (
-      <div style={dark ? { fontSize: 14, fontWeight: 500, color: D.amber } : undefined}
-        className={dark ? undefined : "text-[14px] font-medium text-zinc-500"}>
+      <div className="text-[14px] font-medium text-zinc-500">
         {inTask
           ? "Expired — this proposal is no longer confirmable. Continue the request to get a fresh card."
           : "Expired — this proposal is no longer confirmable. Ask again to re-propose it."}
@@ -196,43 +173,29 @@ function ExpiredControls({ dark, tool, reshowing, onShowAgain, inTask }) {
     );
   }
   return (
-    <div style={dark ? { display: "flex", flexDirection: "column", gap: 8, alignItems: "flex-start" } : undefined}
-      className={dark ? undefined : "flex flex-col gap-2 items-start"}>
-      <div
-        style={dark ? { fontSize: 14, fontWeight: 500, color: D.amber } : undefined}
-        className={dark ? undefined : "text-[14px] font-medium text-zinc-500"}
-      >
+    <div className="flex flex-col gap-2 items-start">
+      <div className="text-[14px] font-medium text-zinc-500">
         Expired — this proposal is no longer confirmable.
       </div>
-      <button
+      <Button variant="primary" density="comfortable"
         type="button"
         disabled={reshowing}
         onClick={onShowAgain}
-        style={dark ? {
-          background: "transparent", color: D.text, border: `1px solid ${D.border}`, borderRadius: 8,
-          padding: "7px 16px", fontSize: 14, minHeight: 44,
-          cursor: reshowing ? "wait" : "pointer", opacity: reshowing ? 0.6 : 1,
-        } : undefined}
-        className={dark ? undefined : "min-h-11 bg-white text-zinc-900 border border-zinc-300 rounded-sm px-4 py-1.5 text-[14px] disabled:opacity-60"}
       >
         {reshowing ? "Showing again…" : "Show again"}
-      </button>
+      </Button>
     </div>
   );
 }
 
 // One shortlist row: name, size, on hand before -> after; an unfit product
 // shows why and cannot be picked.
-function ProductChoiceRow({ dark, actionId, choice, picked, busy, onPick }) {
+function ProductChoiceRow({ actionId, choice, picked, busy, onPick }) {
   const onHand = choice.on_hand == null ? "not counted yet" : `${choice.on_hand} ${choice.unit || ""}`.trimEnd();
   const after = choice.stock_after == null ? null : `${choice.stock_after} ${choice.unit || ""}`.trimEnd();
   return (
     <label
-      style={dark ? {
-        display: "flex", alignItems: "flex-start", gap: 8, minHeight: 44, padding: "6px 0", fontSize: 14,
-        color: choice.selectable ? D.text : D.muted, cursor: choice.selectable ? "pointer" : "default",
-      } : undefined}
-      className={dark ? undefined : `flex items-start gap-2 min-h-11 py-1.5 text-[14px] ${choice.selectable ? "text-zinc-900 cursor-pointer" : "text-zinc-500"}`}>
+      className={`flex items-start gap-2 min-h-11 py-1.5 text-[14px] ${choice.selectable ? "text-zinc-900 cursor-pointer" : "text-zinc-500"}`}>
       <input
         type="radio"
         name={`product-choice-${actionId}`}
@@ -240,11 +203,10 @@ function ProductChoiceRow({ dark, actionId, choice, picked, busy, onPick }) {
         disabled={!choice.selectable || busy}
         checked={picked === choice.product_id}
         onChange={() => onPick(choice.product_id)}
-        style={dark ? { marginTop: 3, width: 18, height: 18 } : undefined}
-        className={dark ? undefined : "mt-0.5 h-[18px] w-[18px]"}
+        className="mt-0.5 h-[18px] w-[18px] accent-[var(--waves-ocean)]"
       />
       <span>
-        <span style={dark ? { fontWeight: 500 } : undefined} className={dark ? undefined : "font-medium"}>{choice.name}</span>
+        <span className="font-medium">{choice.name}</span>
         {choice.container_size ? ` · ${choice.container_size}` : ""}
         {` · on hand ${onHand}`}
         {choice.selectable && after ? ` → ${after}` : ""}
@@ -257,64 +219,50 @@ function ProductChoiceRow({ dark, actionId, choice, picked, busy, onPick }) {
 // A "choose the product" card (owner 2026-10-07): the server's shortlist, a
 // pick, and "Use this product". Nothing is written here; the server answers
 // with a normal card for the picked product.
-function ProductPickerControls({ dark, actionId, choices, picked, busy, status, touchFriendly, remaining, onPick, onChoose, onCancel }) {
+function ProductPickerControls({ actionId, choices, picked, busy, status, remaining, onPick, onChoose, onCancel }) {
   return (
-    <div style={dark ? { display: "flex", flexDirection: "column", gap: 8 } : undefined} className={dark ? undefined : "flex flex-col gap-2"}>
+    <div className="flex flex-col gap-2">
       {remaining !== null && (
-        <div style={dark ? { fontSize: 14, color: D.muted } : undefined} className={dark ? undefined : "text-[14px] text-zinc-500"}>
+        <div className="text-[14px] text-zinc-500">
           {countdownLabel(remaining)}
         </div>
       )}
-      <fieldset style={dark ? { border: "none", margin: 0, padding: 0, display: "flex", flexDirection: "column", gap: 4 } : undefined}
-        className={dark ? undefined : "border-0 m-0 p-0 flex flex-col gap-1"}>
-        <legend style={dark ? { fontSize: 14, color: D.text, marginBottom: 4 } : undefined}
-          className={dark ? undefined : "text-[14px] text-zinc-900 mb-1"}>
+      <fieldset className="border-0 m-0 p-0 flex flex-col gap-1">
+        <legend className="text-[14px] text-zinc-900 mb-1">
           Which product?
         </legend>
         {choices.map((choice) => (
-          <ProductChoiceRow key={choice.product_id} dark={dark} actionId={actionId} choice={choice} picked={picked} busy={busy} onPick={onPick} />
+          <ProductChoiceRow key={choice.product_id} actionId={actionId} choice={choice} picked={picked} busy={busy} onPick={onPick} />
         ))}
       </fieldset>
-      <PickerButtons dark={dark} picked={picked} busy={busy} status={status} touchFriendly={touchFriendly} onChoose={onChoose} onCancel={onCancel} />
+      <PickerButtons picked={picked} busy={busy} status={status} onChoose={onChoose} onCancel={onCancel} />
     </div>
   );
 }
 
 // "Use this product" (enabled once a product is picked) and Cancel.
-function PickerButtons({ dark, picked, busy, status, touchFriendly, onChoose, onCancel }) {
+function PickerButtons({ picked, busy, status, onChoose, onCancel }) {
   return (
-    <div style={dark ? { display: "flex", gap: 8 } : undefined} className={dark ? undefined : "flex gap-2"}>
-      <button
+    <div className="flex flex-wrap gap-2">
+      <Button variant="primary" density="comfortable"
         type="button"
         disabled={busy || !picked}
         onClick={onChoose}
-        style={dark ? {
-          background: D.green, color: D.white, border: "none", borderRadius: 8,
-          padding: "7px 16px", fontSize: 14, fontWeight: 500,
-          cursor: busy ? "wait" : picked ? "pointer" : "not-allowed", opacity: busy || !picked ? 0.6 : 1,
-        } : undefined}
-        className={dark ? undefined : `bg-zinc-900 text-white rounded-sm px-4 py-1.5 text-[14px] font-medium disabled:opacity-60 ${touchFriendly ? "min-h-11" : ""}`}
       >
         {status === "choosing" ? "Choosing…" : "Use this product"}
-      </button>
-      <button
+      </Button>
+      <Button variant="ghost" density="comfortable"
         type="button"
         disabled={busy}
         onClick={onCancel}
-        style={dark ? {
-          background: "transparent", color: D.muted, border: `1px solid ${D.border}`,
-          borderRadius: 8, padding: "7px 16px", fontSize: 14,
-          cursor: busy ? "wait" : "pointer", opacity: busy ? 0.6 : 1,
-        } : undefined}
-        className={dark ? undefined : `bg-white text-zinc-600 border border-zinc-300 rounded-sm px-4 py-1.5 text-[14px] disabled:opacity-60 ${touchFriendly ? "min-h-11" : ""}`}
       >
         {status === "cancelling" ? "Cancelling…" : "Cancel"}
-      </button>
+      </Button>
     </div>
   );
 }
 
-export default function PendingActionsCard({ actions, variant = "dark", onResolved, touchFriendly = false, inTask = false }) {
+export default function PendingActionsCard({ actions, onResolved, inTask = false }) {
   // status per action id: undefined | 'confirming' | 'confirmed' | 'cancelling' | 'cancelled' | 'failed'
   const [statusById, setStatusById] = useState({});
   const [errorById, setErrorById] = useState({});
@@ -509,8 +457,6 @@ export default function PendingActionsCard({ actions, variant = "dark", onResolv
   const seen = new Set();
   const shown = actions.flatMap(withFollowUps).filter((a) => !seen.has(a.id) && seen.add(a.id));
 
-  const dark = variant === "dark";
-
   const statusLabel = {
     confirming: "Confirming…",
     cancelling: "Cancelling…",
@@ -524,15 +470,7 @@ export default function PendingActionsCard({ actions, variant = "dark", onResolv
   };
 
   return (
-    <div
-      style={dark ? {
-        margin: "10px 0 14px",
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-      } : undefined}
-      className={dark ? undefined : "mt-2 mb-3 flex flex-col gap-2"}
-    >
+    <div className="mt-2 mb-3 flex flex-col gap-2">
       {shown.map((action, cardIndex) => {
         const status = statusById[action.id] || action.resolvedStatus || (action.receipt ? receiptState(action.receipt) : undefined);
         const receiptBody = receiptById[action.id] || action.receipt;
@@ -567,34 +505,24 @@ export default function PendingActionsCard({ actions, variant = "dark", onResolv
         return (
           <div
             key={action.id}
-            style={dark ? {
-              background: D.card,
-              border: `1px solid ${status === "confirmed" ? D.green : status === "failed" ? D.red : D.amber}`,
-              borderRadius: 10,
-              padding: "12px 14px",
-            } : undefined}
-            className={dark ? undefined : `border rounded-sm px-3.5 py-3 bg-white ${
+            className={`border rounded-xl px-3.5 py-3 bg-white ${
               status === "confirmed" ? "border-zinc-400" : status === "failed" ? "border-alert-fg" : "border-zinc-300"
             }`}
           >
             <div
               id={several ? titleId : undefined}
-              style={dark ? { color: D.text, fontSize: 14, fontWeight: 500, marginBottom: 6 } : undefined}
-              className={dark ? undefined : "text-[14px] text-zinc-900 font-medium mb-1.5"}
+              className="text-[14px] text-zinc-900 font-medium mb-1.5"
             >
               {expired ? "Expired proposal: " : settled ? "Action result: " : previewOnly ? "Preview only: " : several ? `Awaiting your confirmation (card ${cardIndex + 1} of ${shown.length}): ` : "Awaiting your confirmation: "}{action.contract?.action_label || action.tool}
             </div>
 
-            {settled || expired ? <details style={{ marginBottom: 8, fontSize: 14 }}>
-              <summary style={{ cursor: 'pointer', minHeight: 44, paddingTop: 8, ...(dark ? { color: D.text } : {}) }}>Action details</summary>
-              <ContractView contract={action.contract} dark={dark} showApproval={false} />
-            </details> : <ContractView contract={action.contract} dark={dark} />}
+            {settled || expired ? <details className="mb-2 text-14">
+              <summary className="min-h-11 cursor-pointer pt-2">Action details</summary>
+              <ContractView contract={action.contract} showApproval={false} />
+            </details> : <ContractView contract={action.contract} />}
 
             {action.summary && !action.contract && (
-              <div
-                style={dark ? { fontSize: 14, color: D.text, marginBottom: 8, wordBreak: "break-word" } : undefined}
-                className={dark ? undefined : "text-[14px] text-zinc-700 mb-2 break-words"}
-              >
+              <div className="text-[14px] text-zinc-700 mb-2 break-words">
                 {action.summary}
               </div>
             )}
@@ -602,13 +530,10 @@ export default function PendingActionsCard({ actions, variant = "dark", onResolv
             {/* With a contract, the effect list IS the param disclosure —
                 the raw param lines stay only for legacy payloads. */}
             {!action.contract && (
-            <div
-              style={dark ? { fontSize: 14, color: D.muted, marginBottom: 10 } : undefined}
-              className={dark ? undefined : "text-[14px] text-zinc-500 mb-2.5"}
-            >
+            <div className="text-[14px] text-zinc-500 mb-2.5">
               {paramLines(action.params).map(([k, v]) => (
-                <div key={k} style={dark ? { wordBreak: "break-word" } : undefined} className={dark ? undefined : "break-words"}>
-                  <span style={dark ? { color: D.text } : undefined} className={dark ? undefined : "text-zinc-700"}>{k}:</span> {v}
+                <div key={k} className="break-words">
+                  <span className="text-zinc-700">{k}:</span> {v}
                 </div>
               ))}
             </div>
@@ -616,94 +541,67 @@ export default function PendingActionsCard({ actions, variant = "dark", onResolv
 
             {detail && (
               <div
-                style={dark ? { fontSize: 14, color: detailNeutral ? D.text : D.red, marginBottom: 8 } : undefined}
-                className={dark ? undefined : `text-[14px] mb-2 ${detailNeutral ? "text-zinc-700" : "text-alert-fg"}`}
+                className={`text-[14px] mb-2 ${detailNeutral ? "text-zinc-700" : "text-alert-fg"}`}
               >
                 {detail}
               </div>
             )}
 
-            {savedReceipt?.summary && <div className={dark ? undefined : 'text-[14px] text-zinc-700 mb-2'}
-              style={dark ? { fontSize: 14, color: D.text, marginBottom: 8 } : undefined}>
+            {savedReceipt?.summary && <div className={'text-[14px] text-zinc-700 mb-2'}>
               {savedReceipt.summary}
             </div>}
             {savedReceipt?.href?.startsWith('/admin/') && <a href={savedReceipt.href}
-              className={dark ? undefined : 'inline-flex items-center min-h-11 text-[14px] underline text-zinc-900'}
-              style={dark ? { display: 'inline-flex', alignItems: 'center', minHeight: 44, color: D.text, textDecoration: 'underline' } : undefined}>
+              className={'inline-flex items-center min-h-11 text-[14px] underline text-zinc-900'}>
               Open saved record
             </a>}
 
             {status === "unknown" && (
-              <button type="button" onClick={() => checkStatus(action)}
-                style={dark ? { minHeight: 44, padding: "8px 12px", color: D.text, background: D.card, border: `1px solid ${D.border}`, borderRadius: 8 } : undefined}
-                className={dark ? undefined : "min-h-11 px-3 py-2 border border-zinc-300 rounded-sm text-[14px]"}>
+              <Button variant="primary" density="comfortable" type="button" onClick={() => checkStatus(action)}>
                 Check status
-              </button>
+              </Button>
             )}
 
             {expired ? (
-              <ExpiredControls dark={dark} tool={action.tool} inTask={inTask} reshowing={reshowingById[action.id] === true} onShowAgain={() => showAgain(action)} />
+              <ExpiredControls tool={action.tool} inTask={inTask} reshowing={reshowingById[action.id] === true} onShowAgain={() => showAgain(action)} />
             ) : !settled && choices ? (
-              <ProductPickerControls dark={dark} actionId={action.id} choices={choices} picked={picked} busy={busy} status={status}
-                touchFriendly={touchFriendly} remaining={remaining}
+              <ProductPickerControls actionId={action.id} choices={choices} picked={picked} busy={busy} status={status}
+                remaining={remaining}
                 onPick={(productId) => setPickedById((previous) => ({ ...previous, [action.id]: productId }))}
                 onChoose={() => chooseProduct(action)} onCancel={() => decide(action, "cancel")} />
             ) : !settled ? (
-              <div style={dark ? { display: "flex", flexDirection: "column", gap: 8 } : undefined} className={dark ? undefined : "flex flex-col gap-2"}>
+              <div className="flex flex-col gap-2">
                 {remaining !== null && (
-                  <div
-                    style={dark ? { fontSize: 14, color: D.muted } : undefined}
-                    className={dark ? undefined : "text-[14px] text-zinc-500"}
-                  >
+                  <div className="text-[14px] text-zinc-500">
                     {countdownLabel(remaining)}
                   </div>
                 )}
                 {previewOnly && (
-                  <div
-                    style={dark ? { fontSize: 14, color: D.amber } : undefined}
-                    className={dark ? undefined : "text-[14px] text-zinc-700"}
-                  >
+                  <div className="text-[14px] text-zinc-700">
                     This card was made as a preview only and can&apos;t be applied. Ask again for a fresh card.
                   </div>
                 )}
-              <div style={dark ? { display: "flex", gap: 8 } : undefined} className={dark ? undefined : "flex gap-2"}>
-                {!previewOnly && <button
+              <div className="flex flex-wrap gap-2">
+                {!previewOnly && <Button variant="primary" density="comfortable"
                   type="button"
                   disabled={busy}
                   aria-describedby={several ? titleId : undefined}
                   onClick={() => decide(action, "confirm")}
-                  style={dark ? {
-                    background: D.green, color: D.white, border: "none", borderRadius: 8,
-                    padding: "7px 16px", fontSize: 14, fontWeight: 500,
-                    cursor: busy ? "wait" : "pointer", opacity: busy ? 0.6 : 1,
-                  } : undefined}
-                  className={dark ? undefined : `bg-zinc-900 text-white rounded-sm px-4 py-1.5 text-[14px] font-medium disabled:opacity-60 ${touchFriendly ? "min-h-11" : ""}`}
                 >
                   {status === "confirming" ? statusLabel.confirming : "Confirm"}
-                </button>}
-                <button
+                </Button>}
+                <Button variant="ghost" density="comfortable"
                   type="button"
                   disabled={busy}
                   aria-describedby={several ? titleId : undefined}
                   onClick={() => decide(action, "cancel")}
-                  style={dark ? {
-                    background: "transparent", color: D.muted, border: `1px solid ${D.border}`,
-                    borderRadius: 8, padding: "7px 16px", fontSize: 14,
-                    cursor: busy ? "wait" : "pointer", opacity: busy ? 0.6 : 1,
-                  } : undefined}
-                  className={dark ? undefined : `bg-white text-zinc-600 border border-zinc-300 rounded-sm px-4 py-1.5 text-[14px] disabled:opacity-60 ${touchFriendly ? "min-h-11" : ""}`}
                 >
                   {status === "cancelling" ? statusLabel.cancelling : "Cancel"}
-                </button>
+                </Button>
               </div>
               </div>
             ) : (
               <div
-                style={dark ? {
-                  fontSize: 14, fontWeight: 500,
-                  color: status === "confirmed" ? D.green : status === "failed" ? D.red : D.muted,
-                } : undefined}
-                className={dark ? undefined : `text-[14px] font-medium ${
+                className={`text-[14px] font-medium ${
                   status === "confirmed" ? "text-zinc-900" : status === "failed" ? "text-alert-fg" : "text-zinc-500"
                 }`}
               >

@@ -329,7 +329,8 @@ describe("FocusedBoxMic", () => {
     expect(await screen.findByTestId("dictation-recording-status")).toHaveTextContent("0:00");
     const meter = screen.getByTestId("dictation-mic-level");
     expect(meter).toBeInTheDocument();
-    expect(meter.innerHTML).toContain("bg-zinc-900");
+    expect(meter.innerHTML).toContain("bg-current");
+    expect(meter.innerHTML).not.toContain("bg-zinc-900");
     expect(meter.innerHTML).not.toContain("bg-red-500");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
     expect(clipRequests).toHaveLength(0);

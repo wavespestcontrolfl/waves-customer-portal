@@ -208,6 +208,14 @@ describe('filterByCardStatus: the block never contradicts a card on the same pag
     }
   });
 
+  test('prints a photo-linked technician-kept symptom finding on a 70-84 healthy card, never on strong (85+) or unlinked', () => {
+    const linked = [{ label: 'Thinning turf', photos: [{ url: 'https://x.test/close', label: 'Close-up' }] }];
+    expect(filterByCardStatus(linked, [card('coverage', 'healthy')])).toEqual(linked);
+    expect(filterByCardStatus(linked, [card('coverage', 'strong')])).toEqual([]);
+    expect(filterByCardStatus(linked, [card('coverage', 'tracking')])).toEqual([]);
+    expect(filterByCardStatus([{ label: 'Thinning turf', photos: [] }], [card('coverage', 'healthy')])).toEqual([]);
+  });
+
   test('a still-tracking, unknown or missing card leaves the finding out', () => {
     expect(filterByCardStatus(block('weed pressure'), [card('weed_pressure', 'tracking')])).toEqual([]);
     expect(filterByCardStatus(block('weed pressure'), [card('weed_pressure', 'odd')])).toEqual([]);

@@ -228,10 +228,12 @@ describe('notifyPortfolioSpend (real composeAdminAlert validation)', () => {
     expect(mockNotifyAdmin.mock.calls[1][3].dedupeKey).toBe('ads-portfolio:spend-sync-stale:2026-12-20');
     // Confirm composeAdminAlert accepts the real contract with zero violations
     expect(() => composeAdminAlert({
-      area: 'Leads', severity: 'needs-you', who: 'person', link: '/admin/ads',
+      area: 'Leads', severity: 'needs-you', who: 'person', link: '/admin/ppc?tab=route-fill',
       action: 'Ad spend sync is stale', why: mockNotifyAdmin.mock.calls[1][2],
       subject: { type: 'check', id: 'portfolio-spend-sync' }, doneWhen: 'check_ads_sync',
     })).not.toThrow();
+    expect(mockNotifyAdmin.mock.calls[0][3].link).toBe('/admin/ppc?tab=route-fill');
+    expect(mockNotifyAdmin.mock.calls[1][3].link).toBe('/admin/ppc?tab=route-fill');
 
     // Monthly cap alert refreshes on dedupe and re-rings ONLY when pauseOutcome changes
     const capOpts = mockNotifyAdmin.mock.calls[0][3];

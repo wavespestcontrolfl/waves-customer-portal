@@ -60,7 +60,7 @@ afterEach(() => {
   window.history.replaceState({}, "", "/");
 });
 
-it("defaults the empty staff composer collapsed on phone while keeping the form mounted and toggle accessible", async () => {
+it("keeps the empty staff composer closed, with the form mounted, until New text opens it at the To box", async () => {
   const { container } = setup();
   await tick();
 
@@ -72,18 +72,16 @@ it("defaults the empty staff composer collapsed on phone while keeping the form 
   expect(container.querySelector('input[type="file"]')).toBeDisabled();
 
   const toggle = screen.getByRole("button", { name: "New text" });
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(toggle).toHaveAttribute("aria-controls", "sms-compose-v2");
-  expect(toggle).toHaveClass("md:hidden", "staff-inbox-new-text");
-  expect(screen.getByRole("button", { name: "Refresh messages" })).toBeInTheDocument();
-  expect(screen.getByText("Updates automatically while this inbox is open.")).toHaveClass("hidden", "md:inline");
+  expect(screen.getByRole("button", { name: "Refresh" })).toBeInTheDocument();
 
   fireEvent.click(toggle);
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(toggle).toHaveTextContent("Close new text");
   expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
+  expect(screen.getByLabelText("Search by name or enter phone number")).toHaveFocus();
 
   fireEvent.click(toggle);
-  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(toggle).toHaveTextContent("New text");
   expect(composer).toHaveClass("staff-inbox-composer-collapsed");
 });
 
@@ -91,7 +89,7 @@ it("keeps empty composer collapsed for list filter queries like needsResponse=tr
   const { container } = setup("/admin/communications?needsResponse=true");
   await tick();
   expect(container.querySelector("#sms-compose-v2")).toHaveClass("staff-inbox-composer-collapsed");
-  expect(screen.getByRole("button", { name: "New text" })).toHaveAttribute("aria-expanded", "false");
+  expect(screen.getByRole("button", { name: "New text" })).toBeInTheDocument();
 });
 
 it("keeps inline customer composer outside staff-inbox scope and always visible", () => {
@@ -108,16 +106,11 @@ it("keeps composer visible for active conversation, reply handlers, deep links, 
   const { container } = setup();
   await tick();
   const composer = container.querySelector("#sms-compose-v2");
-  const toggle = screen.getByRole("button", { name: "New text" });
 
-  // Active conversation opens composer
+  // An open chat opens its reply box, so New text is not offered
   fireEvent.click(screen.getByText("Can we move Tuesday to afternoon?"));
   expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-
-  expect(toggle).toHaveTextContent("View composer");
-  fireEvent.click(toggle);
-  expect(composer).not.toHaveClass("staff-inbox-composer-collapsed");
+  expect(screen.queryByRole("button", { name: "New text" })).not.toBeInTheDocument();
 
   // Reply handler from conversation view keeps composer open
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));

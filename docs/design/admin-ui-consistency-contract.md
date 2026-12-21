@@ -33,7 +33,7 @@ Place the active create action before navigation, then show sections, search and
 | --- | --- | --- |
 | Main sections | Spread 16px text across the width. Underline the current section in blue at 3px. | Scroll horizontally within the row. Keep the labels at 16px. |
 | Subsections | Center plain 14px text. Underline the current subsection at 2px. Keep the background clear. | Scroll this row independently. Keep both ends reachable. |
-| Three or more actions | Keep the buttons together on one line. Use yellow for actions and quiet text for exits or destructive triggers. | Swipe to the remaining buttons. Keep labels intact. Desktop actions may wrap. |
+| Three or more actions | Keep the buttons together on one line. Use yellow for actions and quiet text for exits or destructive triggers. A row that fits is a plain row with no slider. | Swipe to the remaining buttons. Keep labels intact. Never let the buttons wrap or stack onto a second row, on a desktop too. |
 
 - Supply `sections` and, when needed, `secondarySections` to `AdminCommandHeader`. Use words only in both rows. Omit icons, the section picker, More menus and hidden overflow sections. On phones keep selected tabs free of a filled box in both themes. Desktop keeps the 14px main tray and the plain 14px subrow. Money pages use the same hierarchy.
 - Give each row an accessible name. Mark its current section with `aria-current="page"`. Reveal the selection on direct load, change and resize without scrolling the document. Allow manual scrolling to other options. Preserve existing query parameters and back/forward behavior.

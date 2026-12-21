@@ -81,6 +81,10 @@ async function loadSpend(conn, since, until) {
     .select('apd.campaign_id', 'apd.date', 'apd.cost', 'apd.clicks', 'ac.campaign_name', 'ac.platform');
 }
 
+function whereAdLead(qb) {
+  return qb.where((q) => q.whereNotNull('asa.campaign_id').orWhere((paid) => wherePaidLead(paid, 'asa')));
+}
+
 // Paid leads in the window: any lead linked to a campaign, and unlinked leads of a paid source. Soft-deleted leads
 // are left out (the same exclusion the dashboard's channel report uses).
 async function loadLeads(conn, since, until) {
@@ -90,9 +94,7 @@ async function loadLeads(conn, since, until) {
     .where('asa.lead_date', '>=', since)
     .where('asa.lead_date', '<=', until)
     .whereRaw('(asa.lead_id IS NULL OR l.deleted_at IS NULL)')
-    .where((qb) => qb
-      .whereNotNull('asa.campaign_id')
-      .orWhere((paid) => wherePaidLead(paid, 'asa')))
+    .modify(whereAdLead)
     .select(
       'asa.id', 'asa.campaign_id', 'asa.lead_date', 'asa.lead_id', 'asa.self_booked_appointment_id',
       'asa.gclid', 'asa.wbraid', 'asa.gbraid', 'asa.fbclid', 'asa.fbc', 'asa.lead_source', 'asa.funnel_stage',
@@ -219,11 +221,31 @@ async function creditPaid(conn, rows, firstLead, customers) {
   }
 }
 
+// Use the same prospect and human-contact rules as Leads. Avoid loading the evidence
+// on Today, which only consumes the existing 30-day summary.
+async function addResponseTimes(conn, rows, leads) {
+  const { loadLeadReachById, responseBucket, REACH_WITHIN_MINUTES } = require('../lead-reach-stats');
+  const { scopeToProspects } = require('../lead-statuses');
+  const ids = leads.map(l => l.lead_id).filter(Boolean);
+  const prospects = ids.length ? await conn('leads').whereIn('id', ids).whereNull('deleted_at').modify(scopeToProspects)
+    .select('id', 'status', 'phone', 'email', 'customer_id', 'estimate_id', 'first_contact_at', 'twilio_call_sid') : [];
+  const times = await loadLeadReachById(prospects, { conn });
+  const empty = () => ({ withinMinutes: REACH_WITHIN_MINUTES, within: 0, later: 0, noContact: 0, unknown: 0 });
+  const totals = empty();
+  for (const row of rows.values()) row.response = empty();
+  for (const lead of leads) {
+    const key = responseBucket(times.get(String(lead.lead_id)));
+    leadRow(rows, lead, dateOnlyString(lead.lead_date)).response[key] += 1;
+    totals[key] += 1;
+  }
+  return totals;
+}
+
 /**
  * The report. `since` and `until` are ET dates (YYYY-MM-DD), both inclusive. Returns
  * { since, until, rows, totals }; each row is described in rowFor.
  */
-async function adResults({ since, until, conn = db } = {}) {
+async function adResults({ since, until, conn = db, includeResponse } = {}) {
   const rows = new Map();
 
   for (const r of await loadSpend(conn, since, until)) {
@@ -267,26 +289,36 @@ async function adResults({ since, until, conn = db } = {}) {
     return !!created && etDateString(new Date(created)) < dateOnlyString(lead.lead_date);
   };
   const firstLead = new Map();
+  const responseLeads = [];
   for (const lead of counted) {
-    const repeatBooking = isRepeatBooking(lead);
-    const key = lead.customer_id && String(lead.customer_id);
-    if (key && !repeatBooking && !firstLead.has(key)) firstLead.set(key, lead);
     const row = leadRow(rows, lead, dateOnlyString(lead.lead_date));
-    if (!repeatBooking) row.leads += 1;
+    if (!isRepeatBooking(lead)) {
+      const key = lead.customer_id && String(lead.customer_id);
+      if (key && !firstLead.has(key)) firstLead.set(key, lead);
+      row.leads += 1;
+      responseLeads.push(lead);
+    }
     if (lead.source_call_id) row.calls += 1;
     if (BOOKED_STAGES.includes(lead.funnel_stage)) row.booked += 1;
   }
 
   if (firstLead.size) await creditPaid(conn, rows, firstLead, customers);
 
+  const totals = sumTotals([...rows.values()]);
+  if (includeResponse) {
+    totals.response = await addResponseTimes(conn, rows, responseLeads).catch((err) => {
+      require('../logger').warn('[ad-results] Staff response unavailable', { code: err?.code || 'unknown' });
+      for (const row of rows.values()) row.response = null;
+      return null;
+    });
+  }
   const out = [...rows.values()].map((row) => ({
     ...row,
     customers: row.customers.slice(0, LIST_MAX),
   }));
   out.sort((a, b) => a.campaign.localeCompare(b.campaign) || b.date.localeCompare(a.date));
 
-  const totals = sumTotals(out);
   return { since, until, rows: out, totals };
 }
 
-module.exports = { adResults, NO_CAMPAIGN, PAID90_DAYS, LIST_MAX };
+module.exports = { adResults, whereAdLead, NO_CAMPAIGN, PAID90_DAYS, LIST_MAX };
