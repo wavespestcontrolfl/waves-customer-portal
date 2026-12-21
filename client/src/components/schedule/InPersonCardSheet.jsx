@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Booked sheet for "Book at the Table" (GATE_IN_PERSON_CARD, owner 2026-11-02).
 //
 // Shown by CreateAppointmentModal after a booking saved with "Customer saves
@@ -16,21 +17,29 @@ import useModalFocus from '../../hooks/useModalFocus';
 import { describeCardRequestResult } from './cardLinkStatus';
 import { HANDOFF_OPEN, getAdminCapabilities, openHandoff } from '../../lib/wavesAdminHandoff';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPortal';
+import { Button, Card, CardBody, UiSurface, cn } from '../ui';
 
-// Same zinc admin palette as CreateAppointmentModal's D.
-const D = {
-  bg: '#FAFAFA', card: '#FFFFFF', border: '#E4E4E7', text: '#18181B',
-  muted: '#71717A', red: '#DC2626', white: '#fff',
-};
-const ROBOTO_STACK = "'Roboto', Arial, sans-serif";
 export const POLL_INTERVAL_MS = 4000;
 
-const buttonBase = {
-  width: '100%', minHeight: 48, padding: '12px 16px', borderRadius: 8, fontSize: 15,
-  fontWeight: 500, fontFamily: ROBOTO_STACK, cursor: 'pointer', boxSizing: 'border-box',
+const OVERLAY_STYLE = {
+  background: 'rgba(0, 0, 0, 0.5)',
+  padding: 'calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px))',
 };
-const primaryButton = { ...buttonBase, background: D.text, color: D.white, border: 'none' };
-const secondaryButton = { ...buttonBase, background: D.card, color: D.text, border: `1px solid ${D.border}` };
+const PANEL_STYLE = {
+  background: 'var(--surface-page, #f3f7fa)',
+  color: 'var(--text-primary, #1b2c5b)',
+  borderColor: 'var(--border-default, #d7e4ef)',
+  boxShadow: 'var(--waves-shadow-panel, 0 1px 2px rgba(27, 44, 91, 0.04))',
+};
+const SURFACE_CARD_STYLE = {
+  background: 'var(--surface-primary, #ffffff)',
+  borderColor: 'var(--border-default, #d7e4ef)',
+};
+const HEADING_STYLE = { color: 'var(--waves-navy, #1b2c5b)' };
+const MUTED_TEXT_STYLE = { color: 'var(--text-secondary, #475569)' };
+// Keep the QR quiet zone white in both themes.
+const QR_QUIET_ZONE_STYLE = { backgroundColor: '#fff' };
 
 // "Tue, Nov 3" from a YYYY-MM-DD (noon-anchored so the weekday cannot slip).
 export function formatBookedDate(date) {
@@ -76,8 +85,18 @@ export function describeTextOutcome(result) {
   return describeCardRequestResult(result);
 }
 
-function Row({ children }) {
-  return <div style={{ fontSize: 14, color: D.text, padding: '4px 0' }}>{children}</div>;
+const statusColor = (tone) => {
+  if (tone === 'bad') return 'var(--waves-ring-alert, #c8312f)';
+  if (tone === 'good') return 'var(--waves-tint-success-ink, #065f46)';
+  return MUTED_TEXT_STYLE.color;
+};
+
+function StatusMessage({ tone, role = 'status', children }) {
+  return <div role={role} className="text-14 leading-normal" style={{ color: statusColor(tone) }}>{children}</div>;
+}
+
+function Row({ children, muted = false }) {
+  return <div className={muted ? 'text-14' : 'text-14 font-medium'} style={muted ? MUTED_TEXT_STYLE : undefined}>{children}</div>;
 }
 
 function QrPanel({ url, firstName, saved }) {
@@ -90,11 +109,12 @@ function QrPanel({ url, firstName, saved }) {
     return () => { cancelled = true; };
   }, [url]);
   return (
-    <div style={{ textAlign: 'center', padding: '8px 0' }}>
-      {src && <img src={src} alt="QR code for the card page" width={240} height={240} style={{ background: D.white, borderRadius: 8 }} />}
-      <div role="status" style={{ fontSize: 14, marginTop: 8, color: saved ? D.text : D.muted, fontWeight: saved ? 500 : 400 }}>
-        {saved ? 'Saved. Auto Pay is on.' : `Waiting for ${firstName || 'the customer'}'s phone…`}
-      </div>
+    <div className="flex flex-col items-center gap-2 text-center">
+      {src && (
+        <img src={src} alt="QR code for the card page" width={240} height={240}
+          className="block h-auto w-[256px] max-w-full box-border rounded-[10px] p-2" style={QR_QUIET_ZONE_STYLE} />
+      )}
+      <StatusMessage tone={saved ? 'good' : 'muted'}>{saved ? 'Saved. Auto Pay is on.' : `Waiting for ${firstName || 'the customer'}'s phone…`}</StatusMessage>
     </div>
   );
 }
@@ -121,9 +141,6 @@ function useSavedPolling({ active, adminFetch, visitId }) {
   }, [active, saved, adminFetch, visitId]);
   return saved;
 }
-
-const toneColor = (t) => (t === 'good' ? D.text : t === 'bad' ? D.red : D.muted);
-const sectionLabel = { fontSize: 14, color: D.muted, textTransform: 'uppercase', letterSpacing: 0.5, fontWeight: 500, marginBottom: 4 };
 
 // The secure page in hand-off mode, as an absolute link for the app.
 function handoffHref(secureUrl) {
@@ -197,37 +214,38 @@ function CardActions({ secureUrl, firstName, adminFetch, visitId, onClose }) {
       .catch(() => { if (mountedRef.current) setTextState({ tone: 'bad', text: 'Send failed — try again' }); })
       .finally(() => { textSendingRef.current = false; });
   };
+  const actionClass = handoff.canHandoff ? 'shrink-0 whitespace-nowrap' : 'min-w-0 !px-2 whitespace-normal leading-tight';
 
   return (
-    <div>
-      <div style={sectionLabel}>Card for Auto Pay</div>
-      <p style={{ fontSize: 14, margin: '0 0 12px' }}>
-        {handoff.canHandoff
-          ? `${first} can save a card now: hand them your phone, show the QR code for their own phone, or text the link.`
-          : `${first} can save a card now on their own phone: show the QR code, or text the link.`}
-        {' '}Nothing is charged today. Auto Pay charges after each completed service.
-      </p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        {handoff.canHandoff && (
-          <button type="button" style={primaryButton} disabled={handoff.phase === 'with'} onClick={handoff.start}>
-            {handoff.phase === 'with' ? `With ${first}…` : `Hand the phone to ${first}`}
-          </button>
-        )}
-        {handoff.result && (
-          <div role="status" style={{ fontSize: 14, color: toneColor(handoff.result.tone) }}>{handoff.result.text}</div>
-        )}
-        <button type="button" style={secondaryButton} aria-expanded={qrOpen} onClick={() => setQrOpen((open) => !open)}>
-          {qrOpen ? 'Hide the QR code' : 'Show a QR code'}
-        </button>
-        {qrOpen && <QrPanel url={absoluteHref(secureUrl)} firstName={firstName} saved={saved} />}
-        <button type="button" style={secondaryButton} disabled={textState === 'sending'} onClick={textTheLink}>
-          {textState === 'sending' ? 'Sending…' : 'Text the link'}
-        </button>
-        {textState && textState !== 'sending' && (
-          <div role="status" style={{ fontSize: 14, color: toneColor(textState.tone) }}>{textState.text}</div>
-        )}
-        <button type="button" style={secondaryButton} onClick={onClose}>Not now</button>
+    <div className="flex flex-col gap-3">
+      <div>
+        <h3 className="m-0 mb-1.5 text-16 font-medium" style={HEADING_STYLE}>Card for Auto Pay</h3>
+        <p className="m-0 text-14 leading-normal" style={MUTED_TEXT_STYLE}>
+          {handoff.canHandoff
+            ? `${first} can save a card now: hand them your phone, show the QR code for their own phone, or text the link.`
+            : `${first} can save a card now on their own phone: show the QR code, or text the link.`}
+          {' '}Nothing is charged today. Auto Pay charges after each completed service.
+        </p>
       </div>
+
+      <div role="group" aria-label="Card for Auto Pay actions"
+        className={handoff.canHandoff ? 'u-scroll-strip flex items-center gap-2 px-1 py-1' : 'grid grid-cols-2 gap-2'}>
+        {handoff.canHandoff && (
+          <Button type="button" className="shrink-0 max-w-full !h-auto !whitespace-normal py-2 [overflow-wrap:anywhere]"
+            disabled={handoff.phase === 'with'} onClick={handoff.start}>
+            {handoff.phase === 'with' ? `With ${first}…` : `Hand the phone to ${first}`}
+          </Button>
+        )}
+        <Button type="button" className={actionClass} aria-expanded={qrOpen} onClick={() => setQrOpen((open) => !open)}>
+          {qrOpen ? 'Hide the QR code' : 'Show a QR code'}
+        </Button>
+        <Button type="button" className={actionClass} disabled={textState === 'sending'} onClick={textTheLink}>{textState === 'sending' ? 'Sending…' : 'Text the link'}</Button>
+      </div>
+      {handoff.result && <StatusMessage tone={handoff.result.tone}>{handoff.result.text}</StatusMessage>}
+      {qrOpen && <QrPanel url={absoluteHref(secureUrl)} firstName={firstName} saved={saved} />}
+      {textState && textState !== 'sending' && <StatusMessage tone={textState.tone}>{textState.text}</StatusMessage>}
+
+      <Button type="button" variant="ghost" className="w-full" onClick={onClose}>Not now</Button>
     </div>
   );
 }
@@ -236,6 +254,8 @@ function SheetBody({
   visitId, date, time, serviceName, estimateAccepted, estimateRef, confirmationText,
   firstName, adminFetch, onClose,
 }) {
+  const adminShellClass = useAdminPortalShellClass();
+  const fieldPortalClass = useFieldPortalClass();
   const dialogRef = useModalFocus(true, onClose);
   const [phase, setPhase] = useState('loading'); // loading | error | result
   const [result, setResult] = useState(null);
@@ -263,14 +283,10 @@ function SheetBody({
   const outcome = phase === 'result' && !secureUrl ? describeInPersonOutcome(result, firstName) : null;
 
   return (
-    <div
-      style={{
-        position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1100,
-        display: 'flex', alignItems: 'center', justifyContent: 'center',
-        boxSizing: 'border-box',
-        padding: 'calc(16px + env(safe-area-inset-top, 0px)) calc(16px + env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) calc(16px + env(safe-area-inset-left, 0px))',
-        fontFamily: ROBOTO_STACK,
-      }}
+    <UiSurface
+      density="touch"
+      className={cn(adminShellClass, fieldPortalClass, 'fixed inset-0 z-[1100] flex items-center justify-center box-border')}
+      style={OVERLAY_STYLE}
     >
       <div
         ref={dialogRef}
@@ -278,35 +294,39 @@ function SheetBody({
         role="dialog"
         aria-modal="true"
         aria-labelledby="in-person-card-title"
-        style={{ background: D.bg, color: D.text, borderRadius: 12, width: '100%', maxWidth: 440, maxHeight: '100%', overflowY: 'auto', padding: 20, boxSizing: 'border-box' }}
+        data-modal-panel="true"
+        className="w-full max-w-[440px] max-h-full overflow-y-auto overscroll-contain box-border rounded-[14px] border border-solid p-4 sm:p-5 outline-none [overflow-wrap:anywhere]"
+        style={PANEL_STYLE}
       >
-        <h2 id="in-person-card-title" style={{ fontSize: 20, fontWeight: 500, margin: '0 0 8px' }}>Booked</h2>
-        <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 8, padding: '8px 12px', marginBottom: 12 }}>
-          <Row>{formatBookedDate(date)}{time ? `, ${time}` : ''}</Row>
-          {serviceName && <Row>{serviceName}</Row>}
-          {estimateAccepted && <Row>{estimateRef ? `Estimate ${estimateRef} marked accepted` : 'Estimate marked accepted'}</Row>}
-          {confirmationText && <Row>Confirmation text going out</Row>}
-        </div>
+        <h2 id="in-person-card-title" className="m-0 mb-3 text-18 font-medium" style={HEADING_STYLE}>Booked</h2>
+        <Card className="mb-4 rounded-[14px] border border-solid" style={SURFACE_CARD_STYLE}>
+          <CardBody className="flex flex-col gap-1.5 px-4 py-3 u-nums">
+            <Row>{formatBookedDate(date)}{time ? `, ${time}` : ''}</Row>
+            {serviceName && <Row>{serviceName}</Row>}
+            {estimateAccepted && <Row muted>{estimateRef ? `Estimate ${estimateRef} marked accepted` : 'Estimate marked accepted'}</Row>}
+            {confirmationText && <Row muted>Confirmation text going out</Row>}
+          </CardBody>
+        </Card>
 
         {phase === 'loading' && (
-          <div role="status" style={{ fontSize: 14, color: D.muted, padding: '8px 0' }}>Getting the card page ready…</div>
+          <div role="status" className="py-2 text-14 leading-[1.45]" style={MUTED_TEXT_STYLE}>Getting the card page ready…</div>
         )}
 
         {phase === 'error' && (
-          <div style={{ marginBottom: 12 }}>
-            <div role="alert" style={{ fontSize: 14, color: D.red, marginBottom: 8 }}>
-              The card page did not load. The booking is saved.
+          <div className="flex flex-col gap-3">
+            <StatusMessage tone="bad" role="alert">The card page did not load. The booking is saved.</StatusMessage>
+            <div className="grid grid-cols-2 gap-2">
+              <Button type="button" className="w-full" onClick={load}>Try again</Button>
+              <Button type="button" variant="ghost" className="w-full" onClick={onClose}>Not now</Button>
             </div>
-            <button type="button" style={{ ...secondaryButton, marginBottom: 8 }} onClick={load}>Try again</button>
-            <button type="button" style={secondaryButton} onClick={onClose}>Not now</button>
           </div>
         )}
 
         {outcome && (
-          <div style={{ marginBottom: 12 }}>
-            <div style={sectionLabel}>Card for Auto Pay</div>
-            <div role="status" style={{ fontSize: 14, color: toneColor(outcome.tone), marginBottom: 12 }}>{outcome.text}</div>
-            <button type="button" style={primaryButton} onClick={onClose}>Done</button>
+          <div className="flex flex-col gap-3">
+            <h3 className="m-0 text-16 font-medium" style={HEADING_STYLE}>Card for Auto Pay</h3>
+            <StatusMessage tone={outcome.tone}>{outcome.text}</StatusMessage>
+            <Button type="button" className="w-full" onClick={onClose}>Done</Button>
           </div>
         )}
 
@@ -314,7 +334,7 @@ function SheetBody({
           <CardActions secureUrl={secureUrl} firstName={firstName} adminFetch={adminFetch} visitId={visitId} onClose={onClose} />
         )}
       </div>
-    </div>
+    </UiSurface>
   );
 }
 
