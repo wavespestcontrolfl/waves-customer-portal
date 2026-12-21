@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
+import IntegrationHealthSection from "../../components/admin/IntegrationHealthSection";
+import TokensTab from "./knowledge-base/TokensTab";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
@@ -1035,7 +1037,7 @@ describe("Settings audit polish (PR C)", () => {
     expect(resetCalls).toEqual(["service-coverage"]);
   });
 
-  it("shows not_configured with an explicit glyph on TokensTab and expiring_soon with alert tone on IntegrationHealthSection", async () => {
+  it("shows expiring_soon on IntegrationsHubTab and explicit glyphs on IntegrationHealthSection and TokensTab", async () => {
     override({
       "/admin/integrations/health": () => response({
         generatedAt: "2026-12-21T00:00:00.000Z",
@@ -1058,7 +1060,18 @@ describe("Settings audit polish (PR C)", () => {
         ],
       }),
     });
-    mount("integrations");
+    const view = mount("integrations");
+    expect(await screen.findByText("SendGrid")).toBeInTheDocument();
+    expect(await screen.findByText("Expires soon.")).toBeInTheDocument();
+    expect(screen.getAllByText("Expiring soon").length).toBeGreaterThanOrEqual(1);
+    view.unmount();
+
+    render(
+      <MemoryRouter>
+        <IntegrationHealthSection />
+        <TokensTab />
+      </MemoryRouter>,
+    );
     expect(await screen.findByText("Expiring soon")).toBeInTheDocument();
     expect(await screen.findByText("- not_configured")).toBeInTheDocument();
     expect(screen.getByText("! expiring-soon")).toBeInTheDocument();
