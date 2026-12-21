@@ -412,7 +412,7 @@ describe('getPublicWateringPlan: restriction policy and weather cache', () => {
     expect(soon.status).toBe('ok');
   });
 
-  test('IRRIGATION_RESTRICTION_POLICY=none disregards county rules across uncovered counties and straddling ZIPs, nulls restriction/legalMaxEvents, and emits 4-6 AM note', async () => {
+  test('IRRIGATION_RESTRICTION_POLICY=none disregards county rules across uncovered counties and straddling ZIPs, nulls restriction/legalMaxEvents/rulesUrl, updates disclaimer, and emits 4-6 AM note', async () => {
     process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
     for (const query of [{ zip: '34243' }, { location: 'punta-gorda-fl' }, { location: 'tampa-fl' }]) {
       const r = await getPublicWateringPlan(query, { now: NOW });
@@ -421,13 +421,16 @@ describe('getPublicWateringPlan: restriction policy and weather cache', () => {
       expect(r.body.plan.events).toBeGreaterThanOrEqual(1);
       expect(r.body.restriction).toBeNull();
       expect(r.body.plan.legalMaxEvents).toBeNull();
+      expect(r.body.rulesUrl).toBeNull();
+      expect(r.body.disclaimer).toBe('This is a weather-based estimate, not a measurement of your yard. Adjust if your lawn shows wilt signs or stays soggy.');
       expect(r.body.text.notes[0]).toBe('Start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
-      const allCopy = [r.body.text.headline, r.body.text.action, ...r.body.text.notes].join(' ');
-      expect(allCopy).not.toMatch(/SWFWMD|limits lawn watering|permitted|county allows|allowed hours/i);
+      expect(JSON.stringify(r.body)).not.toMatch(/SWFWMD|SFWMD|watering rules|limits lawn watering|permitted|county allows|allowed hours/i);
     }
-    // Restoring a restricted JSON policy still fails closed to need_only for uncovered Charlotte.
+    // Restoring a restricted JSON policy still fails closed to need_only for uncovered Charlotte with district rulesUrl & disclaimer.
     process.env.IRRIGATION_RESTRICTION_POLICY = POLICY_ENV;
     const restricted = await getPublicWateringPlan({ location: 'punta-gorda-fl' }, { now: NOW });
     expect(restricted.body.plan.action).toBe('need_only');
+    expect(restricted.body.rulesUrl).toBe(rulesFor('Charlotte').url);
+    expect(restricted.body.disclaimer).toContain('local watering rules always come first');
   });
 });

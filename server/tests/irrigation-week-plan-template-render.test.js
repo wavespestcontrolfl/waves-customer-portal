@@ -271,4 +271,95 @@ describe('irrigation.weekly_plan template', () => {
       auditSpy.mockRestore();
     }
   });
+
+  test('20261221074500 keeps zero-day sprinkler guide free of 4-6 AM timing and makes all 7 non-plan weekly templates conditional on policy mode', async () => {
+    const firstMig = require('../models/migrations/20261221073000_irrigation_templates_policy_neutral');
+    const completeMig = require('../models/migrations/20261221074500_irrigation_templates_complete');
+    const sprinklerSeed = require('../models/migrations/20260905000010_seed_sprinkler_timer_prep_email_template');
+    const { renderWateringBlock } = require('../services/prep-guide-sender');
+    const { UNRESTRICTED_POLICY } = require('../config/irrigation-restrictions');
+
+    expect(completeMig.__private.AUDIT_ACTION.length).toBeLessThanOrEqual(96);
+
+    // 1. prep.sprinkler_timer after 073000 -> 074500 never recommends 4-6 AM scheduling during a zero-day ban.
+    const st = sprinklerSeed.__private.TEMPLATE;
+    const stTemplate = { id: 'tmpl-st2', ...sprinklerSeed.__private.templateRow(st) };
+    stTemplate.allowed_variables = JSON.parse(stTemplate.allowed_variables);
+    stTemplate.required_variables = JSON.parse(stTemplate.required_variables);
+    const after073000 = firstMig.__private.withBlocks('prep.sprinkler_timer', st.blocks);
+    const after074500 = completeMig.__private.withBlocks('prep.sprinkler_timer', after073000);
+    expect(completeMig.__private.withBlocks('prep.sprinkler_timer', after074500)).toEqual(after074500);
+    const stVersion = { id: 'ver-st2', subject: st.subject, preview_text: st.preview, blocks: after074500, text_body: '' };
+
+    const zeroDayGuide = EmailTemplates.renderTemplate({
+      template: stTemplate,
+      version: stVersion,
+      payload: {
+        first_name: 'Dana',
+        watering_block: renderWateringBlock({
+          policy: { maxDaysPerWeek: 0, label: 'Emergency Ban', expiresOn: '2027-03-31', allowedHours: [{ start: '00:01', end: '04:00' }] },
+          minutes: 35,
+        }),
+        company_phone: '(941) 297-5749',
+      },
+    });
+    expect(zeroDayGuide.text).toContain('not allowed in your area (Emergency Ban)');
+    expect(zeroDayGuide.text).not.toMatch(/4 and 6 AM|between 4 and 6/i);
+    expect(zeroDayGuide.html).not.toMatch(/4 and 6 AM|between 4 and 6/i);
+
+    const freeGuide = EmailTemplates.renderTemplate({
+      template: stTemplate,
+      version: stVersion,
+      payload: {
+        first_name: 'Dana',
+        watering_block: renderWateringBlock({ policy: UNRESTRICTED_POLICY, minutes: 35 }),
+        company_phone: '(941) 297-5749',
+      },
+    });
+    expect(freeGuide.text).toContain('Start watering between 4 and 6 AM');
+    expect(freeGuide.text).not.toMatch(/once a week|water district|assigned day|allowed hours|county/i);
+
+    // 2. All 7 non-plan weekly templates get conditional {{restriction_footer_note}} and weekly_add_water drops "allowed watering days".
+    const sampleBlocks = (isAddWater) => [
+      ...(isAddWater ? [{ type: 'callout', content: 'This week: add a few minutes per zone on your allowed watering days. Longer runs reach the roots better than short ones.' }] : []),
+      { type: 'small_note', content: 'This check-in is based on rainfall and weather measured near your home and University of Florida turf guidance. Local watering restrictions still apply — check your county\'s assigned days. Prefer not to get these weekly check-ins? Just reply to this email and we\'ll take care of it.' },
+    ];
+    for (const key of completeMig.__private.CONDITIONAL_FOOTER_KEYS) {
+      const migrated = completeMig.__private.withBlocks(key, sampleBlocks(key === 'irrigation.weekly_add_water'));
+      expect(completeMig.__private.withBlocks(key, migrated)).toEqual(migrated);
+      expect(migrated.some((b) => b.type === 'small_note' && b.content === '{{restriction_footer_note}}')).toBe(true);
+      const renderedFree = EmailTemplates.renderTemplate({
+        template: { id: key, template_key: key, allowed_variables: ['restriction_footer_note'], required_variables: [] },
+        version: { id: 'v', subject: 's', preview_text: '', blocks: migrated, text_body: '' },
+        payload: { restriction_footer_note: '' },
+      });
+      expect(renderedFree.text).not.toMatch(/watering restrictions|allowed watering days|assigned days/i);
+
+      const renderedRestricted = EmailTemplates.renderTemplate({
+        template: { id: key, template_key: key, allowed_variables: ['restriction_footer_note'], required_variables: [] },
+        version: { id: 'v', subject: 's', preview_text: '', blocks: migrated, text_body: '' },
+        payload: { restriction_footer_note: 'Local watering restrictions still apply — check your county\'s assigned days.' },
+      });
+      expect(renderedRestricted.text).toContain('Local watering restrictions still apply — check your county\'s assigned days.');
+    }
+
+    // 3. buildWeeklyEmailDecision populates restriction_footer_note conditionally for reachable non-plan templates.
+    process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+    let freeFallback;
+    try {
+      freeFallback = buildWeeklyEmailDecision({
+        ...BASE, weekPlanEnabled: false, irrigationInchesPerWeek: 0.4, rainfallInches7d: 0.1, forecastRainInches: 0.0,
+      });
+    } finally {
+      delete process.env.IRRIGATION_RESTRICTION_POLICY;
+    }
+    expect(freeFallback.templateKey).toBe('irrigation.weekly_add_water');
+    expect(freeFallback.payload.restriction_footer_note).toBe('');
+
+    const restrictedFallback = buildWeeklyEmailDecision({
+      ...BASE, weekPlanEnabled: false, irrigationInchesPerWeek: 0.4, rainfallInches7d: 0.1, forecastRainInches: 0.0,
+    });
+    expect(restrictedFallback.templateKey).toBe('irrigation.weekly_add_water');
+    expect(restrictedFallback.payload.restriction_footer_note).toBe('Local watering restrictions still apply — check your county\'s assigned days.');
+  });
 });

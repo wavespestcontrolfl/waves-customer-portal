@@ -55,6 +55,7 @@ const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
 const LANDING_URL = 'https://www.wavespestcontrol.com/tools/lawn-watering-calculator/';
 const BRAND = 'Waves Pest Control';
 const DISCLAIMER = 'This is a weather-based estimate, not a measurement of your yard, and your local watering rules always come first.';
+const DISCLAIMER_UNRESTRICTED = 'This is a weather-based estimate, not a measurement of your yard. Adjust if your lawn shows wilt signs or stays soggy.';
 
 const GRASS_TYPES = Object.freeze(['st_augustine', 'zoysia', 'bahia', 'bermuda', 'unknown']);
 const HEAD_TYPES = Object.freeze(['spray', 'rotor']);
@@ -324,6 +325,14 @@ function planFields(covered, action, engine, policy) {
   };
 }
 
+function rulesUrlFor(policy, rules) {
+  return policy?.unrestricted ? null : rules.url;
+}
+
+function disclaimerFor(policy) {
+  return policy?.unrestricted ? DISCLAIMER_UNRESTRICTED : DISCLAIMER;
+}
+
 function computePublicWateringPlan({
   location,
   observed = null,
@@ -391,11 +400,11 @@ function computePublicWateringPlan({
     need: { targetInches, basis, netInches },
     plan,
     restriction: restrictionView(policy),
-    rulesUrl: rules.url,
+    rulesUrl: rulesUrlFor(policy, rules),
     text,
     landing: LANDING_URL,
     brand: BRAND,
-    disclaimer: DISCLAIMER,
+    disclaimer: disclaimerFor(policy),
   };
 }
 

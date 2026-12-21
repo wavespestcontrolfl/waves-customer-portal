@@ -140,17 +140,20 @@ function buildUnscheduledVerdict({ rainInches, forecastRainInches, targetInches,
   return formatDryUnscheduledVerdict({ unrestricted, forecast, timeSuffix, grass, target });
 }
 
+const RESTRICTED_FOOTER_NOTE = 'Local watering restrictions still apply — check your county\'s assigned days.';
+
 function applyWeeklyVerdictEnhancements(decision, args = {}) {
   if (!decision?.shouldSend || !decision.payload) return decision;
   if (decision.templateKey === 'irrigation.weekly_plan') {
     alignPlanSummaryTarget(decision);
     return decision;
   }
+  const restriction = currentRestrictionPolicy(args.now || new Date(), {
+    county: args.county || null,
+    horizonEnd: args.planWeekEnd || null,
+  });
+  decision.payload.restriction_footer_note = restriction?.unrestricted === true ? '' : RESTRICTED_FOOTER_NOTE;
   if (UNSCHEDULED_TEMPLATES.has(decision.templateKey)) {
-    const restriction = currentRestrictionPolicy(args.now || new Date(), {
-      county: args.county || null,
-      horizonEnd: args.planWeekEnd || null,
-    });
     decision.payload.verdict_callout = buildUnscheduledVerdict({
       rainInches: args.rainfallInches7d,
       forecastRainInches: args.forecastRainInches,
