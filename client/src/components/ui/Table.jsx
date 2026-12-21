@@ -22,10 +22,12 @@ export function Table({ className, containerClassName, overflow = 'auto', layout
     observer.observe(container.firstElementChild);
     return () => observer.disconnect();
   }, [overflow]);
+  // The scrolling box is positioned, so a hidden (sr-only) label or any other absolutely placed child scrolls with
+  // the table. Without it such a child escapes the box and makes a phone page wider than the screen.
   return (
     <div
       ref={containerRef}
-      className={cn('w-full u-focus-ring', layout === 'records' && 'ui-records-table', overflow === 'visible' ? 'overflow-visible' : 'overflow-x-auto', containerClassName)}
+      className={cn('w-full u-focus-ring', layout === 'records' && 'ui-records-table', overflow === 'visible' ? 'overflow-visible' : 'relative overflow-x-auto', containerClassName)}
       tabIndex={scrollable ? 0 : undefined}
       role={scrollable ? 'region' : undefined}
       aria-label={scrollable ? rest['aria-label'] || 'Scrollable table' : undefined}
