@@ -164,24 +164,42 @@ export function createDictationOutcomeTracker({ surface, send = sendDictationOut
  * Automatically closes as `'submitted'` when `submitted` becomes truthy and
  * as `'discarded'` when `key` changes or the owner component unmounts.
  */
-export function useDictationOutcome(surface, { key, text = "", submitted = false } = {}) {
-  const latestTextRef = useRef(String(text || ""));
-  if (text !== undefined) latestTextRef.current = String(text || "");
+export function useDictationOutcome(surface, { key, text, submitted = false, send = sendDictationOutcome } = {}) {
+  const currentKeyRef = useRef(key);
+  currentKeyRef.current = key;
+  const textByKeyRef = useRef(new Map());
+  if (text !== undefined) textByKeyRef.current.set(key, String(text || ""));
   const trackerRef = useRef(null);
   if (!trackerRef.current) {
-    const base = createDictationOutcomeTracker({ surface });
+    const base = createDictationOutcomeTracker({ surface, send });
+    const readForKey = (k) => textByKeyRef.current.get(k) ?? "";
     trackerRef.current = {
       ...base,
-      setLatestText: (v) => { latestTextRef.current = String(v || ""); },
-      markSubmitted: (finalText) => base.close("submitted", finalText !== undefined ? finalText : latestTextRef.current),
-      markDiscarded: (finalText) => base.close("discarded", finalText !== undefined ? finalText : latestTextRef.current),
+      setLatestText: (v) => { textByKeyRef.current.set(currentKeyRef.current, String(v || "")); },
+      markSubmitted: (finalText) => {
+        const k = currentKeyRef.current;
+        base.close("submitted", finalText !== undefined ? finalText : readForKey(k));
+        textByKeyRef.current.delete(k);
+      },
+      markDiscarded: (finalText) => {
+        const k = currentKeyRef.current;
+        base.close("discarded", finalText !== undefined ? finalText : readForKey(k));
+        textByKeyRef.current.delete(k);
+      },
     };
   }
   useEffect(() => {
-    if (submitted) trackerRef.current.close("submitted", latestTextRef.current);
+    if (!submitted) return;
+    const k = currentKeyRef.current;
+    trackerRef.current.close("submitted", textByKeyRef.current.get(k) ?? "");
+    textByKeyRef.current.delete(k);
   }, [submitted]);
   useEffect(() => () => {
-    trackerRef.current.close("discarded", latestTextRef.current);
+    trackerRef.current.close("discarded", textByKeyRef.current.get(key) ?? "");
+    if (currentKeyRef.current !== key) textByKeyRef.current.delete(key);
   }, [key]);
+  useEffect(() => () => {
+    textByKeyRef.current.clear();
+  }, []);
   return trackerRef.current;
 }

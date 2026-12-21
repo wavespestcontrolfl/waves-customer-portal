@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   EDIT_DISTANCE_CHAR_CAP,
   boundedEditDistance,
   createDictationOutcomeTracker,
   normalizeDictationText,
+  useDictationOutcome,
 } from "./dictationOutcome";
 
 afterEach(() => {
@@ -122,6 +124,57 @@ describe("createDictationOutcomeTracker", () => {
       clips: 1,
       editDistance: null,
       finalChars: huge.length,
+    }));
+  });
+});
+
+describe("useDictationOutcome", () => {
+  it("preserves text supplied via setLatestText when the text option is omitted and submitted turns true", () => {
+    const send = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ submitted }) => useDictationOutcome("visit_note", { key: "svc-1", submitted, send }),
+      { initialProps: { submitted: false } },
+    );
+
+    act(() => {
+      result.current.onDictationInsert("", "Treated yard.", 13);
+      result.current.setLatestText("Treated yard.");
+    });
+
+    rerender({ submitted: true });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      surface: "visit_note",
+      action: "submitted",
+      clips: 1,
+      dictatedChars: 13,
+      finalChars: 13,
+      editDistance: 0,
+    }));
+  });
+
+  it("closes the outgoing draft with its own final text when key and text change together on thread switch", () => {
+    const send = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ key, text }) => useDictationOutcome("sms", { key, text, send }),
+      { initialProps: { key: "cust-1|+19415550100", text: "" } },
+    );
+
+    act(() => {
+      result.current.onDictationInsert("", "See you at 2 PM.", 16);
+    });
+    rerender({ key: "cust-1|+19415550100", text: "See you at 2 PM." });
+
+    // Switch to another thread with a completely different existing draft.
+    rerender({ key: "cust-2|+19415550200", text: "Completely different draft for thread 2" });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      surface: "sms",
+      action: "discarded",
+      clips: 1,
+      dictatedChars: 16,
+      finalChars: 16,
+      editDistance: 0,
     }));
   });
 });
