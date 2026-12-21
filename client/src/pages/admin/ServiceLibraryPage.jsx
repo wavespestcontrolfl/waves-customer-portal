@@ -718,12 +718,13 @@ function DetailPane({
   );
 }
 
-function ServiceSecondaryPanes({ tab }) {
+// Mix safety opens its rule in the link and shares the page's lock. Mixing and Truck cards take no props.
+function ServiceSecondaryPanes({ tab, ...screen }) {
   const TreatmentScreen = ownValue(TREATMENT_SCREENS, tab);
   if (TreatmentScreen) {
     return (
       <Suspense fallback={<ActionFeedback>Loading…</ActionFeedback>}>
-        <TreatmentScreen />
+        <TreatmentScreen {...screen} />
       </Suspense>
     );
   }
@@ -737,24 +738,26 @@ export default function ServiceLibraryPage() {
   const tab = tabFromUrl(searchParams);
   const opened = useOpenService();
   const openedDiscount = useOpenService("discount");
+  const openedRule = useOpenService("rule");
   // A write locks the whole section, the tabs and Add Service included: its answer finds the screen it left.
   const [saving, setSaving] = useState(false);
 
   useRenderedTabBeacon("/admin/service-library", tab, [searchParams]);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
+  // A list has the one way to add a service, a discount or a rule. An open record has Back.
+  const [addLabel, list] = { catalog: ["Add Service", opened], discounts: ["Add Discount", openedDiscount], "mix-safety": ["Add Rule", openedRule] }[tab] ?? [];
   const setTab = (nextTab) => {
     if (saving) return;
-    // The tab that shows already. Catalog or Discounts, tapped beside its open record, is that record's Back.
+    // The tab that shows already, tapped beside its open record, is that record's Back.
     if (nextTab === tab) {
-      const shown = tab === "discounts" ? openedDiscount : opened;
-      if (shown.openId) shown.close();
+      if (list?.openId) list.close();
       return;
     }
     // Unsaved edits to the open service are asked about before another tab takes its place.
     if (!confirmLeaveIfGuarded()) return;
     const next = new URLSearchParams(searchParams);
-    for (const key of ["tab", "protocolTab", "service", "discount"]) next.delete(key);
+    for (const key of ["tab", "protocolTab", "service", "discount", "rule"]) next.delete(key);
     if (nextTab !== "catalog") next.set("tab", nextTab);
     setSearchParams(next, { replace: true });
   };
@@ -764,8 +767,6 @@ export default function ServiceLibraryPage() {
     setToast(message);
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
-  // A list has the one way to add a service or a discount. An open record has Back.
-  const [addLabel, list] = { catalog: ["Add Service", opened], discounts: ["Add Discount", openedDiscount] }[tab] ?? [];
   const headerAction = list && !list.openId && { label: addLabel, icon: Plus, onClick: () => list.open(NEW), disabled: saving };
 
   return (
@@ -790,7 +791,7 @@ export default function ServiceLibraryPage() {
         </ActionFeedback>
       )}
 
-      <ServiceSecondaryPanes tab={tab} />
+      <ServiceSecondaryPanes tab={tab} opened={openedRule} saving={saving} setSaving={setSaving} onNotice={showToast} />
       {tab === "catalog" && <CatalogTab opened={opened} saving={saving} setSaving={setSaving} onNotice={showToast} DetailPane={DetailPane} />}
       {tab === "discounts" && <DiscountsSection opened={openedDiscount} saving={saving} setSaving={setSaving} onNotice={showToast} />}
     </UiSurface>

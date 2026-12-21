@@ -15,6 +15,7 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
             key={item.key || item.label}
             type="button"
             data-header-action="true"
+            disabled={item.disabled}
             onClick={item.onClick}
           >
             {item.label}
@@ -38,7 +39,15 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
 }));
 
 vi.mock("./ProtocolReferenceTabV2", () => ({ default: () => <div>Mixing screen</div> }));
-vi.mock("./MixSafetySection", () => ({ default: () => <div>Mix safety screen</div> }));
+// Mix safety's stand-in shows the rule its link names, and saves the way the screen does: under the page's lock.
+vi.mock("./MixSafetySection", () => ({
+  default: ({ opened, setSaving, onNotice }) => (
+    <div>
+      {`Mix safety screen${opened?.openId ? `, rule ${opened.openId}` : ""}`}
+      <button type="button" onClick={() => { setSaving(true); onNotice("Rule saved"); }}>Save in Mix safety</button>
+    </div>
+  ),
+}));
 vi.mock("./TruckCardsSection", () => ({ default: () => <div>Truck cards screen</div> }));
 vi.mock("../../lib/adminUsage", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -245,6 +254,41 @@ describe("ServiceLibraryPage hub", () => {
     expect(await screen.findByText("Mixing screen")).toBeInTheDocument();
     expect(headerAction("Add Discount")).not.toBeInTheDocument();
     expect(link()).toBe("?source=settings&tab=mixing");
+  });
+
+  it("puts Add Rule in the header on Mix safety, and takes Mix safety tapped beside an open rule as its Back", async () => {
+    renderServices("/admin/service-library?source=settings&tab=mix-safety");
+    const headerAction = (name) => screen.queryByRole("button", { name });
+    const link = () => screen.getByTestId("location-search").textContent;
+    expect(await screen.findByText("Mix safety screen")).toBeInTheDocument();
+    expect(headerAction("Add Rule")).toHaveAttribute("data-header-action", "true");
+
+    fireEvent.click(headerAction("Add Rule"));
+    expect(await screen.findByText("Mix safety screen, rule new")).toBeInTheDocument();
+    expect(link()).toBe("?source=settings&tab=mix-safety&rule=new");
+    // An open rule has Back, not a second way to add one.
+    expect(headerAction("Add Rule")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Mix safety" }));
+    expect(await screen.findByText("Mix safety screen")).toBeInTheDocument();
+    expect(link()).toBe("?source=settings&tab=mix-safety");
+
+    // Another tab takes the open rule out of the link.
+    fireEvent.click(headerAction("Add Rule"));
+    await screen.findByText("Mix safety screen, rule new");
+    fireEvent.click(screen.getByRole("button", { name: "Truck cards" }));
+    expect(await screen.findByText("Truck cards screen")).toBeInTheDocument();
+    expect(headerAction("Add Rule")).not.toBeInTheDocument();
+    expect(link()).toBe("?source=settings&tab=truck-cards");
+  });
+
+  it("holds the page while a rule saves, and shows Mix safety's answer", async () => {
+    renderServices("/admin/service-library?tab=mix-safety");
+    fireEvent.click(await screen.findByRole("button", { name: "Save in Mix safety" }));
+    expect(screen.getByRole("button", { name: "Add Rule" })).toBeDisabled();
+    expect(await screen.findByText("Rule saved")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
+    expect(screen.getByTestId("location-search").textContent).toBe("?tab=mix-safety");
   });
 
   it("holds the page on a discount while it saves, then shows the list and says it was created", async () => {
