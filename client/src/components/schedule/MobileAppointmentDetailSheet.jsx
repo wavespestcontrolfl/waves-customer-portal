@@ -1176,11 +1176,11 @@ export default function MobileAppointmentDetailSheet({
               >
                 Map
               </a>
-            </div><GateNavigationPanel service={service} />
+            </div><GateNavigationPanel service={service} mapShown />
           </section>
         )}
 
-        {/* Access — the stop's gate and access codes (owner ruling 2026-10-26), with Wrong code and Add gate code. */}
+        {/* Access — the stop's gate and access codes (owner ruling 2026-10-26), with Wrong code, Add gate code and Report gate issue. */}
         <ScheduleAccessSection service={service} variant="sheet" actions onChanged={onAccessChanged} />
 
         {/* Appointment note — editable only when the caller loaded the stored note (prevents blank-editor overwrites) */}
