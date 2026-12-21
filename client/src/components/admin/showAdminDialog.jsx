@@ -17,10 +17,11 @@ export function captureDialogSession() {
   };
 }
 
-function watchSession(current, resolve) {
+function watchSession(current, resolve, signal) {
   const dismiss = () => resolve(false);
   const href = window.location.href;
   const check = () => { if (!current() || window.location.href !== href) dismiss(); };
+  signal?.addEventListener("abort", dismiss);
   const observer = new MutationObserver(check);
   observer.observe(document.body, { childList: true, subtree: true });
   const unsubscribe = subscribeAdminTokenRefresh(check);
@@ -30,6 +31,7 @@ function watchSession(current, resolve) {
   window.addEventListener("hashchange", check);
   window.navigation?.addEventListener("currententrychange", check);
   return () => {
+    signal?.removeEventListener("abort", dismiss);
     observer.disconnect();
     unsubscribe();
     window.removeEventListener("storage", check);
@@ -48,7 +50,7 @@ function AdminQuestion({ message, options, resolve }) {
   return dialog;
 }
 
-export async function showAdminDialog(message, options) {
+export async function showAdminDialog(message, options, signal) {
   const current = captureDialogSession();
   const host = document.createElement("div");
   document.body.appendChild(host);
@@ -56,7 +58,7 @@ export async function showAdminDialog(message, options) {
   let stop;
   try {
     return await new Promise((resolve) => {
-      stop = watchSession(current, resolve);
+      stop = watchSession(current, resolve, signal);
       root.render(<AdminQuestion message={message} options={options} resolve={resolve} />);
     });
   } finally {

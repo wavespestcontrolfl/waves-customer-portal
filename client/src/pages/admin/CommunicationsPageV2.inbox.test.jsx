@@ -82,9 +82,10 @@ it("shows a recoverable load error instead of an empty inbox", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("dismisses a callback if the same text thread changes linked accounts", async () => {
+it.each(["thread", "log"])("dismisses a callback if the text %s changes linked accounts", async (view) => {
   messages[0].linkedCustomerId = "account-a";
   setup(); await tick();
+  if (view === "log") await pile("log");
   fireEvent.click(screen.getByText("Please check the gate")); await tick();
   fireEvent.click(screen.getByRole("button", { name: "Call back" })); await tick(0);
   const approval = screen.getByRole("dialog", { name: "Confirmation" });

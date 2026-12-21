@@ -110,6 +110,22 @@ it("warns that a callback may already be ringing after a server timeout", async 
   expect(screen.getByText(/Check your phone before trying again/)).toBeVisible();
 });
 
+it.each([{ autoLinked: false }, { contactName: "Updated" }, { slotRole: "spouse" }])(
+  "dismisses unlink when the household details change to %o", (change) => {
+    const adminFetch = vi.fn();
+    const link = { customerId: "sample", customerName: "Fixture", contactName: "Sample", slotKind: "auto_linked_sms", slotRole: "family_member", autoLinked: true };
+    const view = (householdContact) => <HouseholdLinkStrip thread={{ contactPhone: "+15555550101", householdContact }} isAdmin adminFetch={adminFetch} />;
+    const { rerender } = render(view(link));
+    fireEvent.click(screen.getByRole("button", { name: "Unlink" }));
+    const dialog = screen.getByRole("dialog", { name: "Confirmation" });
+    rerender(view({ ...link }));
+    expect(dialog).toBeVisible();
+    rerender(view({ ...link, ...change }));
+    expect(dialog).not.toBeInTheDocument();
+    expect(adminFetch).not.toHaveBeenCalled();
+  },
+);
+
 it("leaves the household contact linked on cancel", async () => {
   const adminFetch = vi.fn();
   const thread = { contactPhone: "+15555550101", householdContact: { customerId: "sample", customerName: "Fixture" } };

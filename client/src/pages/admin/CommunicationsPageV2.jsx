@@ -131,7 +131,7 @@ import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constan
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
-import { callViaBridge } from "../../components/admin/CallBridgeLink";
+import { CallApprovalScope, callViaBridge } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
@@ -676,12 +676,10 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 : "text-ink-secondary",
             )}
           >
+            {expanded && canCall && <CallApprovalScope phone={contactPhone} name={contactLabel}
+              line={ourNumber} customerId={m.linkedCustomerId || m.customerId} />}
             {m.body
-              ? expanded
-                ? m.body
-                : isLong
-                  ? m.body.slice(0, 80) + "…"
-                  : m.body
+              ? !expanded && isLong ? m.body.slice(0, 80) + "…" : m.body
               : hasMedia
                 ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}`
                 : ""}

@@ -5,7 +5,7 @@
 // Renders as an inline <button>styled like a link by default so the
 // caller can pass className / style to match the surrounding text.
 
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo } from "react";
 import { captureDialogSession, showAdminDialog } from "./showAdminDialog";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
@@ -34,7 +34,19 @@ export function callFailureMessage({ status, message, rejected } = {}) {
   return "We could not confirm the call. Check your phone before trying again.";
 }
 
-let calling = false;
+// Only one bridge call can be pending. A log row can disappear or be
+// reassigned while its standalone question is still on screen.
+let calling = null;
+const callKey = (phone, name, line, customerId) => JSON.stringify([phone, name, line, customerId]);
+
+export function CallApprovalScope({ phone, name, line, customerId }) {
+  const key = callKey(phone, name, line, customerId);
+  useLayoutEffect(() => () => {
+    if (calling?.key === key) calling.controller.abort();
+  }, [key]);
+  return null;
+}
+
 export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog) {
   if (!phone || calling) return;
   const href = window.location.href;
@@ -43,9 +55,12 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
   const confirmMsg = `Call ${who} at ${phone}?\n\nWaves will call your phone first — press 1 to connect.`;
   const controller = new AbortController();
   let timer;
-  calling = true;
+  const key = ask === showAdminDialog ? callKey(phone, customerName, fromNumber, customerIdHint) : null;
+  calling = { key, controller };
   try {
-    if (!(await ask(confirmMsg, { confirmLabel: "Call" }))) return;
+    if (!(await ask(confirmMsg, { confirmLabel: "Call" }, controller.signal))) return;
+    calling.key = null; // Leaving the row cannot cancel an already approved request.
+    if (controller.signal.aborted) return;
     if (href !== window.location.href || !current()) return;
     timer = setTimeout(() => controller.abort(), 30_000);
     const failure = await fetch(`${API_BASE}/admin/communications/call`, {
@@ -66,7 +81,7 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
     if (failure && current()) await showAdminDialog(failure, { confirmLabel: "OK", cancelLabel: null });
   } finally {
     clearTimeout(timer);
-    calling = false;
+    calling = null;
   }
 }
 

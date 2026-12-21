@@ -111,7 +111,7 @@ export default function HouseholdLinkStrip({ thread, isAdmin, hasInbound, adminF
   const shouldSuggest = canSuggestForThread(thread, isAdmin, hasInbound);
   const inboundKey = threadInboundKey(thread);
   const { ask, dialog } = useRowDialogs(isAdmin && hc ? [hc] : [], (link) =>
-    JSON.stringify([contactPhone, link.customerId, link.customerName, link.slotKind, link.slotId]));
+    JSON.stringify([contactPhone, link.customerId, link.customerName, link.contactName, link.slotKind, link.slotRole, link.autoLinked]));
 
   useEffect(() => {
     setActionError(null);
