@@ -117,7 +117,7 @@ function Reviews({ reviews, revealed, notice }) {
     <Card className="grid gap-3 p-4">
       <strong>How reviews count</strong>
       <span>Waves credits verified Google reviews once per customer. The review must match a visit or review request within 60 days.</span>
-      <span>{monthlyCapCount ? `Monthly cap of ${monthlyCapCount}.` : 'No monthly cap.'} Reviews pay separately the following month and do not affect your quality score.</span>
+      <span>{monthlyCapCount ? `Monthly cap of ${monthlyCapCount}.` : 'No monthly cap.'} Waves pays review bonuses through payroll. Reviews do not affect your quality score.</span>
       {revealed && <strong className="personal-row">{centsToDollars(reviews.baseRateCents)} each
         {stepThresholdCount > 0 && ` · ${centsToDollars(reviews.stepAmountCents)} each at ${stepThresholdCount} reviews`}</strong>}
     </Card>

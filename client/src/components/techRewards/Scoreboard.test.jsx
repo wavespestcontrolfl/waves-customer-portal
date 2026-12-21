@@ -141,6 +141,8 @@ describe('Personal scoreboard', () => {
     expect(document.body.textContent).not.toMatch(/\$|rate changes|higher rate/);
     expect(screen.getByText(/once per customer/i)).toBeInTheDocument();
     expect(screen.getByText(/No monthly cap/)).toBeInTheDocument();
+    expect(screen.getByText(/No monthly cap/)).not.toHaveTextContent(/(following|next) month|next (paycheck|payday)/i);
+    expect(screen.getByText(/No monthly cap/)).toHaveTextContent(/payroll/i);
     reveal();
     expect(screen.getByText(/\$15.00 each/)).toBeInTheDocument();
     expect(screen.getByLabelText('Latest review notice')).toHaveTextContent(/Jul 18, 2027.*\$15.00/);
