@@ -574,7 +574,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
 
     // The Communications Voicemail tab (owner 2026-12-21): Mark done on the voicemail's call, or the caller's later
     // call the AI answered, closes the bell too; Reopen in the tab re-arms it.
-    test('a voicemail bell closes on Mark done in the Voicemail tab and on a later call the AI answered; an AI call before it does not; Reopen re-arms it', async () => {
+    test('a voicemail bell closes on Mark done in the Voicemail tab and on a later call the AI answered; an AI call before it does not; Reopen re-arms it, and contact before the reopen no longer counts', async () => {
       const t0 = mins(new Date(), -300);
       const voicemail = async (phone) => {
         const customer = await customerWith(phone);
@@ -600,10 +600,13 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await reason(aiBefore)).toBeNull();
       expect(await reason(untouched)).toBeNull();
 
-      // Reopen in the Voicemail tab clears the mark: the reason no longer holds, so the bell comes back.
+      // Reopen in the Voicemail tab clears the mark and, as in the tab, only contact after the reopen counts again:
+      // the earlier AI call no longer closes its bell either. Both come back.
       await db('call_log').where({ id: marked.call.id }).update({ voicemail_done_at: null, voicemail_reopened_at: new Date() });
+      await db('call_log').where({ id: aiAfter.call.id }).update({ voicemail_reopened_at: new Date() });
       await sweep();
       expect(await reason(marked)).toBeNull();
+      expect(await reason(aiAfter)).toBeNull();
     });
 
     test('a call witness counts by when the call ENDED: a delayed insert of an earlier call, or a post-call row with no end stamp, never closes; a call that began before the event and ended after it does', async () => {

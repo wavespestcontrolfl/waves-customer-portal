@@ -48,8 +48,8 @@ maybeDescribe('voicemail callback reminder vs the Voicemail tab (live Postgres)'
 
   afterAll(async () => { if (ids.length) await db('call_log').whereIn('id', ids).del(); });
 
-  test('reminds only for a voicemail nobody returned: Mark done, an AI- or person-answered later call each count, as in the Voicemail tab and its bell', async () => {
-    const [waitP, doneP, aiP, humanP, missedP, earlyP] = [phone(), phone(), phone(), phone(), phone(), phone()];
+  test('reminds only for a voicemail nobody returned: Mark done, an AI- or person-answered later call each count, only after a Reopen, as in the Voicemail tab and its bell', async () => {
+    const [waitP, doneP, aiP, humanP, missedP, earlyP, reopenP] = [phone(), phone(), phone(), phone(), phone(), phone(), phone()];
     const waiting = await voicemail(waitP);
     const markedDone = await voicemail(doneP, { voicemail_done_at: at(5) });
     const aiAnswered = await voicemail(aiP);
@@ -60,9 +60,12 @@ maybeDescribe('voicemail callback reminder vs the Voicemail tab (live Postgres)'
     await callIn(missedP, { status: 'no-answer', answered_by: 'missed' });
     const aiBefore = await voicemail(earlyP);
     await callIn(earlyP, { answered_by: 'ai_agent', created_at: at(-30) });
+    // Reopened in the tab after the AI answered: as in the tab, only a return after the reopen counts.
+    const reopened = await voicemail(reopenP, { voicemail_reopened_at: at(40) });
+    await callIn(reopenP, { answered_by: 'ai_agent' });
 
-    const still = await reminder.__private.stillWaiting([waiting, markedDone, aiAnswered, personAnswered, missed, aiBefore]);
+    const still = await reminder.__private.stillWaiting([waiting, markedDone, aiAnswered, personAnswered, missed, aiBefore, reopened]);
     expect(still.map((i) => i.refs.callLogId).sort())
-      .toEqual([waiting, missed, aiBefore].map((i) => i.refs.callLogId).sort());
+      .toEqual([waiting, missed, aiBefore, reopened].map((i) => i.refs.callLogId).sort());
   });
 });

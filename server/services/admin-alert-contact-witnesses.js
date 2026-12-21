@@ -175,8 +175,9 @@ const SUBJECT_OF = {
     const call = refs.callLogId ? calls.get(String(refs.callLogId)) : null;
     return {
       // When the customer placed the call (call-timeline.js callStartedAt): a row
-      // inserted after the call was over carries a post-call created_at.
-      anchor: call ? callStartedAt(call) : null,
+      // inserted after the call was over carries a post-call created_at. Reopen in the
+      // Voicemail tab moves it to the reopen, as the tab does (voicemail-inbox.js withCallerSince).
+      anchor: asDate(call?.voicemail_reopened_at) || (call ? callStartedAt(call) : null),
       customerId: call?.customer_id ? String(call.customer_id) : null,
       phones: [call?.direction === 'inbound' ? call.from_phone : null, refs.phone],
       voicemailDoneAt: call?.voicemail_done_at || null,
@@ -581,7 +582,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   const byIds = async (table, ids, columns) => new Map((ids.length ? await conn(table).whereIn('id', ids).select(...columns) : []).map((r) => [String(r.id), r]));
   const lookups = {
     texts: await resolveTexts(conn, unique(items.filter((i) => i.kind === 'sms').flatMap((i) => [i.refs.sid, ...(i.refs.extraSids || [])]))),
-    calls: await byIds('call_log', unique(items.filter((i) => i.kind === 'voice').map((i) => i.refs.callLogId)), ['id', 'created_at', 'customer_id', 'from_phone', 'direction', 'metadata', 'duration_seconds', 'recording_duration_seconds', 'voicemail_done_at']),
+    calls: await byIds('call_log', unique(items.filter((i) => i.kind === 'voice').map((i) => i.refs.callLogId)), ['id', 'created_at', 'customer_id', 'from_phone', 'direction', 'metadata', 'duration_seconds', 'recording_duration_seconds', 'voicemail_done_at', 'voicemail_reopened_at']),
     emails: await byIds('emails', unique(items.filter((i) => i.kind === 'email').map((i) => i.refs.emailId)), ['id', 'gmail_thread_id', 'received_at', 'customer_id', 'from_address', 'reply_to']),
   };
   const idents = items.map((item) => identify(item, lookups)).filter(Boolean);

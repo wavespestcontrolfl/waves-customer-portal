@@ -293,7 +293,7 @@ customer's message by this rule.
    visit, a quote handed off, a person's Gmail reply. Never because someone opened or read
    the bell (`read_at` is not evidence). Two more rules close by themselves: a voicemail
    closes once the customer's own visit completed after it the same Eastern day, or once the Communications
-   Voicemail tab counts it done: Mark done on its call (`call_log.voicemail_done_at`; Reopen there re-arms the bell)
+   Voicemail tab counts it done: Mark done on its call (`call_log.voicemail_done_at`; Reopen there re-arms the bell, and from then on only contact after the reopen counts)
    or the caller's later call the AI answered (owner 2026-12-21); the unreturned-voicemail reminder reads the same
    two. A Leads bell
    with `doneWhen: 'lead_contacted'` and a lead id closes once the lead was texted or called back,
