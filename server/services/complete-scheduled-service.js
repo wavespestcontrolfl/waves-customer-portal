@@ -15120,7 +15120,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // An unpaid invoice does not hold the ask (owner 2026-11-01); it goes after the report text
     // (enrollPostService below). The link still never rides inside the pay-link text:
     // shouldBundleReview keeps refusing an unpaid invoice.
-    const clientSuppressionBlocksReview = reviewSuppression && reviewSuppression !== 'invoice_created';
+    const clientSuppressionBlocksReview = require('./post-visit-followup').completionReviewSuppressed(reviewSuppression, visitComposerPlan);
     const standardRequestReview = !packetEffects && !!requestReview && !clientSuppressionBlocksReview
       && !suppressTypedCustomerComms
       // The fixed re-service text is the ONE text: no review ask rides it or
