@@ -3243,7 +3243,9 @@ router.put('/:id/contact-access', requireAdmin, async (req, res, next) => {
       recordAuditEvent,
     }));
     if (outcome.status !== 200) return res.status(outcome.status).json(outcome.body);
-    if (outcome.plan.nextLevel === 'full_access') {
+    // Email the holder when full access is new (or was lapsed), not on a
+    // repeat save of a grant the contact already holds.
+    if (outcome.plan.nextLevel === 'full_access' && !outcome.plan.hadLiveGrant) {
       void ContactGrants.notifyHolderOfContactAction({
         customer: outcome.customer,
         contact: outcome.plan.slot,
@@ -7383,6 +7385,7 @@ router.post('/:id/credits', requireAdmin, async (req, res, next) => {
           source: ledgerSource,
           note: ledgerNote || null,
           createdBy,
+          refuseRecentDuplicate: true,
         }, trx);
 
         // Cash-backed prepayment → recognize the money at receipt. No
