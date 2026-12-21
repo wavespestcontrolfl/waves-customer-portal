@@ -1,39 +1,15 @@
 // admin-ui-standard: v1
 import { useState } from 'react';
-import {
-  Bell, Calendar, CreditCard, FileText, Mail, MessageSquare, Package,
-  PhoneMissed, UserPlus, Voicemail, X,
-} from 'lucide-react';
+import { X } from 'lucide-react';
 import '../../styles/admin-bell.css';
-import AdminBellActions, { AdminVoicemailListen } from './AdminBellActions';
+import AdminBellActions, { AdminVoicemailListen, MoreToggleButton, rowHasMoreItems } from './AdminBellActions';
 
-const CATEGORY_ICON_MAP = {
-  inbound_sms: MessageSquare,
-  inbound_email: Mail,
-  email_alert: Mail,
-  missed_call: PhoneMissed,
-  voicemail_callback: Voicemail,
-  billing: CreditCard,
-  payment: CreditCard,
-  tax: CreditCard,
-  schedule: Calendar,
-  schedule_conflict: Calendar,
-  appointment: Calendar,
-  estimate: FileText,
-  estimate_hot_view: FileText,
-  estimate_stuck: FileText,
-  new_lead: UserPlus,
-  lead: UserPlus,
-  inventory: Package,
-};
-
-function CategoryIcon({ category }) {
-  const Icon = CATEGORY_ICON_MAP[category] || Bell;
-  return (
-    <span className="admin-bell-icon-box" aria-hidden="true">
-      <Icon size={16} strokeWidth={2} />
-    </span>
-  );
+// The area shows once, on the meta line: a title written as "<Area> — <rest>" drops that prefix.
+function titleWithoutArea(title, area) {
+  const prefix = area ? `${area} \u2014 ` : '';
+  if (!prefix || !title.startsWith(prefix)) return title;
+  const rest = title.slice(prefix.length);
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
 
 function AdminPushStrip({ enabling, error, onClick }) {
@@ -49,22 +25,26 @@ function AdminPushStrip({ enabling, error, onClick }) {
   );
 }
 
-function AdminCustomerLine({ n, customerName }) {
-  if (!customerName) return null;
+function AdminBellMetaRow({ n, area, customerName, timeAgo }) {
   const stop = (e) => e.stopPropagation();
+  const customer = n.customer?.id ? (
+    <a href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop}>
+      {customerName}
+    </a>
+  ) : customerName;
+  const parts = [
+    area && <span key="area" data-testid="area-chip" className="admin-bell-area">{area}</span>,
+    customerName && <span key="customer" className="admin-bell-customer">{customer}</span>,
+    <span key="time">{timeAgo(n.created_at)}</span>,
+  ].filter(Boolean);
   return (
-    <div className="admin-bell-customer">
-      Customer:{' '}
-      {n.customer?.id ? (
-        <a href={`/admin/customers?customerId=${encodeURIComponent(n.customer.id)}`} onClick={stop} onKeyDown={stop}>
-          {customerName}
-        </a>
-      ) : customerName}
+    <div className="admin-bell-meta-row">
+      {parts.flatMap((part, i) => (i ? [<span key={`sep-${i}`} className="admin-bell-sep" aria-hidden="true">{'\u00b7'}</span>, part] : [part]))}
     </div>
   );
 }
 
-function AdminBellRowHeader({ unread, title, chip, area }) {
+function AdminBellRowHeader({ unread, title, chip, more }) {
   return (
     <div className="admin-bell-card-head">
       {unread && <span className="admin-bell-unread-dot" aria-hidden="true" />}
@@ -74,24 +54,19 @@ function AdminBellRowHeader({ unread, title, chip, area }) {
           {chip.label}
         </span>
       )}
-      {area && <span data-testid="area-chip" className="admin-bell-chip">{area}</span>}
+      {more}
     </div>
   );
 }
 
 function AdminBellRowContent({ n, isMobile, helpers, handlers }) {
-  const customerName = helpers.customerNameFor(n, 'admin');
   const voicemail = helpers.voicemailRecordingFor(n, 'admin');
   const sourceText = typeof n?.source_text === 'string' && n.source_text.trim() ? n.source_text : null;
 
   return (
     <>
-      <div className="admin-bell-meta-row">
-        <span>{helpers.timeAgo(n.created_at)}</span>
-      </div>
-      {sourceText && <div title={sourceText} className="admin-bell-source">&ldquo;{sourceText}&rdquo;</div>}
+      {sourceText && <div title={sourceText} className="admin-bell-source"><span>&ldquo;{sourceText}&rdquo;</span></div>}
       {n.body && <div title={n.body} className="admin-bell-body">{n.body}</div>}
-      <AdminCustomerLine n={n} customerName={customerName} />
       {voicemail && (
         <AdminVoicemailListen
           recordingId={voicemail}
@@ -104,10 +79,16 @@ function AdminBellRowContent({ n, isMobile, helpers, handlers }) {
 }
 
 function AdminBellRow({ n, isMobile, helpers, handlers }) {
+  const [moreOpen, setMoreOpen] = useState(false);
   const href = helpers.linkFor(n);
   const unread = !n.read_at;
   const canSendToClaude = Boolean(n.sendToClaude && handlers.sendRowToClaude);
   const canCopyToClaude = Boolean(!n.sendToClaude && n.sendCopyToClaude && handlers.sendRowCopyToClaude);
+  const area = helpers.areaChipLabel(n);
+  const title = titleWithoutArea(helpers.displayTitle(n), area);
+  const fullText = helpers.fullTextFor(n, 'admin');
+  const reportLink = helpers.reportLinkFor(n);
+  const hasMore = rowHasMoreItems({ fullText, reportLink, canSendToClaude, canCopyToClaude });
 
   const activateRow = async () => {
     if (unread) await handlers.markRead(n.id);
@@ -130,33 +111,36 @@ function AdminBellRow({ n, isMobile, helpers, handlers }) {
       onClick={activateRow}
       onKeyDown={href ? onRowKeyDown : undefined}
     >
-      <CategoryIcon category={n.category} />
-      <div className="admin-bell-card-main">
-        <AdminBellRowHeader
-          unread={unread}
-          title={helpers.displayTitle(n)}
-          chip={helpers.digestKindChip(n)}
-          area={helpers.areaChipLabel(n)}
-        />
-        <AdminBellRowContent n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} />
-        <AdminBellActions
-          n={n}
-          actions={helpers.actionsFor(n, 'admin')}
-          replyHref={helpers.replyLinkFor(n, 'admin')}
-          draftQuoteUrl={helpers.draftQuoteLinkFor(n, 'admin')}
-          fullText={helpers.fullTextFor(n, 'admin')}
-          reportLink={helpers.reportLinkFor(n)}
-          allowDone={helpers.canMarkDone(n, 'admin')}
-          canSendToClaude={canSendToClaude}
-          canCopyToClaude={canCopyToClaude}
-          onReply={(e, target) => handlers.openReply(e, n, target)}
-          onRunAction={(e, a) => handlers.runAction(e, n, a)}
-          onDone={handlers.markDone}
-          onOpenReport={handlers.openReport}
-          onSendToClaude={handlers.sendRowToClaude}
-          onSendCopyToClaude={handlers.sendRowCopyToClaude}
-        />
-      </div>
+      <AdminBellRowHeader
+        unread={unread}
+        title={title}
+        chip={helpers.digestKindChip(n)}
+        more={hasMore && <MoreToggleButton moreOpen={moreOpen} setMoreOpen={setMoreOpen} />}
+      />
+      <AdminBellMetaRow n={n} area={area} customerName={helpers.customerNameFor(n, 'admin')} timeAgo={helpers.timeAgo} />
+      <AdminBellRowContent n={n} isMobile={isMobile} helpers={helpers} handlers={handlers} />
+      <AdminBellActions
+        n={n}
+        actions={helpers.actionsFor(n, 'admin')}
+        replyHref={helpers.replyLinkFor(n, 'admin')}
+        draftQuoteUrl={helpers.draftQuoteLinkFor(n, 'admin')}
+        openHref={href}
+        openLabel={/^review\b/i.test(title) ? 'Review' : 'Open'}
+        fullText={fullText}
+        reportLink={reportLink}
+        allowDone={helpers.canMarkDone(n, 'admin')}
+        canSendToClaude={canSendToClaude}
+        canCopyToClaude={canCopyToClaude}
+        moreOpen={moreOpen && hasMore}
+        setMoreOpen={setMoreOpen}
+        onOpen={activateRow}
+        onReply={(e, target) => handlers.openReply(e, n, target)}
+        onRunAction={(e, a) => handlers.runAction(e, n, a)}
+        onDone={handlers.markDone}
+        onOpenReport={handlers.openReport}
+        onSendToClaude={handlers.sendRowToClaude}
+        onSendCopyToClaude={handlers.sendRowCopyToClaude}
+      />
     </div>
   );
 }
@@ -247,7 +231,11 @@ function AdminBellBody({
       )}
       <RecentlyDoneSection {...doneProps} />
       {doneProps?.isAdminRole && (
-        <div className="admin-bell-footer-block">
+        <div className="admin-bell-footer-block admin-bell-footer-links">
+          <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring"
+            onClick={() => handlers.openLink('/admin/dispatch?tab=schedule&view=follow-ups')}>
+            Schedule follow-ups
+          </button>
           <a href="/admin/alerts" className="admin-bell-settings-link waves-focus-ring" onClick={onClose}>
             See all alerts {'\u2192'}
           </a>
@@ -286,7 +274,7 @@ export default function AdminBellPanel({
         <h2 className="admin-bell-title">Notifications</h2>
         <div className="admin-bell-header-actions">
           {unreadCount > 0 && (
-            <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={handleMarkAllRead} disabled={readState === 'saving'}>
+            <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring" onClick={handleMarkAllRead} disabled={readState === 'saving'}>
               Mark all read
             </button>
           )}
@@ -313,12 +301,6 @@ export default function AdminBellPanel({
       )}
       <div className="admin-bell-scroll">
         {showPushStrip && <AdminPushStrip enabling={pushEnabling} error={pushError} onClick={handleEnablePush} />}
-        {doneProps.isAdminRole && (
-          <button type="button" className="admin-bell-btn admin-bell-btn--link waves-focus-ring"
-            onClick={() => handlers.openLink('/admin/dispatch?tab=schedule&view=follow-ups')}>
-            Schedule follow-ups
-          </button>
-        )}
         <AdminBellBody
           isMobile={isMobile}
           loading={loading}

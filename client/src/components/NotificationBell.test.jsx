@@ -177,7 +177,7 @@ describe('NotificationBell panel', () => {
     });
     render(<NotificationBell type="admin" />);
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-    expect(await screen.findByText('\u201cSkip the shed please\u201d')).toHaveClass('admin-bell-source');
+    expect((await screen.findByText('\u201cSkip the shed please\u201d')).parentElement).toHaveClass('admin-bell-source');
     cleanup();
     render(<NotificationBell type="customer" />);
     fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
@@ -835,7 +835,7 @@ describe('NotificationBell WDO "Start termite quote" draft action', () => {
     try {
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      const btn = await screen.findByRole('button', { name: 'Start termite quote' });
+      const btn = await screen.findByRole('button', { name: 'Quote' });
       Object.defineProperty(window, 'location', {
         configurable: true,
         value: { ...window.location, set href(v) { hrefSpy(v); } },
@@ -963,8 +963,7 @@ describe('NotificationBell admin customer line', () => {
       open();
       const customerLink = await screen.findByRole('link', { name: 'Jane Doe' });
       expect(customerLink).toHaveAttribute('href', `/admin/customers?customerId=${CUSTOMER_ID}`);
-      const lines = screen.queryAllByText((_c, el) => el?.tagName === 'DIV' && /^Customer:/.test(el.textContent));
-      expect(lines.map((el) => el.textContent)).toEqual(['Customer: Jane Doe']);
+      expect(customerLink.closest('.admin-bell-meta-row')).not.toBeNull();
       const keepPage = (e) => e.preventDefault();
       document.addEventListener('click', keepPage, true);
       fireEvent.click(customerLink);
@@ -1511,8 +1510,9 @@ describe('NotificationBell admin row buttons (actions)', () => {
       await openBell();
       const primary = screen.getByRole('button', { name: 'Confirm Fixture Referrer' });
       const secondary = screen.getByRole('button', { name: 'Not a referral' });
+      // Every row action looks the same (owner 2026-12-21).
       expect(primary).toHaveClass('admin-bell-btn--primary');
-      expect(secondary).toHaveClass('admin-bell-btn--secondary');
+      expect(secondary).toHaveClass('admin-bell-btn--primary');
       expect(screen.queryByRole('button', { name: 'Should not show' })).toBeNull();
       const dialog = screen.getByRole('dialog', { name: 'Notifications' });
       expect(dialog).toHaveClass(width === 390 ? 'admin-bell-panel--mobile' : 'admin-bell-panel--desktop');
@@ -2330,7 +2330,7 @@ describe('NotificationBell admin SMS Reply button and tap logging (fast path)', 
     expect(replyLinkFor(smsRow(), 'admin')).toBeNull();
   });
 
-  it.each([['desktop', 1280], ['phone', 390]])('renders primary Reply beside secondary Call/Handled and logs reply_open on tap (%s)', async (_label, width) => {
+  it.each([['desktop', 1280], ['phone', 390]])('renders Text beside Call/Handled and logs reply_open on tap (%s)', async (_label, width) => {
     const previousWidth = window.innerWidth;
     const originalLocation = window.location;
     const hrefSetter = vi.fn();
@@ -2356,12 +2356,13 @@ describe('NotificationBell admin SMS Reply button and tap logging (fast path)', 
     try {
       render(<NotificationBell type="admin" />);
       fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
-      const replyBtn = await screen.findByRole('button', { name: 'Reply \u2192' });
+      const replyBtn = await screen.findByRole('button', { name: 'Text' });
       const callBtn = screen.getByRole('button', { name: 'Call' });
       const handledBtn = screen.getByRole('button', { name: 'Handled' });
+      // Text and Call look the same; the close button is the outlined one (owner 2026-12-21).
       expect(replyBtn).toHaveClass('admin-bell-btn--primary');
-      expect(callBtn).toHaveClass('admin-bell-btn--secondary');
-      expect(handledBtn).toHaveClass('admin-bell-btn--ghost', 'admin-bell-btn--close');
+      expect(callBtn).toHaveClass('admin-bell-btn--primary');
+      expect(handledBtn).toHaveClass('admin-bell-btn--done');
       // Handled replaces duplicate Done on the same row (owner 2026-12-19).
       expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
       const dialog = screen.getByRole('dialog', { name: 'Notifications' });
@@ -2447,11 +2448,12 @@ describe('NotificationBell admin — ranked list with an Area chip', () => {
     for (const band of ['Today', 'Yesterday', 'This Week', 'Older']) expect(screen.queryByText(band)).toBeNull();
   });
 
-  it('desktop: the chip uses Waves token styling and omits raw emojis in admin rows', async () => {
+  it('desktop: the Area sits on the meta line and admin rows omit raw emojis', async () => {
     serve({ pages: [[{ ...RANKED_PAGE_1[0], icon: '\ud83d\udd14' }, RANKED_PAGE_1[1], RANKED_PAGE_1[2]]] });
     await open();
     const chip = screen.getAllByTestId('area-chip')[0];
-    expect(chip).toHaveClass('admin-bell-chip');
+    expect(chip).toHaveClass('admin-bell-area');
+    expect(chip.closest('.admin-bell-meta-row')).not.toBeNull();
     expect(screen.queryByText('\ud83d\udd14')).toBeNull();
   });
 
@@ -2726,11 +2728,12 @@ describe('NotificationBell customer alerts strip, tabs and link taps', () => {
 describe('NotificationBell admin V2 styling, close consolidation, and More Escape', () => {
   const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
 
-  it('keeps every admin-bell.css font-size at >=14px, preserves safe-area header padding, avoids clamping bodies, and scopes dark mode under html.admin-app', () => {
+  it('keeps every admin-bell.css font-size at >=14px, preserves safe-area header padding, clamps bodies to two lines, and scopes dark mode under html.admin-app', () => {
     const css = fs.readFileSync(path.resolve(process.cwd(), 'src/styles/admin-bell.css'), 'utf8');
     expect(css).toContain('html.admin-app[data-admin-theme="dark"] .admin-bell-panel');
     expect(css).toContain('calc(14px + env(safe-area-inset-top, 0px))');
-    expect(css).not.toMatch(/\.admin-bell-body\s*\{[^}]*-webkit-line-clamp/);
+    // Two lines at most; the full text stays one tap away under More (owner 2026-12-21).
+    expect(css).toMatch(/\.admin-bell-body\s*\{[^}]*-webkit-line-clamp:\s*2/);
     expect(css).not.toMatch(/!important/);
     const sizes = [...css.matchAll(/font-size:\s*(\d+(?:\.\d+)?)px/g)].map((m) => Number(m[1]));
     expect(sizes.length).toBeGreaterThan(5);
@@ -2772,5 +2775,80 @@ describe('NotificationBell admin V2 styling, close consolidation, and More Escap
     fireEvent.keyDown(moreBtn, { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: 'Notifications' })).toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Show full text' })).toBeNull();
+  });
+});
+
+describe('NotificationBell admin card layout (owner 2026-12-21)', () => {
+  const staffToken = (role) => `h.${btoa(JSON.stringify({ role })).replace(/=+$/, '')}.s`;
+  const row = (over) => ({
+    id: '11111111-1111-4111-8111-111111111111',
+    title: 'Schedule \u2014 review 56 open follow-ups',
+    body: '49 unclosed on-site; 7 unsent quotes',
+    category: 'ops_digest',
+    areaChip: 'Schedule',
+    link: '/admin/dispatch?tab=schedule',
+    read_at: null,
+    created_at: new Date().toISOString(),
+    version: 1,
+    ...over,
+  });
+  const serve = (rows) => {
+    global.fetch = vi.fn(async (url, options = {}) => {
+      if (options.method === 'PUT') return jsonResponse({ success: true });
+      if (String(url).includes('/unread-count')) return jsonResponse({ count: rows.length });
+      return jsonResponse({ notifications: rows });
+    });
+  };
+  const renderInRouter = () => {
+    const seen = { path: null };
+    function Where() { const l = useLocation(); seen.path = `${l.pathname}${l.search}`; return null; }
+    render(<MemoryRouter initialEntries={['/']}><Where /><NotificationBell type="admin" /></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: /notifications/i }));
+    return seen;
+  };
+  beforeEach(() => { localStorage.setItem('waves_admin_token', staffToken('admin')); });
+
+  it('drops the Area prefix from the title and gives a row with no actions a Review button that opens its link', async () => {
+    serve([row()]);
+    const seen = renderInRouter();
+    expect(await screen.findByText('Review 56 open follow-ups')).toHaveClass('admin-bell-card-title');
+    expect(screen.getByTestId('area-chip')).toHaveTextContent('Schedule');
+    const review = screen.getByRole('button', { name: 'Review' });
+    expect(review).toHaveClass('admin-bell-btn--primary');
+    await act(async () => { fireEvent.click(review); });
+    expect(seen.path).toBe('/admin/dispatch?tab=schedule');
+  });
+
+  it('labels the open button Open when the title is not a review, and adds none beside server actions', async () => {
+    serve([
+      row({ title: 'Estimates \u2014 5 unsent drafts', areaChip: 'Estimates', link: '/admin/estimates' }),
+      row({
+        id: '22222222-2222-4222-8222-222222222222',
+        title: 'Comms \u2014 check Rob Reich\u2019s text note',
+        areaChip: 'Comms',
+        category: 'inbound_sms',
+        link: '/admin/communications',
+        actions: [{ id: 'save', label: 'Save to profile' }, { id: 'one_visit', label: 'One visit only' }],
+      }),
+    ]);
+    renderInRouter();
+    expect(await screen.findByRole('button', { name: 'Open' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Open' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'One visit' })).toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Done' })).toHaveLength(2);
+  });
+
+  it('opens More from the header without opening the row, and keeps Schedule follow-ups in the footer', async () => {
+    serve([row({ category: 'billing', detail: 'Full digest text' })]);
+    const seen = renderInRouter();
+    const more = await screen.findByRole('button', { name: 'More actions' });
+    expect(more.closest('.admin-bell-card-head')).not.toBeNull();
+    await act(async () => { fireEvent.click(more); });
+    expect(seen.path).toBe('/');
+    expect(more).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Show full text' })).toBeInTheDocument();
+    const followUps = screen.getByRole('button', { name: 'Schedule follow-ups' });
+    expect(followUps.closest('.admin-bell-footer-links')).not.toBeNull();
   });
 });
