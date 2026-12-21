@@ -61,7 +61,7 @@ function buildGateBriefText(service, guidance, sameCommunity) {
   ].join(' ');
 }
 
-function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
+export function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
   const [outcome, setOutcome] = useState('resident_only');
   const [note, setNote] = useState('');
   const [coords, setCoords] = useState(null);
@@ -107,13 +107,13 @@ function ReportGateSheet({ visitId, gateId, onClose, onSaved }) {
   return (
     <form onSubmit={submit} data-testid="gate-report-form" className="mt-2 grid gap-2 rounded-sm border border-solid border-zinc-200 bg-white p-2.5">
       <div className="text-14 font-semibold text-zinc-900">Report gate issue (parked)</div>
-      <select aria-label="Gate issue type" value={outcome} onChange={(e) => setOutcome(e.target.value)} className="w-full rounded-sm border border-solid border-zinc-300 bg-white px-2.5 py-2 text-14 text-zinc-900">
+      <select aria-label="Gate issue type" value={outcome} onChange={(e) => setOutcome(e.target.value)} className="box-border w-full rounded-sm border border-solid border-zinc-300 bg-white px-2.5 py-2 text-14 text-zinc-900">
         {REPORT_OUTCOMES.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
       </select>
       <input
         type="text" value={note} onChange={(e) => setNote(e.target.value)} maxLength={240}
         aria-label="Gate issue note" placeholder="Short note (no keypad codes)"
-        className="w-full rounded-sm border border-solid border-zinc-300 bg-white px-2.5 py-2 text-14 text-zinc-900"
+        className="box-border w-full rounded-sm border border-solid border-zinc-300 bg-white px-2.5 py-2 text-14 text-zinc-900"
       />
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={grabGps} disabled={busy} className="rounded-sm border border-solid border-zinc-300 bg-zinc-50 px-2.5 py-1.5 text-14 font-medium text-zinc-900 cursor-pointer">
@@ -189,10 +189,10 @@ function useActiveTrackRecorder(visitId, entryGateId, exitGateId, onNotice) {
   return { recording, saving, count, hasPending: !recording && count >= 2, error, start, finish };
 }
 
-function GateActionButtons({ entryHref, houseHref, canSpeak, speaking, onToggleSpeak, hasTrack, showTrack, onToggleTrack }) {
+function GateActionButtons({ entryHref, hideEntry, houseHref, canSpeak, speaking, onToggleSpeak, hasTrack, showTrack, onToggleTrack }) {
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {entryHref && (
+      {entryHref && !hideEntry && (
         <a href={entryHref} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-[44px] items-center gap-1.5 rounded-sm bg-[#065A8C] px-3.5 py-2 font-bold text-white no-underline">
           <Navigation size={16} aria-hidden="true" />Drive to Visitor Gate
         </a>
@@ -260,15 +260,17 @@ function useGateBriefSpeaker(briefText) {
 }
 
 function GateFooterRow({ visitId, entryGateId, hasTrack, showReport, onToggleReport, recorder }) {
-  if (!visitId) return null;
-  const showRecorder = Boolean(entryGateId) && !hasTrack;
+  const showRecorder = Boolean(visitId && entryGateId) && !hasTrack;
+  if (!visitId || (!onToggleReport && !showRecorder)) return null;
   const canSave = recorder.recording || recorder.hasPending;
   const recLabel = recorder.recording ? `Save inside path (${recorder.count} pts)` : recorder.hasPending ? `Retry save path (${recorder.count} pts)` : 'Record inside path';
   return (
     <div className="mt-2 flex flex-wrap items-center gap-3 border-0 border-t border-solid border-zinc-200 pt-2">
-      <button type="button" onClick={onToggleReport} className="border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 underline cursor-pointer">
-        {showReport ? 'Close report' : 'Report gate issue'}
-      </button>
+      {onToggleReport && (
+        <button type="button" onClick={onToggleReport} className="border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 underline cursor-pointer">
+          {showReport ? 'Close report' : 'Report gate issue'}
+        </button>
+      )}
       {showRecorder && (
         <button type="button" disabled={recorder.saving} onClick={canSave ? recorder.finish : recorder.start} className="border-0 bg-transparent p-0 text-14 font-medium text-zinc-900 underline cursor-pointer">
           {recLabel}
@@ -280,6 +282,13 @@ function GateFooterRow({ visitId, entryGateId, hasTrack, showReport, onToggleRep
 
 function parseTrack(raw) {
   return Array.isArray(raw) && raw.length >= 2 ? raw : null;
+}
+
+// With the host's own Map button (appointment sheet), the panel drops the
+// links Map duplicates and leaves Report gate issue to the Access section;
+// it shows only when something Map does not cover is left.
+function hasSheetOnlyContent(view, sameCommunity, canSpeak) {
+  return Boolean(sameCommunity || view.entryGate || view.exitGate || view.hasRestrictedExit || view.track || canSpeak);
 }
 
 function parseGuidance(service, sameCommunity) {
@@ -305,7 +314,7 @@ function parseGuidance(service, sameCommunity) {
   };
 }
 
-export default function GateNavigationPanel({ service, sameCommunity = false }) {
+export default function GateNavigationPanel({ service, sameCommunity = false, mapShown = false }) {
   const [showTrack, setShowTrack] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [notice, setNotice] = useState('');
@@ -314,12 +323,13 @@ export default function GateNavigationPanel({ service, sameCommunity = false }) 
   const speaker = useGateBriefSpeaker(view.briefText);
 
   if (!view.visible) return null;
+  if (mapShown && !hasSheetOnlyContent(view, sameCommunity, speaker.canSpeak)) return null;
 
   return (
     <div data-testid="gate-navigation-panel" className="mt-2 rounded-sm border border-solid border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900">
       <EntryHeading entryGate={view.entryGate} sameCommunity={sameCommunity} />
       <GateActionButtons
-        entryHref={view.entryHref} houseHref={view.houseHref}
+        entryHref={view.entryHref} hideEntry={mapShown} houseHref={mapShown && !view.entryHref ? null : view.houseHref}
         canSpeak={speaker.canSpeak} speaking={speaker.speaking} onToggleSpeak={speaker.toggle}
         hasTrack={Boolean(view.track)} showTrack={showTrack} onToggleTrack={() => setShowTrack((v) => !v)}
       />
@@ -327,7 +337,7 @@ export default function GateNavigationPanel({ service, sameCommunity = false }) 
       <ExitBriefRow exitGate={view.exitGate} hasRestrictedExit={view.hasRestrictedExit} />
       <GateFooterRow
         visitId={view.visitId} entryGateId={view.entryGateId} hasTrack={Boolean(view.track)}
-        showReport={showReport} onToggleReport={() => setShowReport((v) => !v)} recorder={recorder}
+        showReport={showReport} onToggleReport={mapShown ? null : () => setShowReport((v) => !v)} recorder={recorder}
       />
       {notice && <div className="mt-2 text-14 font-medium text-zinc-900">{notice}</div>}
       {recorder.error && <div className="mt-2 text-14 text-alert-fg">{recorder.error}</div>}
