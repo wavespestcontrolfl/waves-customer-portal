@@ -756,22 +756,6 @@
       "status": "unmapped"
     },
     {
-      "id": "0466e73b6a22c7e342425cac",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 428,
-        "handler": "updateProtocolProduct"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/products/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "LosxYHB1pWijO143vg3USt4bNmu5WGMnk16ofMwd-hE",
-      "status": "unmapped"
-    },
-    {
       "id": "046faa7302a5a31c4c38e601",
       "module": "DuplicateCustomersPage.jsx",
       "ui": {
@@ -973,22 +957,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "cqm_5i-IzskYPnqiwQDhAimRDyQnDl3Odq89a_1zKi0",
-      "status": "unmapped"
-    },
-    {
-      "id": "056bfe0ed024dbbbc5812c3d",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 60,
-        "handler": "adminPost"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "LYLVWHBSvz9nb5wz3SNjRCDGTWIfrxcG53RYDOql1Aw",
       "status": "unmapped"
     },
     {
@@ -2139,22 +2107,6 @@
       "status": "unmapped"
     },
     {
-      "id": "0c4507fd92deb2e11f009b92",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 529,
-        "handler": "bulkAssignReadyAppointments"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/bulk-assign",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "W5zrfou7hctSwQxlOyqPFDjKjP6nDghytAdfbU8BQpQ",
-      "status": "unmapped"
-    },
-    {
       "id": "0c6ebe108d84a3d373b98529",
       "module": "LeadsTabs.jsx",
       "ui": {
@@ -2995,22 +2947,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "BkptZuDbgQ8qWMUu4kOqva89pgXkQtJIW0QcPA8slcA",
-      "status": "unmapped"
-    },
-    {
-      "id": "112737a3b7736887cb83b5db",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 460,
-        "handler": "saveRequiredTasks"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/windows/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "TZbQU1Xn-pZ8obexpuYzr_Y3PblOwk4hod-lJyNzUTw",
       "status": "unmapped"
     },
     {
@@ -7833,22 +7769,6 @@
       }
     },
     {
-      "id": "2c4fe673baf79cf45c31276f",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 623,
-        "handler": "createRestockRequest"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/restock-requests",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "P0ktGHLx4gThbsQM08Fy5DLGfQiVzhFuh2maZdOkyvg",
-      "status": "unmapped"
-    },
-    {
       "id": "2c9f5bafa4d00c9d7d91593f",
       "module": "shared admin",
       "ui": {
@@ -8233,22 +8153,6 @@
       },
       "baselineFingerprint": "5QfsvHKF8WsQR23daASxZNA-j62SQf9PRIrjFdJuV-o",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "status": "unmapped"
-    },
-    {
-      "id": "2f3b1e6927275cef6ae8b67b",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 419,
-        "handler": "searchCatalogProducts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/inventory",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "BNg-O_yOjg8v1cKUsxlBkucsAPZysfyTbVK_86Ks7Ms",
       "status": "unmapped"
     },
     {"id":"2f5ce0ea6bbbb79da4906df9","module":"shared admin","ui":{"file":"client/src/components/schedule/CreateAppointmentModal.jsx","line":3719,"handler":"CreateAppointmentModal"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TBPb6H5Zy_br8cI8SHbqi68SvRi9nEzB-YdzWQtWwjg","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
@@ -10454,22 +10358,6 @@
       "reviewedFingerprint": "P1FVUdzYEYb9RXwRY5GxQOAgo5hJx2Guw2XX_uMXqYs"
     },
     {
-      "id": "3d5fd33a78b428d62c0b1115",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 324,
-        "handler": "LawnProtocolCommandCenterPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/service-library",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "iyJIL8YGt88-699PFTslTjQnVdeEoJfEFtaWrGUPCHA",
-      "status": "unmapped"
-    },
-    {
       "id": "3d851ebabc4f7ba3d770633b",
       "module": "CashForecastTab.jsx",
       "ui": {
@@ -12470,7 +12358,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1516,
+        "line": 1098,
         "handler": "ServiceLibraryPage"
       },
       "operation": {
@@ -12479,7 +12367,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "YRblbvLpJIzW7D0Qe4uk9Zuq_GlizcHY8BEAclsSaLQ",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "L9H55cKyFzhpRLEB7eW67OzQk0PHg7588VfoSow8RpA",
+      "exception": {
+        "review": "audit/services-tabs-1219 (services audit PR 2, five direct tabs); ServiceLibraryPage.test.jsx (reports that screen as viewed); useRenderedTabBeacon.js",
+        "reason": "Existing rendered-tab navigation/usage beacon, not an API capability. The page now reports each of its five direct tabs by its fixed key (catalog, mixing, mix-safety, truck-cards, discounts); before, it skipped the retired Treatments tab, whose own screen reported its sub-tabs. No record id is reported. This changes no business request, auth, approval or Intelligence Bar parity."
+      }
     },
     {
       "id": "4a5fd85cbab93883bc651dc0",
@@ -12621,22 +12514,6 @@
         "review": "Estimates pipeline audit PR #8714: GET /admin/customers/:id/estimates-summary now passes AbortController signal so stale customer loads cancel cleanly.",
         "reason": "Same read-only estimates summary load inside CustomerEstimatesPanel; already reviewed in admin-read-reviewed.json with no new IB write capability."
       }
-    },
-    {
-      "id": "4b30e51883a993f24cb35104",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 552,
-        "handler": "assignReadinessAppointment"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/assign",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "83MLQtnLGSkJ1aGndg9fJg3NrjUmWDYjGQbynPGt_hY",
-      "status": "unmapped"
     },
     {
       "id": "4b4b387072a5b7975ac35ef0",
@@ -14313,22 +14190,6 @@
       }
     },
     {
-      "id": "54b58b5bfbde5ed1f7fb93c1",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 512,
-        "handler": "publishDraft"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/drafts/:param/publish",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "sJhz3rwqS7ryaO6EFl3-ETll2h501xAZu1E7bAJg3qY",
-      "status": "unmapped"
-    },
-    {
       "id": "54c46cd5d34c2f7f3fb2d082",
       "module": "CustomerIntelligenceTab.jsx",
       "ui": {
@@ -15338,22 +15199,6 @@
         "review": "PR #7027 (D5 part 3b-1, Sold by); server/services/estimate-sold-by.js, server/routes/admin-estimates.js; server/tests/commission-sold-by-postgres.test.js, client/src/components/admin/EstimateSoldByRow.test.jsx",
         "reason": "New estimates page read: the active W-2 technicians an administrator can pick as Sold by (listSellerCandidates; no writes), admin only, dark behind GATE_COMMISSION_SOLD_BY (404 while off). No Intelligence Bar capability is added."
       }
-    },
-    {
-      "id": "595c616f6c1b0131b5fe2f44",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 698,
-        "handler": "saveGate"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/gates/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "n1USvtU23jeJ9QBxkrAXi5_hjaBCAglJVMumvwkNHNE",
-      "status": "unmapped"
     },
     {
       "id": "597c0d318d2e7a8849522cca",
@@ -18133,22 +17978,6 @@
         "review": "Suggest a post from the Complete Service form's blog search (GATE_BLOG_SEARCH_SUGGEST, owner mockup approval 2026-10-03; owner ruling 2026-10-02: straight into the autonomous blog queue, written and published automatically). Offered only when no live post holds every word of the search: the server re-checks that, refuses a transactional, out-of-area or personal-data phrase, dedupes by phrase, caps suggestions per person per day, and inserts one operator-pinned new_supporting_blog row into opportunity_queue; it answers queued or already_queued. Tests: server blog-suggestions tests, client BlogPostPicker tests.",
         "reason": "A helper inside the completion form's blog search, not an operator action for the Intelligence Bar to map."
       }
-    },
-    {
-      "id": "69e83734c612834641136403",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 1215,
-        "handler": "LawnProtocolCommandCenterPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "vx1xkV3nqqNXnEmHPZ819i-iXOb8luWwHPB8claIwS0",
-      "status": "unmapped"
     },
     {
       "id": "6a09fbf13e21b1b439d2aa6c",
@@ -25756,22 +25585,6 @@
       "status": "unmapped"
     },
     {
-      "id": "9807c2759436be45982768f4",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 41,
-        "handler": "adminPut"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "LYNmbM9HlNnf3oWq3uRdelsOtLs3aeTvBEO1oYjWp_0",
-      "status": "unmapped"
-    },
-    {
       "id": "981fc320ce4b72f058b90f75",
       "module": "AgentShadowDraftsPage.jsx",
       "ui": {
@@ -29491,22 +29304,6 @@
       }
     },
     {
-      "id": "af011f1a4ad0cb63e0a791d6",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 369,
-        "handler": "load"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/protocols/lawn/command-center:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "NVDxEVU5ugzFICUyzsUMY-r4Y-M-DE4NZ7a_2yFrAmE",
-      "status": "unmapped"
-    },
-    {
       "id": "af03771e36e298cd75e72f22",
       "module": "RecruitingPage.jsx",
       "ui": {
@@ -29907,22 +29704,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "BX_ZWJIKjEEVP3m9MoOiP92znHT6_PkoSG6Bdi3Nv5c",
-      "status": "unmapped"
-    },
-    {
-      "id": "b11c73a4230a27cd69dda0f1",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 590,
-        "handler": "approveProductSubstitution"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/substitutions",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "2hgeqEwFwVGrYsiVMAIguaTdOTmZtd-h1UCg_3sORsM",
       "status": "unmapped"
     },
     {
@@ -35906,22 +35687,6 @@
       }
     },
     {
-      "id": "d35523935da0a2e01b624a01",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 24,
-        "handler": "adminFetch"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "HCTeVHa3mQ2AvFqtkk4SiSegMSDG485M_VjFQgHM8_E",
-      "status": "unmapped"
-    },
-    {
       "id": "d36f4a4f30e2315251702802",
       "module": "ContentCalendar.jsx",
       "ui": {
@@ -36484,22 +36249,6 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
-      "status": "unmapped"
-    },
-    {
-      "id": "d7286826e6b960d1f34b8ebe",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 494,
-        "handler": "createDraft"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/drafts",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Bple0XNt0fUSRy1UChqLiqsKdS3GJF8BgyvNiso4Gnw",
       "status": "unmapped"
     },
     {
@@ -37098,22 +36847,6 @@
       },
       "baselineFingerprint": "NYuU7wmgK1aUbxubVkU91S7S1bcAx32qs_TiNc3MLIU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "status": "unmapped"
-    },
-    {
-      "id": "d995a473d7a67b7267c60e50",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 444,
-        "handler": "saveWikiRefs"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/windows/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "j8TqRPP9uY8_bRL4hDrL1Vp1JPJbwvrgDlc2vnENTJw",
       "status": "unmapped"
     },
     {
@@ -39917,22 +39650,6 @@
       "status": "unmapped"
     },
     {
-      "id": "e96112dc3a1865c1a18af0d6",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 476,
-        "handler": "syncWindowSop"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/windows/:param/wiki-sync",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "nQVd4c48wzIm1fNj1ldtB4IuBe3T_NHLemZH-mbIi8g",
-      "status": "unmapped"
-    },
-    {
       "id": "e9928b8aba962121eb11034e",
       "module": "EmailTemplatesPanelV2.jsx",
       "ui": {
@@ -40307,22 +40024,6 @@
         "review": "Owner-approved #4270 replacement; original PDFs inspected locally",
         "reason": "Browser object-URL creation is the local download half of the same reviewed upload/export workflow. It has no independent Intelligence Bar operation; the file remains on the requesting device and is not submitted or sent."
       }
-    },
-    {
-      "id": "eb8d7985d56ca4d7c4821b96",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 655,
-        "handler": "saveReadinessSnapshot"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/snapshot",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "VGKjfe0cbrT8EzoXBooouJjfE0MRZAdCgmaeRv639S4",
-      "status": "unmapped"
     },
     {
       "id": "eb957bf0f38ff15e4db82b15",
@@ -41727,22 +41428,6 @@
         "review": "Company facts tab actions (FactActions send): one wrapper for PATCH edit and DELETE discard of a draft, POST approve (owner account only, requireFullAccess; the request carries the SHA-256 of the exact wording the owner read, refused 409 when the wording changed), POST retire (any admin, a reason of 3 to 300 characters is required) and POST restore (back as a new draft). Evidence: admin-company-facts.test.js (admin only, owner-only approve, error shapes), company-facts-bank.test.js and company-facts-bank-postgres.test.js (the checks, the state machine), CompanyFactsTab.test.jsx (page behavior).",
         "reason": "Approve is the owner click on the page and stays there: customer-facing wording is never approved through the Intelligence Bar or by email (AGENTS rule 14). Retire and restore are page buttons beside the fact they act on. No tool is granted."
       }
-    },
-    {
-      "id": "f36872de74f36d12c6618613",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 574,
-        "handler": "searchSubstitutionProducts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/protocols/lawn/substitution-products",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "sh8AiUsvaJM11uuLPHuI2cL25UKn5-Bm5xaaO_8Jj3c",
-      "status": "unmapped"
     },
     {
       "id": "f3799315fe0b0dbbc0c08b5f",
