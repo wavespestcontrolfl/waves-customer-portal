@@ -103,6 +103,17 @@ describe('TechNoticeFeed placement', () => {
     expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
   });
 
+  it('protects the unsent text when a milestone arrives', async () => {
+    const text = { ...FEED[3], payload: { ...FEED[3].payload, reply_visit_id: 'svc-1' } };
+    stubFeed([n('w', 'tech_win', { headline: 'Estimate accepted', scoreboard: true }), text]);
+    mount({ placement: 'page', techLine: { line: { number: '+19415550100', formatted: '(941) 555-0100' } }, request: vi.fn() });
+    await screen.findByRole('link', { name: 'View scoreboard' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft' } });
+    expect(screen.queryByRole('link', { name: 'View scoreboard' })).toBeNull();
+    expect(screen.getByLabelText('Message')).toHaveValue('Draft');
+  });
+
   it('holds scoreboard navigation while a customer reply is sending', async () => {
     stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true })]);
     mount({ placement: 'page', navigationBusy: true });

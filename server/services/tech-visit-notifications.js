@@ -1704,7 +1704,7 @@ async function refreshVisitCards(rows, conn = db) {
 }
 
 module.exports = {
-  namedDevices, namedDeviceRows, deviceMap, forDevice,
+  namedDeviceRows, deviceMap, forDevice,
   // The per-visit ordering chain, shared with visit-prep-tech-alert.js so a
   // photo alert and a move/cancel notice for the same visit deliver in
   // commit order (one queue, not two).

@@ -3,8 +3,6 @@ const { etDateString } = require('../utils/datetime-et');
 const { LADDER_TIERS, SERVICE_RATE_CAPS_BPS } = require('./dynamic-sales-ladder');
 const { getPolicyForPayment, getPolicyStrict, withMonthRank, isOverMonthlyCap } = require('./review-incentives');
 const { SOURCE_TYPE } = require('./payroll-commission');
-
-// Credit only the seller on record at acceptance, independently of commission.
 function accepted(conn, id, since, now, protect) {
   return conn('estimates as e')
     .where({ 'e.sold_by_technician_id': id, 'e.status': 'accepted', 'e.archived_at': null }).whereNotNull('e.customer_id')
@@ -13,7 +11,6 @@ function accepted(conn, id, since, now, protect) {
 }
 
 async function creditedReviews(conn, id, since, now, protect, claim) {
-  // Key by review so a replacement payout cannot trigger a second banner.
   const policy = await (claim ? getPolicyForPayment : getPolicyStrict)(conn).catch((err) => {
     if (err.code !== 'review_policy_malformed') throw err;
     return null;

@@ -7,8 +7,11 @@ const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const { readTechPushState, MAX_SCOREBOARD_PUSHES_PER_DAY } = require('./tech-scoreboard-v3-notifications');
 const { readWinSources } = require('./tech-win-sources');
 const pushService = require('./push-notifications');
-const { namedDevices, namedDeviceRows, deviceMap, forDevice, VISIT_CARD_TYPES } = require('./tech-visit-notifications');
+const { namedDeviceRows, deviceMap, forDevice, VISIT_CARD_TYPES } = require('./tech-visit-notifications');
 const { scopeRouteNotices, FEED_LIMIT } = require('./tech-notice-scope');
+const staffPhones = (id, conn) => namedDeviceRows(id, conn).where('ps.role', 'technician')
+  .whereRaw("ps.subscription_data::jsonb->>'session_jti' IS NOT NULL")
+  .whereRaw("NOT EXISTS (SELECT 1 FROM staff_revoked_tokens WHERE jti IN (ps.subscription_data::jsonb->>'session_jti', ps.subscription_data::jsonb->>'session_sid'))");
 const WIN_TYPES = new Set(['scoreboard_win', 'tech_win']);
 const COPY = {
   estimate: ['Estimate accepted', 'A customer accepted your estimate. Commission eligibility is checked separately.'],
@@ -38,7 +41,7 @@ async function ready(conn, id, now, delivering = null, sub) {
         .where({ 'ps.id': sub.id, 'ps.admin_user_id': id, 'ps.active': true, 'ps.role': 'technician', 'ps.platform': sub.platform })
         .whereNull('ps.customer_id').whereRaw('ps.staff_token_version = t.auth_token_version')
         .whereRaw('ps.subscription_data::jsonb = ?::jsonb', [sub.subscription_data])));
-      else q.select(conn.raw('(select json_agg(d) from (?) d) as devices', [namedDeviceRows(id, conn)]));
+      else q.select(conn.raw('(select json_agg(d) from (?) d) as devices', [staffPhones(id, conn)]));
       if (delivering.payload.pushOnly) return;
       const open = () => conn('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at');
       const kept = ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking', 'tech_open_visit_nudge',
@@ -62,7 +65,6 @@ async function ready(conn, id, now, delivering = null, sub) {
 }
 const lock = (trx, id) => trx.raw("SELECT pg_advisory_xact_lock(hashtext('scoreboard_push:' || ?))", [id.toLowerCase()]);
 
-// Save each card once, even without a device. Reserve at most one banner per batch.
 async function stage(conn, id, now) {
   return conn.transaction(async (trx) => {
     await lock(trx, id);
@@ -100,7 +102,6 @@ async function stage(conn, id, now) {
   });
 }
 
-// Claim once at handoff under the same per-person lock as the weekly recap.
 async function startBanner(trx, id, row, clock) {
   if ((await readTechPushState(trx, id, etDateString(clock()))).todayPushCount >= MAX_SCOREBOARD_PUSHES_PER_DAY) return false;
   const claim = trx('tech_notifications').where({ id: row.id, technician_id: id, type: 'tech_win' })
@@ -118,8 +119,7 @@ function canSend(state, row) {
 async function notify(conn, id, push, clock) {
   const row = await stage(conn, id, clock());
   if (!row) return;
-  let verified = new Map();
-  let started = false;
+  let verified = new Map(), started = false;
   const deferred = new Error('Defer milestone');
   const beforeHandoff = async (sub) => {
     const allowed = await conn.transaction(async (trx) => {
@@ -141,7 +141,7 @@ async function notify(conn, id, push, clock) {
     url: techRewardsScoreboardLive() ? '/admin/timetracking?tab=scoreboard' : '/admin/today' };
   const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
   const content = forDevice(details, () => verified, generic);
-  const permittedDevices = await namedDevices(id, conn);
+  const permittedDevices = deviceMap(await staffPhones(id, conn));
   await push.sendToAdminUser(id, content, { beforeHandoff, staffMilestone: true, permittedDevices, pushOnly: row.payload.pushOnly });
 }
 

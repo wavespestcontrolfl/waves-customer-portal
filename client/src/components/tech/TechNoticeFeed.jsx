@@ -400,7 +400,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
           {TRACKING_TYPES.has(n.type) && (
             <TrackingCard n={n} onDismiss={() => dismissVisitCard(n.id)} resolveActions={resolveTrackingActions} />
           )}
-          {WIN_TYPES.has(n.type) && <WinCard n={n} busy={navigationBusy} onDismiss={() => dismissVisitCard(n.id)} />}
+          {WIN_TYPES.has(n.type) && <WinCard n={n} busy={navigationBusy || replyStates.size > 0} onDismiss={() => dismissVisitCard(n.id)} />}
           {NUDGE_TYPES.has(n.type) && (
             <OpenVisitsCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
           )}

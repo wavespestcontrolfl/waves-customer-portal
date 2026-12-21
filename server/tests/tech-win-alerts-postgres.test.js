@@ -15,8 +15,8 @@ const log = require('../services/logger');
 
 (SKIP ? describe.skip : describe)('private win delivery with real PostgreSQL and synthetic staff', () => {
   let db, conn, push, banners;
-  const device = { id: randomUUID(), platform: 'ios', device_token: 'sample-token',
-    subscription_data: { topic: 'com.wavespestcontrol.wavespay', session_exp: 4102444800 } };
+  const device = { id: randomUUID(), role: 'technician', platform: 'ios', device_token: 'sample-token',
+    subscription_data: { topic: 'com.wavespestcontrol.wavespay', session_exp: 4102444800, session_jti: randomUUID(), session_sid: randomUUID() } };
   const deliver = async (tech, content, options) => {
     if (!(await options.beforeHandoff(device))) return { superseded: true };
     banners.push(typeof content === 'function' ? content(tech, device) : content);
@@ -52,6 +52,7 @@ const log = require('../services/logger');
     push = { sendToAdminUser: jest.fn(deliver) };
     conn = await db.transaction();
     await conn.raw(`
+      create temp table staff_revoked_tokens(jti text);
       create temp table push_subscriptions(id uuid, role text, device_token text, subscription_data jsonb, platform text, admin_user_id uuid, active boolean, customer_id uuid, staff_token_version int);
       create temp table technicians(id uuid, bouncie_imei text, bouncie_imei_changed_at timestamptz, active boolean default true, auth_token_version int default 1, role text, employment_type text, employment_status text, field_dispatchable boolean);
       create temp table vehicle_locations(bouncie_imei text, speed_mph numeric, ignition boolean, reported_at timestamptz, updated_at timestamptz);
@@ -110,6 +111,17 @@ const log = require('../services/logger');
     await conn('push_subscriptions').update({ admin_user_id: other });
     await deliver(tech, content, options);
     expect(banners).toHaveLength(1);
+  });
+
+  test.each(['session_jti', 'session_sid'])('logout revocation stops a private banner via %s', async (key) => {
+    await addSale();
+    push.sendToAdminUser.mockImplementationOnce(async (tech, content, options) => {
+      await conn('staff_revoked_tokens').insert({ jti: device.subscription_data[key] });
+      return deliver(tech, content, options);
+    });
+    await sweep();
+    expect(banners).toHaveLength(0);
+    expect(await conn('tech_notifications').where({ type: 'scoreboard_win' })).toHaveLength(0);
   });
 
   test('a session that expires inside the transaction loses its private banner', async () => {
