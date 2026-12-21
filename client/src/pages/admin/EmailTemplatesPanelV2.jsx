@@ -1,22 +1,7 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Activity,
-  AlertTriangle,
-  CheckCircle,
-  Eye,
-  History,
-  Mail,
-  Plus,
-  RefreshCw,
-  Save,
-  Send,
-  ShieldCheck,
-  Star,
-  Trash2,
-  Unlock,
-} from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -60,6 +45,9 @@ function adminFetch(path, options = {}) {
 }
 
 // The template the address links to, or null.
+// Every failure note says "failed", except a delete blocked by automations and a preview missing data.
+const TOAST_ERROR = /failed|^In use by|^Missing data/i;
+
 function linkedTemplateKey() {
   const params = new URLSearchParams(window.location.hash.replace(/^#/, ""));
   return params.get("tab") === "email_templates" ? params.get("key") : null;
@@ -238,13 +226,12 @@ function SendHistoryPanel({ messages, loading }) {
     <Card>
       <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2">
-          <History size={15} />
           <CardTitle>Send history</CardTitle>
         </div>
       </CardHeader>
       <CardBody>
         {loading ? (
-          <div className="py-10 text-center text-13 text-ink-secondary">Loading send history...</div>
+          <div className="py-10 text-center text-14 text-ink-secondary">Loading send history...</div>
         ) : messages.length ? (
           <Table aria-label="Email send history" className="min-w-[900px] text-left">
               <thead>
@@ -283,7 +270,7 @@ function SendHistoryPanel({ messages, loading }) {
               </tbody>
             </Table>
         ) : (
-          <div className="py-10 text-center text-13 text-ink-secondary">No email sends yet.</div>
+          <div className="py-10 text-center text-14 text-ink-secondary">No email sends yet.</div>
         )}
       </CardBody>
     </Card>
@@ -295,13 +282,12 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
     <Card>
       <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2">
-          <AlertTriangle size={15} />
           <CardTitle>Template issues</CardTitle>
         </div>
       </CardHeader>
       <CardBody>
         {loading ? (
-          <div className="py-10 text-center text-13 text-ink-secondary">Loading template issues...</div>
+          <div className="py-10 text-center text-14 text-ink-secondary">Loading template issues...</div>
         ) : issues.length ? (
           <Table aria-label="Email issues" className="min-w-[900px] text-left">
               <thead>
@@ -322,7 +308,7 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
                     <td className="py-3 pr-4 whitespace-nowrap">
                       <button
                         type="button"
-                        className="text-left text-zinc-900 hover:text-sky-700"
+                        className="inline-flex min-h-11 items-center text-left text-zinc-900 hover:text-sky-700 sm:min-h-0"
                         onClick={() => onOpenTemplate(issue.template_key)}
                       >
                         {issue.template_key || "-"}
@@ -352,7 +338,7 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
               </tbody>
             </Table>
         ) : (
-          <div className="py-10 text-center text-13 text-ink-secondary">No recent template issues.</div>
+          <div className="py-10 text-center text-14 text-ink-secondary">No recent template issues.</div>
         )}
       </CardBody>
     </Card>
@@ -378,11 +364,10 @@ function SuppressionsPanel({
       <Card>
         <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
-            <ShieldCheck size={15} />
             <CardTitle>Preferences & suppressions</CardTitle>
           </div>
-          <Button variant="secondary" size="sm" className="gap-2" onClick={onRefresh} disabled={loading}>
-            <RefreshCw size={14} /> Refresh
+          <Button variant="primary" size="sm" onClick={onRefresh} disabled={loading}>
+            Refresh
           </Button>
         </CardHeader>
         <CardBody className="space-y-4">
@@ -413,8 +398,8 @@ function SuppressionsPanel({
               <option value="bounce">Bounce</option>
               <option value="spam_complaint">Spam complaint</option>
             </Select>
-            <Button variant="primary" className="gap-2" onClick={onCreate} disabled={busy || !form.email}>
-              <Plus size={14} /> Add
+            <Button variant="primary" onClick={onCreate} disabled={busy || !form.email}>
+              Add
             </Button>
           </div>
           <Input
@@ -462,7 +447,7 @@ function SuppressionsPanel({
       <Card>
         <CardBody>
           {loading ? (
-            <div className="py-10 text-center text-13 text-ink-secondary">Loading suppressions...</div>
+            <div className="py-10 text-center text-14 text-ink-secondary">Loading suppressions...</div>
           ) : suppressions.length ? (
             <Table aria-label="Email suppressions" className="min-w-[1100px] text-left">
                 <thead>
@@ -487,7 +472,7 @@ function SuppressionsPanel({
                           <div>
                             <a
                               href={`/admin/customers?customerId=${encodeURIComponent(s.customer.id)}`}
-                              className="text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500"
+                              className="inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500 sm:min-h-0"
                             >
                               {[s.customer.first_name, s.customer.last_name].filter(Boolean).join(" ") || "Unnamed customer"}
                             </a>
@@ -522,8 +507,8 @@ function SuppressionsPanel({
                       </td>
                       <td className="py-3 whitespace-nowrap">
                         {s.status === "active" ? (
-                          <Button variant="ghost" size="sm" className="gap-1" onClick={() => onRelease(s.id)} disabled={busy}>
-                            <Unlock size={13} /> Release
+                          <Button variant="ghost" size="sm" onClick={() => onRelease(s.id)} disabled={busy}>
+                            Release
                           </Button>
                         ) : (
                           <span className="text-ink-tertiary">Released</span>
@@ -534,7 +519,7 @@ function SuppressionsPanel({
                 </tbody>
               </Table>
           ) : (
-            <div className="py-10 text-center text-13 text-ink-secondary">No suppressions match the current filters.</div>
+            <div className="py-10 text-center text-14 text-ink-secondary">No suppressions match the current filters.</div>
           )}
         </CardBody>
       </Card>
@@ -559,81 +544,80 @@ function DeliverabilityPanel({ data, loading }) {
       <Card>
         <CardHeader className="flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-2">
-            <Activity size={15} />
             <CardTitle>Deliverability</CardTitle>
           </div>
         </CardHeader>
         <CardBody>
           {loading ? (
-            <div className="py-10 text-center text-13 text-ink-secondary">Loading deliverability...</div>
+            <div className="py-10 text-center text-14 text-ink-secondary">Loading deliverability...</div>
           ) : (
             <div className="space-y-5">
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
                 <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">30d messages</div>
+                  <div className="text-14 text-ink-secondary">30d messages</div>
                   <div className="mt-1 text-22 font-medium text-zinc-900">{health.total_messages || 0}</div>
                 </div>
                 <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Delivery</div>
+                  <div className="text-14 text-ink-secondary">Delivery</div>
                   <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.delivery_rate)}</div>
                 </div>
                 <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Bounce</div>
+                  <div className="text-14 text-ink-secondary">Bounce</div>
                   <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.bounce_rate)}</div>
                 </div>
                 <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Complaint</div>
+                  <div className="text-14 text-ink-secondary">Complaint</div>
                   <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.complaint_rate)}</div>
                 </div>
                 <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Active suppressions</div>
+                  <div className="text-14 text-ink-secondary">Active suppressions</div>
                   <div className="mt-1 text-22 font-medium text-zinc-900">{health.active_suppressions || 0}</div>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="space-y-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Provider Configuration</div>
+                  <div className="text-14 text-ink-secondary">Provider Configuration</div>
                   <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
                     {configItems.map(([label, value, ok]) => (
                       <div key={label} className="flex items-center justify-between gap-3 px-3 py-2">
-                        <span className="text-13 text-ink-secondary">{label}</span>
+                        <span className="text-14 text-ink-secondary">{label}</span>
                         <Badge tone={ok ? "strong" : "alert"}>{value}</Badge>
                       </div>
                     ))}
                     <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-13 text-ink-secondary">Marketing from</span>
-                      <span className="text-13 text-zinc-900">{provider.from_email || "-"}</span>
+                      <span className="text-14 text-ink-secondary">Marketing from</span>
+                      <span className="text-14 text-zinc-900">{provider.from_email || "-"}</span>
                     </div>
                     <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-13 text-ink-secondary">Service from</span>
-                      <span className="text-13 text-zinc-900">{provider.service_from_email || "-"}</span>
+                      <span className="text-14 text-ink-secondary">Service from</span>
+                      <span className="text-14 text-zinc-900">{provider.service_from_email || "-"}</span>
                     </div>
                     <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-13 text-ink-secondary">Portal URL</span>
-                      <span className="text-13 text-zinc-900 truncate max-w-[320px]">{provider.public_portal_url || "-"}</span>
+                      <span className="text-14 text-ink-secondary">Portal URL</span>
+                      <span className="text-14 text-zinc-900 truncate max-w-[320px]">{provider.public_portal_url || "-"}</span>
                     </div>
                   </div>
                 </div>
 
                 <div className="space-y-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Recent Status Counts</div>
+                  <div className="text-14 text-ink-secondary">Recent Status Counts</div>
                   <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
                     {Object.keys(counts).length ? Object.entries(counts).map(([status, count]) => (
                       <div key={status} className="flex items-center justify-between gap-3 px-3 py-2">
                         <Badge tone={statusTone(status)}>{status}</Badge>
-                        <span className="text-13 text-zinc-900">{count}</span>
+                        <span className="text-14 text-zinc-900">{count}</span>
                       </div>
                     )) : (
-                      <div className="px-3 py-8 text-center text-13 text-ink-secondary">No sends in the last 30 days.</div>
+                      <div className="px-3 py-8 text-center text-14 text-ink-secondary">No sends in the last 30 days.</div>
                     )}
                     <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-13 text-ink-secondary">Last email event</span>
-                      <span className="text-13 text-zinc-900">{formatDateTime(health.last_email_message_event)}</span>
+                      <span className="text-14 text-ink-secondary">Last email event</span>
+                      <span className="text-14 text-zinc-900">{formatDateTime(health.last_email_message_event)}</span>
                     </div>
                     <div className="flex items-center justify-between gap-3 px-3 py-2">
-                      <span className="text-13 text-ink-secondary">Last provider webhook</span>
-                      <span className="text-13 text-zinc-900">{formatDateTime(health.last_provider_event)}</span>
+                      <span className="text-14 text-ink-secondary">Last provider webhook</span>
+                      <span className="text-14 text-zinc-900">{formatDateTime(health.last_provider_event)}</span>
                     </div>
                   </div>
                 </div>
@@ -655,8 +639,8 @@ function CreateTemplateCard({ value, busy, onChange, onCreate, onCancel }) {
           <Button variant="ghost" size="sm" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" size="sm" className="gap-2" onClick={onCreate} disabled={busy || !value.templateKey || !value.name}>
-            <Plus size={14} /> Create
+          <Button variant="primary" size="sm" onClick={onCreate} disabled={busy || !value.templateKey || !value.name}>
+            Create
           </Button>
         </div>
       </CardHeader>
@@ -742,11 +726,10 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
     <div className="space-y-3 rounded-sm border-hairline border-zinc-200 p-3">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
-          <div className="text-11 uppercase tracking-label text-ink-tertiary">Template Settings</div>
-          <div className="text-12 text-ink-secondary">Contract, sender, compliance, and routing rules.</div>
+          <div className="text-14 text-ink-secondary">Template Settings</div>
         </div>
-        <Button variant="secondary" size="sm" className="gap-2" onClick={onSave} disabled={busy}>
-          <Save size={14} /> Save settings
+        <Button variant="primary" size="sm" onClick={onSave} disabled={busy}>
+          Save settings
         </Button>
       </div>
 
@@ -765,7 +748,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Mode</label>
+          <label className="text-14 text-ink-secondary">Mode</label>
           <Select
             className="mt-1"
             value={settings.mode}
@@ -776,7 +759,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           </Select>
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Purpose</label>
+          <label className="text-14 text-ink-secondary">Purpose</label>
           <Input
             className="mt-1"
             value={settings.purpose}
@@ -784,7 +767,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           />
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Audience</label>
+          <label className="text-14 text-ink-secondary">Audience</label>
           <Select
             className="mt-1"
             value={settings.audience}
@@ -800,7 +783,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Legal</label>
+          <label className="text-14 text-ink-secondary">Legal</label>
           <Select
             className="mt-1"
             value={settings.legalClassification}
@@ -812,7 +795,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           </Select>
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Priority</label>
+          <label className="text-14 text-ink-secondary">Priority</label>
           <Select
             className="mt-1"
             value={settings.messagePriority}
@@ -824,7 +807,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           </Select>
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Sensitivity</label>
+          <label className="text-14 text-ink-secondary">Sensitivity</label>
           <Select
             className="mt-1"
             value={settings.contentSensitivity}
@@ -841,7 +824,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Send stream</label>
+          <label className="text-14 text-ink-secondary">Send stream</label>
           <Select
             className="mt-1"
             value={settings.sendStream}
@@ -856,7 +839,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           </Select>
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Suppression group</label>
+          <label className="text-14 text-ink-secondary">Suppression group</label>
           <Select
             className="mt-1"
             value={settings.suppressionGroupKey}
@@ -871,7 +854,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           </Select>
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Wrapper</label>
+          <label className="text-14 text-ink-secondary">Wrapper</label>
           <Input
             className="mt-1"
             value={settings.layoutWrapperId}
@@ -882,7 +865,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">From name</label>
+          <label className="text-14 text-ink-secondary">From name</label>
           <Input
             className="mt-1"
             value={settings.fromName}
@@ -890,7 +873,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           />
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">From email</label>
+          <label className="text-14 text-ink-secondary">From email</label>
           <Input
             className="mt-1"
             value={settings.fromEmail}
@@ -898,7 +881,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           />
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Reply-to</label>
+          <label className="text-14 text-ink-secondary">Reply-to</label>
           <Input
             className="mt-1"
             value={settings.replyTo}
@@ -909,7 +892,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Default CTA label</label>
+          <label className="text-14 text-ink-secondary">Default CTA label</label>
           <Input
             className="mt-1"
             value={settings.defaultCtaLabel}
@@ -917,7 +900,7 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
           />
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Default CTA URL variable</label>
+          <label className="text-14 text-ink-secondary">Default CTA URL variable</label>
           <Input
             className="mt-1"
             value={settings.defaultCtaUrlVariable}
@@ -928,27 +911,27 @@ function TemplateSettingsPanel({ settings, groups, busy, onChange, onSave }) {
 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Allowed variables</label>
+          <label className="text-14 text-ink-secondary">Allowed variables</label>
           <Textarea
-            className="mt-1 font-mono text-12"
+            className="mt-1 font-mono text-14"
             rows={4}
             value={settings.allowedVariablesText}
             onChange={(e) => onChange({ ...settings, allowedVariablesText: e.target.value })}
           />
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Required variables</label>
+          <label className="text-14 text-ink-secondary">Required variables</label>
           <Textarea
-            className="mt-1 font-mono text-12"
+            className="mt-1 font-mono text-14"
             rows={4}
             value={settings.requiredVariablesText}
             onChange={(e) => onChange({ ...settings, requiredVariablesText: e.target.value })}
           />
         </div>
         <div>
-          <label className="text-11 uppercase tracking-label text-ink-tertiary">Optional variables</label>
+          <label className="text-14 text-ink-secondary">Optional variables</label>
           <Textarea
-            className="mt-1 font-mono text-12"
+            className="mt-1 font-mono text-14"
             rows={4}
             value={settings.optionalVariablesText}
             onChange={(e) => onChange({ ...settings, optionalVariablesText: e.target.value })}
@@ -1002,10 +985,10 @@ function TemplateList({ templates, selectedKey, onSelect, filter, onFilter, onTo
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-13 font-medium text-zinc-900 truncate">
+                  <div className="text-14 font-medium text-zinc-900 truncate">
                     {t.name}
                   </div>
-                  <div className="text-11 text-ink-tertiary truncate">
+                  <div className="text-14 text-ink-tertiary truncate">
                     {t.template_key}
                   </div>
                 </div>
@@ -1022,7 +1005,6 @@ function TemplateList({ templates, selectedKey, onSelect, filter, onFilter, onTo
                     <Button
                       variant="ghost"
                       size="sm"
-                      className="px-2"
                       aria-label={`Delete ${t.name}`}
                       disabled={busy}
                       onClick={(e) => {
@@ -1030,12 +1012,12 @@ function TemplateList({ templates, selectedKey, onSelect, filter, onFilter, onTo
                         onDelete(t);
                       }}
                     >
-                      <Trash2 size={14} />
+                      Delete
                     </Button>
                   ) : null}
                 </div>
               </div>
-              <div className="mt-2 flex items-center gap-2 text-11 text-ink-tertiary">
+              <div className="mt-2 flex items-center gap-2 text-14 text-ink-tertiary">
                 <span>{t.purpose}</span>
                 <span>{t.draft_count ? `${t.draft_count} draft` : "no draft"}</span>
               </div>
@@ -1062,16 +1044,15 @@ function BlockEditor({ blocks, onChange, variables }) {
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-2">
+      <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
         {["paragraph", "heading", "callout", "details", "list", "cta", "small_note"].map((type) => (
           <Button
             key={type}
             size="sm"
-            variant="secondary"
-            className="gap-1"
+            variant="primary"
             onClick={() => onChange([...blocks, defaultBlock(type)])}
           >
-            <Plus size={13} /> {type.replace("_", " ")}
+            {`Add ${type.replace("_", " ")}`}
           </Button>
         ))}
       </div>
@@ -1081,7 +1062,7 @@ function BlockEditor({ blocks, onChange, variables }) {
             <div className="flex items-center justify-between gap-3 mb-2">
               <div className="flex items-center gap-2">
                 <Badge tone="neutral">{block.type}</Badge>
-                <span className="text-11 text-ink-tertiary">Block {index + 1}</span>
+                <span className="whitespace-nowrap text-14 text-ink-tertiary">Block {index + 1}</span>
               </div>
               <div className="flex gap-1">
                 <Button size="sm" variant="ghost" onClick={() => moveBlock(index, -1)}>
@@ -1123,7 +1104,7 @@ function BlockEditor({ blocks, onChange, variables }) {
                 ))}
                 <Button
                   size="sm"
-                  variant="secondary"
+                  variant="primary"
                   onClick={() =>
                     updateBlock(index, {
                       ...block,
@@ -1144,7 +1125,7 @@ function BlockEditor({ blocks, onChange, variables }) {
                   }
                   placeholder={"One check-list item per line."}
                 />
-                <p className="text-11 text-ink-tertiary">
+                <p className="text-14 text-ink-tertiary">
                   One item per line. Blank lines (and items whose variables resolve empty) are
                   dropped from the sent email.
                 </p>
@@ -1807,22 +1788,21 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
   };
 
   if (loading) {
-    return <div className="p-8 text-center text-13 text-ink-secondary">Loading email templates...</div>;
+    return <div className="p-8 text-center text-14 text-ink-secondary">Loading email templates…</div>;
   }
 
   return (
     <div className="space-y-4">
       {dialog}
-      <div className="flex gap-2 flex-wrap">
-        <Button
-          variant="secondary" aria-pressed={activeView === "templates"}
-          size="sm"
-          className="gap-2"
-          onClick={() => setActiveView("templates")}
-        >
-          <Mail size={14} /> Templates
-        </Button>
-        <SectionCreateButton target={mobileActionTarget} size="sm" className="gap-2"
+      <div className="flex items-center gap-2">
+        <div className="u-scroll-strip -m-1 flex min-w-0 flex-1 gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Email template views">
+          <Button aria-pressed={activeView === "templates"} onClick={() => setActiveView("templates")}>Templates</Button>
+          <Button aria-pressed={activeView === "history"} onClick={() => setActiveView("history")}>Send History</Button>
+          <Button aria-pressed={activeView === "issues"} onClick={() => setActiveView("issues")}>Issues</Button>
+          <Button aria-pressed={activeView === "suppressions"} onClick={() => setActiveView("suppressions")}>Suppressions</Button>
+          <Button aria-pressed={activeView === "deliverability"} onClick={() => setActiveView("deliverability")}>Deliverability</Button>
+        </div>
+        <SectionCreateButton target={mobileActionTarget}
           onClick={() => {
             setActiveView("templates");
             setNewTemplateOpen(true);
@@ -1830,41 +1810,9 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
         >
           New Template
         </SectionCreateButton>
-        <Button
-          variant="secondary" aria-pressed={activeView === "history"}
-          size="sm"
-          className="gap-2"
-          onClick={() => setActiveView("history")}
-        >
-          <History size={14} /> Send History
-        </Button>
-        <Button
-          variant="secondary" aria-pressed={activeView === "issues"}
-          size="sm"
-          className="gap-2"
-          onClick={() => setActiveView("issues")}
-        >
-          <AlertTriangle size={14} /> Issues
-        </Button>
-        <Button
-          variant="secondary" aria-pressed={activeView === "suppressions"}
-          size="sm"
-          className="gap-2"
-          onClick={() => setActiveView("suppressions")}
-        >
-          <ShieldCheck size={14} /> Suppressions
-        </Button>
-        <Button
-          variant="secondary" aria-pressed={activeView === "deliverability"}
-          size="sm"
-          className="gap-2"
-          onClick={() => setActiveView("deliverability")}
-        >
-          <Activity size={14} /> Deliverability
-        </Button>
       </div>
 
-      {toast && <div className="text-12 text-ink-secondary">{toast}</div>}
+      {toast && <ActionFeedback error={TOAST_ERROR.test(toast)}>{toast}</ActionFeedback>}
       {readErrors[activeView] && <ActionFeedback error onRetry={busy ? undefined : refreshReadView}>{readErrors[activeView]}</ActionFeedback>}
 
       {activeView === "history" ? (
@@ -1936,30 +1884,30 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                 <ModeBadge mode={detail?.template?.mode} />
                 <VersionBadge version={selectedVersion} />
               </div>
-              <div className="text-12 text-ink-tertiary mt-1">
+              <div className="text-14 text-ink-tertiary mt-1">
                 {detail?.template?.template_key}
               </div>
             </div>
-            <div className="flex gap-2 flex-wrap">
-              <Button variant="secondary" size="sm" className="gap-2" onClick={() => loadDetail(selectedKey)} disabled={busy || !selectedKey}>
-                <RefreshCw size={14} /> Reload
+            <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+              <Button variant="primary" size="sm" onClick={() => loadDetail(selectedKey)} disabled={busy || !selectedKey}>
+                Reload
               </Button>
               {!canEdit && (
-                <Button variant="secondary" size="sm" className="gap-2" onClick={createDraft} disabled={detailWriteDisabled}>
-                  <Plus size={14} /> New draft
+                <Button variant="primary" size="sm" onClick={createDraft} disabled={detailWriteDisabled}>
+                  New draft
                 </Button>
               )}
-              <Button variant="secondary" size="sm" className="gap-2" onClick={renderPreview} disabled={detailWriteDisabled}>
-                <Eye size={14} /> Preview
+              <Button variant="primary" size="sm" onClick={renderPreview} disabled={detailWriteDisabled}>
+                Preview
               </Button>
               {canEdit && (
-                <Button variant="secondary" size="sm" className="gap-2" onClick={saveDraft} disabled={detailWriteDisabled}>
-                  <Save size={14} /> Save
+                <Button variant="primary" size="sm" onClick={saveDraft} disabled={detailWriteDisabled}>
+                  Save
                 </Button>
               )}
               {canEdit && (
-                <Button variant="primary" size="sm" className="gap-2" onClick={publish} disabled={detailWriteDisabled}>
-                  <CheckCircle size={14} /> Publish
+                <Button variant="primary" size="sm" onClick={publish} disabled={detailWriteDisabled}>
+                  Publish
                 </Button>
               )}
             </div>
@@ -1975,7 +1923,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div>
-                <label className="text-11 uppercase tracking-label text-ink-tertiary">Version</label>
+                <label className="text-14 text-ink-secondary">Version</label>
                 <Select
                   className="mt-1"
                   value={selectedVersionId || ""}
@@ -1994,7 +1942,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                 </Select>
               </div>
               <div>
-                <label className="text-11 uppercase tracking-label text-ink-tertiary">Allowed variables</label>
+                <label className="text-14 text-ink-secondary">Allowed variables</label>
                 <div className="mt-1 flex gap-1 flex-wrap">
                   {variables.map((v) => (
                     <Badge key={v} tone="neutral">
@@ -2008,7 +1956,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
             {draft && (
               <>
                 <div>
-                  <label className="text-11 uppercase tracking-label text-ink-tertiary">Subject</label>
+                  <label className="text-14 text-ink-secondary">Subject</label>
                   <Input
                     className="mt-1"
                     value={draft.subject}
@@ -2017,7 +1965,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                   />
                 </div>
                 <div>
-                  <label className="text-11 uppercase tracking-label text-ink-tertiary">Preview text</label>
+                  <label className="text-14 text-ink-secondary">Preview text</label>
                   <Input
                     className="mt-1"
                     value={draft.previewText}
@@ -2027,8 +1975,8 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                 </div>
                 <div>
                   <div className="flex items-center justify-between gap-3 mb-2">
-                    <label className="text-11 uppercase tracking-label text-ink-tertiary">Structured body blocks</label>
-                    {!canEdit && <span className="text-11 text-ink-tertiary">Create a draft to edit</span>}
+                    <label className="text-14 text-ink-secondary">Structured body blocks</label>
+                    {!canEdit && <span className="text-14 text-ink-tertiary">Create a draft to edit</span>}
                   </div>
                   {canEdit ? (
                     <BlockEditor
@@ -2039,7 +1987,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                   ) : (
                     <div className="space-y-2">
                       {draft.blocks.map((b, idx) => (
-                        <div key={idx} className="rounded-sm border-hairline border-zinc-200 p-3 text-13 text-ink-secondary">
+                        <div key={idx} className="rounded-sm border-hairline border-zinc-200 p-3 text-14 text-ink-secondary">
                           <Badge tone="neutral">{b.type}</Badge>
                           <div className="mt-2 whitespace-pre-wrap">
                             {b.type === "details"
@@ -2083,30 +2031,29 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                   placeholder="Fixture name"
                 />
                 <div className="flex gap-2 flex-wrap">
-                  <Button variant="secondary" size="sm" className="gap-2" onClick={createFixture} disabled={detailWriteDisabled}>
-                    <Plus size={14} /> New
+                  <Button variant="primary" size="sm" onClick={createFixture} disabled={detailWriteDisabled}>
+                    New
                   </Button>
-                  <Button variant="secondary" size="sm" className="gap-2" onClick={saveFixture} disabled={detailWriteDisabled}>
-                    <Save size={14} /> Save
+                  <Button variant="primary" size="sm" onClick={saveFixture} disabled={detailWriteDisabled}>
+                    Save
                   </Button>
                 </div>
               </div>
-              <div className="flex gap-2 flex-wrap items-center">
+              <div className="u-scroll-strip -m-1 flex items-center gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
                 {selectedFixture?.is_default ? (
                   <Badge tone="strong">Default fixture</Badge>
                 ) : (
-                  <Button variant="ghost" size="sm" className="gap-2" onClick={setDefaultFixture} disabled={detailWriteDisabled || !selectedFixtureId}>
-                    <Star size={14} /> Set default
+                  <Button variant="primary" size="sm" onClick={setDefaultFixture} disabled={detailWriteDisabled || !selectedFixtureId}>
+                    Set default
                   </Button>
                 )}
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="gap-2"
                   onClick={deleteFixture}
                   disabled={detailWriteDisabled || !selectedFixtureId || fixtures.length <= 1}
                 >
-                  <Trash2 size={14} /> Delete
+                  Delete
                 </Button>
               </div>
               {AUDIENCE_PREVIEW_TEMPLATE_KEYS.includes(selectedKey) && (
@@ -2141,8 +2088,8 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                   onChange={(e) => setTestEmail(e.target.value)}
                   className="max-w-xs"
                 />
-                <Button variant="secondary" className="gap-2" onClick={sendTest} disabled={detailWriteDisabled}>
-                  <Send size={14} /> Send test
+                <Button variant="primary" onClick={sendTest} disabled={detailWriteDisabled}>
+                  Send test
                 </Button>
               </div>
             </CardBody>
@@ -2150,14 +2097,13 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
 
           <Card>
             <CardHeader className="flex items-center gap-2">
-              <Mail size={15} />
               <CardTitle>Rendered email</CardTitle>
             </CardHeader>
             <CardBody>
               {preview ? (
                 <div className="space-y-3">
                   <div>
-                    <div className="text-11 uppercase tracking-label text-ink-tertiary">Subject</div>
+                    <div className="text-14 text-ink-secondary">Subject</div>
                     <div className="text-14 font-medium text-zinc-900">{preview.subject}</div>
                   </div>
                   <iframe
@@ -2172,7 +2118,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                   />
                 </div>
               ) : (
-                <div className="h-[520px] rounded-sm border-hairline border-dashed border-zinc-300 flex items-center justify-center text-13 text-ink-tertiary">
+                <div className="h-[520px] rounded-sm border-hairline border-dashed border-zinc-300 flex items-center justify-center text-14 text-ink-tertiary">
                   Render a preview to inspect the final email.
                 </div>
               )}
