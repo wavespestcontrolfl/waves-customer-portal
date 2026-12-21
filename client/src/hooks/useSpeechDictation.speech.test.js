@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+vi.mock("../components/admin/showAdminDialog", () => ({
+  showAdminDialog: async (message, options) => options.cancelLabel === null ? alert(message) : confirm(message),
+}));
+
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import useSpeechDictation from "./useSpeechDictation";
