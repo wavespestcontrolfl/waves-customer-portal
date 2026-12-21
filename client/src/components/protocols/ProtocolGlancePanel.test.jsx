@@ -559,7 +559,10 @@ describe("ProtocolGlancePanel", () => {
   it("answers from the selected publication, with label pages, explicit gaps and no AI requests", async () => {
     mountLibrary();
     fireEvent.click(await screen.findByRole("button", { name: "Mix rate" }));
-    expect(await screen.findByText("Approved example passage")).toBeVisible();
+    const use = await screen.findByRole("button", { name: "Training site" });
+    expect(screen.queryByText("Approved example passage")).toBeNull();
+    fireEvent.click(use);
+    expect(screen.getByText("Approved example passage")).toBeVisible();
     expect(screen.getByText(/Rate not verified/)).toBeVisible();
     expect(screen.getByRole("link", { name: /Page 3/ })).toHaveAttribute("href", "https://example.test/a.pdf#page=3");
     expect(screen.getByRole("link", { name: "Safety sheet" })).toHaveAttribute("href", "https://example.test/a-sds.pdf");
