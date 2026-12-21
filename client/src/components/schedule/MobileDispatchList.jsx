@@ -587,7 +587,7 @@ function AppointmentRow(props) {
     service.status === 'skipped' || !service.technicianId || customerMissing;
 
   const accent = needsAttention
-    ? 'var(--waves-tint-alert-ink)'
+    ? 'var(--waves-ring-alert)'
     : service.status === 'completed'
     ? 'var(--text-tertiary)'
     : serviceColor(service.serviceType).bg;
