@@ -242,7 +242,7 @@ describe('W0B authorization contract', () => {
         body: JSON.stringify({ pending_action_id: PENDING_ID, contract_hash: CONTRACT_HASH }),
       });
       expect(res.status).toBe(200);
-      expect(mockClaimForConfirm).toHaveBeenCalledWith(PENDING_ID, 'admin-1', { contractHash: CONTRACT_HASH });
+      expect(mockClaimForConfirm).toHaveBeenCalledWith(PENDING_ID, 'admin-1', { contractHash: CONTRACT_HASH, excludeContexts: ['settings_gate_flip'] });
     });
   });
 

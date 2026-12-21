@@ -1,0 +1,508 @@
+{
+  "_note": "Shrink-only baselines for Rules 22-24 (no-direct-visit-status, no-duplicate-stop-durations, client-ui-hygiene). Counts may only decrease; growth fails scripts/check-ai-fences.js.",
+  "directVisitStatus": {
+    "server/routes/admin-schedule.js": {
+      "direct-status-update": 1
+    },
+    "server/routes/appointment-public.js": {
+      "direct-status-update": 2
+    },
+    "server/services/job-status.js": {
+      "direct-status-update": 1
+    },
+    "server/services/rain-out.js": {
+      "direct-status-update": 1
+    }
+  },
+  "duplicateStopDurations": {},
+  "clientUiHygiene": {
+    "client/src/components/admin/AreaAddOnFields.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/components/admin/CallBridgeLink.jsx": {
+      "browser-popup": 3
+    },
+    "client/src/components/admin/CallRoutingSettingsV2.jsx": {
+      "browser-popup": 3
+    },
+    "client/src/components/admin/CallScreenPop.jsx": {
+      "raw-hex-color": 51
+    },
+    "client/src/components/admin/CashForecastTab.jsx": {
+      "raw-hex-color": 19
+    },
+    "client/src/components/admin/ConversationRecords.jsx": {
+      "raw-hex-color": 6
+    },
+    "client/src/components/admin/Customer360ProfileV2.jsx": {
+      "raw-hex-color": 12
+    },
+    "client/src/components/admin/CustomerHealthGrade.jsx": {
+      "raw-hex-color": 5
+    },
+    "client/src/components/admin/CustomerIntelligenceTab.jsx": {
+      "raw-hex-color": 17
+    },
+    "client/src/components/admin/CustomerMap.jsx": {
+      "raw-hex-color": 33
+    },
+    "client/src/components/admin/DidYouMean.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/admin/GeoGridMap.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/components/admin/GlobalCommandPalette.jsx": {
+      "raw-hex-color": 51
+    },
+    "client/src/components/admin/HouseholdLinkStrip.jsx": {
+      "browser-popup": 1
+    },
+    "client/src/components/admin/IntelligenceTaskCard.jsx": {
+      "raw-hex-color": 7
+    },
+    "client/src/components/admin/KnowledgeGapPrompt.jsx": {
+      "raw-hex-color": 11
+    },
+    "client/src/components/admin/NamedSearchesTable.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/components/admin/OfflineQuoteNotesBar.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/admin/PendingActionsCard.jsx": {
+      "raw-hex-color": 10
+    },
+    "client/src/components/admin/PestProductionDiagnosticsPanel.jsx": {
+      "raw-hex-color": 14
+    },
+    "client/src/components/admin/SendToClaudeIdea.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/components/admin/SmsThreadAssistPanels.jsx": {
+      "browser-popup": 3,
+      "raw-hex-color": 6
+    },
+    "client/src/components/admin/ToolActivityList.jsx": {
+      "raw-hex-color": 6
+    },
+    "client/src/components/admin/VisitProtocol.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/components/admin/adminAuthStyles.js": {
+      "raw-hex-color": 9
+    },
+    "client/src/components/admin/customer360/CustomerSmsPanel.jsx": {
+      "browser-popup": 1
+    },
+    "client/src/components/admin/exclusion-studio/StudioCanvas.jsx": {
+      "raw-hex-color": 20
+    },
+    "client/src/components/admin/misting-designer/MistingLayoutGraphics.jsx": {
+      "raw-hex-color": 21
+    },
+    "client/src/components/admin/misting-designer/MistingLayoutParts.jsx": {
+      "raw-hex-color": 13
+    },
+    "client/src/components/admin/recruiting/OfferTimeline.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/components/admin/recruiting/PrehireVettingSection.jsx": {
+      "raw-hex-color": 18
+    },
+    "client/src/components/dashboard/chartPrimitives.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/components/dashboard/charts.jsx": {
+      "raw-hex-color": 5
+    },
+    "client/src/components/dispatch/DispatchMap.jsx": {
+      "raw-hex-color": 14
+    },
+    "client/src/components/schedule/ArrivalAlertHeader.jsx": {
+      "raw-hex-color": 12
+    },
+    "client/src/components/schedule/AutoDispatchLockBox.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/components/schedule/AvailabilityStrip.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/schedule/BigJobDurationWarning.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/components/schedule/BillingLaneCard.jsx": {
+      "raw-hex-color": 12
+    },
+    "client/src/components/schedule/BlogPostPicker.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/schedule/CallBookingConflictNotice.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/components/schedule/CancelCallNotice.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/components/schedule/CompletionPricingCard.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/components/schedule/CreateAppointmentModal.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/components/schedule/DayOnlyPromiseLegacy.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/components/schedule/EstimateProvenanceCard.jsx": {
+      "raw-hex-color": 9
+    },
+    "client/src/components/schedule/InPersonCardSheet.jsx": {
+      "raw-hex-color": 7
+    },
+    "client/src/components/schedule/InlineReminderCard.jsx": {
+      "raw-hex-color": 5
+    },
+    "client/src/components/schedule/MarkPrepaidModal.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/components/schedule/MobileAppointmentDetailSheet.jsx": {
+      "raw-hex-color": 18
+    },
+    "client/src/components/schedule/MobileServiceEditModal.jsx": {
+      "raw-hex-color": 5
+    },
+    "client/src/components/schedule/NearbyPropertyVisitsNotice.jsx": {
+      "raw-hex-color": 14
+    },
+    "client/src/components/schedule/NoteBoxPhotos.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/components/schedule/OnSiteContactRow.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/schedule/OpenTimesBox.jsx": {
+      "raw-hex-color": 12
+    },
+    "client/src/components/schedule/PromiseCheck.jsx": {
+      "raw-hex-color": 5
+    },
+    "client/src/components/schedule/RainOutSheet.jsx": {
+      "raw-hex-color": 5
+    },
+    "client/src/components/schedule/RouteFocus.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/schedule/RouteListDay.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/components/schedule/ScheduleAccess.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/schedule/ScheduleListView.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/schedule/SeriesMoveNotice.jsx": {
+      "raw-hex-color": 7
+    },
+    "client/src/components/schedule/ServiceSearchResults.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/components/schedule/SlotConflictNotice.jsx": {
+      "raw-hex-color": 10
+    },
+    "client/src/components/schedule/TimeGridDay.jsx": {
+      "raw-hex-color": 23
+    },
+    "client/src/components/schedule/TimeGridDays.jsx": {
+      "raw-hex-color": 12
+    },
+    "client/src/components/schedule/VisitAgreementBanner.jsx": {
+      "raw-hex-color": 9
+    },
+    "client/src/components/schedule/visitBlockColors.js": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/tech/FastCompleteReport.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/components/tech/FastCompleteWrapUp.jsx": {
+      "browser-popup": 1
+    },
+    "client/src/components/tech/GateNavigationPanel.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/components/tech/InsideTrackSvg.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/components/tech/InspectionPdfPreviewButton.jsx": {
+      "raw-hex-color": 6
+    },
+    "client/src/components/tech/LawnFindingPicker.jsx": {
+      "raw-hex-color": 6
+    },
+    "client/src/components/tech/LawnPreSprayPhotoCard.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/components/tech/OptionalOutlineReuseBanner.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/tech/ProjectFindingFieldInput.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/components/tech/PropertyFertilizerMap.jsx": {
+      "raw-hex-color": 5
+    },
+    "client/src/components/tech/TechEstimateSheet.jsx": {
+      "raw-hex-color": 10
+    },
+    "client/src/components/tech/TechInstantAnswers.jsx": {
+      "raw-hex-color": 6
+    },
+    "client/src/components/tech/TechIntelligenceBar.jsx": {
+      "raw-hex-color": 9
+    },
+    "client/src/components/tech/TechMixSafetySection.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/components/tech/TechMyEstimates.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/components/tech/TechMyHoursCard.jsx": {
+      "raw-hex-color": 7
+    },
+    "client/src/components/tech/TechNoticeFeed.jsx": {
+      "raw-hex-color": 15
+    },
+    "client/src/components/tech/TechPriceRaiseCard.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/components/tech/TechServicePhotosModal.jsx": {
+      "browser-popup": 1
+    },
+    "client/src/components/tech/TechSnapId.jsx": {
+      "raw-hex-color": 22
+    },
+    "client/src/components/tech/TechTimeTrackingCard.jsx": {
+      "raw-hex-color": 9
+    },
+    "client/src/components/tech/TechTreatmentZoneModal.jsx": {
+      "raw-hex-color": 22
+    },
+    "client/src/components/tech/TechWalkupQrDrawer.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/components/tech/VisualNotesPanel.jsx": {
+      "browser-popup": 1,
+      "raw-hex-color": 9
+    },
+    "client/src/components/tech/WdoSignaturePad.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/components/tech/techEstimateParts.jsx": {
+      "raw-hex-color": 17
+    },
+    "client/src/components/tech/treatmentZoneSpray.js": {
+      "raw-hex-color": 2
+    },
+    "client/src/hooks/serverDictation.js": {
+      "browser-popup": 1
+    },
+    "client/src/hooks/useServiceRecapDraft.js": {
+      "browser-popup": 1
+    },
+    "client/src/hooks/useSpeechDictation.js": {
+      "browser-popup": 6
+    },
+    "client/src/hooks/useUnsavedLeaveGuard.js": {
+      "browser-popup": 1
+    },
+    "client/src/lib/cardHoldCancel.js": {
+      "browser-popup": 5
+    },
+    "client/src/lib/noticedRenewalAmount.js": {
+      "browser-popup": 1
+    },
+    "client/src/lib/visit-closeout-packet.js": {
+      "browser-popup": 2
+    },
+    "client/src/native/wavesAdminGlasses.js": {
+      "browser-popup": 1
+    },
+    "client/src/pages/AdminTwoStepPage.jsx": {
+      "browser-popup": 1
+    },
+    "client/src/pages/admin/AdsPage.jsx": {
+      "raw-hex-color": 42
+    },
+    "client/src/pages/admin/AgentOpsPage.jsx": {
+      "raw-hex-color": 23
+    },
+    "client/src/pages/admin/AiDraftMetaPanel.jsx": {
+      "browser-popup": 2,
+      "raw-hex-color": 3
+    },
+    "client/src/pages/admin/AutoDispatchPage.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/pages/admin/BankingPage.jsx": {
+      "raw-hex-color": 22
+    },
+    "client/src/pages/admin/BlogPage.jsx": {
+      "raw-hex-color": 23
+    },
+    "client/src/pages/admin/CallLogTabV2.jsx": {
+      "browser-popup": 2
+    },
+    "client/src/pages/admin/CommunicationsPageV2.jsx": {
+      "browser-popup": 5
+    },
+    "client/src/pages/admin/CommunicationsTabsV2.jsx": {
+      "browser-popup": 2
+    },
+    "client/src/pages/admin/CompliancePage.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/pages/admin/ContractSendPanel.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/pages/admin/ContractThirdPartySection.jsx": {
+      "raw-hex-color": 5
+    },
+    "client/src/pages/admin/CustomersPageV2.jsx": {
+      "browser-popup": 6,
+      "raw-hex-color": 2
+    },
+    "client/src/pages/admin/DiscountsTabs.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/pages/admin/DispatchPageV2.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/pages/admin/DocumentRequestsPage.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/pages/admin/DuplicateCustomersPage.jsx": {
+      "browser-popup": 1
+    },
+    "client/src/pages/admin/EmailAutomationsPanelV2.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/pages/admin/EmailTemplatesPanelV2.jsx": {
+      "browser-popup": 1
+    },
+    "client/src/pages/admin/EquipmentCalibrationPanel.jsx": {
+      "raw-hex-color": 32
+    },
+    "client/src/pages/admin/EquipmentPage.jsx": {
+      "raw-hex-color": 6
+    },
+    "client/src/pages/admin/EstimatePage.jsx": {
+      "browser-popup": 2,
+      "raw-hex-color": 16
+    },
+    "client/src/pages/admin/EstimateToolViewV2.jsx": {
+      "raw-hex-color": 9
+    },
+    "client/src/pages/admin/EstimatesPageV2.jsx": {
+      "browser-popup": 44
+    },
+    "client/src/pages/admin/NotificationEventsTabV2.jsx": {
+      "browser-popup": 1
+    },
+    "client/src/pages/admin/PendingDraftsTab.jsx": {
+      "raw-hex-color": 11
+    },
+    "client/src/pages/admin/ProjectsPage.jsx": {
+      "raw-hex-color": 48
+    },
+    "client/src/pages/admin/ReferralsPageV2.jsx": {
+      "raw-hex-color": 21
+    },
+    "client/src/pages/admin/SEODashboardPage.jsx": {
+      "raw-hex-color": 38
+    },
+    "client/src/pages/admin/SEOPage.jsx": {
+      "raw-hex-color": 296
+    },
+    "client/src/pages/admin/SchedulePage.jsx": {
+      "raw-hex-color": 191
+    },
+    "client/src/pages/admin/ServiceLibraryPage.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/pages/admin/ServiceLinesCard.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/pages/admin/TaxPage.jsx": {
+      "raw-hex-color": 224
+    },
+    "client/src/pages/admin/TerritoryReadoutCard.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/pages/admin/alerts/AlertsFeedTab.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/pages/admin/autonomous-content/ImpactTab.jsx": {
+      "raw-hex-color": 2
+    },
+    "client/src/pages/admin/dashboard/BillingHealthPanel.jsx": {
+      "raw-hex-color": 1
+    },
+    "client/src/pages/admin/dashboard/EbitdaBridgeCard.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/pages/admin/dashboard/MrrBridgeCard.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/pages/admin/dashboard/RecurringPlansToggleCard.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/pages/admin/email/EmailMailbox.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/pages/admin/email/emailStyles.js": {
+      "raw-hex-color": 13
+    },
+    "client/src/pages/admin/email/useEmailEditor.js": {
+      "browser-popup": 4
+    },
+    "client/src/pages/admin/staff/DocumentsTab.jsx": {
+      "raw-hex-color": 7
+    },
+    "client/src/pages/admin/staff/staffShared.jsx": {
+      "raw-hex-color": 39
+    },
+    "client/src/pages/tech/ArrivalAlertOverlay.jsx": {
+      "raw-hex-color": 14
+    },
+    "client/src/pages/tech/CustomerAskedSection.jsx": {
+      "raw-hex-color": 3
+    },
+    "client/src/pages/tech/HomeNoteSection.jsx": {
+      "raw-hex-color": 12
+    },
+    "client/src/pages/tech/PastVisitsSection.jsx": {
+      "raw-hex-color": 8
+    },
+    "client/src/pages/tech/TechHomePage.jsx": {
+      "browser-popup": 2,
+      "raw-hex-color": 2
+    },
+    "client/src/pages/tech/TechRecapCapture.jsx": {
+      "raw-hex-color": 10
+    },
+    "client/src/pages/tech/VisitBriefOnSiteSection.jsx": {
+      "browser-popup": 2,
+      "raw-hex-color": 10
+    },
+    "client/src/pages/tech/VisitBriefPanel.jsx": {
+      "browser-popup": 3,
+      "raw-hex-color": 17
+    },
+    "client/src/pages/tech/VisitTextsSection.jsx": {
+      "raw-hex-color": 4
+    },
+    "client/src/pages/tech/useWavesBridgeCall.js": {
+      "browser-popup": 1
+    }
+  }
+}

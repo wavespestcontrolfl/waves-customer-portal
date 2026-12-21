@@ -1566,28 +1566,34 @@ function rodentWaveguardGateFlags(configKey) {
   };
 }
 
+async function readPricingConfigPayload(key) {
+  const config = await db('pricing_config').where({ config_key: key }).first();
+  const keyExtras = await effectiveConfigKeyExtras(key);
+  if (!config) {
+    if (keyExtras) return { config_key: key, data: null, featureAvailable: configKeyFeatureAvailable(key), ...keyExtras };
+    return null;
+  }
+  const subFeaturesAvailable = configKeySubFeaturesAvailable(key);
+  return {
+    ...normalizePricingConfigRow(config),
+    // Read at request time so a gate flip needs no redeploy of the client.
+    featureAvailable: configKeyFeatureAvailable(key),
+    ...(subFeaturesAvailable ? { subFeaturesAvailable } : {}),
+    ...(key === 'lawn_pricing_v2'
+      ? { areaAddOns: areaAddOnsAvailability(), ...require('../config/feature-gates').lawnV2FeatureFlags() }
+      : {}),
+    // Rodent exclusion gates (strict 'true' at call time): whole-home scope, roof read, roof style, pricing V2.
+    ...rodentWaveguardGateFlags(key),
+    ...(key === 'mosquito_misting_pricing' ? { misting: mistingAvailability() } : {}),
+    ...(keyExtras || {}),
+  };
+}
+
 router.get('/:key', async (req, res, next) => {
   try {
-    const config = await db('pricing_config').where({ config_key: req.params.key }).first();
-    const keyExtras = await effectiveConfigKeyExtras(req.params.key);
-    if (!config) {
-      if (keyExtras) return res.json({ config_key: req.params.key, data: null, featureAvailable: configKeyFeatureAvailable(req.params.key), ...keyExtras });
-      return res.status(404).json({ error: 'Config not found' });
-    }
-    const subFeaturesAvailable = configKeySubFeaturesAvailable(req.params.key);
-    res.json({
-      ...normalizePricingConfigRow(config),
-      // Read at request time so a gate flip needs no redeploy of the client.
-      featureAvailable: configKeyFeatureAvailable(req.params.key),
-      ...(subFeaturesAvailable ? { subFeaturesAvailable } : {}),
-      ...(req.params.key === 'lawn_pricing_v2'
-        ? { areaAddOns: areaAddOnsAvailability(), ...require('../config/feature-gates').lawnV2FeatureFlags() }
-        : {}),
-      // Rodent exclusion gates (strict 'true' at call time): whole-home scope, roof read, roof style, pricing V2.
-      ...rodentWaveguardGateFlags(req.params.key),
-      ...(req.params.key === 'mosquito_misting_pricing' ? { misting: mistingAvailability() } : {}),
-      ...(keyExtras || {}),
-    });
+    const payload = await readPricingConfigPayload(req.params.key);
+    if (!payload) return res.status(404).json({ error: 'Config not found' });
+    res.json(payload);
   } catch (err) { next(err); }
 });
 
@@ -1808,3 +1814,4 @@ module.exports.validatePricingConfigFor = validatePricingConfigFor;
 module.exports.normalizeIncomingConfigData = normalizeIncomingConfigData;
 module.exports.parseConfigData = parseConfigData;
 module.exports.areaAddOnsAvailability = areaAddOnsAvailability;
+module.exports.readPricingConfigPayload = readPricingConfigPayload;

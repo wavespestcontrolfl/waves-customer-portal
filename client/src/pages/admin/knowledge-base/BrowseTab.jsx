@@ -20,6 +20,7 @@ import {
   Textarea,
 } from "../../../components/ui";
 import MobileListFilters from "../../../components/admin/MobileListFilters";
+import SafeMarkdown from "../../../components/SafeMarkdown";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { CATEGORIES, formatDate, parseArray } from "./config";
 
@@ -98,6 +99,15 @@ function EntryDetailMeta({ selected, readOnlyLabel }) {
   );
 }
 
+const ADMIN_ARTICLE_THEME = {
+  "--safe-md-navy": "var(--waves-navy)",
+  "--safe-md-ink": "var(--text-primary)",
+  "--safe-md-soft": "var(--surface-hover)",
+  "--safe-md-rule": "var(--border-default)",
+  "--safe-md-accent": "var(--waves-navy)",
+  "--safe-md-link-rule": "var(--waves-ocean)",
+};
+
 function EntryBodySection({ editing, editable, selected, editContent, setEditContent, setEditing, onSave, busy, isMobile }) {
   if (editing && editable) {
     return (
@@ -118,8 +128,8 @@ function EntryBodySection({ editing, editable, selected, editContent, setEditCon
     );
   }
   return (
-    <div className="max-h-[400px] overflow-auto whitespace-pre-wrap rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4 text-ui-body leading-relaxed">
-      {selected.content}
+    <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4">
+      <SafeMarkdown markdown={selected.content} style={ADMIN_ARTICLE_THEME} />
     </div>
   );
 }
@@ -711,7 +721,7 @@ export default function BrowseTab({
         </div>
 
         {selected && (
-          <div className="min-w-0 self-start md:sticky md:top-5">
+          <div className="min-w-0 self-start">
             <KnowledgeEntryDetail {...detailProps} />
           </div>
         )}

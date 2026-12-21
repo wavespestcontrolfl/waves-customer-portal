@@ -1,3 +1,4 @@
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ExternalLink,
@@ -265,9 +266,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   const [toast, setToast] = useState("");
   const loadSeqRef = useRef(0);
 
-  const markPending = (key, value) => {
-    setPending((prev) => ({ ...prev, [key]: value }));
-  };
+  const markPending = (key, value) => setPending((prev) => ({ ...prev, [key]: value }));
 
   const loadEvents = useCallback(() => {
     const seq = ++loadSeqRef.current;
@@ -302,6 +301,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
     [events],
   );
   const smsOnlyEvent = events.find((event) => event.event_key === "__sms_only__");
+  const { ask, dialog } = useRowDialogs(isAdminRole ? smsOnlyEvent?.sms_templates || [] : []);
 
   const saveSms = async (template) => {
     const key = `sms:${template.id}`;
@@ -329,7 +329,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   };
 
   const deleteSms = async (template) => {
-    if (!window.confirm("Delete this SMS template? This can't be undone.")) return;
+    if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
     const key = `delete-sms:${template.id}`;
     markPending(key, true);
     setToast("");
@@ -358,6 +358,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
 
   return (
     <div className="space-y-5">
+      {dialog}
       {toast ? <div className="text-12 text-ink-secondary">{toast}</div> : null}
 
       <div className="space-y-5">

@@ -49,11 +49,13 @@ const { buildIrrigationAdvice, isKnownGrass, _private: advicePrivate } = require
 const { resolveRateTable, ratesForTable } = require('./irrigation-rates');
 const { renderWeekPlanReport, _private: planPrivate } = require('./irrigation-week-plan');
 const { currentRestrictionPolicy, resolveRestrictionCounty } = require('../config/irrigation-restrictions');
+const { wateringTimeLine } = require('./lawn-watering-time-line');
 const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
 
 const LANDING_URL = 'https://www.wavespestcontrol.com/tools/lawn-watering-calculator/';
 const BRAND = 'Waves Pest Control';
 const DISCLAIMER = 'This is a weather-based estimate, not a measurement of your yard, and your local watering rules always come first.';
+const DISCLAIMER_UNRESTRICTED = 'This is a weather-based estimate, not a measurement of your yard. Adjust if your lawn shows wilt signs or stays soggy.';
 
 const GRASS_TYPES = Object.freeze(['st_augustine', 'zoysia', 'bahia', 'bermuda', 'unknown']);
 const HEAD_TYPES = Object.freeze(['spray', 'rotor']);
@@ -218,6 +220,7 @@ function inchesText(n) {
 }
 
 function restrictionNote(policy) {
+  if (policy?.unrestricted) return wateringTimeLine(policy);
   const days = Number(policy.maxDaysPerWeek);
   if (days === 0) return `${policy.label}: lawn irrigation is not permitted right now.`;
   const dayWord = days === 1 ? 'one day' : `${days} days`;
@@ -301,13 +304,14 @@ function rainCarryover(lastWeekRain, lastWeekTarget) {
 }
 
 function restrictionView(policy) {
-  return policy ? { label: policy.label, maxDaysPerWeek: policy.maxDaysPerWeek, source: policy.source || null } : null;
+  if (!policy || policy.unrestricted) return null;
+  return { label: policy.label, maxDaysPerWeek: policy.maxDaysPerWeek, source: policy.source || null };
 }
 
 // The public plan block. Outside a covered county there is no event count, no
 // depth, no minutes and no legal maximum: the engine's numbers belong to a
 // legal policy this caller does not have.
-function planFields(covered, action, engine) {
+function planFields(covered, action, engine, policy) {
   if (!covered) {
     return { action, events: null, depthInches: null, minutesPerEvent: null, conditionalOnForecast: false, legalMaxEvents: null };
   }
@@ -317,8 +321,16 @@ function planFields(covered, action, engine) {
     depthInches: engine.depthInches,
     minutesPerEvent: engine.minutesPerEvent,
     conditionalOnForecast: engine.conditionalOnForecast === true,
-    legalMaxEvents: engine.legalMaxEvents,
+    legalMaxEvents: policy?.unrestricted ? null : engine.legalMaxEvents,
   };
+}
+
+function rulesUrlFor(policy, rules) {
+  return policy?.unrestricted ? null : rules.url;
+}
+
+function disclaimerFor(policy) {
+  return policy?.unrestricted ? DISCLAIMER_UNRESTRICTED : DISCLAIMER;
 }
 
 function computePublicWateringPlan({
@@ -373,7 +385,7 @@ function computePublicWateringPlan({
   const covered = !!policy && engine.action !== 'unavailable';
   const action = covered ? engine.action : (policy ? 'unavailable' : 'need_only');
 
-  const plan = planFields(covered, action, engine);
+  const plan = planFields(covered, action, engine, policy);
 
   const text = buildText({
     covered, action, engine, policy, plan, observed, forecast, forecastRain, lastWeekRain, targetInches, basis, grass, head, minutes, sensor, rules, rateTable,
@@ -388,11 +400,11 @@ function computePublicWateringPlan({
     need: { targetInches, basis, netInches },
     plan,
     restriction: restrictionView(policy),
-    rulesUrl: rules.url,
+    rulesUrl: rulesUrlFor(policy, rules),
     text,
     landing: LANDING_URL,
     brand: BRAND,
-    disclaimer: DISCLAIMER,
+    disclaimer: disclaimerFor(policy),
   };
 }
 

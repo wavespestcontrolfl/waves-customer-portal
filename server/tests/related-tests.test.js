@@ -15,6 +15,7 @@ const {
   selectLocalServerSuites,
   buildVitestRelatedArgs,
   buildVitestRunArgs,
+  resolveVitestRunner,
   checkWorktreeMatchesHead,
 } = require('../../scripts/run-related-tests');
 
@@ -213,5 +214,56 @@ describe('run-related-tests', () => {
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
+  });
+
+  test('resolveVitestRunner uses jest-slot --vitest locally when supported and falls back on CI or older slot', () => {
+    const clientDir = '/repo/client';
+    const vitestBin = '/repo/client/node_modules/.bin/vitest';
+    const slotBin = '/home/u/.claude/bin/jest-slot';
+    const stubFind = (present) => (cands) => cands.find((c) => present.includes(c)) || null;
+
+    expect(resolveVitestRunner(clientDir, {
+      repoRoot: '/repo',
+      homeDir: '/home/u',
+      isCI: false,
+      disableSlot: false,
+      findBin: stubFind([vitestBin, slotBin]),
+      readFile: () => 'is_vitest = args[0] == "--vitest"',
+    })).toEqual({ bin: slotBin, prefixArgs: ['--vitest'], label: 'jest-slot --vitest' });
+
+    expect(resolveVitestRunner(clientDir, {
+      repoRoot: '/repo',
+      homeDir: '/home/u',
+      isCI: true,
+      disableSlot: false,
+      findBin: stubFind([vitestBin, slotBin]),
+      readFile: () => '--vitest',
+    })).toEqual({ bin: vitestBin, prefixArgs: [], label: 'vitest' });
+
+    expect(resolveVitestRunner(clientDir, {
+      repoRoot: '/repo',
+      homeDir: '/home/u',
+      isCI: false,
+      disableSlot: true,
+      findBin: stubFind([vitestBin, slotBin]),
+      readFile: () => '--vitest',
+    })).toEqual({ bin: vitestBin, prefixArgs: [], label: 'vitest' });
+
+    expect(resolveVitestRunner(clientDir, {
+      repoRoot: '/repo',
+      homeDir: '/home/u',
+      isCI: false,
+      disableSlot: false,
+      findBin: stubFind([vitestBin, slotBin]),
+      readFile: () => 'legacy jest-slot without vitest flag',
+    })).toEqual({ bin: vitestBin, prefixArgs: [], label: 'vitest' });
+
+    expect(resolveVitestRunner(clientDir, {
+      repoRoot: '/repo',
+      homeDir: '/home/u',
+      isCI: false,
+      disableSlot: false,
+      findBin: stubFind([]),
+    })).toBeNull();
   });
 });

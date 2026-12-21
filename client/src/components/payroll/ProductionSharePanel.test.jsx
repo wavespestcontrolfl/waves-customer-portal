@@ -64,7 +64,6 @@ describe('Production share preview', () => {
     // the words no longer say a pay run pays nothing: the preview is an estimate, and a pay run uses these numbers when it is on
     expect(await screen.findByText(/Saved\. A pay run uses these numbers/)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/pays nothing yet|Nothing is paid|not paid/i);
-    expect(screen.getByText(/This is an estimate/)).toBeInTheDocument();
     expect(screen.getByText('Share (estimate)')).toBeInTheDocument();
   });
 

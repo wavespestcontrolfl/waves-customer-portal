@@ -160,7 +160,7 @@ describe('estimate property input ownership', () => {
       change('Bed Area (sq ft)', '375');
       change('Palms on property', '3');
       if (replacement === 'customer selection') {
-        fireEvent.change(screen.getByPlaceholderText('Name, phone, email, or address...'), { target: { value: 'QA Contact' } });
+        fireEvent.change(screen.getByRole('searchbox', { name: /Search customers/ }), { target: { value: 'QA Contact' } });
         fireEvent.click(await screen.findByRole('button', { name: /QA Contact/ }));
       } else if (replacement === 'saved property') {
         await screen.findByRole('option', { name: /200 Example Court/ });

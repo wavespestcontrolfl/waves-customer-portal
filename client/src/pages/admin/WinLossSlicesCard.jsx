@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import {
   Button,
@@ -124,10 +125,6 @@ export default function WinLossSlicesCard() {
           <div className="text-14 font-medium text-zinc-900">
             Verify-flag win/loss
           </div>
-          <div className="text-ui-body text-zinc-500">
-            Resolved estimates only — does unverified property data cost
-            conversions?
-          </div>
         </div>
         <div className="flex gap-1">
           {DAY_OPTIONS.map((option) => (
@@ -135,7 +132,7 @@ export default function WinLossSlicesCard() {
               key={option}
               type="button"
               onClick={() => setDays(option)}
-              variant="secondary" aria-pressed={option === days}
+              aria-pressed={option === days}
               size="sm"
             >
               {option}d

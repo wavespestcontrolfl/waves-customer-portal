@@ -71,7 +71,7 @@ function expectCleared() {
   fireEvent.click(box("Web Sweep"));
   expect(screen.getByLabelText("Visit")).toHaveValue("standalone");
 }
-const searchBox = () => screen.getByRole("textbox", { name: "Search customers by first name, last name, or full name" });
+const searchBox = () => screen.getByRole("searchbox", { name: "Search customers by first name, last name, or full name" });
 
 describe("area add-ons are dropped when the property changes", () => {
   it("typing a new address", async () => {

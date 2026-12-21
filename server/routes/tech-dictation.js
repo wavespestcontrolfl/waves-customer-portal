@@ -55,7 +55,7 @@ const { normalizeSpokenMoney } = require('../utils/spoken-money');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
-const { formatDictationDeterministic, normalizeSmsPunctuation } = require('../utils/dictation-format');
+const { formatDictationDeterministic, formatSmsNumbers, normalizeSmsPunctuation } = require('../utils/dictation-format');
 const { buildDictationSuggestions } = require('../utils/dictation-suggestions');
 
 const ALLOWED_CHANNELS = new Set(['sms', 'tech_note', 'search', 'general']);
@@ -163,12 +163,15 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       // from its OWN stops only (the word list reads req's scope from the login, never from
       // the client).
       const hintsStart = Date.now();
-      const { prompt, keywords, recordName, cleanupContext } = await buildDictationHints({
+      const channel = req.dictationChannel || 'general';
+      const { prompt, keywords, recordName, cleanupContext, meta: hintsMeta } = await buildDictationHints({
         customerId,
         serviceId,
+        ...(channel !== 'general' ? { channel } : {}),
         scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
       });
       const hintsMs = Date.now() - hintsStart;
+      const bankMeta = ` bankSize=${hintsMeta?.bankSize ?? 0} productsSent=${hintsMeta?.productsSent ?? 0}`;
 
       const { transcribeWithOpenAI, isImplausibleTranscript } = require('../services/call-recording-processor');
       const voiceFill = require('../services/fast-complete-voice-fill');
@@ -186,10 +189,9 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       const heard = String(result?.text || '').trim();
       const context = serviceId ? 'service' : customerId ? 'customer' : 'none';
       const durationSeconds = Number(req.body?.duration_seconds) || 0;
-      const channel = req.dictationChannel || 'general';
       const captureMeta = formatCaptureTelemetry(req);
       if (!result) {
-        logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
+        logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
         return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
       }
       // Same hallucination guard as call recordings and field dictation: far
@@ -206,7 +208,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         cleanupContext,
       });
       const cleanupMs = Date.now() - finalizeStart;
-      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
+      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
       return res.json(finalPayload);
     } catch (err) { return next(err); }
   });
@@ -236,7 +238,8 @@ router.post('/tidy', (req, res, next) => (gateOn() && tidyGateOn() ? next() : re
       const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
       const base = moneyChanged ? raw : cleanupRes.text;
       const { text: respelled } = respellRecordName(base, recordName || {});
-      const finalText = scrubPansDetailed(channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled).text.trim();
+      const channelFormatted = channel === 'sms' ? normalizeSmsPunctuation(formatSmsNumbers(normalizeSmsPunctuation(respelled))) : respelled;
+      const finalText = scrubPansDetailed(channelFormatted).text.trim();
       const cleaned = !moneyChanged && cleanupRes.cleaned && finalText !== raw;
       const suggestions = suggestionsForChannel(channel, finalText, recordName, cleanupContext);
       logger.info(`[server-dictation] tidy tech=${req.technicianId} channel=${channel} rawChars=${raw.length} outChars=${finalText.length} cleaned=${cleaned} totalMs=${Date.now() - totalStart}`);

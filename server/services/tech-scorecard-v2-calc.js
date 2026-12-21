@@ -27,12 +27,12 @@ const MONTHLY_PART_KEYS = Object.freeze([
 ]);
 
 const MONTHLY_DEFAULT_WEIGHTS = Object.freeze({
-  callbacks: 25,
-  arrival: 20,
-  productUse: 20,
-  truck: 15,
-  closeout: 10,
-  reviews: 10,
+  callbacks: 33,
+  arrival: 27,
+  productUse: 27,
+  truck: 0,
+  closeout: 13,
+  reviews: 0,
 });
 
 const MONTHLY_DEFAULT_CUT_LINES = Object.freeze({ gold: 90, silver: 80 });
@@ -47,7 +47,7 @@ const MONTHLY_BONUS_CENTS = Object.freeze({
 const GOLD_STREAK_PRIOR_REQUIRED = 2; // 2 prior consecutive Gold months -> 3rd straight Gold = $300
 const SAFETY_CAP_SCORE = 79;
 const SEASON_TOP_PRIZE_CENTS = 50000;
-const SEASON_TOP_PRIZE_PAID_DAYS_OFF = 2;
+const SEASON_TOP_PRIZE_PAID_DAYS_OFF = 0; // Retired (owner 2026-12-20): cash only if ever activated
 const SEASON_TOP_PRIZE_MIN_GOLD_MONTHS = 5;
 const SEASON_MONTH_COUNT = 6;
 const SEASON_START_MONTH = 3;
@@ -55,11 +55,8 @@ const SEASON_END_MONTH = 8;
 const SEASON_END_DAY = 31;
 const FRIDAY = 5;
 
-const STAY_BONUS_FLAT_MILESTONES = Object.freeze([
-  Object.freeze({ years: 1, cents: 150000 }),
-  Object.freeze({ years: 3, cents: 300000 }),
-  Object.freeze({ years: 5, cents: 500000 }),
-]);
+// Retired (owner 2026-12-20): anniversary stay bonuses cut to $0.
+const STAY_BONUS_FLAT_MILESTONES = Object.freeze([]);
 
 const CALLBACK_FULL_PER_100 = 2;
 const CALLBACK_ZERO_PER_100 = 6;

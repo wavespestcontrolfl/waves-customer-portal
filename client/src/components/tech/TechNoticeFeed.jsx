@@ -108,7 +108,8 @@ const timedNoticeKey = (n) => {
     : '';
   return cats ? `${base}:${cats}` : base;
 };
-const KEPT_TYPES = new Set([...VISIT_TYPES, ...TEXT_TYPES, ...TRACKING_TYPES, ...NUDGE_TYPES, ...PHOTO_TYPES, ...WATERING_NOTE_TYPES]);
+const WIN_TYPES = new Set(['tech_win', 'scoreboard_win']);
+const KEPT_TYPES = new Set([...WIN_TYPES, ...VISIT_TYPES, ...TEXT_TYPES, ...TRACKING_TYPES, ...NUDGE_TYPES, ...PHOTO_TYPES, ...WATERING_NOTE_TYPES]);
 // Waves Admin look: ink and stone, amber for a warning, red only where the
 // notice is a genuine alert (a cancelled visit, a late arrival check).
 const VISIT_ACCENT = {
@@ -156,15 +157,15 @@ async function apiGet(path) {
 
 function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replyStates) {
   const listed = new Set(notifications.map((n) => n.id));
-  const refreshedCards = new Map(notifications.filter((n) => PHOTO_TYPES.has(n.type) || VISIT_TYPES.has(n.type)).map((n) => [n.id, n]));
+  const refreshedCards = new Map(notifications.filter((n) => WIN_TYPES.has(n.type) || PHOTO_TYPES.has(n.type) || VISIT_TYPES.has(n.type)).map((n) => [n.id, n]));
   const gone = prev.filter((n) => !listed.has(n.id) && !replyStates.has(n.id));
   gone.forEach((n) => { seenIds.delete(n.id); seenAt.delete(n.id); });
   let refreshed = false;
   const kept = prev.filter((n) => !gone.includes(n)).map((n) => {
     const latest = refreshedCards.get(n.id);
-    if (!latest || (latest.type === n.type && JSON.stringify(latest.payload) === JSON.stringify(n.payload))) return n;
+    if (!latest || (latest.type === n.type && latest.created_at === n.created_at && JSON.stringify(latest.payload) === JSON.stringify(n.payload))) return n;
     refreshed = true;
-    return { ...n, type: latest.type, payload: latest.payload };
+    return { ...n, ...latest };
   });
   return gone.length === 0 && fresh.length === 0 && !refreshed ? prev : [...kept, ...fresh];
 }
@@ -183,21 +184,36 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
   const [feedLoaded, setFeedLoaded] = useState(false);
   const [feedError, setFeedError] = useState(false);
   const pollSeqRef = useRef(0);
+  const expiry = useRef();
+  const hideWins = useCallback(() => setActive((prev) => reconcileFeedCards(prev,
+    prev.filter((n) => !WIN_TYPES.has(n.type)), [], seenIds.current, seenAt.current, replyStatesRef.current)),
+    [seenIds, seenAt, replyStatesRef, setActive]);
+  useEffect(() => {
+    const pause = (e) => { if (e.type === 'offline' || document.hidden) { pollSeqRef.current++; hideWins(); } };
+    const events = new AbortController();
+    window.addEventListener('offline', pause, { signal: events.signal });
+    document.addEventListener('visibilitychange', pause, { signal: events.signal });
+    return () => { clearTimeout(expiry.current); events.abort(); };
+  }, [hideWins]);
   const poll = useCallback(async () => {
     const seq = ++pollSeqRef.current;
+    const expiresAt = Date.now() + POLL_MS * 2;
     try {
       const { notifications = [] } = await apiGet('/api/tech/notifications');
       if (seq !== pollSeqRef.current) return;
       const fresh = notifications.filter((n) => !seenIds.current.has(n.id));
       fresh.forEach((n) => seenIds.current.add(n.id));
       setActive((prev) => reconcileFeedCards(prev, notifications, fresh, seenIds.current, seenAt.current, replyStatesRef.current));
+      clearTimeout(expiry.current);
+      if (notifications.some((n) => WIN_TYPES.has(n.type))) expiry.current = setTimeout(hideWins, expiresAt - Date.now());
       setFeedError(false);
       setFeedLoaded(true);
     } catch {
       if (seq !== pollSeqRef.current) return;
+      hideWins();
       setFeedError(true);
     }
-  }, [seenIds, seenAt, replyStatesRef, setActive]);
+  }, [seenIds, seenAt, replyStatesRef, setActive, hideWins]);
   return { feedLoaded, feedError, poll };
 }
 
@@ -252,9 +268,10 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     const stormByJob = new Map();
     const otherCards = [];
     const visitCards = [];
+    const inline = inlineScheduleChanges && active.some((n) => VISIT_TYPES.has(n.type));
     for (const n of active) {
       // Shown in the page instead (TechScheduleChanges), not floated here.
-      if (inlineScheduleChanges && VISIT_TYPES.has(n.type)) continue;
+      if (inline && (VISIT_TYPES.has(n.type) || WIN_TYPES.has(n.type))) continue;
       if (KEPT_TYPES.has(n.type)) { visitCards.push(n); continue; }
       if (!TIMED_RENDERED_TYPES.has(n.type)) { otherCards.push(n); continue; }
       const jobKey = timedNoticeKey(n);
@@ -281,17 +298,15 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     // routine visit/text cards can never push a stage-2 "needs an arrival
     // check" card into the hidden-count summary. Recency alone was the only
     // sort before this, and both buckets share MAX_VISIT_CARDS (codex P1).
-    const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : 0);
-    const visitsRanked = [...visitCards].sort((a, b) => {
-      const tierDiff = trackingTier(b) - trackingTier(a);
-      if (tierDiff !== 0) return tierDiff;
-      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-    });
-    const shownVisits = visitsRanked.slice(0, MAX_VISIT_CARDS);
+    const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : WIN_TYPES.has(n.type) ? -1 : 0);
+    const visitsRanked = visitCards.sort((a, b) => trackingTier(b) - trackingTier(a)
+      || new Date(b.created_at || 0) - new Date(a.created_at || 0));
+    // Only one milestone at a time, even when every pending notice is a win.
+    const shownVisits = visitsRanked.slice(0, WIN_TYPES.has(visitsRanked[0]?.type) ? 1 : MAX_VISIT_CARDS);
     // A text card with an open Reply stays on screen beside the capped cards:
     // newer cards must not unmount its compose box and lose the draft or a
     // send in flight (pre-push audit P1).
-    const replying = visitsRanked.slice(MAX_VISIT_CARDS).filter((n) => replyStates.has(n.id));
+    const replying = visitsRanked.slice(shownVisits.length).filter((n) => replyStates.has(n.id));
     // Order: storm warnings (on a timer that marks them read), then the
     // persistent visit cards — nothing that can expire unseen ever sits below
     // something that waits for a tap.
@@ -385,6 +400,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
           {TRACKING_TYPES.has(n.type) && (
             <TrackingCard n={n} onDismiss={() => dismissVisitCard(n.id)} resolveActions={resolveTrackingActions} />
           )}
+          {WIN_TYPES.has(n.type) && <WinCard n={n} busy={navigationBusy || replyStates.size > 0} onDismiss={() => dismissVisitCard(n.id)} />}
           {NUDGE_TYPES.has(n.type) && (
             <OpenVisitsCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
           )}
@@ -792,6 +808,31 @@ function MissedTimeReportControl({ workDate }) {
         <button type="button" disabled={sending} onClick={() => setOpen(false)} style={btnSecondary}>Cancel</button>
       </div>
     </form>
+  );
+}
+
+function WinCard({ n, busy, onDismiss }) {
+  const { headline, scoreboard } = n.payload || {};
+  return (
+    <article aria-label={headline} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
+      padding: 14, borderRadius: 14, background: 'var(--waves-gold-ink, var(--brand))', color: 'white' }}>
+      <div style={{ flex: '1 1 270px', minWidth: 0 }}>
+        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <svg aria-hidden="true" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="var(--waves-gold, gold)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+            <path d="M6 3h12v5a6 6 0 0 1-12 0zM6 5H2v1a6 6 0 0 0 5 6m11-7h4v1a6 6 0 0 1-5 6M12 14v5m-5 2h10m-8 0 1-2h4l1 2"/>
+          </svg>
+          <strong style={{ fontSize: 17, lineHeight: 1.25, overflowWrap: 'anywhere' }}>{headline}</strong>
+        </div>
+        <p style={{ fontSize: 15, lineHeight: 1.4, margin: '6px 0 0' }}>{n.message}</p>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap', gap: 10 }}>
+        {scoreboard && !busy && <Link to="/admin/timetracking?tab=scoreboard" style={{ background: 'var(--waves-gold, gold)', color: 'var(--waves-gold-ink, var(--brand))',
+          padding: '0 12px', borderRadius: 9, display: 'flex', alignItems: 'center', minHeight: 46, fontWeight: 700, fontSize: 15 }}>View scoreboard</Link>}
+        <button type="button" onClick={onDismiss} style={{ minHeight: 46, padding: '0 14px', fontSize: 15, fontWeight: 700,
+          color: scoreboard ? 'white' : 'var(--waves-gold-ink, var(--brand))', background: scoreboard ? 'transparent' : 'var(--waves-gold, gold)',
+          border: '1px solid ' + (scoreboard ? 'currentColor' : 'var(--waves-gold, gold)'), borderRadius: 9 }}>Got it</button>
+      </div>
+    </article>
   );
 }
 

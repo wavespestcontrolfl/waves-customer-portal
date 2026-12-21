@@ -1,5 +1,7 @@
+// admin-ui-standard: v1
 import React, { forwardRef } from 'react';
 import { cn } from './cn';
+import '../../styles/admin-selection.css';
 import { useUiDensity } from './UiSurface';
 
 export const Switch = forwardRef(function Switch(
@@ -18,7 +20,7 @@ export const Switch = forwardRef(function Switch(
       onClick={() => onChange && onChange(!checked)}
       className={cn(
         // u-touch-hit (tokens.css): 44px hit area on coarse pointers only.
-        'u-touch-hit relative inline-flex shrink-0 items-center h-4 w-7 rounded-full transition-colors',
+        'ui-switch u-touch-hit relative inline-flex shrink-0 items-center h-4 w-7 rounded-full transition-colors',
         'focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:ring-offset-1',
         checked ? 'bg-zinc-900' : 'bg-zinc-300',
         // :disabled, not the prop, so a switch inside a disabled fieldset

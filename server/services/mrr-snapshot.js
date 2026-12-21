@@ -1,6 +1,11 @@
-const { computeMrrBreakdown, mrrPopulationQuery } = require('./mrr-breakdown');
+const { computeMrrBreakdown, mrrPopulationQuery, excludeInternalTestCustomers } = require('./mrr-breakdown');
+const { MEMBERSHIP_TIER_SQL, MONTHLY_LANE_SQL } = require('./billing-lane');
 const { etMonthStart, etDateString } = require('../utils/datetime-et');
 const logger = require('./logger');
+
+// Knex writes the whole statement, bound values included, into err.message, so
+// a failed batch upsert would log every customer's price: log Postgres's reason.
+const dbReason = (err) => `${err?.code ? `${err.code} ` : ''}${String(err?.message || err).split(' - ').pop()}`;
 
 // The payment-pending annual-prepay ids computeMrrBreakdown unions into its
 // population (those rows sit on billing_mode 'per_application' until the
@@ -113,30 +118,76 @@ async function recordCustomerMrrSnapshots(periodMonth, conn) {
   if (String(periodMonth) < LANE_DEFINITION_BOUNDARY) {
     return { period_month: periodMonth, count: 0, removed: 0, skipped: 'lane_definition_boundary' };
   }
-  const rows = await customerRateRows(conn);
-  // Empty result = no qualifying customers (or the population query yielded none);
-  // skip both the insert AND the prune so a transient empty read can't wipe the
-  // month. A real all-churned month is vanishingly rare for a live business.
-  if (!rows.length) return { period_month: periodMonth, count: 0, removed: 0 };
-  const records = rows.map((r) => ({
+  const records = (await customerRateRows(conn)).map((r) => ({
     period_month: periodMonth,
     customer_id: r.customer_id,
     monthly_rate: r.monthly_rate,
     waveguard_tier: r.waveguard_tier,
     captured_at: new Date(),
   }));
-  await conn('customer_mrr_snapshots')
-    .insert(records)
-    .onConflict(['period_month', 'customer_id'])
-    .merge(); // refresh monthly_rate/waveguard_tier/captured_at for the in-progress month
-  // Prune rows for customers who left the population since an earlier refresh
-  // of this same month, so per-customer rows keep tracking the live lane
-  // population mrr_snapshots aggregates over.
-  const keepIds = records.map((r) => r.customer_id);
-  const removed = await conn('customer_mrr_snapshots')
+  if (!records.length) return { period_month: periodMonth, count: 0, removed: 0 };
+  const removed = await conn.transaction(async (trx) => {
+    await trx('customer_mrr_snapshots').insert(records).onConflict(['period_month', 'customer_id']).merge();
+    return pruneMonth(trx('customer_mrr_snapshots'), periodMonth, records);
+  });
+  return { period_month: periodMonth, count: records.length, removed };
+}
+
+// Both month writers upsert (refreshing the rate, tier and captured_at of the
+// in-progress month), then drop that month's rows for customers who left the
+// population since an earlier refresh, so the rows keep tracking the live
+// population. The two run in ONE transaction: a restart between them must not
+// close a month with rows for customers who had already left it. An empty read
+// (no qualifying customers, or the population query yielded none) skips both,
+// so a transient empty read can't wipe the month; a real all-churned month is
+// vanishingly rare for a live business. Each writer names its table literally
+// in its insert (lead-writer-registry scans every dynamic-table insert).
+function pruneMonth(monthRows, periodMonth, records) {
+  return monthRows
     .where({ period_month: periodMonth })
-    .whereNotIn('customer_id', keepIds)
+    .whereNotIn('customer_id', records.map((r) => r.customer_id))
     .del();
+}
+
+/**
+ * Upsert the CURRENT price of every recurring plan member, whatever its billing
+ * lane, into customer_plan_snapshots for `periodMonth`, so revenue kept from
+ * existing customers can be measured later. customer_mrr_snapshots keeps only
+ * the monthly-dues lane (#3669). A member is either audience: a plan level
+ * (MEMBERSHIP_TIER_SQL, computeRecurringPlans) or the monthly-dues lane
+ * (MONTHLY_LANE_SQL), with no price filter. Members with no monthly price on
+ * file are kept at 0, so each canonical population is these rows with a price.
+ * Prices are read live, so only the current ET month is ever written: a past
+ * month keeps the rows it closed with.
+ *
+ * @param {string} periodMonth  YYYY-MM-01
+ * @param {import('knex')} [conn]
+ */
+async function recordCustomerPlanSnapshots(periodMonth, conn) {
+  conn = conn || require('../models/db');
+  if (String(periodMonth) !== etMonthStart()) {
+    return { period_month: periodMonth, count: 0, removed: 0, skipped: 'not_current_month' };
+  }
+  const rows = await conn('customers as c')
+    .where('c.active', true)
+    .whereNull('c.deleted_at')
+    .where(function planOrDuesMember() { this.whereRaw(MEMBERSHIP_TIER_SQL).orWhereRaw(MONTHLY_LANE_SQL); })
+    .modify(excludeInternalTestCustomers(conn))
+    .select('c.id as customer_id', 'c.monthly_rate as monthly_rate', 'c.waveguard_tier as waveguard_tier', 'c.billing_mode as billing_mode');
+  const capturedAt = new Date();
+  const records = rows.map((r) => ({
+    period_month: periodMonth,
+    customer_id: r.customer_id,
+    monthly_rate: parseFloat(r.monthly_rate || 0),
+    waveguard_tier: r.waveguard_tier || null,
+    billing_mode: r.billing_mode || null,
+    captured_at: capturedAt,
+  }));
+  if (!records.length) return { period_month: periodMonth, count: 0, removed: 0 };
+  const removed = await conn.transaction(async (trx) => {
+    await trx('customer_plan_snapshots').insert(records).onConflict(['period_month', 'customer_id']).merge();
+    return pruneMonth(trx('customer_plan_snapshots'), periodMonth, records);
+  });
   return { period_month: periodMonth, count: records.length, removed };
 }
 
@@ -151,6 +202,15 @@ async function recordCustomerMrrSnapshots(periodMonth, conn) {
  */
 async function recordMrrSnapshot(periodMonth = etMonthStart(), conn) {
   conn = conn || require('../models/db');
+  // Every plan's price first, in its own guard: it shares no rule with the
+  // monthly-dues lane below, so a failure on either side never blocks the other.
+  let planSnapshot = null;
+  try {
+    planSnapshot = await recordCustomerPlanSnapshots(periodMonth, conn);
+    logger.info(`[mrr-snapshot] ${periodMonth}: plan price rows=${planSnapshot.count}`);
+  } catch (err) {
+    logger.error(`[mrr-snapshot] plan price snapshot failed for ${periodMonth}: ${dbReason(err)}`);
+  }
   // Never rewrite a PRE-BOUNDARY month at all (Codex #3669 r6 + r14): the
   // month-end capture calls this on the CLOSING month, so a deploy landing
   // before it would overwrite the closing month's aggregate with the
@@ -202,10 +262,12 @@ async function recordMrrSnapshot(periodMonth = etMonthStart(), conn) {
     customerSnapshot = await recordCustomerMrrSnapshots(periodMonth, conn);
     logger.info(`[mrr-snapshot] ${periodMonth}: per-customer rows=${customerSnapshot.count}`);
   } catch (err) {
-    logger.error(`[mrr-snapshot] per-customer snapshot failed for ${periodMonth}: ${err.message}`);
+    logger.error(`[mrr-snapshot] per-customer snapshot failed for ${periodMonth}: ${dbReason(err)}`);
   }
 
-  return { period_month: periodMonth, ...breakdown, by_tier, customerSnapshot };
+  return { period_month: periodMonth, ...breakdown, by_tier, customerSnapshot, planSnapshot };
 }
 
-module.exports = { recordMrrSnapshot, recordCustomerMrrSnapshots, customerRateRows, tierBreakdown, pendingPrepayIds };
+module.exports = {
+  recordMrrSnapshot, recordCustomerMrrSnapshots, recordCustomerPlanSnapshots, customerRateRows, tierBreakdown, pendingPrepayIds,
+};

@@ -24,10 +24,32 @@ describe('insight cards defer to the plan', () => {
     expect(waterCard({ status: 'deficit' }).customerAction).toMatch(/Add a little irrigation time/);
     const withPlan = waterCard({ status: 'deficit', weekPlan: PLAN });
     expect(withPlan.customerAction).toMatch(/Follow this week’s watering plan below/);
+    expect(withPlan.customerAction).toContain('your area’s watering rules');
     expect(withPlan.customerAction).not.toMatch(/irrigation time/);
     expect(withPlan.nextVisitPlan).not.toMatch(/added water/);
     // The stock past-action line is dropped (lawn-report-card-diet.test.js).
     expect(withPlan.wavesAction).toBeNull();
+  });
+  test('deficit with an unrestricted report plan card drops "your area’s watering rules" in assembled insight copy', () => {
+    const { buildWeekPlan } = require('../../packages/irrigation-runtime');
+    const { renderWeekPlanReport } = require('../services/irrigation-week-plan');
+    const { UNRESTRICTED_POLICY } = require('../config/irrigation-restrictions');
+    const runPlan = buildWeekPlan({
+      targetInchesPerWeek: 1.25, season: 'peak', restriction: UNRESTRICTED_POLICY, systemType: ['spray'],
+    });
+    const runCard = renderWeekPlanReport(runPlan, { runMinutes: 20, restriction: UNRESTRICTED_POLICY });
+    const condPlan = buildWeekPlan({
+      targetInchesPerWeek: 1.25, forecastRainInches: 1.4, season: 'peak', restriction: UNRESTRICTED_POLICY, systemType: ['spray'],
+    });
+    const condCard = renderWeekPlanReport(condPlan, { runMinutes: 20, restriction: UNRESTRICTED_POLICY });
+    expect(runCard.unrestricted).toBe(true);
+    expect(condCard.unrestricted).toBe(true);
+    const runInsight = waterCard({ status: 'deficit', weekPlan: runCard });
+    const condInsight = waterCard({ status: 'deficit', weekPlan: condCard });
+    expect(runInsight.customerAction).toBe('Follow this week’s watering plan below — it sets this week’s runs from the forecast and what your lawn needs.');
+    expect(condInsight.customerAction).toBe('Follow this week’s watering plan below — it weighs the shortfall against the forecast and what your lawn needs.');
+    expect(runInsight.customerAction).not.toMatch(/watering rules|permitted|SWFWMD/i);
+    expect(condInsight.customerAction).not.toMatch(/watering rules|permitted|SWFWMD/i);
   });
   test('surplus: no "ease back by one cycle" when a plan is present (watering-in variant included)', () => {
     expect(waterCard({ status: 'surplus' }).customerAction).toMatch(/Ease back on irrigation by one cycle/);

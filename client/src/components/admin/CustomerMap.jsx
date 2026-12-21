@@ -1,22 +1,9 @@
+// admin-ui-standard: v1
 // client/src/components/admin/CustomerMap.jsx
 // Extracted from the retired V1 CustomersPage.jsx shared-utility module.
 // Lazy-loaded by CustomersPageV2 for the Map view.
 import { useState, useEffect, useRef, useMemo } from "react";
-
-const D = {
-  bg: "#F1F5F9",
-  card: "#FFFFFF",
-  border: "#E2E8F0",
-  teal: "#0A7EC2",
-  green: "#16A34A",
-  amber: "#F0A500",
-  red: "#C0392B",
-  text: "#334155",
-  muted: "#64748B",
-  white: "#FFFFFF",
-  heading: "#0F172A",
-  inputBorder: "#CBD5E1",
-};
+import { Button, Card, CardBody, Select } from "../ui";
 
 // ═══════════════════════════════════════════════════════════════════
 // CUSTOMER MAP — Interactive Google Maps with customer pins
@@ -56,6 +43,100 @@ const NO_MAP_ROWS = [];
 function hasMappableAddress(c) {
   const text = [c?.address, c?.city].filter(Boolean).join(", ");
   return text.replace(/[,\s]/g, "").length >= 5;
+}
+
+const TIER_OPTIONS = [
+  ["all", "All Tiers"],
+  ["Platinum", "Platinum"],
+  ["Gold", "Gold"],
+  ["Silver", "Silver"],
+  ["Bronze", "Bronze"],
+  ["One-Time", "One-Time"],
+  ["none", "No Plan"],
+];
+const STAGE_OPTIONS = [
+  ["all", "All Stages"],
+  ["active_customer", "Active"],
+  ["new_lead", "New Lead"],
+  ["estimate_sent", "Estimate Sent"],
+  ["at_risk", "At Risk"],
+  ["churned", "Churned"],
+];
+
+function mapCountsText({ loading, stats, shown, total }) {
+  if (loading) return "Loading customers…";
+  const counts = `${stats.mapped} mapped · ${stats.notLocated} not on the map yet · ${stats.noAddress} no address`;
+  return Number(total) > shown ? `${counts} · Showing ${shown} of ${total} customers` : counts;
+}
+
+function MapNotice({ title, alert = false, children }) {
+  return (
+    <Card role={alert ? "alert" : undefined}>
+      <CardBody className="p-10 text-center">
+        {title && (
+          <div className={`mb-1 text-16 font-medium ${alert ? "text-alert-fg" : "text-ink-primary"}`}>{title}</div>
+        )}
+        <div className="text-14 text-ink-secondary">{children}</div>
+      </CardBody>
+    </Card>
+  );
+}
+
+function MapFilter({ label, options, value, onChange }) {
+  return (
+    <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
+      {options.map(([key, name]) => (
+        <option key={key} value={key}>{name}</option>
+      ))}
+    </Select>
+  );
+}
+
+// A pin colour is a Customers status colour (tier, then stage): it stays as it is in both themes.
+function PinDot({ color }) {
+  return <span aria-hidden="true" className="h-2.5 w-2.5 shrink-0 rounded-full border-hairline border-zinc-300" style={{ background: color }} />;
+}
+
+function MapLegend() {
+  return (
+    <ul className="flex flex-wrap gap-x-3 gap-y-1 text-14 text-ink-secondary md:ml-auto" aria-label="Pin colours">
+      {Object.entries(TIER_PIN_COLORS).map(([tier, color]) => (
+        <li key={tier} className="flex items-center gap-1">
+          <PinDot color={color} />
+          {tier}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function SelectedCustomerCard({ customer, onView, onClose }) {
+  const showTier = customer.tier && customer.tier !== "Commercial" && customer.tier !== "One-Time";
+  return (
+    // Phones: at the top of the map, in view where the pin was tapped. Desktop: bottom left, as before.
+    <Card className="absolute left-4 right-4 top-4 max-w-[360px] p-4 shadow-lg md:bottom-4 md:top-auto">
+      <div className="text-16 font-medium text-ink-primary">
+        {customer.firstName} {customer.lastName}
+      </div>
+      {/* The server's address line already ends with city, state and ZIP. */}
+      <div className="mt-0.5 text-14 text-ink-secondary">{customer.address || customer.city}</div>
+      <div className="text-14 text-ink-secondary">{customer.phone}</div>
+      {showTier && (
+        <div className="mt-1 flex items-center gap-1 text-14 font-medium text-ink-primary">
+          <PinDot color={TIER_PIN_COLORS[customer.tier] || "#0A7EC2"} />
+          WaveGuard {customer.tier}
+        </div>
+      )}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onClose}>
+          Close
+        </Button>
+        <Button variant="primary" className="w-full" onClick={onView}>
+          View
+        </Button>
+      </div>
+    </Card>
+  );
 }
 
 // The Directory loads the rows (every page of its current search/filters, up
@@ -236,273 +317,42 @@ function CustomerMap({ customers: rows, total, loading = false, onSelect }) {
   }, [mapReady, filtered]);
 
   if (!MAPS_KEY) {
-    return (
-      <div
-        style={{
-          background: D.card,
-          borderRadius: 12,
-          padding: 40,
-          textAlign: "center",
-          border: `1px solid ${D.border}`,
-        }}
-      >
-        {" "}
-        <div style={{ fontSize: 32, marginBottom: 12 }}></div>{" "}
-        <div
-          style={{
-            fontSize: 15,
-            fontWeight: 500,
-            color: D.heading,
-            marginBottom: 4,
-          }}
-        >
-          Map unavailable
-        </div>{" "}
-        <div style={{ fontSize: 14, color: D.muted }}>
-          Customer addresses are still available in the Directory.
-        </div>{" "}
-      </div>
-    );
+    return <MapNotice title="Map unavailable">Customer addresses are still available in the Directory.</MapNotice>;
   }
 
   if (mapError) {
     return (
-      <div
-        style={{
-          background: D.card,
-          borderRadius: 12,
-          padding: 40,
-          textAlign: "center",
-          border: `1px solid ${D.border}`,
-        }}
-      >
-        {" "}
-        <div style={{ fontSize: 32, marginBottom: 12 }}></div>{" "}
-        <div
-          style={{
-            fontSize: 15,
-            fontWeight: 500,
-            color: D.red,
-            marginBottom: 4,
-          }}
-        >
-          Map Error
-        </div>{" "}
-        <div style={{ fontSize: 14, color: D.muted }}>{mapError}</div>{" "}
-        <div style={{ fontSize: 14, color: D.muted, marginTop: 8 }}>
-          Ensure Maps JavaScript API is enabled in Google Cloud Console.
-        </div>{" "}
-      </div>
+      <MapNotice title="Map Error" alert>
+        {mapError}
+        <div className="mt-2">Ensure Maps JavaScript API is enabled in Google Cloud Console.</div>
+      </MapNotice>
     );
   }
 
-  if (!mapReady) {
-    return (
-      <div
-        style={{
-          background: D.card,
-          borderRadius: 12,
-          padding: 40,
-          textAlign: "center",
-          border: `1px solid ${D.border}`,
-        }}
-      >
-        {" "}
-        <div style={{ fontSize: 14, color: D.muted }}>Loading map...</div>{" "}
-      </div>
-    );
-  }
+  if (!mapReady) return <MapNotice>Loading map...</MapNotice>;
 
   return (
     <div>
-      {/* Filter bar */}
-      <div
-        style={{
-          display: "flex",
-          gap: 10,
-          marginBottom: 12,
-          flexWrap: "wrap",
-          alignItems: "center",
-        }}
-      >
-        {" "}
-        <select
-          value={filterTier}
-          onChange={(e) => setFilterTier(e.target.value)}
-          style={{
-            padding: "10px 12px",
-            background: D.bg,
-            border: `1px solid ${D.border}`,
-            borderRadius: 8,
-            color: D.text,
-            fontSize: 14,
-          }}
-        >
-          {" "}
-          <option value="all">All Tiers</option>{" "}
-          <option value="Platinum">Platinum</option>{" "}
-          <option value="Gold">Gold</option>{" "}
-          <option value="Silver">Silver</option>{" "}
-          <option value="Bronze">Bronze</option>{" "}
-          <option value="One-Time">One-Time</option>{" "}
-          <option value="none">No Plan</option>{" "}
-        </select>{" "}
-        <select
-          value={filterStage}
-          onChange={(e) => setFilterStage(e.target.value)}
-          style={{
-            padding: "10px 12px",
-            background: D.bg,
-            border: `1px solid ${D.border}`,
-            borderRadius: 8,
-            color: D.text,
-            fontSize: 14,
-          }}
-        >
-          {" "}
-          <option value="all">All Stages</option>{" "}
-          <option value="active_customer">Active</option>{" "}
-          <option value="new_lead">New Lead</option>{" "}
-          <option value="estimate_sent">Estimate Sent</option>{" "}
-          <option value="at_risk">At Risk</option>{" "}
-          <option value="churned">Churned</option>{" "}
-        </select>{" "}
-        <div style={{ fontSize: 14, color: D.muted }}>
-          {loading
-            ? "Loading customers…"
-            : `${stats.mapped} mapped · ${stats.notLocated} not on the map yet · ${stats.noAddress} no address`}
-          {!loading && Number(total) > customers.length
-            ? ` · Showing ${customers.length} of ${total} customers`
-            : ""}
+      <div className="mb-3 flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-3">
+        <div className="grid grid-cols-2 gap-2 md:w-[360px]">
+          <MapFilter label="Tier" options={TIER_OPTIONS} value={filterTier} onChange={setFilterTier} />
+          <MapFilter label="Stage" options={STAGE_OPTIONS} value={filterStage} onChange={setFilterStage} />
         </div>
-        {/* Legend */}
-        <div
-          style={{
-            display: "flex",
-            gap: 10,
-            marginLeft: "auto",
-            fontSize: 14,
-            color: D.muted,
-          }}
-        >
-          {Object.entries(TIER_PIN_COLORS).map(([tier, color]) => (
-            <span
-              key={tier}
-              style={{ display: "flex", alignItems: "center", gap: 4 }}
-            >
-              {" "}
-              <span
-                style={{
-                  width: 10,
-                  height: 10,
-                  borderRadius: "50%",
-                  background: color,
-                  border: "1px solid #fff3",
-                }}
-              />
-              {tier}
-            </span>
-          ))}
-        </div>{" "}
+        <div className="text-14 text-ink-secondary">
+          {mapCountsText({ loading, stats, shown: customers.length, total })}
+        </div>
+        <MapLegend />
       </div>
-      {/* Map container */}
-      <div
-        style={{
-          position: "relative",
-          borderRadius: 12,
-          overflow: "hidden",
-          border: `1px solid ${D.border}`,
-        }}
-      >
-        {" "}
-        <div ref={mapRef} style={{ width: "100%", height: 600 }} />
-        {/* Selected customer card */}
+      <Card className="relative overflow-hidden">
+        <div ref={mapRef} className="h-[min(600px,70vh)] w-full" />
         {selectedPin && (
-          <div
-            style={{
-              position: "absolute",
-              bottom: 16,
-              left: 16,
-              right: 16,
-              maxWidth: 360,
-              background: D.card,
-              borderRadius: 12,
-              padding: 16,
-              border: `1px solid ${D.border}`,
-              boxShadow: "0 4px 20px rgba(0,0,0,0.4)",
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-              }}
-            >
-              {" "}
-              <div>
-                {" "}
-                <div
-                  style={{ fontSize: 15, fontWeight: 700, color: D.heading }}
-                >
-                  {selectedPin.firstName} {selectedPin.lastName}
-                </div>{" "}
-                <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
-                  {selectedPin.address} {selectedPin.city}
-                </div>{" "}
-                <div style={{ fontSize: 14, color: D.muted }}>
-                  {selectedPin.phone}
-                </div>
-                {selectedPin.tier && selectedPin.tier !== 'Commercial' && selectedPin.tier !== 'One-Time' && (
-                  <div
-                    style={{
-                      fontSize: 14,
-                      color: TIER_PIN_COLORS[selectedPin.tier] || D.teal,
-                      fontWeight: 500,
-                      marginTop: 4,
-                    }}
-                  >
-                    WaveGuard {selectedPin.tier}
-                  </div>
-                )}
-              </div>{" "}
-              <div style={{ display: "flex", gap: 6 }}>
-                {" "}
-                <button
-                  onClick={() => onSelect(selectedPin)}
-                  style={{
-                    padding: "6px 12px",
-                    background: D.teal,
-                    color: "#fff",
-                    border: "none",
-                    borderRadius: 6,
-                    fontSize: 14,
-                    fontWeight: 500,
-                    cursor: "pointer",
-                  }}
-                >
-                  View
-                </button>{" "}
-                <button
-                  onClick={() => setSelectedPin(null)}
-                  style={{
-                    padding: "6px 8px",
-                    background: "transparent",
-                    color: D.muted,
-                    border: `1px solid ${D.border}`,
-                    borderRadius: 6,
-                    fontSize: 14,
-                    cursor: "pointer",
-                  }}
-                >
-                  ×
-                </button>{" "}
-              </div>{" "}
-            </div>{" "}
-          </div>
+          <SelectedCustomerCard
+            customer={selectedPin}
+            onView={() => onSelect(selectedPin)}
+            onClose={() => setSelectedPin(null)}
+          />
         )}
-      </div>{" "}
+      </Card>
     </div>
   );
 }

@@ -161,11 +161,15 @@ it('uses receipt-aware recovery notices and close protection', async () => {
   expect(screen.getByRole('button', { name: 'Retry upload' })).toBeInTheDocument();
   fireEvent.click(closeButton);
   expect(close).toHaveBeenCalledTimes(1);
-  expect(confirm).toHaveBeenCalledWith(expect.stringMatching(/pending report update notice is not saved/i));
+  expect(await screen.findByText(/The photo is attached, but the pending report update notice is not saved on this device\. Close anyway\?/i)).toBeInTheDocument();
+  expect(confirm).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Keep open' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Keep open' })).not.toBeInTheDocument());
+  expect(close).toHaveBeenCalledTimes(1);
 
-  confirm.mockReturnValueOnce(true);
   fireEvent.click(closeButton);
-  expect(close).toHaveBeenCalledTimes(2);
+  fireEvent.click(await screen.findByRole('button', { name: 'Close anyway' }));
+  await waitFor(() => expect(close).toHaveBeenCalledTimes(2));
 
   recovery.value = controllerValue({
     pendingPhoto: { ...photo, stage: 'uploading', uploadReceipt: undefined },
@@ -174,10 +178,11 @@ it('uses receipt-aware recovery notices and close protection', async () => {
   });
   rerender(<TechServicePhotosModal serviceId="visit-a" onClose={close} />);
   fireEvent.click(closeButton);
-  expect(confirm).toHaveBeenLastCalledWith(
-    'This photo is not saved on this device. Close and discard the selected photo?',
-  );
+  expect(await screen.findByText('This photo is not saved on this device. Close and discard the selected photo?')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Keep open' }));
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Keep open' })).not.toBeInTheDocument());
   expect(close).toHaveBeenCalledTimes(2);
+  expect(confirm).not.toHaveBeenCalled();
 });
 
 it.each([

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
 import { cleanSearchInput } from "@search-query";
 import { createPortal } from "react-dom";
@@ -19,6 +20,8 @@ import EmailSendOutcome from "./EmailSendOutcome";
 import ScheduleSendMenu from "./ScheduleSendMenu";
 import ScheduleUnconfirmed from "./ScheduleUnconfirmed";
 
+// On a phone the action row moves under the title (CSS order): the screen's lowest
+// strip does not take taps, and the title's X already closes, so the row drops Close.
 export default function EmailComposer({ active, editor, onSent }) {
   const {
     composeForm,
@@ -105,7 +108,7 @@ export default function EmailComposer({ active, editor, onSent }) {
   const visible = active && showCompose;
   return createPortal(
     <div hidden={!visible} data-ui-density={density}
-      className={cn("fixed inset-0 z-[1000] items-center justify-center bg-zinc-900/30", visible ? "flex" : "hidden", !isMobile && "p-4")}
+      className={cn("ui-dialog fixed inset-0 z-[1000] items-center justify-center bg-zinc-900/30", visible ? "flex" : "hidden", !isMobile && "p-4")}
       onClick={(event) => { event.stopPropagation(); close(); }}>
       <div onClick={(event) => event.stopPropagation()} role="dialog" ref={composeRef} aria-modal="true" aria-labelledby="email-compose-title"
         className={cn("flex w-full max-w-xl flex-col border-hairline border-zinc-200 bg-white text-ui-body text-ink-primary",
@@ -114,7 +117,7 @@ export default function EmailComposer({ active, editor, onSent }) {
           paddingTop: "env(safe-area-inset-top, 0px)", paddingBottom: "env(safe-area-inset-bottom, 0px)",
           paddingLeft: "env(safe-area-inset-left, 0px)", paddingRight: "env(safe-area-inset-right, 0px)",
         } : undefined}>
-        <div className="flex shrink-0 items-center justify-between gap-3 border-b-hairline border-zinc-200 px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b-hairline border-zinc-200 px-4 py-3 max-md:order-first">
           <h2 id="email-compose-title" className="text-18 leading-[1.35] font-medium">New email</h2>
           <Button variant="ghost" onClick={close} disabled={composeSending} aria-label="Close"><X size={20} aria-hidden /></Button>
         </div>
@@ -148,14 +151,14 @@ export default function EmailComposer({ active, editor, onSent }) {
           <EmailQuickLinks active={visible} recipient={composeForm.to} disabled={composeSending}
             onInsert={(link) => setComposeForm((form) => ({ ...form, subject: form.subject.trim() || !link.subject ? form.subject : link.subject, body: appendStaticLinkClause(form.body, link) }))} />
         </div>
-        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t-hairline border-zinc-200 px-4 py-3">
-          <Button variant="secondary" onClick={close} disabled={composeSending}>Close</Button>
+        <div className="flex shrink-0 flex-wrap justify-end gap-2 border-t-hairline border-zinc-200 px-4 py-3 max-md:order-first max-md:border-t-0 max-md:border-b-hairline">
+          <Button variant="ghost" onClick={close} disabled={composeSending} className="max-md:hidden">Close</Button>
           <Button variant="ghost" disabled={composeBusy} onClick={() => {
             setComposeForm(() => ({ to: "", subject: "", body: "" })); setShowCompose(false);
           }}>Discard draft</Button>
           <div className="flex gap-px">
             <Button onClick={() => handleComposeSend(onSent)} loading={composeBusy} disabled={sendDisabled}>Send</Button>
-            {editor.scheduleEnabled && <ScheduleSendMenu disabled={scheduleDisabled}
+            {editor.scheduleEnabled && <ScheduleSendMenu disabled={scheduleDisabled} opensDown={isMobile}
               onSchedule={(sendAt) => editor.handleComposeSchedule(sendAt, editor.onScheduled)} />}
           </div>
         </div>

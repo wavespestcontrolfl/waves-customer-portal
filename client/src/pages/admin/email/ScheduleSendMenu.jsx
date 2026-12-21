@@ -1,14 +1,17 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 import { Button } from "../../../components/ui/Button";
 import { Field } from "../../../components/ui/Field";
 import { Input } from "../../../components/ui/Input";
+import { cn } from "../../../components/ui/cn";
 import { earliestPick, formatSendAt, schedulePresets } from "./scheduleSend";
 
 // The arrow beside Send, as in Gmail: "Schedule send" with three preset times
 // and "Pick date & time". Times are Eastern. onSchedule(sendAt) gets the
-// Eastern wall-clock string; the parent queues the email.
-export default function ScheduleSendMenu({ disabled, onSchedule, label = "Schedule send options" }) {
+// Eastern wall-clock string; the parent queues the email. opensDown serves a
+// row at the top of the screen, where an upward menu would leave it.
+export default function ScheduleSendMenu({ disabled, onSchedule, label = "Schedule send options", opensDown = false }) {
   const [open, setOpen] = useState(false);
   const [picking, setPicking] = useState(false);
   const [pick, setPick] = useState("");
@@ -36,7 +39,7 @@ export default function ScheduleSendMenu({ disabled, onSchedule, label = "Schedu
       <ChevronDown size={16} aria-hidden />
     </Button>
     {open && <div role="group" aria-label="Schedule send"
-      className="absolute bottom-full right-0 z-20 mb-2 w-72 rounded-md border-hairline border-zinc-200 bg-white p-2 text-ui-body">
+      className={cn("absolute right-0 z-20 w-72 rounded-md border-hairline border-zinc-200 bg-white p-2 text-ui-body", opensDown ? "top-full mt-2" : "bottom-full mb-2")}>
       <p className="m-0 px-2 py-1 font-medium">Schedule send</p>
       {!picking ? <>
         {presets.map((preset) => <button key={preset.key} type="button" onClick={() => choose(preset.sendAt)}
@@ -51,7 +54,7 @@ export default function ScheduleSendMenu({ disabled, onSchedule, label = "Schedu
         <Field id="schedule-send-at" label="Date and time (Eastern)">
           <Input type="datetime-local" value={pick} min={min} onChange={(event) => setPick(event.target.value)} />
         </Field>
-        <div className="flex justify-end gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <Button variant="ghost" onClick={() => setPicking(false)}>Back</Button>
           <Button disabled={!pick || pick < min} onClick={() => choose(pick)}>Schedule send</Button>
         </div>

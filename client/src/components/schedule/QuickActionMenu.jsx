@@ -6,7 +6,6 @@ import { Button, buttonStyles, UiSurface } from '../ui';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { callViaBridge } from '../admin/CallBridgeLink';
-import { LINK_CHANNELS } from '../../lib/composerLinks';
 import { customerMessageHref, stopPhone } from './customerMessageHref';
 import InlineTechPicker from './InlineTechPicker';
 import { stopSubtitle } from './timeWindow';
@@ -23,68 +22,33 @@ const iconProps = { size: 18, strokeWidth: 1.8, className: 'shrink-0', 'aria-hid
 const REVIEW_REQUEST = 'review_request';
 const QUICK_LINKS = [
   { kind: 'pay_balance', label: 'Pay balance link' },
-  { kind: REVIEW_REQUEST, label: 'Review request', channels: true },
+  { kind: REVIEW_REQUEST, label: 'Review request' },
   { kind: 'service_report', label: 'Service report link' },
   { kind: 'prep_guide', label: 'Visit prep guide' },
 ];
-const pendingLabel = (label, channel) => {
-  if (channel === 'email') return 'Sending review email…';
-  return channel ? 'Getting review link…' : `Getting ${label.toLowerCase()}…`;
-};
+const pendingLabel = (kind, label) => (kind === REVIEW_REQUEST ? 'Getting review link…' : `Getting ${label.toLowerCase()}…`);
 
-// Review request asks Text / Email / Both first (owner ruling 2026-09-03), as Communications' Insert Link does. Those
-// rows settle from when they appear, like the menu itself; Email sends the review email at once, and its row says so.
-function QuickLinksGroup({ service, href, settled, settledSince, onQuickLink, linkPending, linkError, linkNotice, onAllLinks }) {
-  const [channelsOpen, setChannelsOpen] = useState(false);
-  const [channel, setChannel] = useState(null);
-  const channelsOpenedAt = useRef(0);
-  const pick = (kind, value) => {
-    setChannel(value);
-    setChannelsOpen(false);
-    onQuickLink(service, kind, value);
-  };
+// Review requests send by SMS only (owner ruling 2026-12-21): tapping Review request mints the personal link
+// straight into the message draft with no Email/Both sub-chooser.
+function QuickLinksGroup({ service, href, settled, onQuickLink, linkPending, linkError, linkNotice, onAllLinks }) {
   return (
     <div role="group" aria-labelledby="stop-menu-quick-links" className="rounded-[14px] bg-[var(--surface-primary)] p-3">
       <div id="stop-menu-quick-links" className="pb-1 pl-1 text-14 font-semibold">Quick links</div>
       <div className="u-mobile-slider flex md:flex-wrap gap-2 p-1">
-        {QUICK_LINKS.map(({ kind, label, channels }) => (
+        {QUICK_LINKS.map(({ kind, label }) => (
           <Button
             key={kind}
             className="shrink-0 whitespace-nowrap !min-h-12"
             disabled={Boolean(linkPending)}
-            aria-expanded={channels ? channelsOpen : undefined}
             onClick={(event) => {
               if (!settled(event)) return;
-              if (!channels) {
-                pick(kind);
-                return;
-              }
-              channelsOpenedAt.current = Date.now();
-              setChannelsOpen((open) => !open);
+              onQuickLink(service, kind, kind === REVIEW_REQUEST ? 'sms' : undefined);
             }}
           >
-            {linkPending === kind ? pendingLabel(label, channel) : label}
+            {linkPending === kind ? pendingLabel(kind, label) : label}
           </Button>
         ))}
       </div>
-      {channelsOpen && (
-        <div role="group" aria-label="Review request" className="mt-2 grid gap-2">
-          {LINK_CHANNELS.map(([value, name, hint]) => (
-            <button
-              key={value}
-              type="button"
-              className={`${rowClass} bg-[var(--waves-ice)]`}
-              disabled={Boolean(linkPending)}
-              onClick={(event) => { if (settledSince(event, channelsOpenedAt.current)) pick(REVIEW_REQUEST, value); }}
-            >
-              <span className="flex flex-col">
-                <span>{name}</span>{' '}
-                <span className="text-14 text-ink-secondary font-normal">{hint}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
       <Link to={href} className={rowClass} onClick={onAllLinks}>
         <Link2 {...iconProps} />
         All quick links{' '}
@@ -226,7 +190,6 @@ export default function QuickActionMenu({ service, office, dayActions, onMessage
             service={service}
             href={allLinksHref}
             settled={settled}
-            settledSince={settledSince}
             onQuickLink={onQuickLink}
             linkPending={linkPending}
             linkError={linkError}
