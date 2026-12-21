@@ -405,6 +405,8 @@ const FORBIDDEN_TECH_BODY_KEYS = [
   'customLineItems',
   'priceOverride',
   'groupWithEstimateId',
+  'estimateGroupId',
+  'estimate_group_id',
   'moveId',
   'moveEstimateId',
 ];
@@ -479,7 +481,8 @@ async function resolveSafeLeadIdForWalkupCreate(database, intake) {
 function buildScopedEstimateBody(intake, rawBody = {}, { leadIdForCreate = undefined } = {}) {
   const {
     customerId: _c, leadId: _l, customerName: _n, customerPhone: _p, customerEmail: _e,
-    groupWithEstimateId: _g, moveId: _m, operatorSetupFeeWaiver: _w, operatorFirstVisitDiscount: _f,
+    groupWithEstimateId: _g, estimateGroupId: _eg, estimate_group_id: _eg2,
+    moveId: _m, moveEstimateId: _m2, operatorSetupFeeWaiver: _w, operatorFirstVisitDiscount: _f,
     ...rest
   } = rawBody;
   return {
@@ -678,6 +681,8 @@ function validateSendChannelForIntake(intake, channel) {
   }
 }
 
+const NON_SENDABLE_ESTIMATE_STATUSES = new Set(['accepted', 'declined', 'expired', 'archived']);
+
 async function claimIntakeForSend({ database, intakeId, technician, isAdmin, channel, now, at }) {
   return database.transaction(async (trx) => {
     const intake = await loadScopedIntake({ database: trx, intakeId, technicianId: technician.id, isAdmin, now, forUpdate: true });
@@ -685,12 +690,40 @@ async function claimIntakeForSend({ database, intakeId, technician, isAdmin, cha
     if (!intake.estimate_id) throw new WalkupError(400, 'Save an estimate before sending.', 'ESTIMATE_NOT_SAVED');
     const estimate = await trx('estimates').where({ id: intake.estimate_id }).forUpdate().first();
     if (!estimate || estimate.archived_at) throw new WalkupError(404, 'Estimate not found.', 'ESTIMATE_NOT_FOUND');
+    if (estimate.status === 'sending') {
+      throw new WalkupError(409, 'This estimate is already being sent. Wait a moment and retry.', 'ESTIMATE_ALREADY_SENDING');
+    }
+    if (NON_SENDABLE_ESTIMATE_STATUSES.has(estimate.status)) {
+      throw new WalkupError(409, 'This estimate can no longer be sent.', 'ESTIMATE_NOT_SENDABLE');
+    }
+    const priorStatus = estimate.status || 'draft';
+    const claimedRows = await trx('estimates')
+      .where({ id: estimate.id, status: priorStatus })
+      .whereNull('archived_at')
+      .update({ status: 'sending', updated_at: at });
+    if (!claimedRows) {
+      throw new WalkupError(409, 'This estimate is already being sent. Wait a moment and retry.', 'ESTIMATE_ALREADY_SENDING');
+    }
     const exemption = buildWalkupSendExemption(intake, estimate, at);
     await trx('tech_walkup_intakes')
       .where({ id: intake.id })
       .update({ send_count: Number(intake.send_count || 0) + 1, updated_at: at });
-    return { intake, estimate, exemption };
+    return {
+      intake,
+      estimate: { ...estimate, status: 'sending' },
+      priorStatus,
+      exemption,
+    };
   });
+}
+
+async function releaseWalkupSendClaim({ database, estimateId, priorStatus, at }) {
+  await database('estimates')
+    .where({ id: estimateId, status: 'sending' })
+    .update({ status: priorStatus || 'draft', updated_at: at })
+    .catch((err) => {
+      logger.warn(`[tech-walkup] failed to release sending claim for estimate ${estimateId}: ${err.message}`);
+    });
 }
 
 async function tryStopEmailFallback(sender, scopedEstimate, sendOpts, intakeId) {
@@ -708,12 +741,14 @@ async function dispatchWalkupSend(sender, claimed, channel, now) {
   // Recipient always comes from the intake row, never the request body.
   const scopedEstimate = {
     ...claimed.estimate,
+    status: 'sending',
     customer_id: claimed.intake.customer_id,
     customer_phone: claimed.intake.consent_phone_normalized,
     customer_email: claimed.intake.submitted_email || null,
   };
   const sendOpts = {
     now,
+    claimState: { anchorClaimed: true },
     walkupTechEstimateSend: {
       intakeId: claimed.intake.id,
       consentAt: new Date(claimed.intake.consent_at).toISOString(),
@@ -767,6 +802,14 @@ async function settleWalkupSendOutcome({ database, claimed, channel, technician,
   const delivered = !sendErr && Boolean(result?.sent || fallbackEmailed);
   const refundedHold = !delivered && smsCode === 'QUIET_HOURS_HOLD' && channel === 'sms';
 
+  if (!delivered) {
+    await releaseWalkupSendClaim({
+      database,
+      estimateId: claimed.estimate.id,
+      priorStatus: claimed.priorStatus,
+      at,
+    });
+  }
   await persistSendCounters({ database, intake: claimed.intake, at, delivered, refundedHold });
 
   if (hitStop || !delivered) {

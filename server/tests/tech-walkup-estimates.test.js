@@ -699,6 +699,115 @@ describe('GUARD 5: consent version, pricing restrictions, caps, scope & 2h unsen
     expect(mockState.createEstimateCalls[0].body.leadId).toBeUndefined();
   });
 
+  test('P1: rejects explicit estimateGroupId / estimate_group_id on scoped walk-up saves and strips them for admin', async () => {
+    const now = new Date('2026-12-20T18:00:00.000Z');
+    const foreignGroupId = '99999999-9999-4999-8999-999999999999';
+    mockState.intakes.push({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      estimate_id: null,
+      submitted_first_name: 'Group',
+      submitted_last_name: 'Blocked',
+      submitted_address: '200 Main St, Bradenton, FL 34205',
+      consent_phone_normalized: '+19415550188',
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+
+    await expect(walkup.saveWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      body: { estimateGroupId: foreignGroupId, estimateData: {} },
+      now: () => now,
+    })).rejects.toMatchObject({ status: 403, code: 'TECH_PRICING_ADJUSTMENT_FORBIDDEN' });
+
+    await expect(walkup.saveWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      body: { estimate_group_id: foreignGroupId, estimateData: {} },
+      now: () => now,
+    })).rejects.toMatchObject({ status: 403, code: 'TECH_PRICING_ADJUSTMENT_FORBIDDEN' });
+
+    expect(mockState.createEstimateCalls).toHaveLength(0);
+
+    await walkup.saveWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      isAdmin: true,
+      body: { estimateGroupId: foreignGroupId, estimate_group_id: foreignGroupId, estimateData: {} },
+      now: () => now,
+    });
+    expect(mockState.createEstimateCalls).toHaveLength(1);
+    expect(mockState.createEstimateCalls[0].body.estimateGroupId).toBeUndefined();
+    expect(mockState.createEstimateCalls[0].body.estimate_group_id).toBeUndefined();
+  });
+
+  test('P1: atomically claims estimate as sending before invoking sender, blocks double-tap with 409, and releases claim on failure', async () => {
+    const now = new Date('2026-12-20T18:00:00.000Z');
+    mockState.intakes.push({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      estimate_id: EST_ID,
+      submitted_first_name: 'Claim',
+      submitted_last_name: 'Guard',
+      submitted_email: 'claim@example.com',
+      consent_phone_normalized: '+19415550199',
+      consent_at: new Date(now.getTime() - 5 * 60 * 1000),
+      typed_by_tech: false,
+      send_count: 0,
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+    mockState.estimates.push({
+      id: EST_ID,
+      customer_id: CUST_ID,
+      customer_phone: '+19415550199',
+      customer_email: 'claim@example.com',
+      status: 'draft',
+      archived_at: null,
+    });
+
+    let observedStatusInsideSender = null;
+    let observedClaimState = null;
+    let doubleTapErr = null;
+    const sendMock = jest.fn(async (est, _channel, opts) => {
+      observedStatusInsideSender = { rowStatus: mockState.estimates[0].status, argStatus: est.status };
+      observedClaimState = opts.claimState;
+      try {
+        await walkup.sendWalkupEstimate({
+          intakeId: INTAKE_ID,
+          technician: TECH,
+          channel: 'sms',
+          now: () => now,
+          sendEstimate: jest.fn(),
+        });
+      } catch (err) {
+        doubleTapErr = err;
+      }
+      return { sent: false, channels: { sms: { ok: false, code: 'PROVIDER_ERROR', error: 'Twilio 500' } } };
+    });
+
+    const failedOut = await walkup.sendWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      channel: 'sms',
+      now: () => now,
+      sendEstimate: sendMock,
+    });
+
+    // Claimed atomically as 'sending' BEFORE provider dispatch.
+    expect(observedStatusInsideSender).toEqual({ rowStatus: 'sending', argStatus: 'sending' });
+    expect(observedClaimState).toEqual({ anchorClaimed: true });
+    // Concurrent double-tap rejected with 409 ESTIMATE_ALREADY_SENDING.
+    expect(doubleTapErr).toMatchObject({ status: 409, code: 'ESTIMATE_ALREADY_SENDING' });
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    // Failure releases the sending claim back to prior status ('draft').
+    expect(failedOut.sent).toBe(false);
+    expect(mockState.estimates[0].status).toBe('draft');
+  });
+
   test('P2: calculate-estimate preview derives existingCustomerId strictly from scoped intake', () => {
     const router = require('../routes/tech-walkup-estimates');
     const scoped = router.scopeCalculateEstimateBody(
