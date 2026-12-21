@@ -152,18 +152,21 @@ function readUncertainSchedules(userId) {
   }
 }
 
-export default function useEmailEditor(userId) {
-  const [draftSession] = useState(() => loadEmailDrafts(userId));
-  const snapshot = () => ({
+function draftSnapshot(draftSession) {
+  return {
     drafts: draftSession.drafts,
     saved: draftSession.saved,
     sending: { ...draftSession.sending },
     attempts: { ...draftSession.attempts },
     sendFeedback: draftSession.sendFeedback || {},
-  });
-  const [editor, setEditor] = useState(snapshot);
+  };
+}
+
+export default function useEmailEditor(userId) {
+  const [draftSession] = useState(() => loadEmailDrafts(userId));
+  const [editor, setEditor] = useState(() => draftSnapshot(draftSession));
   useEffect(
-    () => subscribeEmailDrafts(draftSession, () => setEditor(snapshot())),
+    () => subscribeEmailDrafts(draftSession, () => setEditor(draftSnapshot(draftSession))),
     [draftSession],
   );
   const { drafts, saved, sending, attempts, sendFeedback } = editor;
