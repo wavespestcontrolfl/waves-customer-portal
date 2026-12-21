@@ -379,7 +379,11 @@ describe('CalendarRemindersStrip', () => {
     expect(teammateSelect.value).toBe('t2');
     expect(screen.getByLabelText(/Time \(optional\)/i).value).toBe('08:00');
 
-    fireEvent.click(screen.getByRole('button', { name: /Drive-by/i }));
+    const reminder = screen.getByRole('button', { name: 'Reminder', pressed: true });
+    const driveBy = screen.getByRole('button', { name: 'Drive-by', pressed: false });
+    fireEvent.click(driveBy);
+    expect(driveBy.getAttribute('aria-pressed')).toBe('true');
+    expect(reminder.getAttribute('aria-pressed')).toBe('false');
     fireEvent.change(screen.getByLabelText(/What is the reminder/i), {
       target: { value: 'Check Lakewood Ranch lawn' },
     });
