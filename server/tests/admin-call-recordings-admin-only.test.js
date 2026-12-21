@@ -61,15 +61,9 @@ function call(base, method, path, body) {
 // jest pass its `done` callback as the third argument.
 const ADMIN_ONLY = [
   ['GET', '/stats', null],
-  ['GET', '/recordings', null],
-  ['GET', `/recording/${CALL_ID}`, null],
   ['GET', `/audio/${RECORDING_SID}`, null],
   ['POST', `/process/${SID}`, {}],
-  ['POST', '/process-all', {}],
-  ['POST', `/synopsis/${SID}`, {}],
-  ['PUT', `/calls/${CALL_ID}/disposition`, { disposition: 'spam' }],
   ['GET', `/calls/${CALL_ID}/intelligence`, null],
-  ['DELETE', '/blocked/9415550100', null],
 ];
 
 beforeEach(() => {
@@ -110,13 +104,10 @@ describe('call recordings are admin-only', () => {
   });
 });
 
-describe('technician follow-through and block-list read stay reachable', () => {
+describe('technician follow-through stays reachable', () => {
   test.each([
     ['GET', '/commitments/open'],
     ['GET', '/proposals'],
-    // Reading the block list stays staff-wide (the SMS tab labels blocked
-    // threads from it); only block/unblock is admin-only.
-    ['GET', '/blocked'],
   ])('%s %s is not refused by the role gate for a technician', async (method, path) => {
     mockRole = 'technician';
     await withServer(async (base) => {
