@@ -31,6 +31,7 @@ const { etDateString } = require('../../utils/datetime-et');
 const { textForecastLine } = require('./lawn-watering-forecast');
 const { shortWateringText, shortForecastSentence, morningWindowPhrase, humanWateringText } = require('./lawn-watering-short-text');
 const { frozenReentryForRecord } = require('./lawn-report-facts');
+const { loadHomePetProfile } = require('../pet-keep-off');
 const { countSegments } = require('../messaging/segment-counter');
 const { PURPOSE_POLICY } = require('../messaging/policy');
 const { sendWateringTechNote } = require('./lawn-watering-tech-note');
@@ -126,25 +127,10 @@ function shortPlan(instruction, forecastLine, morningWindow = null) {
   return windowPhrase ? { ...plan, morningWindow: windowPhrase } : plan;
 }
 
-// The morning window the text may name (GATE_LAWN_WATERING_TEXT_HOURS), or null for deadline wording. Reads the
-// customer's county and home once (loadWateringHome throws when the reads straddle a move), requires the visit to be
-// at that home, and judges the restriction policy in force at the window. Any failure logs one warning and gives null.
-async function morningWindowFor(svc, instruction, nowMs, deps, { minStartMs = null } = {}) {
-  try {
-    const { loadWateringHome } = require('../watering-home');
-    const { visitAtCustomerHome } = require('../stamped-address');
-    const { currentRestrictionPolicy } = require('../../config/irrigation-restrictions');
-    const { county, home } = await loadWateringHome({ id: svc.customer_id, city: svc.city, zip: svc.customer_zip });
-    const stamp = 'service_address_line1' in svc
-      ? svc
-      : (await deps.db('scheduled_services').where({ id: svc.id })
-        .first('service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip')) || {};
-    if (!visitAtCustomerHome({ ...stamp, ...home })) return null;
-    return morningWindowPhrase(instruction, (at) => currentRestrictionPolicy(at, { county }), { nowMs, minStartMs });
-  } catch (err) {
-    logger.warn(`[lawn-watering-sms] morning window lookup failed for scheduled_service ${svc?.id}; the text keeps its deadline wording: ${err.message}`);
-    return null;
-  }
+// The 4-6 AM morning window the text may name (GATE_LAWN_WATERING_TEXT_HOURS, owner 2026-12-20),
+// or null for deadline wording. Independent of county drought rules.
+function morningWindowFor(instruction, nowMs, { minStartMs = null } = {}) {
+  return morningWindowPhrase(instruction, { nowMs, minStartMs });
 }
 
 const nonEmptyStr = (v) => (typeof v === 'string' && v.trim() ? v.trim() : null);
@@ -163,41 +149,47 @@ async function resolveCompletingTechName(completingTechnicianId, svc, deps) {
   }
 }
 
-async function resolveMorningWindowForPlan(planInput, planned, svc, deps, voiceOn) {
+function resolveMorningWindowForPlan(planInput, planned, voiceOn) {
   const { instruction } = planInput;
   const plainRun = ['water_in', 'hold_then_water_in'].includes(instruction?.state) && instruction.longWindow !== true;
   if (!lawnWateringTextHoursLive() || !plainRun) return null;
   if (!planInput.forecastLine && planned.templateKey === SHORT_TEMPLATE_KEY) {
-    return morningWindowFor(svc, instruction, planInput.nowMs, deps);
+    return morningWindowFor(instruction, planInput.nowMs);
   }
   if (voiceOn && planInput.forecastLine) {
     const checkpointMs = Date.parse(instruction?.forecast?.checkpointAt);
     if (Number.isFinite(checkpointMs)) {
-      return morningWindowFor(svc, instruction, planInput.nowMs, deps, { minStartMs: checkpointMs });
+      return morningWindowFor(instruction, planInput.nowMs, { minStartMs: checkpointMs });
     }
   }
   return null;
 }
 
-// The plan, with morning window wording when GATE_LAWN_WATERING_TEXT_HOURS is on,
-// and natural tech-voice + keep-off body when GATE_LAWN_WATERING_TEXT_VOICE is on.
-async function planWithMorningWindow(planInput, svc, deps, { notes = null, completingTechnicianId = null } = {}) {
+function verifiedFrozenReentryRule(notes) {
+  const frozenReentry = frozenReentryForRecord({ structured_notes: notes });
+  if (!frozenReentry || frozenReentry.source !== 'facts') return null;
+  if (!Array.isArray(frozenReentry.products) || frozenReentry.products.length === 0) return null;
+  return frozenReentry.rule || null;
+}
+
+// The plan, with 4-6 AM morning window wording when GATE_LAWN_WATERING_TEXT_HOURS is on,
+// and natural tech-voice + personalized keep-off body when GATE_LAWN_WATERING_TEXT_VOICE is on.
+async function planWithMorningWindow(planInput, svc, deps, extra = {}) {
   const planned = lawnWateringSmsPlan(planInput);
   if (!planned.send) return planned;
   const voiceOn = lawnWateringTextVoiceLive();
-  const morningWindow = await resolveMorningWindowForPlan(planInput, planned, svc, deps, voiceOn);
+  const morningWindow = resolveMorningWindowForPlan(planInput, planned, voiceOn);
   if (voiceOn) {
-    const techFirstName = await resolveCompletingTechName(completingTechnicianId, svc, deps);
-    const frozenReentry = frozenReentryForRecord({ structured_notes: notes });
-    const reentryVerified = frozenReentry
-      && frozenReentry.source === 'facts'
-      && Array.isArray(frozenReentry.products)
-      && frozenReentry.products.length > 0;
-    const reentryRule = reentryVerified ? frozenReentry.rule : null;
+    const techFirstName = await resolveCompletingTechName(extra.completingTechnicianId || null, svc, deps);
+    const reentryRule = verifiedFrozenReentryRule(extra.notes || null);
+    const petProfile = reentryRule
+      ? await loadHomePetProfile(deps?.db, { customerId: svc?.customer_id, scheduledServiceId: svc?.id, visit: svc })
+      : null;
     const voiceBody = humanWateringText(planInput.instruction, {
       morningWindow,
       techFirstName,
       reentryRule,
+      petProfile,
       forecastLine: planInput.forecastLine,
       maxSegments: PURPOSE_POLICY[PURPOSE].maxSegments,
     });
