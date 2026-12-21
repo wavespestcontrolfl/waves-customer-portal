@@ -33785,10 +33785,10 @@ async function composeEstimateDataPayload(estimate, {
       // byte-identical. The page prints it; the emailed document does not (EstimateProposalDocument ignores the key).
       // Last on this line, the photo assessment (GATE_ASSESSMENT_ESTIMATE_PAGE, owner 2026-12-20): the lawn or pest
       // assessment staff put on this estimate, as the copy the last send froze, shown above the price. Page load only.
-      // The key is absent on the document render pass, with the switch off, with nothing attached, before the first
-      // send (a verified staff preview shows what the next send would freeze), and once the estimate has another
-      // customer or address, so those responses stay byte-identical. Report copy only: no prices.
-      ...(await roofPointsDocBlock(estimate, { staffPreview: verifiedStaffPreview })), ...(await exclusionStudioDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin })), ...(await walkthroughPhotosDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin, noGuaranteeClaims, noEstimateWideGuarantee, regulatedSurface: isRegulatedCertificateSurface, deliveryWalkthroughCapture, omitWalkthroughPhotos })), ...(await fieldFindingPhotoDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin })), ...(await photoAssessmentDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass })),
+      // The key is absent on the document render pass, on a WDO or pre-slab estimate (regulatedSurface: no assessment
+      // narrative there, for staff either), with the switch off, with nothing attached, before the first send (a staff
+      // preview shows what the next send would freeze), and once the estimate has another customer or address. No prices.
+      ...(await roofPointsDocBlock(estimate, { staffPreview: verifiedStaffPreview })), ...(await exclusionStudioDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin })), ...(await walkthroughPhotosDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin, noGuaranteeClaims, noEstimateWideGuarantee, regulatedSurface: isRegulatedCertificateSurface, deliveryWalkthroughCapture, omitWalkthroughPhotos })), ...(await fieldFindingPhotoDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, docRenderPin })), ...(await photoAssessmentDocBlock(estimate, { staffPreview: verifiedStaffPreview, isPdfRenderPass, regulatedSurface: isRegulatedCertificateSurface })),
       // "No visit needed" line (owner 2026-11-22, option B): the owner's sentence, printed under the satellite photo in
       // the Waves AI card. Page load only. The key is absent on the document render pass, on an accepted, declined,
       // expired or quote-required estimate, when any service on the estimate is not one Waves prices from the measured

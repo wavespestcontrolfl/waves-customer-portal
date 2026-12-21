@@ -25,6 +25,10 @@
  * The estimate page greets the customer itself, and the estimate is the price and the next step.
  *
  * Not in the emailed PDF (plan sign-off, 2026-12-20): the block is empty on the document render pass.
+ *
+ * Not on a WDO inspection or pre-slab termite estimate either. That page is a compliance document (AGENTS.md: no AI
+ * narrative on it), so the block is empty there for the customer and for a staff preview, as the walkthrough photos
+ * are. The route makes that decision once (isRegulatedCertificateSurface) and passes it in as regulatedSurface.
  */
 
 const db = require('../models/db');
@@ -156,8 +160,8 @@ function copyServable(link, estimate) {
   return String(link.address || '') === String(estimate.address || '') || sameHome(link.address, estimate.address);
 }
 
-async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRenderPass = false, knex = db } = {}) {
-  if (!enabled() || isPdfRenderPass || !estimate?.id) return {};
+async function photoAssessmentDocBlock(estimate, { staffPreview = false, isPdfRenderPass = false, regulatedSurface = false, knex = db } = {}) {
+  if (!enabled() || isPdfRenderPass || regulatedSurface === true || !estimate?.id) return {};
   try {
     const link = await knex(TABLE).where({ estimate_id: estimate.id }).first();
     if (!link) return {};

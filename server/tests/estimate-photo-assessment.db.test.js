@@ -448,6 +448,36 @@ describeDb('photo assessment on an estimate (PostgreSQL)', () => {
       expect(await page(estimate.token, { staff: true })).not.toHaveProperty('photoAssessment');
     });
 
+    // A WDO inspection or pre-slab termite estimate is a compliance document: no assessment narrative on it.
+    test('a WDO estimate shows no assessment, frozen for the customer or previewed for staff', async () => {
+      const customerId = await addCustomer();
+      const deliveryState = { firstDeliveredAt: SENT_1, lastDeliveredAt: SENT_1 };
+      const wdo = {
+        ...ESTIMATE_DATA,
+        deliveryState,
+        result: { ...ESTIMATE_DATA.result, oneTime: { items: [{ name: 'WDO Inspection', service: 'wdo_inspection', price: 175 }], membershipFee: 0 } },
+      };
+      const estimate = await addEstimate(customerId, { estimate_data: JSON.stringify(wdo), onetime_total: 175 });
+      const lawn = await addLawn(customerId);
+      await attach('lawn', lawn.id, estimate.id);
+      expect(await freezePhotoAssessmentForEstimate(estimate, { deliveredAt: SENT_1 })).toBe('frozen');
+
+      const customerPage = await page(estimate.token);
+      // The page really is the regulated surface, so the absence below is the rule and not an unrendered estimate.
+      expect(JSON.stringify(customerPage)).toContain('"regulatedCertificateSurface":true');
+      expect(customerPage).not.toHaveProperty('photoAssessment');
+      expect(await page(estimate.token, { staff: true })).not.toHaveProperty('photoAssessment');
+
+      // Control: the same estimate without the WDO line shows the copy that send froze. A real edit stamps
+      // updated_at, which keys the page's price cache, so the control stamps it too.
+      await mockPg('estimates').where({ id: estimate.id }).update({
+        estimate_data: JSON.stringify({ ...ESTIMATE_DATA, deliveryState }), onetime_total: 0, updated_at: new Date(Date.now() + 60 * 1000),
+      });
+      const ordinary = await page(estimate.token);
+      expect(JSON.stringify(ordinary)).not.toContain('regulatedCertificateSurface');
+      expect(ordinary.photoAssessment.type).toBe('lawn');
+    });
+
     test('the emailed document pass leaves the assessment out', async () => {
       const customerId = await addCustomer();
       const estimate = await addEstimate(customerId);
