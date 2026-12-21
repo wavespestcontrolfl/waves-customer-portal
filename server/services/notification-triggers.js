@@ -63,15 +63,18 @@ const STREET_SUFFIXES = 'Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|
 const DIR_TOKEN = '(?:North|South|East|West|N|S|E|W|NE|NW|SE|SW)';
 const HOUSE_NUM_BOUNDARY = '\\b(?<![*\\d])(?<!\\d[:.-])(?<!\\b\\d{3}\\s\\d{3}\\s)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))';
 const COMPOUND_EXT_TOKEN = `(?:${DIR_TOKEN}|(?!(?:Do|Not|No|Please|Cancel|Call|Text|Email|Leave|Keep|Use|Stop|Skip)\\b)[A-Z][A-Za-z'.-]+)`;
+// Subsequent street tokens allow highway/route numbers ("123 Old 41 Rd",
+// "123 Old 41 South Blvd") while refusing preposition+house-number bridges
+// ("2 dogs at 123 North Loop") and later house-number+street starts ("2 dogs outside at 123 Example Loop").
+const STREET_NEXT_TOKEN = `(?!(?:at|near|by|on|in|for|to|from)\\s+\\d)(?!\\d{1,6}\\s+(?!(?:${STREET_SUFFIXES}|${DIR_TOKEN})\\b)[A-Za-z])[A-Za-z0-9'.-]+`;
 // Case-sensitive compound street matcher (runs after prefix streets, before the
 // lazy case-insensitive fallback) captures multi-suffix names like
 // "123 Oak Ridge Village Blvd Unit 2" while rejecting lowercase or prohibition
 // instructions ("123 Main St do not place bait", "123 Main St Do Not Place Bait").
-const COMPOUND_STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+[A-Za-z'.-]+){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${COMPOUND_EXT_TOKEN}){0,2}\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'g');
+const COMPOUND_STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${COMPOUND_EXT_TOKEN}){0,2}\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'g');
 // Lazy fallback catches ordinary and lowercase street addresses while keeping
-// digits restricted to the first token (or directional/route prefix) so prose
-// ("2 dogs outside at 123 Example Loop") cannot bridge into a later address.
-const STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+[A-Za-z'.-]+){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
+// prose ("2 dogs outside at 123 Example Loop") from bridging into a later address.
+const STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
 // Prefix streets take one name token (plus optional Spanish connector) and run
 // BEFORE generic suffix matching so "123 Via Roma do not place bait" and
 // "123 Via Roma Cancel Visit, thanks" preserve every trailing instruction.
