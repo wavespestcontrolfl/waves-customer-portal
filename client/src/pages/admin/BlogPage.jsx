@@ -3,11 +3,7 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
-  Bot,
   Search,
-  CalendarDays,
-  FileCheck2,
-  FileText,
   Newspaper,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -2326,10 +2322,10 @@ function AuditTab() {
 // =========================================================================
 const ContentCalendar = lazyPanel(() => import("./ContentCalendar"));
 const TABS = [
-  { key: "posts", label: "Posts", Icon: FileText },
-  { key: "calendar", label: "Calendar", Icon: CalendarDays, hiddenFromNav: true },
-  { key: "audit", label: "Audit", Icon: FileCheck2, hiddenFromNav: true },
-  { key: "autopilot", label: "Autopilot", Icon: Bot },
+  { key: "posts", label: "Posts" },
+  { key: "calendar", label: "Calendar", hiddenFromNav: true },
+  { key: "audit", label: "Audit", hiddenFromNav: true },
+  { key: "autopilot", label: "Autopilot" },
 ];
 const VISIBLE_TABS = TABS.filter((t) => !t.hiddenFromNav);
 

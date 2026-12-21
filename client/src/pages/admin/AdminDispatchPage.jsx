@@ -26,10 +26,6 @@ import { useOutletContext, useSearchParams } from "react-router-dom";
 import {
   CalendarDays,
   CalendarPlus,
-  ClipboardList,
-  KeyRound,
-  FileText,
-  Map,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -55,13 +51,13 @@ const TABS = {
 const TAB_LIST = [
   // Board (GET /admin/dispatch/board) is a requireAdmin route: an owner-only
   // tab too (codex #5683 r1).
-  { key: TABS.BOARD, label: "Board", Icon: Map, adminOnly: true },
-  { key: TABS.SCHEDULE, label: "Schedule", Icon: CalendarDays },
-  { key: TABS.PROTOCOLS, label: "Protocols", Icon: ClipboardList },
+  { key: TABS.BOARD, label: "Board", adminOnly: true },
+  { key: TABS.SCHEDULE, label: "Schedule" },
+  { key: TABS.PROTOCOLS, label: "Protocols" },
   // The gate code directory (GET /admin/neighborhood-access) is requireAdmin.
-  { key: TABS.GATE_CODES, label: "Gate codes", Icon: KeyRound, adminOnly: true },
+  { key: TABS.GATE_CODES, label: "Gate codes", adminOnly: true },
   // Past service reports for every customer, for admins and technicians (owner 2026-12-20).
-  { key: TABS.REPORTS, label: "Reports", Icon: FileText },
+  { key: TABS.REPORTS, label: "Reports" },
   // Retired view-only report tabs (Matching/Booking 2026-10-31, Insights
   // 2026-11-02, Scores/Capacity/Scorecard 2026-12-19 consolidation): old
   // ?tab= links fall back cleanly to Board (admin) or Schedule (technician).

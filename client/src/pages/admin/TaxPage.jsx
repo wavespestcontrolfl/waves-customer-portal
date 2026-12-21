@@ -20,24 +20,11 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
 import {
-  BarChart3,
-  Bot,
-  CalendarDays,
-  Calculator,
   ChevronRight,
-  DollarSign,
   Download,
-  FileSpreadsheet,
-  FileText,
   Inbox,
-  LayoutDashboard,
-  ListChecks,
   Package,
-  Percent,
-  Landmark,
   Receipt,
-  ShieldCheck,
-  Truck,
 } from "lucide-react";
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import {
@@ -222,76 +209,62 @@ const TAX_SECTIONS = [
   {
     key: "overview",
     label: "Overview",
-    Icon: LayoutDashboard,
   },
   {
     key: "rates",
     label: "Rates",
-    Icon: Percent,
   },
   {
     key: "services",
     label: "Taxability",
-    Icon: ShieldCheck,
   },
   {
     key: "exemptions",
     label: "Exemptions",
-    Icon: FileText,
   },
   {
     key: "equipment",
     label: "Equipment",
-    Icon: Package,
   },
   {
     key: "expenses",
     label: "Expenses",
-    Icon: ListChecks,
   },
   {
     key: "bankimport",
     label: "Import",
-    Icon: Landmark,
   },
-  { key: "ledger", label: "Inbox", Icon: Inbox },
-  { key: "return", label: "Return", Icon: Calculator },
-  { key: "salestax", label: "Sales tax", Icon: FileSpreadsheet },
-  { key: "form1099", label: "1099s", Icon: FileText },
+  { key: "ledger", label: "Inbox" },
+  { key: "return", label: "Return" },
+  { key: "salestax", label: "Sales tax" },
+  { key: "form1099", label: "1099s" },
   {
     key: "mileage",
     label: "Mileage",
-    Icon: Truck,
   },
   {
     key: "revenue",
     label: "Revenue",
-    Icon: DollarSign,
   },
   {
     key: "pnl",
     label: "P&L",
-    Icon: BarChart3,
   },
   {
     key: "filings",
     label: "Filings",
-    Icon: CalendarDays,
   },
   {
     key: "advisor",
     label: "Advisor",
-    Icon: Bot,
   },
   {
     key: "exports",
     label: "Exports",
-    Icon: Download,
   },
   {
     key: "ar",
     label: "A/R",
-    Icon: Receipt,
   },
 ];
 
@@ -302,43 +275,36 @@ const TAX_TAB_GROUPS = [
   {
     key: "overview",
     label: "Overview",
-    Icon: LayoutDashboard,
     tabs: ["overview"],
   },
   {
     key: "setup",
     label: "Setup",
-    Icon: ShieldCheck,
     tabs: ["rates", "services", "exemptions"],
   },
   {
     key: "expenses",
     label: "Expenses",
-    Icon: ListChecks,
     tabs: ["expenses"],
   },
   {
     key: "revenue",
     label: "Revenue",
-    Icon: DollarSign,
     tabs: ["revenue"],
   },
   {
     key: "assets",
     label: "Assets",
-    Icon: Package,
     tabs: ["equipment", "mileage"],
   },
   {
     key: "reports",
     label: "Reports",
-    Icon: BarChart3,
     tabs: ["pnl", "filings", "advisor"],
   },
   {
     key: "compliance",
     label: "Compliance",
-    Icon: Download,
     tabs: ["exports", "ar"],
   },
 ];
@@ -6905,12 +6871,10 @@ export default function TaxPage() {
             ? {
                 key: g.key,
                 label: `${g.label} (${d.pendingAlerts.high})`,
-                Icon: g.Icon,
               }
             : {
                 key: g.key,
                 label: g.label,
-                Icon: g.Icon,
               },
         )}
         activeKey={activeGroup.key}

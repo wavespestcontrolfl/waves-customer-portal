@@ -3,13 +3,8 @@ import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { formatETDate, formatETDateTime } from "../../lib/timezone";
 import {
-  Activity,
-  BarChart3,
-  LayoutDashboard,
   Link,
   Search,
-  Sparkles,
-  TrendingUp,
   UploadCloud,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -149,7 +144,6 @@ const WORKSPACES = [
   {
     key: "command",
     label: "Command",
-    Icon: LayoutDashboard,
     sections: [
       {
         key: "dashboard",
@@ -164,7 +158,6 @@ const WORKSPACES = [
   {
     key: "strategy",
     label: "Strategy",
-    Icon: Sparkles,
     sections: [
       {
         key: "actions",
@@ -183,7 +176,6 @@ const WORKSPACES = [
   {
     key: "performance",
     label: "Rankings",
-    Icon: TrendingUp,
     sections: [
       {
         key: "rankings",
@@ -206,7 +198,6 @@ const WORKSPACES = [
   {
     key: "authority",
     label: "Authority",
-    Icon: Link,
     sections: [
       {
         key: "backlinks",
@@ -221,7 +212,6 @@ const WORKSPACES = [
   {
     key: "technical",
     label: "Technical",
-    Icon: Activity,
     sections: [
       {
         key: "url-intel",
@@ -240,7 +230,6 @@ const WORKSPACES = [
   {
     key: "measurement",
     label: "Measurement",
-    Icon: BarChart3,
     sections: [
       {
         key: "analytics",

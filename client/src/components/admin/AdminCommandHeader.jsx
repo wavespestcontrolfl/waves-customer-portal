@@ -190,7 +190,7 @@ export default function AdminCommandHeader(rawProps) {
   if (phoneHeadingClass && controlCount === 0) return <h1 className="sr-only">{title}</h1>;
 
   const renderSections = (list, active, onChange) =>
-    list.map(({ key, label, Icon: SectionIcon, className: sectionClassName }) => {
+    list.map(({ key, label, className: sectionClassName }) => {
       const isActive = active === key;
       return (
         <button
@@ -206,7 +206,6 @@ export default function AdminCommandHeader(rawProps) {
             sectionClassName,
           )}
         >
-          {SectionIcon && <SectionIcon size={15} strokeWidth={1.8} aria-hidden />}
           {label}
         </button>
       );
@@ -311,7 +310,8 @@ export default function AdminCommandHeader(rawProps) {
             label={secondaryAriaLabel || `${title} sub-section`}
             className={cn(
               presentation.nav,
-              "border-t border-hairline border-zinc-200",
+              // The second row is plain words, so it reads as part of the selected section.
+              "ui-workspace-subnav border-t border-hairline border-zinc-200",
               secondaryNavGridClassName,
             )}
           >

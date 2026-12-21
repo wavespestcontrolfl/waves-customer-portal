@@ -22,15 +22,11 @@ import {
 import { Fragment, useState, useEffect, useCallback, useRef } from "react";
 import {
   ArrowUpRight,
-  CalendarRange,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Clock3,
   Download,
   Landmark,
-  TrendingUp,
-  Wallet,
   Zap,
 } from "lucide-react";
 import {
@@ -136,22 +132,18 @@ const BANKING_SECTIONS = [
   {
     key: "payouts",
     label: "Payouts",
-    Icon: Wallet,
   },
   {
     key: "cashflow",
     label: "Cashflow",
-    Icon: TrendingUp,
   },
   {
     key: "reconciliation",
     label: "Reconciliation",
-    Icon: CheckCircle2,
   },
   {
     key: "exports",
     label: "Exports",
-    Icon: Download,
   },
 ];
 // The section row, with the owner-only Cash forecast tab when it is available
@@ -164,7 +156,6 @@ const BANKING_NAV = {
       {
         key: "forecast",
         label: "Cash forecast",
-        Icon: CalendarRange,
       },
     ],
     grid: "grid-cols-2 md:grid-cols-5",
