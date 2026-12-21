@@ -1,39 +1,41 @@
-import {
-  Suspense,
-  useCallback,
-  useEffect,
-  useId,
-  useRef,
-  useState,
-} from "react";
+import { Suspense, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
 import { Library, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import MobileServiceLibrary from "../../components/admin/MobileServiceLibrary";
 import {
   ActionFeedback,
   Badge,
   Button,
-  Card,
-  CardBody,
   Checkbox,
   Field,
   Input,
   Select,
   Textarea,
   UiSurface,
-  SearchInput,
   useConfirmDialog,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import useIsMobile from "../../hooks/useIsMobile";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { SERVICE_CATEGORIES as CATEGORIES } from "../../constants/serviceCategories";
 import { changedFields, keepEdits } from "../../lib/formChanges";
+import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import { DiscountsSection } from "./DiscountsTabs";
+import CatalogTab from "./service-library/CatalogTab";
+import {
+  billingLabel,
+  categoryLabel,
+  cleanName,
+  frequencyLabel,
+  priceLabel,
+  stillUsedBy,
+  variablePriceSuffix,
+} from "./service-library/catalogLabels";
+import { request } from "./service-library/request";
 import SaveActions from "./service-library/SaveActions";
-import useRecords from "./service-library/useRecords";
-import { filterAndRankServices } from "@service-search";
+import { assertWholeCents } from "./service-library/servicePrices";
+import useOpenService, { NEW } from "./service-library/useOpenService";
 
 const TREATMENT_SCREENS = {
   mixing: lazyPanel(() => import("./ProtocolReferenceTabV2")),
@@ -47,40 +49,8 @@ const TABS = [
   { key: "truck-cards", label: "Truck cards" },
   { key: "discounts", label: "Discounts" },
 ];
-const API = import.meta.env.VITE_API_URL || "/api";
-
-async function aFetch(path, opts = {}) {
-  const r = await fetch(`${API}${path}`, {
-    headers: {
-      Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-      "Content-Type": "application/json",
-    },
-    ...opts,
-  });
-  if (!r.ok) {
-    const body = await r.json().catch(() => null);
-    throw Object.assign(new Error(body?.error || `HTTP ${r.status}`), { code: body?.code });
-  }
-  return r.json();
-}
-
-async function fetchAllServices(query = "") {
-  const rows = [];
-  let offset = 0;
-  let total = 0;
-  do {
-    const joiner = query ? "&" : "";
-    const data = await aFetch(`/admin/services?${query}${joiner}limit=500&offset=${offset}`);
-    const page = data.services || [];
-    rows.push(...page);
-    total = Number(data.total || rows.length);
-    offset += page.length;
-    if (page.length === 0) break;
-  } while (rows.length < total);
-  return rows;
-}
-const fetchCatalog = () => fetchAllServices("include_archived=true");
-
+// A new service sends no closeout rule: the server sets them from its category and name, and the
+// record that opens after the create shows them. Columns no screen reads are not sent either.
 const EMPTY_SVC = {
   name: "",
   service_key: "",
@@ -94,7 +64,6 @@ const EMPTY_SVC = {
   default_duration_minutes: 60,
   min_duration_minutes: "",
   max_duration_minutes: "",
-  scheduling_buffer_minutes: 0,
   requires_follow_up: false,
   follow_up_interval_days: "",
   frequency: "",
@@ -103,39 +72,17 @@ const EMPTY_SVC = {
   base_price: "",
   price_range_min: "",
   price_range_max: "",
-  pricing_model_key: "",
-  is_taxable: false,
-  tax_service_key: "",
   requires_license: false,
   license_category: "",
   min_tech_skill_level: 1,
-  requires_certification: "",
-  default_equipment: "",
   default_products: "",
-  typical_materials_cost: "",
-  requires_service_report: true,
-  requires_application_log: false,
-  required_photo_count: 0,
-  requires_customer_signature: false,
-  requires_customer_notice: false,
-  closeout_requirements_source: "inferred_v1",
   customer_visible: true,
   booking_enabled: true,
   public_quote_selectable: false,
   sort_order: 100,
-  icon: "",
   color: "#18181B",
   is_active: true,
 };
-
-const CLOSEOUT_REQUIREMENT_FIELDS = [
-  "requires_service_report",
-  "requires_application_log",
-  "required_photo_count",
-  "requires_customer_signature",
-  "requires_customer_notice",
-];
-
 
 const CHANGED_ELSEWHERE =
   "This service changed since you opened it. Check the latest values, then make your change again.";
@@ -144,36 +91,6 @@ const LATEST_FAILED = "The latest values did not load. Try again.";
 function serviceSaveLabel(saving, isNew) {
   if (saving) return "Saving...";
   return isNew ? "Create Service" : "Save Changes";
-}
-
-const isActiveCatalogService = (service) =>
-  service.is_active !== false && !service.is_archived;
-
-const SERVICE_VIEW_PREDICATES = {
-  all: isActiveCatalogService,
-  "view:waveguard": (service) =>
-    isActiveCatalogService(service) && service.is_waveguard,
-  "view:recurring": (service) =>
-    isActiveCatalogService(service) && service.billing_type === "recurring",
-  "view:onetime": (service) =>
-    isActiveCatalogService(service) && service.billing_type === "one_time",
-  "view:inactive": (service) =>
-    service.is_active === false && !service.is_archived,
-  "view:archived": (service) => service.is_archived,
-  ...Object.fromEntries(
-    CATEGORIES.map((category) => [
-      `category:${category.value}`,
-      (service) =>
-        isActiveCatalogService(service) &&
-        (service.category || "other") === category.value,
-    ]),
-  ),
-};
-
-function cleanName(service) {
-  return String(service?.name || "")
-    .replace(/\s*WaveGuard\s*$/i, "")
-    .trim();
 }
 
 function parseProducts(service) {
@@ -187,54 +104,6 @@ function parseProducts(service) {
     }
   }
   return [];
-}
-
-function frequencyLabel(frequency) {
-  if (!frequency) return "";
-  return (
-    {
-      monthly: "Monthly",
-      every_6_weeks: "Every 6 wk",
-      seasonal_feb_oct: "Seasonal (Feb–Oct)",
-      bimonthly: "Bi-monthly",
-      quarterly: "Quarterly",
-      semiannual: "Semiannual",
-      annual: "Annual",
-    }[frequency] || frequency
-  );
-}
-
-function billingLabel(billing) {
-  if (billing === "one_time") return "One-Time";
-  if (billing === "recurring") return "Recurring";
-  if (billing === "free") return "Free";
-  return billing || "—";
-}
-
-function priceLabel(service) {
-  const price = Number(service?.base_price || 0);
-  if (
-    service?.pricing_type === "variable" ||
-    service?.pricing_type === "quoted"
-  ) {
-    return price ? "$" + price.toFixed(0) : "Variable";
-  }
-  return price ? "$" + price.toFixed(0) : "—";
-}
-
-function variablePriceSuffix(service) {
-  if (service?.pricing_type === "variable" && Number(service?.base_price) > 0) {
-    return "variable";
-  }
-  return "";
-}
-
-function categoryLabel(value) {
-  return (
-    CATEGORIES.find((category) => category.value === value)?.label ||
-    value ||
-    "—"
-  );
 }
 
 function closeoutRequirementLabels(service) {
@@ -253,7 +122,7 @@ function closeoutRequirementLabels(service) {
 function FormSection({ title, children }) {
   return (
     <section className="space-y-3 border-t border-hairline border-zinc-200 pt-4 first:border-0 first:pt-0">
-      <h3 className="text-ui-body font-medium text-zinc-900">{title}</h3>
+      <h3 className="text-ui-body font-medium text-ink-primary">{title}</h3>
       {children}
     </section>
   );
@@ -269,8 +138,6 @@ function serviceFormValues(svc) {
   return {
     ...EMPTY_SVC,
     ...svc,
-    requires_certification: jsonForEdit(svc?.requires_certification),
-    default_equipment: jsonForEdit(svc?.default_equipment),
     default_products: jsonForEdit(svc?.default_products),
   };
 }
@@ -286,13 +153,12 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
   const [refused, setRefused] = useState(false);
   // While a write runs, nobody can say yet whose copy a newer one is.
   const outdated = refused || (unsaved && !saving && !isNew && svc.updated_at > version.current);
-  const [closeoutTouched, setCloseoutTouched] = useState(false);
   const [error, setError] = useState("");
   // The draft stays when the latest copy cannot be shown.
   const [latestFailed, setLatestFailed] = useState(false);
   const message = latestFailed ? LATEST_FAILED : outdated ? CHANGED_ELSEWHERE : error;
-  const set = (key, value) =>
-    setForm((current) => ({ ...current, [key]: value }));
+  useUnsavedLeaveGuard(unsaved, undefined, { samePageKeepsWork: staysOnCatalog });
+  const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   // The form follows the newest copy. Edits move onto it only when this pane's own write made it;
   // someone else's copy has to be loaded, and the edit typed again.
   useEffect(() => {
@@ -302,11 +168,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
     setSaved(latest);
     version.current = svc.updated_at;
   }, [isNew, saving, outdated, svc]);
-  // The server marks the closeout rules "manual" when one of them is sent.
-  const setCloseout = (key, value) => {
-    setCloseoutTouched(true);
-    set(key, value);
-  };
 
   const submit = async () => {
     if (!String(form.name || "").trim()) {
@@ -314,9 +175,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
       return;
     }
     const payload = isNew ? { ...form } : edits;
-    if (isNew) delete payload.closeout_requirements_source;
-    if (isNew && !closeoutTouched)
-      CLOSEOUT_REQUIREMENT_FIELDS.forEach((key) => delete payload[key]);
     setSaving(true);
     setError("");
     try {
@@ -369,24 +227,17 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
       ))}
     </Select>
   );
-  const choice = (key, label) => (
-    <Checkbox
-      id={fieldId(key)}
-      name={key}
-      label={label}
-      checked={!!form[key]}
-      onChange={(event) => set(key, event.target.checked)}
-    />
-  );
-  const closeoutChoice = (key, label) => (
-    <Checkbox
-      id={fieldId(key)}
-      name={key}
-      label={label}
-      checked={!!form[key]}
-      onChange={(event) => setCloseout(key, event.target.checked)}
-    />
-  );
+  // A choice that does not apply to this service is left out.
+  const choice = (key, label, hidden) =>
+    !hidden && (
+      <Checkbox
+        id={fieldId(key)}
+        name={key}
+        label={label}
+        checked={!!form[key]}
+        onChange={(event) => set(key, event.target.checked)}
+      />
+    );
 
   return (
     <div className="space-y-5">
@@ -402,7 +253,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
             })}
           </Field>
           <Field label="Short Name">{input("short_name")}</Field>
-          <Field label="Icon">{input("icon")}</Field>
           <Field label="Category">{select("category", CATEGORIES)}</Field>
           <Field label="Subcategory">{input("subcategory")}</Field>
           <Field label="Billing Type">
@@ -436,9 +286,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
           <Field label="Max Duration">
             {input("max_duration_minutes", "number")}
           </Field>
-          <Field label="Schedule Buffer">
-            {input("scheduling_buffer_minutes", "number")}
-          </Field>
         </div>
       </FormSection>
 
@@ -458,35 +305,22 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
           <Field label="Price Range Max">
             {input("price_range_max", "number")}
           </Field>
-          <Field label="Pricing Model Key">{input("pricing_model_key")}</Field>
           <Field label="Sort Order">{input("sort_order", "number")}</Field>
-          <Field label="Typical Materials Cost">
-            {input("typical_materials_cost", "number")}
-          </Field>
         </div>
-        <div className="grid grid-cols-1 gap-4">
-          {[
-            ["requires_certification", "Required Certifications (JSON)"],
-            ["default_equipment", "Default Equipment (JSON)"],
-            ["default_products", "Default Products (JSON)"],
-          ].map(([key, label]) => (
-            <Field key={key} label={label}>
-              <Textarea
-                id={fieldId(key)}
-                name={key}
-                rows={3}
-                value={form[key] || ""}
-                onChange={(event) => set(key, event.target.value)}
-                placeholder='["Example"]'
-              />
-            </Field>
-          ))}
-        </div>
+        <Field label="Default Products (JSON)">
+          <Textarea
+            id={fieldId("default_products")}
+            name="default_products"
+            rows={3}
+            value={form.default_products}
+            onChange={(event) => set("default_products", event.target.value)}
+            placeholder='["Example"]'
+          />
+        </Field>
       </FormSection>
 
       <FormSection title="Compliance & Skills">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Tax Service Key">{input("tax_service_key")}</Field>
           <Field label="License Category">{input("license_category")}</Field>
           <Field label="Min Tech Skill Level">
             {input("min_tech_skill_level", "number")}
@@ -504,13 +338,13 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
         </div>
         <div className="flex flex-wrap gap-x-5 gap-y-3">
           {choice("is_waveguard", "WaveGuard")}
-          {choice("is_taxable", "Taxable")}
           {choice("requires_license", "Requires License")}
           {choice("requires_follow_up", "Requires Follow-up")}
           {choice("customer_visible", "Customer Visible")}
           {choice("booking_enabled", "Booking Enabled")}
           {choice("public_quote_selectable", "Quote Form Selectable")}
-          {choice("is_active", "Active")}
+          {/* An archived service stays off: Restore is how it comes back on. */}
+          {choice("is_active", "Active", svc?.is_archived)}
         </div>
         {form.requires_follow_up && (
           <div className="max-w-sm">
@@ -521,43 +355,42 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
         )}
       </FormSection>
 
-      <FormSection title="Closeout Requirements">
-        <div className="flex flex-wrap gap-x-5 gap-y-3">
-          {closeoutChoice("requires_service_report", "Service report")}
-          {closeoutChoice(
-            "requires_application_log",
-            "Application/material log",
-          )}
-          {closeoutChoice("requires_customer_signature", "Customer signature")}
-          {closeoutChoice("requires_customer_notice", "Customer notice")}
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Required Photos">
-            <Input
-              id={fieldId("required_photo_count")}
-              name="required_photo_count"
-              type="number"
-              min="0"
-              step="1"
-              value={form.required_photo_count ?? 0}
-              onChange={(event) =>
-                setCloseout(
-                  "required_photo_count",
-                  event.target.value === "" ? 0 : Number(event.target.value),
-                )
-              }
-            />
-          </Field>
-          <Field label="Requirement Source">
-            <Input
-              id={fieldId("closeout_requirements_source")}
-              name="closeout_requirements_source"
-              value={form.closeout_requirements_source || "manual"}
-              readOnly
-            />
-          </Field>
-        </div>
-      </FormSection>
+      {!isNew && (
+        <FormSection title="Closeout Requirements">
+          <div className="flex flex-wrap gap-x-5 gap-y-3">
+            {choice("requires_service_report", "Service report")}
+            {choice("requires_application_log", "Application/material log")}
+            {choice("requires_customer_signature", "Customer signature")}
+            {choice("requires_customer_notice", "Customer notice")}
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Required Photos">
+              <Input
+                id={fieldId("required_photo_count")}
+                name="required_photo_count"
+                type="number"
+                min="0"
+                step="1"
+                value={form.required_photo_count}
+                onChange={(event) =>
+                  set(
+                    "required_photo_count",
+                    event.target.value === "" ? 0 : Number(event.target.value),
+                  )
+                }
+              />
+            </Field>
+            <Field label="Requirement Source">
+              <Input
+                id={fieldId("closeout_requirements_source")}
+                name="closeout_requirements_source"
+                value={form.closeout_requirements_source}
+                readOnly
+              />
+            </Field>
+          </div>
+        </FormSection>
+      )}
 
       <Field label="Description">
         <Textarea
@@ -601,137 +434,12 @@ function tabFromUrl(params) {
   return TABS.some((item) => item.key === tab) ? tab : "catalog";
 }
 
+// A move that stays on the Catalog tab keeps the open form: useOpenService asks about it, and
+// holds the service on screen until the answer.
+const staysOnCatalog = (url) => tabFromUrl(url.searchParams) === "catalog";
+
 function ownValue(record, key) {
   return Object.hasOwn(record, key) ? record[key] : null;
-}
-
-function RailItem({ label, count, active, onClick }) {
-  return (
-    <Button
-      variant="secondary"
-      onClick={onClick}
-      aria-pressed={active}
-      className="mb-1 flex min-h-11 w-full items-center justify-between gap-2 px-3 text-left text-ui-body font-medium u-focus-ring"
-    >
-      <span className="truncate">{label}</span>
-      <span className="u-nums shrink-0">
-        {count}
-      </span>
-    </Button>
-  );
-}
-
-function RailSection({ title, children }) {
-  return (
-    <section className="mb-3">
-      <h3 className="px-3 pb-2 pt-1 text-ui-caption font-medium text-ink-secondary">
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
-function ServiceListRow({ svc, selected, onSelect }) {
-  const summary = [
-    billingLabel(svc.billing_type),
-    frequencyLabel(svc.frequency),
-    priceLabel(svc),
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const opacity = svc.is_archived
-    ? "opacity-50"
-    : svc.is_active
-      ? ""
-      : "opacity-60";
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-pressed={selected}
-      className={
-        "flex min-h-[64px] w-full items-center gap-3 border-b border-hairline border-zinc-200 px-4 py-3 text-left u-focus-ring " +
-        (selected ? "bg-zinc-900 text-white " : "hover:bg-zinc-50 ") +
-        opacity
-      }
-    >
-      <span
-        className={
-          "h-2 w-2 shrink-0 rounded-full border " +
-          (selected ? "border-white " : "border-zinc-500 ") +
-          (svc.is_waveguard
-            ? selected
-              ? "bg-white"
-              : "bg-zinc-900"
-            : "bg-transparent")
-        }
-        aria-hidden
-      />
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 font-medium">
-          <span className="truncate">{cleanName(svc)}</span>
-          {svc.is_archived && (
-            <Badge className={selected ? "bg-zinc-700 text-white" : undefined}>
-              Archived
-            </Badge>
-          )}
-          {svc.is_waveguard && (
-            <Badge tone={selected ? "neutral" : "strong"}>WG</Badge>
-          )}
-        </div>
-        <div
-          className={
-            "mt-1 truncate text-ui-caption " +
-            (selected ? "text-zinc-200" : "text-ink-secondary")
-          }
-        >
-          {summary || "—"}
-        </div>
-      </div>
-    </button>
-  );
-}
-
-function ServiceRows({
-  loading,
-  services,
-  selectedId,
-  showNew,
-  onSelect,
-  renderDetail,
-}) {
-  if (loading && services.length === 0) {
-    return (
-      <div className="p-8 text-center text-ink-secondary">
-        Loading services…
-      </div>
-    );
-  }
-  if (services.length === 0) {
-    return (
-      <div className="p-8 text-center text-ink-secondary">
-        No services found
-      </div>
-    );
-  }
-  return services.map((service) => {
-    const row = (
-      <ServiceListRow
-        key={service.id}
-        svc={service}
-        selected={selectedId === service.id && !showNew}
-        onSelect={() => onSelect(service)}
-      />
-    );
-    if (!renderDetail) return row;
-    return (
-      <div key={service.id}>
-        {row}
-        {renderDetail(service)}
-      </div>
-    );
-  });
 }
 
 // One service's writes. Each names the copy the form stands on, and the form moves on to the copy it made.
@@ -739,17 +447,21 @@ function useServiceWrites(id, onWritten) {
   // updated_at of that copy. The server refuses a write made on an older one.
   const version = useRef(null);
   const write = async (data) => {
-    const row = await aFetch(`/admin/services/${id}`, {
+    assertWholeCents(data);
+    const row = await request(`/admin/services/${id}`, {
       method: "PUT",
       body: JSON.stringify({ ...data, expected_updated_at: version.current }),
     });
     version.current = row.updated_at;
     onWritten(row);
   };
-  const archive = () =>
-    aFetch(`/admin/services/${id}`, {
+  // A refusal says what still uses the service, when the server counted it.
+  const archive = (asked) =>
+    request(`/admin/services/${id}`, {
       method: "DELETE",
-      body: JSON.stringify({ expected_updated_at: version.current }),
+      body: JSON.stringify({ expected_updated_at: asked }),
+    }).catch((error) => {
+      throw Object.assign(error, { message: stillUsedBy(error.references) || error.message });
     });
   return { version, write, archive };
 }
@@ -773,15 +485,12 @@ function DetailPane({
   const [failure, setFailure] = useState(null);
   if (creating) {
     return (
-      <div className="h-full min-h-0 overflow-y-auto">
-        <div className="sticky top-0 z-[1] border-b border-hairline border-zinc-200 bg-white px-4 py-4 sm:px-6">
+      <div>
+        <div className="border-b border-hairline border-zinc-200 bg-white px-4 py-4 sm:px-6">
           <div className="text-ui-caption text-ink-secondary">New</div>
           <h2 className="m-0 mt-1 text-22 font-medium leading-[1.3] text-zinc-950">
             Add a service
           </h2>
-          <p className="m-0 mt-1 text-ui-body text-ink-secondary">
-            Define a new entry in the service catalog.
-          </p>
         </div>
         <div className="p-4 sm:p-6">
           <ServiceForm
@@ -792,20 +501,6 @@ function DetailPane({
             onCancel={onCancelNew}
             isNew
           />
-        </div>
-      </div>
-    );
-  }
-
-  if (!svc) {
-    return (
-      <div className="flex h-full min-h-[260px] flex-col items-center justify-center gap-2 p-8 text-center text-ink-secondary">
-        <Library size={32} strokeWidth={1.5} aria-hidden />
-        <div className="font-medium text-zinc-900">
-          Select a service to view details
-        </div>
-        <div className="text-ui-caption">
-          Or click <strong>+ Add Service</strong>to create one.
         </div>
       </div>
     );
@@ -868,7 +563,7 @@ function DetailPane({
       visible: Boolean(svc.description),
       content: (
         <section key="description">
-          <h3 className="mb-1 text-ui-body font-medium text-zinc-900">
+          <h3 className="mb-1 text-ui-body font-medium text-ink-primary">
             Description
           </h3>
           <p className="m-0 text-ui-body text-zinc-800">{svc.description}</p>
@@ -880,7 +575,7 @@ function DetailPane({
       visible: products.length > 0,
       content: (
         <section key="products">
-          <h3 className="mb-2 text-ui-body font-medium text-zinc-900">
+          <h3 className="mb-2 text-ui-body font-medium text-ink-primary">
             Default Products
           </h3>
           <div className="flex flex-wrap gap-2">
@@ -896,7 +591,7 @@ function DetailPane({
       visible: closeoutRequirements.length > 0,
       content: (
         <section key="closeout">
-          <h3 className="mb-2 text-ui-body font-medium text-zinc-900">
+          <h3 className="mb-2 text-ui-body font-medium text-ink-primary">
             Closeout Requirements
           </h3>
           <div className="flex flex-wrap gap-2">
@@ -930,9 +625,16 @@ function DetailPane({
   ].filter((section) => section.visible);
 
   const handleDelete = async () => {
+    // The question is about the copy on screen now: a newer one arriving behind it is refused, not archived.
+    const asked = version.current;
     const question = `Archive "${cleanName(svc)}"?\n\nThis removes it from the active service catalog. The archive will be blocked if this service is still referenced by live schedules, packages, add-ons, or discount rules.`;
     if (!(await confirm(question, { confirmLabel: "Archive" }))) return;
-    sendFromPane(archive, onDeleted, "Archive failed", "record");
+    sendFromPane(() => archive(asked), leaveArchived, "Archive failed", "record");
+  };
+  // The archive was the answer about unsaved edits. The form starts clean, so leaving asks nothing.
+  const leaveArchived = () => {
+    flushSync(() => setFormKey((key) => key + 1));
+    onDeleted();
   };
 
   // Once the latest copy is here, the form starts again from it.
@@ -956,8 +658,8 @@ function DetailPane({
     sendFromPane(() => write({ is_archived: false, is_active: true }), () => onUpdated("Restored"), "Restore failed", "record");
 
   return (
-    <div className="h-full min-h-0 overflow-y-auto" key={svc.id}>
-      <div className="sticky top-0 z-[1] border-b border-hairline border-zinc-200 bg-white px-4 py-4 sm:px-6">
+    <div>
+      <div className="border-b border-hairline border-zinc-200 bg-white px-4 py-4 sm:px-6">
         <div className="text-ui-caption text-ink-secondary">
           {[categoryLabel(svc.category), svc.subcategory]
             .filter(Boolean)
@@ -973,6 +675,7 @@ function DetailPane({
           ) : (
             <Button
               variant="secondary"
+              aria-pressed={!!svc.is_active}
               onClick={handleToggleActive}
               title="Toggle active status"
             >
@@ -980,7 +683,7 @@ function DetailPane({
             </Button>
           )}
         </div>
-        <div className="u-nums mt-3 text-ui-body font-medium text-zinc-900">
+        <div className="u-nums mt-3 text-ui-body font-medium text-ink-primary">
           {headlineFacts}
         </div>
         {failure?.place === "status" && <ActionFeedback error className="mt-2">{failure.text}</ActionFeedback>}
@@ -1004,13 +707,9 @@ function DetailPane({
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
           {failure?.place === "record" && <ActionFeedback error className="mb-3">{failure.text}</ActionFeedback>}
           {svc.is_archived ? (
-            <Button variant="secondary" onClick={handleRestore}>
-              Restore service
-            </Button>
+            <Button onClick={handleRestore}>Restore service</Button>
           ) : (
-            <Button variant="danger" onClick={handleDelete}>
-              Archive service
-            </Button>
+            <Button variant="ghost" onClick={handleDelete}>Archive service</Button>
           )}
         </div>
       </div>
@@ -1019,44 +718,7 @@ function DetailPane({
   );
 }
 
-function CompactCategoryChips({ counts, selectedView, onChange }) {
-  const items = [
-    { key: "all", label: "All", count: counts.all },
-    ...CATEGORIES.filter((category) => counts.byCategory[category.value]).map(
-      (category) => ({
-        key: "category:" + category.value,
-        label: category.label,
-        count: counts.byCategory[category.value],
-      }),
-    ),
-    { key: "view:waveguard", label: "WaveGuard", count: counts.waveguard },
-    { key: "view:recurring", label: "Recurring", count: counts.recurring },
-    { key: "view:onetime", label: "One-Time", count: counts.onetime },
-    ...(counts.inactive > 0
-      ? [{ key: "view:inactive", label: "Inactive", count: counts.inactive }]
-      : []),
-    ...(counts.archived > 0
-      ? [{ key: "view:archived", label: "Archived", count: counts.archived }]
-      : []),
-  ];
-  return (
-    <div className="flex gap-2 overflow-x-auto pb-3">
-      {items.map((item) => (
-        <Button
-          key={item.key}
-          variant="secondary" aria-pressed={selectedView === item.key}
-          className="shrink-0"
-          onClick={() => onChange(item.key)}
-        >
-          {item.label}{" "}
-          <span className="u-nums ml-1 opacity-70">{item.count}</span>
-        </Button>
-      ))}
-    </div>
-  );
-}
-
-function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog, onSecondaryNav }) {
+function ServiceSecondaryPanes({ tab }) {
   const TreatmentScreen = ownValue(TREATMENT_SCREENS, tab);
   if (TreatmentScreen) {
     return (
@@ -1065,146 +727,46 @@ function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog, o
       </Suspense>
     );
   }
-  if (isMobile) {
-    return (
-      <MobileServiceLibrary
-        initialView={tab === "discounts" ? "discounts" : "services"}
-        resetToken={catalogReset}
-        onBackToCatalog={onBackToCatalog}
-        onSecondaryNav={onSecondaryNav}
-      />
-    );
-  }
-  return tab === "discounts" ? <DiscountsSection /> : null;
+  return null;
 }
 
 export default function ServiceLibraryPage() {
-  const isMobile = useIsMobile(768);
-  const [selectedView, setSelectedView] = useState("all");
-  const [selectedId, setSelectedId] = useState(null);
-  const [secondary, setSecondary] = useState(null);
-  const [search, setSearch] = useState("");
-  const [showNew, setShowNew] = useState(false);
-  // While a service saves, is made or is archived, nothing else in the catalog can be tapped, so its
-  // answer always finds the same service and form.
-  const [saving, setSaving] = useState(false);
-  const [catalogReset, setCatalogReset] = useState(0);
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromUrl(searchParams);
-  const [isTablet, setIsTablet] = useState(
-    () => typeof window !== "undefined" && window.innerWidth < 1280,
-  );
+  const opened = useOpenService();
+  const openedDiscount = useOpenService("discount");
+  // A write locks the whole section, the tabs and Add Service included: its answer finds the screen it left.
+  const [saving, setSaving] = useState(false);
 
   useRenderedTabBeacon("/admin/service-library", tab, [searchParams]);
-
-  useEffect(() => {
-    const onResize = () => setIsTablet(window.innerWidth < 1280);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
-  const setTab = useCallback(
-    (nextTab) => {
-      const next = new URLSearchParams(searchParams);
-      next.delete("protocolTab");
-      if (nextTab === "catalog") {
-        next.delete("tab");
-        setCatalogReset((count) => count + 1);
-      } else {
-        next.set("tab", nextTab);
-      }
-      setSearchParams(next, { replace: true });
-    },
-    [searchParams, setSearchParams],
-  );
+  const setTab = (nextTab) => {
+    if (saving) return;
+    // The tab that shows already. Catalog or Discounts, tapped beside its open record, is that record's Back.
+    if (nextTab === tab) {
+      const shown = tab === "discounts" ? openedDiscount : opened;
+      if (shown.openId) shown.close();
+      return;
+    }
+    // Unsaved edits to the open service are asked about before another tab takes its place.
+    if (!confirmLeaveIfGuarded()) return;
+    const next = new URLSearchParams(searchParams);
+    for (const key of ["tab", "protocolTab", "service", "discount"]) next.delete(key);
+    if (nextTab !== "catalog") next.set("tab", nextTab);
+    setSearchParams(next, { replace: true });
+  };
 
   const showToast = (message) => {
     clearTimeout(toastTimer.current);
     setToast(message);
     toastTimer.current = setTimeout(() => setToast(""), 3000);
   };
-
-  const isDesktopCatalog = !isMobile && tab === "catalog";
-  const {
-    records: services,
-    loading,
-    error: loadError,
-    reload: loadServices,
-    showSaved: showSavedService,
-  } = useRecords(fetchCatalog, isDesktopCatalog);
-
-  const activeServices = services.filter(isActiveCatalogService);
-  const counts = {
-    all: activeServices.length,
-    waveguard: activeServices.filter((service) => service.is_waveguard).length,
-    recurring: activeServices.filter(
-      (service) => service.billing_type === "recurring",
-    ).length,
-    onetime: activeServices.filter(
-      (service) => service.billing_type === "one_time",
-    ).length,
-    inactive: services.filter(SERVICE_VIEW_PREDICATES["view:inactive"]).length,
-    archived: services.filter(SERVICE_VIEW_PREDICATES["view:archived"]).length,
-    byCategory: activeServices.reduce((byCategory, service) => {
-      const category = service.category || "other";
-      byCategory[category] = (byCategory[category] || 0) + 1;
-      return byCategory;
-    }, {}),
-  };
-
-  const viewPredicate = ownValue(SERVICE_VIEW_PREDICATES, selectedView) || (() => true);
-  const selectedSvc = services.find((service) => service.id === selectedId);
-  const found = filterAndRankServices(services.filter(viewPredicate), search, {
-    includeDescription: true,
-  });
-  // On a tablet the form opens inside the list, so the open service stays in it until it is closed.
-  const foundAndOpen = [...new Set([...found, selectedSvc])].filter(Boolean);
-  const {
-    actions: secondaryActions,
-  } = secondary ?? {};
-  const handleCreate = async (data) => {
-    const created = await aFetch("/admin/services", {
-      method: "POST",
-      body: JSON.stringify(data),
-    });
-    setShowNew(false);
-    if (created?.id) setSelectedId(created.id);
-    showToast("Service created");
-    loadServices();
-  };
-  const handleUpdated = (message = "Saved") => {
-    if (message === "Restored") setSelectedView("all");
-    loadServices();
-    showToast(message);
-  };
-  // Only the open service is put back, and only when the answer has it: else its form keeps the draft.
-  const handleLoadLatest = async () => {
-    const rows = await fetchCatalog();
-    showSavedService(rows.find((service) => service.id === selectedId));
-    showToast("Latest values loaded");
-  };
-  const handleDeleted = () => {
-    setSelectedId(null);
-    loadServices();
-    showToast("Archived");
-  };
-
-  const selectView = (value) => {
-    setSelectedView(value);
-    setSelectedId(null);
-  };
-  const headerAction = isDesktopCatalog && {
-    label: "Add Service",
-    icon: Plus,
-    disabled: saving,
-    onClick: () => {
-      setShowNew(true);
-      setSelectedId(null);
-    },
-  };
+  // A list has the one way to add a service or a discount. An open record has Back.
+  const [addLabel, list] = { catalog: ["Add Service", opened], discounts: ["Add Discount", openedDiscount] }[tab] ?? [];
+  const headerAction = list && !list.openId && { label: addLabel, icon: Plus, onClick: () => list.open(NEW), disabled: saving };
 
   return (
     <UiSurface
@@ -1219,7 +781,6 @@ export default function ServiceLibraryPage() {
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Services section"
-        actions={secondaryActions}
         action={headerAction}
       />
 
@@ -1228,195 +789,10 @@ export default function ServiceLibraryPage() {
           {toast}
         </ActionFeedback>
       )}
-      {isDesktopCatalog && loadError && (
-        <Card className="mb-3">
-          <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <ActionFeedback error className="flex-1">
-              Service catalog unavailable: {loadError}
-            </ActionFeedback>
-            <Button variant="secondary" loading={loading} onClick={loadServices}>
-              Retry
-            </Button>
-          </CardBody>
-        </Card>
-      )}
 
-      <ServiceSecondaryPanes
-        isMobile={isMobile} tab={tab} catalogReset={catalogReset}
-        onBackToCatalog={() => setTab("catalog")} onSecondaryNav={setSecondary}
-      />
-
-      {isDesktopCatalog && (
-        <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
-        {isTablet ? (
-          <div className="space-y-3">
-            <CompactCategoryChips
-              counts={counts}
-              selectedView={selectedView}
-              onChange={selectView}
-            />
-            <Card>
-              <CardBody>
-                <SearchInput
-                  aria-label="Search services"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-              </CardBody>
-            </Card>
-            {showNew && (
-              <Card>
-                <DetailPane
-                  creating saving={saving} setSaving={setSaving}
-                  onSaveNew={handleCreate}
-                  onCancelNew={() => setShowNew(false)}
-                />
-              </Card>
-            )}
-            <Card className="overflow-hidden">
-              <ServiceRows
-                loading={loading}
-                services={foundAndOpen}
-                selectedId={selectedId}
-                showNew={showNew}
-                onSelect={(service) => {
-                  const open = selectedId === service.id;
-                  setSelectedId(open ? null : service.id);
-                  setShowNew(false);
-                }}
-                renderDetail={(service) =>
-                  selectedId === service.id ? (
-                    <div className="border-b border-hairline border-zinc-200 bg-zinc-50">
-                      <DetailPane
-                        svc={service} saving={saving} setSaving={setSaving}
-                        onWritten={showSavedService}
-                        onUpdated={handleUpdated}
-                        onLoadLatest={handleLoadLatest}
-                        onDeleted={handleDeleted}
-                      />
-                    </div>
-                  ) : null
-                }
-              />
-            </Card>
-          </div>
-        ) : (
-          <Card
-            className="grid min-h-[420px] grid-cols-[210px_360px_minmax(0,1fr)] overflow-hidden"
-            style={{
-              height: "clamp(420px, calc(100dvh - 240px), 760px)",
-            }}
-          >
-            <aside
-              className="min-h-0 overflow-y-auto border-r border-hairline border-zinc-200 bg-zinc-50 p-2"
-              aria-label="Service catalog filters"
-            >
-              <RailSection title="Catalog">
-                <RailItem
-                  label="All Services"
-                  count={counts.all}
-                  active={selectedView === "all"}
-                  onClick={() => selectView("all")}
-                />
-              </RailSection>
-              <RailSection title="Categories">
-                {CATEGORIES.filter(
-                  (category) => counts.byCategory[category.value],
-                ).map((category) => (
-                  <RailItem
-                    key={category.value}
-                    label={category.label}
-                    count={counts.byCategory[category.value] || 0}
-                    active={selectedView === "category:" + category.value}
-                    onClick={() => selectView("category:" + category.value)}
-                  />
-                ))}
-              </RailSection>
-              <RailSection title="Saved Views">
-                <RailItem
-                  label="WaveGuard"
-                  count={counts.waveguard}
-                  active={selectedView === "view:waveguard"}
-                  onClick={() => selectView("view:waveguard")}
-                />
-                <RailItem
-                  label="Recurring"
-                  count={counts.recurring}
-                  active={selectedView === "view:recurring"}
-                  onClick={() => selectView("view:recurring")}
-                />
-                <RailItem
-                  label="One-Time"
-                  count={counts.onetime}
-                  active={selectedView === "view:onetime"}
-                  onClick={() => selectView("view:onetime")}
-                />
-                {counts.inactive > 0 && (
-                  <RailItem
-                    label="Inactive"
-                    count={counts.inactive}
-                    active={selectedView === "view:inactive"}
-                    onClick={() => selectView("view:inactive")}
-                  />
-                )}
-                {counts.archived > 0 && (
-                  <RailItem
-                    label="Archived"
-                    count={counts.archived}
-                    active={selectedView === "view:archived"}
-                    onClick={() => selectView("view:archived")}
-                  />
-                )}
-              </RailSection>
-            </aside>
-            <section
-              className="flex min-h-0 min-w-0 flex-col border-r border-hairline border-zinc-200"
-              aria-label="Services"
-            >
-              <div className="border-b border-hairline border-zinc-200 p-3">
-                <SearchInput
-                  aria-label="Search services"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                />
-                <div className="u-nums mt-2 text-ui-caption text-ink-secondary">
-                  {found.length}{" "}
-                  {found.length === 1 ? "service" : "services"}
-                </div>
-              </div>
-              <div className="min-h-0 flex-1 overflow-y-auto">
-                <ServiceRows
-                  loading={loading}
-                  services={found}
-                  selectedId={selectedId}
-                  showNew={showNew}
-                  onSelect={(service) => {
-                    setSelectedId(service.id);
-                    setShowNew(false);
-                  }}
-                />
-              </div>
-            </section>
-            <section
-              className="min-h-0 min-w-0 bg-white"
-              aria-label="Service details"
-            >
-              <DetailPane
-                key={selectedId} saving={saving} setSaving={setSaving}
-                svc={showNew ? null : selectedSvc}
-                creating={showNew}
-                onSaveNew={handleCreate}
-                onCancelNew={() => setShowNew(false)}
-                onWritten={showSavedService}
-                onUpdated={handleUpdated}
-                onLoadLatest={handleLoadLatest}
-                onDeleted={handleDeleted}
-              />
-            </section>
-          </Card>
-        )}
-        </fieldset>
-      )}
+      <ServiceSecondaryPanes tab={tab} />
+      {tab === "catalog" && <CatalogTab opened={opened} saving={saving} setSaving={setSaving} onNotice={showToast} DetailPane={DetailPane} />}
+      {tab === "discounts" && <DiscountsSection opened={openedDiscount} saving={saving} setSaving={setSaving} onNotice={showToast} />}
     </UiSurface>
   );
 }

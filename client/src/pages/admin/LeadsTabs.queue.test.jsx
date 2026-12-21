@@ -518,6 +518,22 @@ describe('Actions on an open lead', () => {
     expect(link).toBeEnabled();
   });
 
+  it('cancels an open call when the lead refresh replaces its phone', async () => {
+    const timers = vi.spyOn(window, 'setInterval');
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'QA Prospect' }));
+    fireEvent.click(within(await actionRow()).getByRole('button', { name: 'Call' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(dialog).toHaveTextContent(lead.phone);
+    const refresh = () => timers.mock.calls.filter(([, ms]) => ms === 10_000).at(-1)[0]();
+    await act(async () => { refresh(); });
+    expect(dialog).toBeVisible();
+    serveLead({ phone: '+15555550122' });
+    await act(async () => { refresh(); });
+    expect(dialog).not.toBeInTheDocument();
+    expect(calls.some(({ path }) => path.endsWith('/communications/call'))).toBe(false);
+  });
+
   it('keeps the consultation link ready through the 10-second refresh', async () => {
     const timers = vi.spyOn(window, 'setInterval');
     serveLead({}, { consultationLinksEnabled: true });

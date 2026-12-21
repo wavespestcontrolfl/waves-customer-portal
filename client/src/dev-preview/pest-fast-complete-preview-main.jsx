@@ -69,7 +69,6 @@ const EXACT_PREVIEW_ROUTES = {
     visitFollowupComposerEnabled: true,
     reviewComposerEnabled: true,
     aiRewriteEnabled: true,
-    composerHasEmail: true,
     composerServiceName: 'Quarterly Pest Control Service',
     composerFirstName: 'Ronni',
     composerTechName: 'Adam',

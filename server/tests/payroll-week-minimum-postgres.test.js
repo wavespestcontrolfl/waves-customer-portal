@@ -372,6 +372,41 @@ postgres('payroll minimum paid week', () => {
     expect(created.status === 201 ? created.body.run.checks : []).toEqual([]);
   });
 
+  it('a full storm-closure week approved through timesheet-approval (allowZeroHours + notes) pays the full 40-hour minimum and skips techs without a floor', async () => {
+    const timesheetApproval = require('../services/timesheet-approval');
+    const guaranteed = await tech('Sample StormTech', { pay_rate: '23.00' });
+    const hourlyOnly = await tech('Sample NoFloor', { minimum: null, pay_rate: '23.00' });
+    const unpaidAllWeek = await tech('Sample UnpaidWeek', { pay_rate: '23.00' });
+
+    // Normal approval rejects a 0-entry week (404), and allowZeroHours requires explicit closure notes (400).
+    const detail = await timesheetApproval.getWeekDetail(guaranteed, W1);
+    await expect(timesheetApproval.approveWeek({
+      technicianId: guaranteed, weekStart: W1, adminId: ADMIN_ID, reviewToken: detail.reviewToken, settleBell: false,
+    })).rejects.toMatchObject({ statusCode: 404 });
+    await expect(timesheetApproval.approveWeek({
+      technicianId: guaranteed, weekStart: W1, adminId: ADMIN_ID, reviewToken: detail.reviewToken, allowZeroHours: true, notes: '   ', settleBell: false,
+    })).rejects.toMatchObject({ statusCode: 400 });
+
+    // Owner explicitly approves each 0-hour storm-closure week through the real approval service.
+    for (const id of [guaranteed, hourlyOnly, unpaidAllWeek]) {
+      const week = await timesheetApproval.getWeekDetail(id, W1);
+      await timesheetApproval.approveWeek({
+        technicianId: id, weekStart: W1, adminId: ADMIN_ID, notes: 'Hurricane closure',
+        reviewToken: week.reviewToken, allowZeroHours: true, settleBell: false,
+      });
+    }
+    for (let d = 0; d < 4; d += 1) await offDay(unpaidAllWeek, addDays(W1, d), 10, 'unpaid');
+
+    const created = (await draft(W1)).body.run;
+    expect(created.checks).toHaveLength(1);
+    expect(byName(created, 'Sample StormTech')).toMatchObject({
+      regularHours: '0.00', overtimeHours: '0.00', minimumWeekHours: '40.00',
+      regularPayCents: 0, minimumWeekPayCents: 92000, grossCents: 92000,
+    });
+    expect(byName(created, 'Sample NoFloor')).toBeUndefined();
+    expect(byName(created, 'Sample UnpaidWeek')).toBeUndefined();
+  });
+
   it('the setting: owner account only, 0 to 40 hours, each change applies from the week it is saved in, and audited', async () => {
     const id = await tech('Sample Alpha', { minimum: null });
     await worked(id, W1, 30);

@@ -210,10 +210,21 @@ async function loadCoveringOvernightShifts(trx, technicianId, start, entries) {
     .orderBy('clock_in');
 }
 
-function assertEntriesReadyForWeeklyReview(entries, action, { coveringShifts = [] } = {}) {
+function assertEmptyWeekAllowed(action, allowZeroHours, notes) {
+  if (allowZeroHours && action === 'approval') {
+    if (!String(notes || '').trim()) {
+      throw approvalHttpError(400, 'Approval notes are required to approve a zero-hour closure week.');
+    }
+    return;
+  }
+  throw approvalHttpError(404, 'No time entries exist for that week.');
+}
+
+function assertEntriesReadyForWeeklyReview(entries, action, { coveringShifts = [], allowZeroHours = false, notes = '' } = {}) {
   const actionVerb = action === 'approval' ? 'approving' : action;
   if (!entries.length) {
-    throw approvalHttpError(404, 'No time entries exist for that week.');
+    assertEmptyWeekAllowed(action, allowZeroHours, notes);
+    return;
   }
   if (entries.some(entry => entry.status === 'active')) {
     throw approvalHttpError(409, `End every active timer before ${actionVerb} the week.`);
@@ -569,11 +580,33 @@ async function getWeekDetail(technicianId, weekStart) {
   };
 }
 
+function assertEntryApprovalStates(entries) {
+  if (entries.some(entry => normalizedEntryApprovalStatus(entry) === 'disputed')) {
+    throw approvalHttpError(409, 'Resolve every disputed entry before approving the week.');
+  }
+  if (entries.some(entry => !['pending', 'approved'].includes(normalizedEntryApprovalStatus(entry)))) {
+    throw approvalHttpError(409, 'Week contains an entry with an invalid approval state.');
+  }
+}
+
+async function approveWeekChildren(trx, { entries, dailies, adminId, notes, now }) {
+  if (entries.length) {
+    await trx('time_entries').whereIn('id', entries.map(entry => entry.id)).update({
+      approval_status: 'approved', approved_by: adminId || null, approved_at: now, approval_notes: notes || null, updated_at: now,
+    });
+  }
+  if (dailies.length) {
+    await trx('time_entry_daily_summary').whereIn('id', dailies.map(daily => daily.id)).update({
+      status: 'approved', approved_by: adminId || null, approved_at: now, updated_at: now,
+    });
+  }
+}
+
 /**
  * Approve the full week for a tech. Locks every non-voided entry in the window,
  * flips the daily and weekly summary status, stamps approved_by/at.
  */
-async function approveWeek({ technicianId, weekStart, adminId, notes, reviewToken, settleBell = true }) {
+async function approveWeek({ technicianId, weekStart, adminId, notes, reviewToken, allowZeroHours = false, settleBell = true }) {
   const { start, end } = validateApprovalWeek(weekStart);
   if (!reviewToken || typeof reviewToken !== 'string') {
     throw approvalHttpError(400, 'reviewToken is required; reload the week before approval.');
@@ -595,13 +628,8 @@ async function approveWeek({ technicianId, weekStart, adminId, notes, reviewToke
       .orderBy('id')
       .forUpdate();
     const coveringShifts = await loadCoveringOvernightShifts(trx, technicianId, start, entries);
-    assertEntriesReadyForWeeklyReview(entries, 'approval', { coveringShifts });
-    if (entries.some(entry => normalizedEntryApprovalStatus(entry) === 'disputed')) {
-      throw approvalHttpError(409, 'Resolve every disputed entry before approving the week.');
-    }
-    if (entries.some(entry => !['pending', 'approved'].includes(normalizedEntryApprovalStatus(entry)))) {
-      throw approvalHttpError(409, 'Week contains an entry with an invalid approval state.');
-    }
+    assertEntriesReadyForWeeklyReview(entries, 'approval', { coveringShifts, allowZeroHours, notes });
+    assertEntryApprovalStates(entries);
 
     let dailies = await trx('time_entry_daily_summary')
       .where({ technician_id: technicianId })
@@ -630,7 +658,7 @@ async function approveWeek({ technicianId, weekStart, adminId, notes, reviewToke
       .where('work_date', '<=', end)
       .orderBy('work_date')
       .forUpdate();
-    if (!dailies.length) {
+    if (!dailies.length && !(allowZeroHours && !entries.length)) {
       throw approvalHttpError(404, 'No daily summaries exist for that week.');
     }
     if (dailies.some(daily => !['pending', 'approved'].includes(daily.status))) {
@@ -690,24 +718,7 @@ async function approveWeek({ technicianId, weekStart, adminId, notes, reviewToke
       );
     }
 
-    await trx('time_entries')
-      .whereIn('id', entries.map(entry => entry.id))
-      .update({
-        approval_status: 'approved',
-        approved_by: adminId || null,
-        approved_at: now,
-        approval_notes: notes || null,
-        updated_at: now,
-      });
-
-    await trx('time_entry_daily_summary')
-      .whereIn('id', dailies.map(daily => daily.id))
-      .update({
-        status: 'approved',
-        approved_by: adminId || null,
-        approved_at: now,
-        updated_at: now,
-      });
+    await approveWeekChildren(trx, { entries, dailies, adminId, notes, now });
 
     const [approvedWeekly] = await trx('time_weekly_summary')
       .where({ id: weekly.id, status: 'pending' })

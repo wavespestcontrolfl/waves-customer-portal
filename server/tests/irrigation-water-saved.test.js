@@ -379,4 +379,12 @@ describe('end to end — sweep inputs, the email note, replay and the app card',
     expect(Object.keys(replay.decisionInputs)).not.toContain('waterSaved');
     expect(replay.payload.plan_note).not.toMatch(/gallons/);
   });
+
+  test('unrestricted mode never caps water-saved calculations to a 7-day order or marks savedDaysExceedOrder', () => {
+    process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+    const decision = decideFor(customer);
+    expect(decision.weekPlan.action).toBe('hold');
+    expect(decision.decisionInputs.waterSaved).toMatchObject({ runsPerWeek: 2, gallonsPerRun: 1550, gallonsPerWeek: 3100 });
+    expect(decision.decisionInputs.waterSaved.savedDaysExceedOrder).toBeUndefined();
+  });
 });

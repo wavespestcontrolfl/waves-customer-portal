@@ -7,7 +7,7 @@
 // figure, and the timesheet has no control to set or clear No lunch.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
 import { DashboardTab } from "./staff/DashboardTab";
@@ -99,6 +99,26 @@ describe("timesheet tab", () => {
     await waitFor(() => expect(screen.getByText("Field Tech")).toBeInTheDocument());
   };
 
+  // Phone first: up to 1100px each tech's week is a card, and each day names its date.
+  it("labels each day of a tech's week with its date, so a phone card names it", async () => {
+    stubTimesheet({ rows: [day({ status: "pending" })] });
+    await mount();
+    const table = screen.getByRole("table", { name: "Timesheet, Oct 26 to Nov 1, 2026" });
+    expect(table.parentElement.classList.contains("ui-records-table")).toBe(true);
+    const labels = Array.from(table.querySelectorAll("tbody tr")[0].querySelectorAll("td")).map((cell) => cell.getAttribute("data-label"));
+    expect(labels).toEqual([null, "Mon, Oct 26", "Tue, Oct 27", "Wed, Oct 28", "Thu, Oct 29", "Fri, Oct 30", "Sat, Oct 31", "Sun, Nov 1", "Total", "OT", "Status"]);
+    expect(within(table).getByText("Pending")).toBeInTheDocument();
+  });
+
+  // Owner 2026-12-20: short button words, and a row of buttons never drops to a second row.
+  it("keeps the two week actions short and on one swipe row", async () => {
+    stubTimesheet({ rows: [] });
+    await mount();
+    const row = screen.getByRole("button", { name: "Approve week" }).parentElement;
+    expect(row.classList.contains("u-scroll-strip")).toBe(true);
+    expect(Array.from(row.querySelectorAll("button")).map((button) => button.textContent)).toEqual(["Approve week", "Export CSV"]);
+  });
+
   it("shows the paid hours of a stored lunch, and a no lunch marker", async () => {
     stubTimesheet({
       rows: [
@@ -122,7 +142,7 @@ describe("timesheet tab", () => {
     expect(screen.getByText("Total")).toBeInTheDocument();
     expect(screen.queryByText(/lunch/)).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByText("10.5")[0]);
-    await waitFor(() => expect(screen.getByText("Entries for 2026-10-26")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Entries for Mon, Oct 26")).toBeInTheDocument());
     expect(screen.queryByTestId("day-lunch-panel")).not.toBeInTheDocument();
   });
 
@@ -138,10 +158,10 @@ describe("timesheet tab", () => {
     button.focus();
     expect(button).toHaveFocus();
     fireEvent.click(button);
-    expect(await screen.findByText("Entries for 2026-10-26")).toBeInTheDocument();
+    expect(await screen.findByText("Entries for Mon, Oct 26")).toBeInTheDocument();
     expect(button).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(button);
-    expect(screen.queryByText("Entries for 2026-10-26")).not.toBeInTheDocument();
+    expect(screen.queryByText("Entries for Mon, Oct 26")).not.toBeInTheDocument();
     expect(button).toHaveAttribute("aria-expanded", "false");
   });
 
@@ -152,7 +172,7 @@ describe("timesheet tab", () => {
     });
     await mount();
     fireEvent.click(screen.getAllByText("10.0")[0]);
-    await waitFor(() => expect(screen.getByText("Entries for 2026-10-26")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Entries for Mon, Oct 26")).toBeInTheDocument());
     expect(screen.queryByTestId("day-lunch-panel")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /no lunch/i })).not.toBeInTheDocument();
     expect(calls.some(([u]) => u.includes("/no-lunch"))).toBe(false);

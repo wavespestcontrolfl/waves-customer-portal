@@ -150,9 +150,9 @@ export default function DashboardPageV2() {
 
       {/* Alerts stay the first dashboard content, even with AI charts pinned. */}
       {sectionVisible("today") && (
-        <TodaySection alerts={alerts?.alerts ?? null} alertsStale={!!errors.alerts}
-          alertFailures={alerts?.failures} alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
-          buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi}
+        <TodaySection alerts={alerts?.alerts ?? null} alertFailures={alerts?.failures}
+          alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
+          buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
 
@@ -167,7 +167,6 @@ export default function DashboardPageV2() {
           </Suspense>
         </div>
       )}
-
 
       {hasMetricErrors && !rateLimited && (
         <ActionFeedback error onRetry={retryFeed} className="mb-4">
@@ -226,7 +225,6 @@ export default function DashboardPageV2() {
           cohort={cohort}
           reviewTrend={reviewTrend}
           reportEngagement={reportEngagement}
-          isMobile={isMobile}
           {...kpiStripProps}
         />
       )}
@@ -240,7 +238,6 @@ export default function DashboardPageV2() {
           buyerView={buyerView}
           cashForecast={cashForecast}
           cashForecastForbidden={isForbiddenError(errors.cashForecast)}
-          isMobile={isMobile}
           {...kpiStripProps}
         />
       )}

@@ -102,6 +102,7 @@ import ActionSlider from "./ActionSlider";
 import CallBridgeLink, { callViaBridge } from "./CallBridgeLink";
 import CustomerRequestsPanel from "./CustomerRequestsPanel";
 import CustomerMovingCardV2 from "./CustomerMovingCardV2";
+import { useProfileCallApproval } from "./showAdminDialog";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "./CustomerGeocodeReviewPanel";
 import CustomerPropertiesPanelV2 from "./CustomerPropertiesPanelV2";
@@ -3596,12 +3597,12 @@ function AccountCreditPanelV2({ customerId, customerName, canEdit = false, onCha
       setDirection("add");
       setFundKind("prepayment");
       setMethod("cash");
-      load();
-      if (onChanged) onChanged();
+      if (onChanged) onChanged(); // the record's after-save refresh: success only
     } catch (e) {
       setErr(e.message || "Failed to update credit");
     } finally {
       setSaving(false);
+      load(); // after a refusal too: a repeat save then shows the credit it booked
     }
   };
 
@@ -4317,7 +4318,7 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
           </div>
         )}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="max-md:portrait:pb-[140px]">
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
@@ -4766,7 +4767,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
           </div>
         )}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="max-md:portrait:pb-[140px]">
           <Button variant="ghost" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
@@ -4928,7 +4929,7 @@ export function CancelSignupModal({ customer, onClose, onDone }) {
           <div className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{runErr}</div>
           )}
       </DialogBody>
-      <DialogFooter>
+      <DialogFooter className="max-md:portrait:pb-[140px]">
         <Button variant="ghost" onClick={onClose} disabled={running}>
             {result ? "Close" : "Close without cancelling"}
           </Button>
@@ -5159,7 +5160,7 @@ export function RefundPaymentModal({ customer, payment, onClose, onDone }) {
             </div>
           )}
       </DialogBody>
-      <DialogFooter>
+      <DialogFooter className="max-md:portrait:pb-[140px]">
         <Button variant="ghost" onClick={onClose} disabled={running}>
             {done ? "Close" : "Cancel"}
           </Button>
@@ -7889,7 +7890,7 @@ function CustomerProfileEditor({
             </div>
           )}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="max-md:portrait:pb-[140px]">
               <Button
             variant="ghost"
                 onClick={() => setEditOpen(false)}
@@ -8260,7 +8261,7 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
               {field.key === "apEmail" && (
                 <div className="text-14 text-ink-secondary mb-2">
                   Without an email, invoices to this payer can’t be delivered
-                  until one is added in Finance → Payers.
+                  until one is added in Money → Payers.
                 </div>
               )}
             </div>
@@ -10038,9 +10039,9 @@ export default function Customer360ProfileV2({
     setProfileReloadKey,
     setData,
     profileCustomerId,
-    profileVersion,
-    profileActionErr,
+    profileVersion, profileActionErr,
   } = useCustomerProfileRecord({ customerId, customerIdRef, isAdmin, lastMutation });
+  useProfileCallApproval(data, customerId, isAdmin, loading);
   const resolveAddressReview = async () => {
     try {
       await reloadCustomer();

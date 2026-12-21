@@ -7,6 +7,7 @@ const {
   wateringTimeLine,
   MORNING_LINE,
   MORNING_LINE_ONE_DAY,
+  MORNING_LINE_UNRESTRICTED,
 } = require('../services/lawn-watering-time-line');
 
 const ORDER_HOURS = [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }];
@@ -36,5 +37,11 @@ describe('wateringTimeLine: owner-approved 4-6 AM wording (2026-12-20)', () => {
     expect(wateringTimeLine({ maxDaysPerWeek: 1, allowedHours: null, noHourRestriction: false })).toBe('');
     expect(wateringTimeLine({ maxDaysPerWeek: 1, allowedHours: [], noHourRestriction: false })).toBe('');
     expect(wateringTimeLine({ maxDaysPerWeek: 2, allowedHours: null, allowedHoursMalformed: true, noHourRestriction: true })).toBe('');
+  });
+
+  test('unrestricted mode emits the clean 4-6 AM line without watering-day restriction framing (owner 2026-12-21)', () => {
+    expect(MORNING_LINE_UNRESTRICTED).toBe('Start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
+    expect(wateringTimeLine({ unrestricted: true, maxDaysPerWeek: 7, allowedHours: null, noHourRestriction: true }))
+      .toBe(MORNING_LINE_UNRESTRICTED);
   });
 });

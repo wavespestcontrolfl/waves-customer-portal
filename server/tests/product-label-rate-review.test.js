@@ -330,3 +330,110 @@ describe('Antapex edition checks use the source page and evidence, independent o
     expect(selectedRateFacts(review(bad), [1])).toBeNull();
   });
 });
+
+describe('prepared Inventory passages', () => {
+  const editions = require('../data/prepared-label-passages.json');
+  const existing = (index = 0) => {
+    const { product, source } = editions[index];
+    const draft = {
+      id: 'original', promptVersion: index === 0 ? 'epa_rates_v2' : 'epa_rates_v1',
+      productSnapshot: { ...product }, source: { ...source }, createdAt: new Date().toISOString(),
+      facts: { directions: [direction()] },
+    };
+    Object.assign(row, product, { label_rate_review: { draft } });
+    return draft;
+  };
+  const read = async () => (await getLabelReview(PRODUCT_ID, 'rates')).review;
+
+  test.each([[0, 6], [1, 1], [2, 1]])('edition %i offers only prepared passages without activating, writing or extracting', async (index, count) => {
+    const original = existing(index);
+    const { draft, preparedDraft } = await read();
+    // The original Antapex test row has no packet evidence and stays held.
+    expect(draft.id).toEqual(original.id);
+    expect(draft.facts.directions[0].basis).toBe(index === 0 ? 'incomplete' : 'prose');
+    expect(row.label_rate_review.draft.facts.directions[0].basis).toBe('prose');
+    expect(preparedDraft.id).not.toBe(draft.id);
+    expect(preparedDraft).toMatchObject({ preparedFrom: draft.id, createdAt: draft.createdAt, source: draft.source, promptVersion: 'epa_rates_v2' });
+    expect(preparedDraft.facts.directions).toHaveLength(count);
+    expect(preparedDraft.facts.directions.every(d => d.context.length > 0)).toBe(true);
+    expect((await extractLabelReview(PRODUCT_ID, ACTOR_ID, 'rates')).review.preparedDraft).toEqual(preparedDraft);
+    expect(reviewedRates(row, 'current')).toBeNull();
+    expect(row.label_rate_review).toEqual({ draft: original });
+    expect(changes).toEqual([]);
+    expect(dispatchWithFallback).not.toHaveBeenCalled();
+    expect(checkEpaSource).not.toHaveBeenCalled();
+    expect(findEpaLabel).not.toHaveBeenCalled();
+  });
+
+  test('uses only confirmed indexes from the matching server packet and audits the unchanged original', async () => {
+    const original = existing();
+    const { preparedDraft } = await read();
+    const { id, facts } = preparedDraft;
+    await expect(approve(id, { identityConfirmed: false })).rejects.toMatchObject({ statusCode: 400 });
+    for (const selectedDirections of [[], [0, 0], [6]]) {
+      await expect(approve(id, { selectedDirections })).rejects.toMatchObject({ statusCode: 400 });
+    }
+    expect(checkEpaSource).not.toHaveBeenCalled();
+    await approve(id, { selectedDirections: [4], facts: { directions: [direction()] } });
+    expect(checkEpaSource).toHaveBeenCalledTimes(1);
+    expect(reviewedRates(row, 'current').directions).toEqual([facts.directions[4]]);
+    expect(row.label_rate_review.active.preparedFrom).toBe(original.id);
+    expect(row.label_rate_review.draft).toBeNull();
+    expect((await read()).preparedDraft).toBeUndefined();
+    expect(recordAuditEvent).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'product_label_rate.approved', critical: true,
+      metadata: expect.objectContaining({ previous: { draft: original } }),
+    }));
+  });
+
+  test.each(['registration', 'filename', 'sha256', 'pageCount', 'url'])('a changed %s removes the proposal and invalidates its id', async field => {
+    const draft = existing();
+    const { preparedDraft } = await read();
+    draft.source[field] = 'different';
+    expect((await read()).preparedDraft).toBeUndefined();
+    await expect(approve(preparedDraft.id)).rejects.toMatchObject({ statusCode: 409 });
+    expect(checkEpaSource).not.toHaveBeenCalled();
+    expect(changes).toEqual([]);
+  });
+
+  test('requires an unchanged formulation, draft and original seven-day window', async () => {
+    const draft = existing(1);
+    const { preparedDraft } = await read();
+    await expect(approve(draft.id)).rejects.toMatchObject({ statusCode: 400 });
+    row.formulation = 'different';
+    expect((await read()).preparedDraft).toBeUndefined();
+    await expect(approve(preparedDraft.id)).rejects.toMatchObject({ statusCode: 409 });
+    row.formulation = draft.productSnapshot.formulation;
+    draft.id = 'replacement';
+    const replacement = (await read()).preparedDraft;
+    expect(replacement.id).not.toEqual(preparedDraft.id);
+    await expect(approve(preparedDraft.id)).rejects.toMatchObject({ statusCode: 409 });
+    draft.createdAt = new Date(Date.now() - 7 * 86400000).toISOString();
+    expect((await read()).preparedDraft).toBeUndefined();
+    await expect(approve(replacement.id)).rejects.toMatchObject({ statusCode: 409 });
+    expect(checkEpaSource).not.toHaveBeenCalled();
+    expect(changes).toEqual([]);
+  });
+
+  test('withdrawn sources and a replacement under lock block approval', async () => {
+    const draft = existing(2);
+    const { preparedDraft } = await read();
+    checkEpaSource.mockResolvedValueOnce(epa('superseded'));
+    await expect(approve(preparedDraft.id)).rejects.toMatchObject({ statusCode: 409 });
+    db.transaction = async fn => { draft.id = 'replacement'; return fn(db); };
+    await expect(approve(preparedDraft.id)).rejects.toMatchObject({ statusCode: 409 });
+    expect(changes).toEqual([]);
+    expect(recordAuditEvent).not.toHaveBeenCalled();
+  });
+
+  test('only rejecting the original closes both views, without approval', async () => {
+    const draft = existing(1);
+    const { preparedDraft } = await read();
+    const reject = candidateId => decideLabelReview(PRODUCT_ID, ACTOR_ID, { decision: 'reject', candidateId }, 'rates');
+    await expect(reject(preparedDraft.id)).rejects.toMatchObject({ statusCode: 409 });
+    await reject(draft.id);
+    expect((await read()).preparedDraft).toBeUndefined();
+    expect(reviewedRates(row, 'current')).toBeNull();
+    expect(checkEpaSource).not.toHaveBeenCalled();
+  });
+});

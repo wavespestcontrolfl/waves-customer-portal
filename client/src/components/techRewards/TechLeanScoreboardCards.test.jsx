@@ -40,19 +40,19 @@ const LEAN_V3 = {
   salesLadder: {
     gateEnabled: false,
     hasLadderEvents: true,
-    pilotEndDate: '2027-04-30',
+    pilotEndDate: '2099-12-31',
     pilotActive: true,
-    activePlans90d: 8,
+    activePlans90d: 7,
     earlyCancels90d: 1,
     exemptCancels90d: 1,
     effectivePlans90d: 7,
-    tier: 'builder',
-    tierLabel: 'Builder',
-    tierRateBps: 1300,
-    effectiveRateBps: 1000,
+    tier: 'pro',
+    tierLabel: 'Pro',
+    tierRateBps: 1000,
+    effectiveRateBps: 500,
     nextTier: 'closer',
     nextTierLabel: 'Closer',
-    nextTierRateBps: 1600,
+    nextTierRateBps: 1250,
     plansToNextTier: 5,
     prepayAwaitingVisit2Cents: 6000,
     pendingRefundOffsetCents: 1500,
@@ -80,9 +80,9 @@ const LEAN_V3 = {
         paymentOn: '2027-07-14',
         acceptedOn: '2027-07-10',
         planLabel: 'Pest plan',
-        rateBps: 1300,
+        rateBps: 750,
         countedCents: 15000,
-        commissionCents: 1950,
+        commissionCents: 1125,
         refundCountedCents: 0,
         status: 'paid',
       },
@@ -114,9 +114,10 @@ describe('Lean Scoreboard v3 UI cards', () => {
 
   it('renders Dynamic Sales Ladder with shadow live rate, rolling 90d counts, early-cancel guard, 80+ quality floor, and prepay/refund notes', () => {
     render(<SalesLadderCard salesLadder={LEAN_V3.salesLadder} />);
-    expect(screen.getByText(/Shadow preview · 10% live/i)).toBeInTheDocument();
-    expect(screen.getByText(/7 effective plans \(8 active, -1 early cancel, 1 move\/sale exempt\)/i)).toBeInTheDocument();
-    expect(screen.getByText(/5 more recurring plans to Closer \(16%\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Shadow preview · 5% live/i)).toBeInTheDocument();
+    expect(screen.getByText(/7 effective plans \(7 active, 1 early cancel excluded, 1 move\/sale exempt\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/5 more recurring plans to Closer \(12\.5%\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/Builder · 7\.5%/i)).toBeInTheDocument();
     expect(screen.getByText(/Prior month scored below 80/i)).toBeInTheDocument();
     expect(screen.getByText(/Annual prepay awaiting Visit #2: \$60\.00/i)).toBeInTheDocument();
     expect(screen.getByText(/Refund offset carried to future origination commissions only: \$15\.00/i)).toBeInTheDocument();
@@ -128,9 +129,9 @@ describe('Lean Scoreboard v3 UI cards', () => {
     expect(screen.getByText('Gross $1,450.00')).toBeInTheDocument();
     const proof = screen.getByRole('table', { name: 'Sold-plan commission proof' });
     expect(within(proof).getByText('Pest plan')).toBeInTheDocument();
-    expect(within(proof).getByText('13%')).toBeInTheDocument();
+    expect(within(proof).getByText('7.5%')).toBeInTheDocument();
     expect(within(proof).getByText('$150.00')).toBeInTheDocument();
-    expect(within(proof).getByText('$19.50')).toBeInTheDocument();
+    expect(within(proof).getByText('$11.25')).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/customer name|address|@/i);
   });
 
@@ -141,7 +142,7 @@ describe('Lean Scoreboard v3 UI cards', () => {
       </MemoryRouter>,
     );
     expect(screen.getByLabelText("Today's win card")).toBeInTheDocument();
-    expect(container.textContent).not.toMatch(/10%|preview|to Closer/i);
+    expect(container.textContent).not.toMatch(/5%|preview|to Closer/i);
     expect(screen.getByRole('link', { name: 'Full scoreboard' })).toHaveAttribute('href', '/admin/timetracking?tab=scoreboard');
     expect(container.textContent).not.toMatch(/\$/);
   });

@@ -268,19 +268,11 @@ async function main() {
     const desktop = await openPage(1440);
     await desktop.goto(`${server.baseUrl}/admin/ppc`);
     await desktop.getByRole('heading', { name: 'PPC', level: 1 }).waitFor();
-    await desktop.getByRole('heading', { name: 'Waves PPC command center', level: 2 }).waitFor();
+    await desktop.getByText('7-Day Spend', { exact: true }).waitFor();
     await assertPlatformAttribution(desktop);
-    for (const view of ['Overview', 'Campaigns', 'Funnel & Attribution']) {
-      console.log(`Checking dashboard view: ${view}`);
-      const button = desktop.locator('#admin-main').getByRole('button', { name: view, exact: true }).last();
-      await button.evaluate((element) => element.click());
-      await desktop.waitForTimeout(200);
-      await verify(desktop, `ppc-dashboard-${view.toLowerCase().replaceAll(' ', '-').replaceAll('&', 'and')}-1440`);
-    }
-    assert.ok(report.geometry.filter((entry) => entry.name.startsWith('ppc-dashboard-')).every((entry) => entry.revenueMetrics.length > 0));
-    assert.ok(report.geometry.find((entry) => entry.name === 'ppc-dashboard-overview-1440').revenueMetrics.every((entry) => entry.text !== '$0.00'));
+    await verify(desktop, 'ppc-dashboard-1440');
     const nav = desktop.getByRole('navigation', { name: 'PPC section' });
-    for (const section of ['Overview', 'Bridge', 'Services', 'Advisor', 'Route Fill']) {
+    for (const section of ['Route Fill', 'Advisor', 'Services']) {
       console.log(`Checking workspace: ${section}`);
       const tab = nav.getByRole('button', { name: section, exact: true });
       await tab.evaluate((element) => element.click());
@@ -291,15 +283,18 @@ async function main() {
       await desktop.waitForTimeout(150);
       await verify(desktop, `ppc-${section.toLowerCase().replaceAll(' ', '-')}-1440`);
     }
+    await desktop.goto(`${server.baseUrl}/admin/ppc?tab=call-bridge`);
+    await desktop.getByText('Bridge Queue', { exact: true }).waitFor();
+    await verify(desktop, 'ppc-call-bridge-1440');
 
     const mobile = await openPage(390);
     await mobile.goto(`${server.baseUrl}/admin/ppc`);
     await mobile.getByRole('heading', { name: 'PPC', level: 1 }).waitFor();
-    await mobile.getByRole('heading', { name: 'Waves PPC command center', level: 2 }).waitFor();
+    await mobile.getByText('7-Day Spend', { exact: true }).waitFor();
     await assertPlatformAttribution(mobile);
     await verify(mobile, 'ppc-dashboard-390');
     const mobileNav = mobile.getByRole('navigation', { name: 'PPC section' });
-    for (const section of ['Overview', 'Bridge', 'Services', 'Advisor', 'Route Fill']) {
+    for (const section of ['Route Fill', 'Advisor', 'Services']) {
       console.log(`Checking mobile workspace: ${section}`);
       await mobileNav.getByRole('button', { name: section, exact: true }).evaluate((element) => element.click());
       await mobile.waitForFunction((label) => {
@@ -310,41 +305,17 @@ async function main() {
       await verify(mobile, `ppc-${section.toLowerCase().replaceAll(' ', '-')}-390`);
     }
 
-    for (const width of [1440, 390]) {
-      const large = await openPage(width, { largeRevenue: true });
-      await large.goto(`${server.baseUrl}/admin/ppc`);
-      await large.getByRole('heading', { name: 'Waves PPC command center', level: 2 }).waitFor();
-      await large.locator('#admin-main').getByRole('button', { name: 'Funnel & Attribution', exact: true }).last().evaluate((element) => element.click());
-      await large.getByText('$1,000,000.00', { exact: true }).waitFor();
-      await verify(large, `ppc-dashboard-large-donut-${width}`, { adaptiveDonut: true });
-      const largeGeometry = report.geometry.find((entry) => entry.name === `ppc-dashboard-large-donut-${width}`);
-      const largeCenter = largeGeometry.donutCenters.find((center) => center.text === '$1,000,000.00');
-      assert.ok(largeCenter, `${width}: exact seven-digit donut total missing`);
-      assert.ok(largeCenter.fontSize >= 14 && largeCenter.fits, `${width}: seven-digit donut total does not fit ${JSON.stringify(largeCenter)}`);
-    }
-
     const lowDesktop = await openPage(1440, { lowRoas: true });
     await lowDesktop.goto(`${server.baseUrl}/admin/ppc`);
-    await lowDesktop.getByRole('heading', { name: 'Waves PPC command center', level: 2 }).waitFor();
+    await lowDesktop.getByText('7-Day Spend', { exact: true }).waitFor();
     await assertMetric(lowDesktop.locator('[data-qa="ppc-dashboard"] [data-metric="roas"]').first(), '1.0x', 'rgb(153, 27, 27)');
-    await verify(lowDesktop, 'ppc-dashboard-low-roas-overview-1440', { semanticRoas: true });
-    await lowDesktop.locator('#admin-main').getByRole('button', { name: 'Campaigns', exact: true }).last().evaluate((element) => element.click());
-    await assertMetric(lowDesktop.getByRole('row').filter({ hasText: 'Bradenton Pest Control' }).locator('[data-metric="roas"]'), '0.5x', 'rgb(153, 27, 27)');
-    await assertMetric(lowDesktop.getByRole('row').filter({ hasText: 'Venice Pest Control' }).locator('[data-metric="roas"]'), '1.5x', 'rgb(161, 98, 7)');
-    await verify(lowDesktop, 'ppc-dashboard-low-roas-campaigns-1440', { semanticRoas: true });
-    await lowDesktop.locator('#admin-main').getByRole('button', { name: 'Funnel & Attribution', exact: true }).last().evaluate((element) => element.click());
-    await assertMetric(lowDesktop.locator('[data-qa="ppc-dashboard"] [data-metric="roas"]').first(), '1.5x', 'rgb(161, 98, 7)');
-    await assertMetric(lowDesktop.getByText('0.5x ROAS', { exact: true }), '0.5x ROAS', 'rgb(82, 82, 91)');
-    await verify(lowDesktop, 'ppc-dashboard-low-roas-funnel-1440', { semanticRoas: true });
+    await verify(lowDesktop, 'ppc-dashboard-low-roas-1440', { semanticRoas: true });
 
     const lowMobile = await openPage(390, { lowRoas: true });
     await lowMobile.goto(`${server.baseUrl}/admin/ppc`);
-    await lowMobile.getByRole('heading', { name: 'Waves PPC command center', level: 2 }).waitFor();
+    await lowMobile.getByText('7-Day Spend', { exact: true }).waitFor();
     await assertMetric(lowMobile.locator('[data-qa="ppc-dashboard"] [data-metric="roas"]').first(), '1.0x', 'rgb(153, 27, 27)');
-    await verify(lowMobile, 'ppc-dashboard-low-roas-overview-390', { semanticRoas: true });
-    await lowMobile.locator('#admin-main').getByRole('button', { name: 'Funnel & Attribution', exact: true }).last().evaluate((element) => element.click());
-    await assertMetric(lowMobile.locator('[data-qa="ppc-dashboard"] [data-metric="roas"]').first(), '1.5x', 'rgb(161, 98, 7)');
-    await verify(lowMobile, 'ppc-dashboard-low-roas-funnel-390', { semanticRoas: true });
+    await verify(lowMobile, 'ppc-dashboard-low-roas-390', { semanticRoas: true });
 
     for (const width of [1440, 390]) {
       const empty = await openPage(width, { emptyCampaigns: true });

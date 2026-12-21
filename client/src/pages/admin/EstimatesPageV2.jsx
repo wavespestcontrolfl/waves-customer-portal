@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import {
   useCustomerSms,
   openEstimateMessages,
@@ -74,6 +75,7 @@ import {
 } from "../../components/admin/EstimateModalsV2";
 import useIsMobile from "../../hooks/useIsMobile";
 import {
+  ActionFeedback,
   Badge,
   Button,
   Card,
@@ -89,6 +91,7 @@ import {
   TableToolbar,
   UiSurface,
   cn,
+  useConfirmDialog,
 } from "../../components/ui";
 import {
   Flag,
@@ -116,6 +119,7 @@ import {
   CalendarPlus,
   DollarSign,
   Pencil,
+  AlertTriangle,
 } from "lucide-react";
 const CreateAppointmentModal = lazyPanel(
   () => import("../../components/schedule/CreateAppointmentModal"),
@@ -234,7 +238,7 @@ function AwaitingApprovalFilterButton({ estimates, filter, setFilter, setPage })
       <Button
         type="button"
         size="sm"
-        variant="secondary" aria-pressed={active}
+        aria-pressed={active}
         onClick={() => {
           setFilter(active ? "all" : "awaiting_approval");
           setPage?.(1);
@@ -283,11 +287,12 @@ function DraftsTriageBanner({ filter, rows }) {
     </div>
   );
 }
-async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDeleted }) {
+async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDeleted, confirm, notify }) {
   if (
-    !window.confirm(
+    !(await confirm(
       `Delete draft estimate for ${estimate.customerName || "this customer"}?\n\nThis is permanent.`,
-    )
+      { confirmLabel: "Delete draft" },
+    ))
   ) {
     return;
   }
@@ -297,9 +302,33 @@ async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDel
     await performDelete();
     onDeleted?.();
   } catch (err) {
-    window.alert("Delete failed: " + err.message);
+    notify({ error: true, text: "Delete failed: " + err.message });
   } finally {
     actionLocks.leave(lockKey);
+  }
+}
+// What a row action came to, in place of the browser's alert: { text, error }. It scrolls into view, as on Leads.
+function ActionNotice({ notice }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    if (notice) ref.current?.scrollIntoView?.({ block: "nearest" });
+  }, [notice]);
+  if (!notice) return null;
+  return (
+    <div ref={ref} className="mb-3 scroll-mt-20 whitespace-pre-line">
+      <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
+    </div>
+  );
+}
+// The menus offer this on live sent or viewed quotes only: an archived quote's link no longer opens, and a quote
+// without a token has no customer link (/estimate/<id> 404s for customers).
+async function copyEstimateLink(estimate, notify) {
+  if (!estimate.token) return;
+  try {
+    await navigator.clipboard.writeText(`${window.location.origin}/estimate/${estimate.token}`);
+    notify({ text: "Estimate link copied." });
+  } catch {
+    notify({ error: true, text: "The estimate link could not be copied." });
   }
 }
 // The list filter, with ?view=call_today (the 9 AM push links here) or ?filter=<key>
@@ -368,7 +397,7 @@ function withoutKey(collection, key) {
   next.delete(key);
   return next;
 }
-export function useCallOutcomes({ setEstimates, refresh, onNotInterested }) {
+export function useCallOutcomes({ setEstimates, refresh, onNotInterested, notify }) {
   // estimate id -> { placedAt: when the call was placed (this browser's clock, for the re-read window only),
   // outcomeAt: the newest outcome the row carried then (the server's clock) }, until an outcome is tapped
   const [held, setHeld] = useState(() => new Map());
@@ -426,12 +455,12 @@ export function useCallOutcomes({ setEstimates, refresh, onNotInterested }) {
         refresh({ silent: true });
         if (outcome === "not_interested") onNotInterested(estimate);
       } catch (err) {
-        window.alert("Could not save the call outcome: " + err.message);
+        notify({ error: true, text: "Could not save the call outcome: " + err.message });
       } finally {
         setSaving((prev) => withoutKey(prev, estimate.id));
       }
     },
-    [setEstimates, refresh, onNotInterested],
+    [setEstimates, refresh, onNotInterested, notify],
   );
   // A follow-up text sent from the row is the contact: the hold ends, as it does on an outcome tap.
   const release = useCallback((id) => setHeld((prev) => withoutKey(prev, id)), []);
@@ -485,13 +514,13 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
     <div
       role="group"
       aria-label={`Call outcome for ${estimate.customerName || "customer"}`}
-      className={cn("flex md:flex-wrap items-center gap-1.5 u-mobile-slider", className)}
+      className={cn("u-scroll-strip flex items-center gap-1.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1", className)}
     >
       {CALL_OUTCOMES.map((o) => (
         <Button
           key={o.key}
           size="sm"
-          variant="secondary"
+          variant="primary"
           className="whitespace-nowrap"
           disabled={saving}
           onClick={(evt) => {
@@ -505,7 +534,7 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
       {onFollowUp && (
         <Button
           size="sm"
-          variant="secondary"
+          variant="primary"
           className="whitespace-nowrap"
           onClick={(evt) => {
             evt.stopPropagation();
@@ -825,7 +854,6 @@ function RowActionsMenu({ items, label = "More actions" }) {
     <>
       <Button
         type="button"
-        variant="secondary"
         onClick={(event) => {
           event.stopPropagation();
           setOpen(true);
@@ -865,20 +893,9 @@ function RowActionsMenu({ items, label = "More actions" }) {
                   }}
                   disabled={item.disabled}
                   title={item.title || undefined}
-                  className={cn(
-                    "h-auto min-h-11 w-full justify-start gap-3 px-3 py-2 text-left",
-                    item.variant === "danger" &&
-                      "text-alert-fg hover:bg-alert-bg",
-                  )}
+                  className="h-auto min-h-11 w-full justify-start gap-3 px-3 py-2 text-left"
                 >
-                  <span
-                    className={cn(
-                      "w-4 shrink-0",
-                      item.variant === "danger"
-                        ? "text-alert-fg"
-                        : "text-ink-tertiary",
-                    )}
-                  >
+                  <span className="w-4 shrink-0 text-ink-tertiary">
                     {item.icon || null}
                   </span>
                   <span className="flex-1">{item.label}</span>
@@ -1317,7 +1334,7 @@ function EstimatePricingAuditModal({
                   ? ` (${visibleLines.length} of ${audit.lines.length})`
                   : ""}
               </div>{" "}
-              <div className="flex md:flex-wrap gap-1.5 u-mobile-slider">
+              <div className="u-scroll-strip flex gap-1.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
                 {[
                   {
                     key: "all",
@@ -1335,7 +1352,7 @@ function EstimatePricingAuditModal({
                   <Button
                     key={item.key}
                     type="button"
-                    variant="secondary" aria-pressed={focus === item.key}
+                    aria-pressed={focus === item.key}
                     size="sm"
                     onClick={() => setFocus(item.key)}
                   >
@@ -1545,8 +1562,8 @@ function LawnOutlineQuickButton({ estimate, onClick }) {
   const viewed = outline?.viewCount > 0;
   const blocked = outline?.validationStatus === "blocked";
   const stale = outline?.stale;
-  const active =
-    clicked || viewed || ["sent", "viewed"].includes(outline?.status);
+  // Yellow like every action; a blocked or stale outline shows a warning sign instead of a red button.
+  const Icon = blocked || stale ? AlertTriangle : ClipboardList;
   const title = outline
     ? [
         stale &&
@@ -1565,18 +1582,20 @@ function LawnOutlineQuickButton({ estimate, onClick }) {
   return (
     <Button
       type="button"
-      variant={blocked || stale ? "danger" : active ? "primary" : "secondary"}
+      variant="primary"
       onClick={(event) => {
         event.stopPropagation();
         onClick?.(estimate);
       }}
       aria-label={
-        outline ? "Open lawn service outline" : "Generate lawn service outline"
+        outline
+          ? `Open lawn service outline${blocked || stale ? " (needs a look)" : ""}`
+          : "Generate lawn service outline"
       }
       title={title || "Open lawn service outline"}
       className="h-11 w-11 px-0 sm:h-9 sm:w-9"
     >
-      <ClipboardList size={16} strokeWidth={1.75} aria-hidden />
+      <Icon size={16} strokeWidth={1.75} aria-hidden />
     </Button>
   );
 }
@@ -1962,7 +1981,6 @@ function EstimateTableControls({
         label="Estimates"
         search={search}
         onSearchChange={onSearchChange}
-        searchPlaceholder="Search loaded estimates"
         onReset={onReset}
         canReset={canReset}
       >
@@ -2033,6 +2051,8 @@ function EstimatePipelineViewV2({
   const [estimatesTruncated, setEstimatesTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [customerPanelId, setCustomerPanelId] = useState(null);
   const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter();
   const [dateRange, setDateRange] = useState("all");
@@ -2137,6 +2157,7 @@ function EstimatePipelineViewV2({
     setEstimates,
     refresh: refreshEstimates,
     onNotInterested: setDeclineTarget,
+    notify: setNotice,
   });
   // A Call today link taken on the open list (callTodayLinksTaken) loads it fresh too: with the filter already
   // selected, the filter alone does not change, and the rows the push counted may have moved since the last load.
@@ -2148,12 +2169,8 @@ function EstimatePipelineViewV2({
   }, [filter, refreshEstimates, estimatesRefresh, callTodayLinksTaken]);
   const archiveEstimate = useCallback(
     async (e) => {
-      if (
-        !confirm(
-          `Archive this ${e.status} estimate? It stays accessible under the Archived filter.`,
-        )
-      )
-        return;
+      const ok = await confirm(`Archive this ${e.status} estimate? It stays accessible under the Archived filter.`, { confirmLabel: "Archive" });
+      if (!ok) return;
       if (!actionLocks.enter(`archive:${e.id}`)) return;
       try {
         await adminFetch(`/admin/estimates/${e.id}/archive`, {
@@ -2161,12 +2178,12 @@ function EstimatePipelineViewV2({
         });
         refreshEstimates();
       } catch (err) {
-        alert("Archive failed: " + err.message);
+        setNotice({ error: true, text: "Archive failed: " + err.message });
       } finally {
         actionLocks.leave(`archive:${e.id}`);
       }
     },
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
   const unarchiveEstimate = useCallback(
     async (e) => {
@@ -2177,7 +2194,7 @@ function EstimatePipelineViewV2({
         });
         refreshEstimates();
       } catch (err) {
-        alert("Unarchive failed: " + err.message);
+        setNotice({ error: true, text: "Unarchive failed: " + err.message });
       } finally {
         actionLocks.leave(`unarchive:${e.id}`);
       }
@@ -2195,8 +2212,10 @@ function EstimatePipelineViewV2({
             { method: "DELETE" },
           ),
         onDeleted: refreshEstimates,
+        confirm,
+        notify: setNotice,
       }),
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
   const patchEstimateToggle = useCallback(
     async (estimate, field, value) => {
@@ -2240,7 +2259,7 @@ function EstimatePipelineViewV2({
       try {
         await patchEstimateToggle(e, "isPriority", newVal);
       } catch (err) {
-        alert(`Failed to update priority: ${err.message}`);
+        setNotice({ error: true, text: `Failed to update priority: ${err.message}` });
       }
     },
     [patchEstimateToggle],
@@ -2251,7 +2270,7 @@ function EstimatePipelineViewV2({
       try {
         await patchEstimateToggle(e, "showOneTimeOption", newVal);
       } catch (err) {
-        alert(`Failed to update one-time option: ${err.message}`);
+        setNotice({ error: true, text: `Failed to update one-time option: ${err.message}` });
       }
     },
     [patchEstimateToggle],
@@ -2261,18 +2280,21 @@ function EstimatePipelineViewV2({
       const newVal = !e.billByInvoice;
       if (
         newVal &&
-        !window.confirm(
+        !(await confirm(
           "Invoice mode: when the customer accepts, an invoice due immediately will be created and pay-link delivery will be attempted — no onboarding or payment method up front.\n\nContinue?",
-        )
+          { confirmLabel: "Turn on invoice mode" },
+        ))
       )
         return;
       try {
         await patchEstimateToggle(e, "billByInvoice", newVal);
+        // Invoice mode decides whether "Send booking link" applies: the list asks the server again.
+        refreshEstimates({ silent: true });
       } catch (err) {
-        alert(`Failed to update invoice mode: ${err.message}`);
+        setNotice({ error: true, text: `Failed to update invoice mode: ${err.message}` });
       }
     },
-    [patchEstimateToggle],
+    [confirm, patchEstimateToggle, refreshEstimates],
   );
   const markEstimateAccepted = useCallback(
     async (e) => {
@@ -2284,7 +2306,7 @@ function EstimatePipelineViewV2({
         : e.isCommercialProposal
           ? `Mark ${e.customerName || "this proposal"} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created — bill it from the proposal when ready.`
           : `Mark ${e.customerName || "this customer"} as accepted from a verbal yes?\n\nThis stamps the estimate as won for the funnel and activates the customer. The customer is NOT texted, NOT auto-scheduled, and NO setup or annual prepay invoice is created — use the customer link for annual prepay, or schedule the visit on the calendar and draft any invoice manually.`;
-      if (!window.confirm(confirmMsg)) return;
+      if (!(await confirm(confirmMsg, { confirmLabel: "Mark won" }))) return;
       if (!actionLocks.enter(`mark-accepted:${e.id}`)) return;
       try {
         const result = await adminFetch(`/admin/estimates/${e.id}/mark-accepted`, {
@@ -2297,23 +2319,24 @@ function EstimatePipelineViewV2({
           notes.push("A new customer record was created from the proposal.");
         }
         if (result?.warnings?.length) notes.push(...result.warnings);
-        if (notes.length) window.alert(`Marked won:\n\n${notes.join("\n")}`);
+        if (notes.length) setNotice({ text: `Marked won:\n\n${notes.join("\n")}` });
       } catch (err) {
-        window.alert("Mark accepted failed: " + err.message);
+        setNotice({ error: true, text: "Mark accepted failed: " + err.message });
       } finally {
         actionLocks.leave(`mark-accepted:${e.id}`);
       }
     },
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
   const markEstimateAnnualPrepayAccepted = useCallback(
     async (e) => {
       const annualAmount =
         e.annualTotal > 0 ? e.annualTotal : (e.monthlyTotal || 0) * 12;
       if (
-        !window.confirm(
+        !(await confirm(
           `Mark ${e.customerName || "this customer"} as accepted for annual prepay?\n\nThis activates the customer, creates a pending annual prepay invoice${annualAmount > 0 ? ` for about $${annualAmount.toFixed(2)}` : ""}, and creates the renewal term. The customer is NOT texted, NOT emailed, and NOT auto-scheduled.`,
-        )
+          { confirmLabel: "Mark annual prepay" },
+        ))
       )
         return;
       if (!actionLocks.enter(`annual-prepay:${e.id}`)) return;
@@ -2327,32 +2350,26 @@ function EstimatePipelineViewV2({
         });
         refreshEstimates();
         if (result?.warnings?.length) {
-          window.alert(
-            `Marked annual prepay accepted, but:\n\n${result.warnings.join("\n")}`,
-          );
+          setNotice({
+            text: `Marked annual prepay accepted, but:\n\n${result.warnings.join("\n")}`,
+          });
         }
       } catch (err) {
-        alert(`Failed to mark annual prepay accepted: ${err.message}`);
+        setNotice({ error: true, text: `Failed to mark annual prepay accepted: ${err.message}` });
       } finally {
         actionLocks.leave(`annual-prepay:${e.id}`);
       }
     },
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
   const sendBookingLink = useCallback(
     async (e) => {
       if (!e.customerPhone) {
-        window.alert(
-          "No phone on file for this estimate — can't text a booking link.",
-        );
+        setNotice({ error: true, text: "No phone on file for this estimate — can't text a booking link." });
         return;
       }
-      if (
-        !window.confirm(
-          `Text ${e.customerName || "the customer"} a booking link so they can self-schedule?`,
-        )
-      )
-        return;
+      const ok = await confirm(`Text ${e.customerName || "the customer"} a booking link so they can self-schedule?`, { confirmLabel: "Text booking link" });
+      if (!ok) return;
       if (!actionLocks.enter(`send-booking:${e.id}`)) return;
       try {
         await adminFetch(`/admin/estimates/${e.id}/send-booking-link`, {
@@ -2360,12 +2377,12 @@ function EstimatePipelineViewV2({
         });
         refreshEstimates();
       } catch (err) {
-        window.alert("Send booking link failed: " + err.message);
+        setNotice({ error: true, text: "Send booking link failed: " + err.message });
       } finally {
         actionLocks.leave(`send-booking:${e.id}`);
       }
     },
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
 
   // Classify + sort newest-first so the most recent estimates stay at the top.
@@ -2425,7 +2442,7 @@ function EstimatePipelineViewV2({
           Retry
         </Button>{" "}
         {filter !== "all" && (
-          <Button variant="secondary" onClick={() => setFilter("all")}>
+          <Button variant="ghost" onClick={() => setFilter("all")}>
             Show all estimates
           </Button>
         )}
@@ -2596,6 +2613,8 @@ function EstimatePipelineViewV2({
             )}{" "}
           </div>
           <ViewErrorNote message={callOutcomesUnreadNote(estimates, filter)} className="mb-2" />
+          {confirmDialog}
+          <ActionNotice notice={notice} />
           {/* Estimates list */}
           <AwaitingApprovalFilterButton estimates={estimates} filter={filter} setFilter={setFilter} setPage={paging.setPage} />
           <DraftsTriageBanner filter={filter} rows={filtered} />
@@ -2626,11 +2645,6 @@ function EstimatePipelineViewV2({
                         "ring-2 ring-zinc-500 ring-offset-2 ring-offset-white transition-shadow",
                     )}
                   >
-                    {e.isPriority && (
-                      <div className="absolute -top-px right-4 bg-alert-fg text-white text-ui-body uppercase tracking-label font-medium px-2 py-0.5 rounded-b-xs">
-                        Urgent
-                      </div>
-                    )}
                     <StatusBadgeV2 status={e.status} />
                     {/* Customer info */}
                     <div className="flex-1 min-w-[150px]">
@@ -2654,6 +2668,7 @@ function EstimatePipelineViewV2({
                             {e.customerName || "Unknown"}
                           </span>
                         )}
+                        {e.isPriority && <Badge tone="alert">Urgent</Badge>}
                         {source && (
                           <span
                             title={source.title}
@@ -2771,9 +2786,10 @@ function EstimatePipelineViewV2({
                             onClick={async (evt) => {
                               evt.stopPropagation();
                               if (
-                                !window.confirm(
+                                !(await confirm(
                                   `Call ${e.customerName || "customer"} at ${e.customerPhone}?\n\nWaves will call your phone first — press 1 to connect.`,
-                                )
+                                  { confirmLabel: "Call" },
+                                ))
                               )
                                 return;
                               if (!actionLocks.enter(`call:${e.id}`)) return;
@@ -2790,17 +2806,17 @@ function EstimatePipelineViewV2({
                                   },
                                 );
                                 if (!r?.success)
-                                  alert(
-                                    "Call failed: " +
-                                      (r?.error || "unknown error"),
-                                  );
+                                  setNotice({
+                                    error: true,
+                                    text: "Call failed: " + (r?.error || "unknown error"),
+                                  });
                                 else if (
                                   filter === "call_today" &&
                                   isCallTodayEstimate(e)
                                 )
                                   callOutcomes.hold(e);
                               } catch (err) {
-                                alert("Call failed: " + err.message);
+                                setNotice({ error: true, text: "Call failed: " + err.message });
                               } finally {
                                 actionLocks.leave(`call:${e.id}`);
                               }
@@ -2863,10 +2879,9 @@ function EstimatePipelineViewV2({
                               onClick={async (evt) => {
                                 evt.stopPropagation();
                                 try {
-                                  await sendEstimateFromPipeline(e.id);
-                                  refreshEstimates();
+                                  if (await sendEstimateFromPipeline(e.id)) refreshEstimates();
                                 } catch (err) {
-                                  window.alert("Send failed: " + err.message);
+                                  setNotice({ error: true, text: "Send failed: " + err.message });
                                 }
                               }}
                               aria-label={`${sendActionVerb(e.status)} estimate to ${e.customerName || "customer"}`}
@@ -2954,19 +2969,17 @@ function EstimatePipelineViewV2({
                      overflow menu. Secondary tools (toggles, audit, preview,
                      copy link, resend, archive, delete) live in the overflow
                      so the inline row stays scannable. */}
-                    <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                    <div className="flex min-w-0 items-center gap-1.5 w-full sm:w-auto sm:max-w-full">
                       {" "}
                       <Button
                         type="button"
-                        variant={e.isPriority ? "danger" : "secondary"}
+                        aria-pressed={Boolean(e.isPriority)}
                         onClick={() => togglePriority(e)}
                         disabled={isEstimateTogglePending(e.id, "isPriority")}
                         title={
                           e.isPriority ? "Remove priority" : "Flag as urgent"
                         }
-                        aria-label={
-                          e.isPriority ? "Remove priority" : "Flag as urgent"
-                        }
+                        aria-label="Urgent"
                         className={cn(
                           "h-11 w-11 shrink-0 px-0 sm:h-9 sm:w-9",
                           isEstimateTogglePending(e.id, "isPriority") &&
@@ -2976,9 +2989,8 @@ function EstimatePipelineViewV2({
                         {" "}
                         <Flag size={16} strokeWidth={1.75} aria-hidden />{" "}
                       </Button>{" "}
-                      <div className="grid grid-cols-2 sm:flex sm:flex-none gap-1.5 flex-1 sm:flex-none">
-                        {!e.archivedAt &&
-                          (e.status === "draft" || e.status === "send_failed") &&
+                      <div className="u-scroll-strip flex min-w-0 gap-1.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
+                        {(e.status === "draft" || e.status === "send_failed") &&
                           canSend && (
                           <Button
                             size="sm"
@@ -2986,10 +2998,9 @@ function EstimatePipelineViewV2({
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={async () => {
                               try {
-                                await sendEstimateFromPipeline(e.id);
-                                refreshEstimates();
+                                if (await sendEstimateFromPipeline(e.id)) refreshEstimates();
                               } catch (err) {
-                                window.alert("Send failed: " + err.message);
+                                setNotice({ error: true, text: "Send failed: " + err.message });
                               }
                             }}
                           >
@@ -2999,7 +3010,7 @@ function EstimatePipelineViewV2({
                         {!e.archivedAt && e.status === "draft" && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="ghost"
                             className="w-full sm:w-auto whitespace-nowrap"
                             disabled={actionLocks.isBusy(`delete:${e.id}`)}
                             onClick={() => deleteDraftDesktop(e)}
@@ -3042,7 +3053,7 @@ function EstimatePipelineViewV2({
                           !isOpenPlanStartQuote(e) && (
                             <Button
                               size="sm"
-                              variant="secondary"
+                              variant="primary"
                               className="w-full sm:w-auto whitespace-nowrap"
                               onClick={() => setScheduleEstimate(e)}
                             >
@@ -3058,7 +3069,7 @@ function EstimatePipelineViewV2({
                         {canMarkEstimateWon(e) && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="primary"
                             disabled={actionLocks.isBusy(`mark-accepted:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => markEstimateAccepted(e)}
@@ -3070,7 +3081,7 @@ function EstimatePipelineViewV2({
                         {canMarkEstimateAnnualPrepay(e) && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="primary"
                             disabled={actionLocks.isBusy(`annual-prepay:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => markEstimateAnnualPrepayAccepted(e)}
@@ -3099,7 +3110,7 @@ function EstimatePipelineViewV2({
                             {e.bookingLinkEligible === true && (
                               <Button
                                 size="sm"
-                                variant="secondary"
+                                variant="primary"
                                 className="w-full sm:w-auto whitespace-nowrap"
                                 onClick={() => sendBookingLink(e)}
                                 disabled={!e.customerPhone}
@@ -3118,7 +3129,7 @@ function EstimatePipelineViewV2({
                         {e.archivedAt && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="primary"
                             disabled={actionLocks.isBusy(`unarchive:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => unarchiveEstimate(e)}
@@ -3181,8 +3192,7 @@ function EstimatePipelineViewV2({
                               ),
                               onClick: () => toggleBillByInvoice(e),
                             },
-                            !e.archivedAt &&
-                              (e.status === "sent" || e.status === "viewed") &&
+                            (e.status === "sent" || e.status === "viewed") &&
                               canSend &&
                               e.bookingLinkEligible === true && {
                                 key: "send-booking",
@@ -3207,18 +3217,16 @@ function EstimatePipelineViewV2({
                               ),
                               onClick: () => setExtendTarget(e),
                             },
-                            !e.archivedAt &&
-                              (e.status === "sent" || e.status === "viewed") &&
+                            (e.status === "sent" || e.status === "viewed") &&
                               canSend && {
                                 key: "resend",
                                 label: "Resend estimate",
                                 icon: <RotateCw size={16} strokeWidth={1.75} />,
                                 onClick: async () => {
                                   try {
-                                    await sendEstimateFromPipeline(e.id);
-                                    refreshEstimates();
+                                    if (await sendEstimateFromPipeline(e.id)) refreshEstimates();
                                   } catch (err) {
-                                    window.alert("Send failed: " + err.message);
+                                    setNotice({ error: true, text: "Send failed: " + err.message });
                                   }
                                 },
                               },
@@ -3229,7 +3237,8 @@ function EstimatePipelineViewV2({
                               onClick: () =>
                                 markEstimateAnnualPrepayAccepted(e),
                             },
-                            (e.status === "sent" || e.status === "viewed") &&
+                            !e.archivedAt &&
+                              (e.status === "sent" || e.status === "viewed") &&
                               // Rows without a share token have no customer
                               // link — /estimate/<id> 404s for customers, so
                               // never offer that as a copyable fallback.
@@ -3237,10 +3246,7 @@ function EstimatePipelineViewV2({
                                 key: "copy-link",
                                 label: "Copy estimate link",
                                 icon: <LinkIcon size={16} strokeWidth={1.75} />,
-                                onClick: () => {
-                                  const link = `${window.location.origin}/estimate/${e.token}`;
-                                  navigator.clipboard?.writeText(link);
-                                },
+                                onClick: () => copyEstimateLink(e, setNotice),
                               },
                             estimateHasLawnLine(e) && {
                               key: "lawn-outline",
@@ -3344,7 +3350,6 @@ function EstimatePipelineViewV2({
                               key: "delete",
                               label: "Delete draft",
                               icon: <Trash2 size={16} strokeWidth={1.75} />,
-                              variant: "danger",
                               disabled: actionLocks.isBusy(`delete:${e.id}`),
                               onClick: () => deleteDraftDesktop(e),
                             },
@@ -3520,10 +3525,7 @@ function mobileMatchesSearch(estimate, search) {
 function mobileFilterOptions(filterCounts) {
   return pipelineChips().map((item) => ({
     ...item,
-    label:
-      item.key === "all"
-        ? `All (${filterCounts.all || 0})`
-        : `${item.label} (${filterCounts[item.key] || 0})`,
+    label: filterCounts[item.key] == null ? item.label : `${item.label} (${filterCounts[item.key]})`,
   }));
 }
 
@@ -3550,7 +3552,6 @@ function MobileChipSheet({ label, value, options, onChange, title }) {
     <>
       <Button
         type="button"
-        variant="secondary"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -3586,7 +3587,7 @@ function MobileChipSheet({ label, value, options, onChange, title }) {
                 <Button
                   key={option.key}
                   type="button"
-                  variant={isActive ? "secondary" : "ghost"}
+                  aria-pressed={isActive}
                   onClick={() => {
                     onChange(option.key);
                     setOpen(false);
@@ -3751,7 +3752,8 @@ function ViewErrorNote({ message, className }) {
 }
 
 function MobileApprovalActions({ filter, estimate, onFollowUp }) {
-  if (!["all", "awaiting_approval", "sent", "viewed"].includes(filter) || !isAwaitingApprovalEstimate(estimate)) return null;
+  // Every list but Call today, whose rows carry their own Follow up.
+  if (filter === "call_today" || !isAwaitingApprovalEstimate(estimate)) return null;
   const showAge = filter === "awaiting_approval";
   const canFollowUp = estimate.customerPhone && onFollowUp;
   if (!showAge && !canFollowUp) return null;
@@ -3759,7 +3761,7 @@ function MobileApprovalActions({ filter, estimate, onFollowUp }) {
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {showAge && <span className="text-14 text-ink-secondary">Sent {timeAgo(estimate.sentAt)}</span>}
       {canFollowUp && (
-        <Button type="button" variant="secondary" className="min-h-11" onClick={() => onFollowUp(estimate)}>
+        <Button type="button" variant="primary" className="min-h-11" onClick={() => onFollowUp(estimate)}>
           Follow up
         </Button>
       )}
@@ -3794,6 +3796,8 @@ export function MobileEstimateRow({
   callOutcomeSaving = false,
   onFollowUp,
   approvalFilter,
+  confirm,
+  onNotice,
 }) {
   const navigate = useNavigate();
   const sendEstimateFromPipeline = useEstimateSend();
@@ -3832,9 +3836,9 @@ export function MobileEstimateRow({
               variant="ghost"
               onClick={openPanel}
               aria-label={`Open ${customerName} customer estimate history`}
-              className="h-auto max-w-full justify-start truncate p-0 text-left"
+              className="h-auto max-w-full !justify-start p-0 text-left"
             >
-              {customerName}
+              <span className="min-w-0 truncate">{customerName}</span>
             </Button>
           ) : (
             <span
@@ -3982,9 +3986,10 @@ export function MobileEstimateRow({
               e.stopPropagation();
               if (callingRef.current) return;
               if (
-                !window.confirm(
+                !(await confirm(
                   `Call ${estimate.customerName || "customer"} at ${estimate.customerPhone}?\n\nWaves will call your phone first — press 1 to connect.`,
-                )
+                  { confirmLabel: "Call" },
+                ))
               )
                 return;
               callingRef.current = true;
@@ -3999,10 +4004,10 @@ export function MobileEstimateRow({
                   }),
                 });
                 if (!r?.success)
-                  alert("Call failed: " + (r?.error || "unknown error"));
+                  onNotice?.({ error: true, text: "Call failed: " + (r?.error || "unknown error") });
                 else onCalled?.(estimate);
               } catch (err) {
-                alert("Call failed: " + err.message);
+                onNotice?.({ error: true, text: "Call failed: " + err.message });
               } finally {
                 callingRef.current = false;
                 setCalling(false);
@@ -4049,18 +4054,16 @@ export function MobileEstimateRow({
               onClick: () =>
                 navigate(`/admin/estimates?editEstimateId=${estimate.id}`),
             },
-            !estimate.archivedAt &&
-              SEND_ACTION_STATUSES.includes(estimate.status) &&
+            SEND_ACTION_STATUSES.includes(estimate.status) &&
               canSend && {
                 key: "send",
                 label: `${sendActionVerb(estimate.status)} estimate`,
                 icon: <Send size={16} strokeWidth={1.75} />,
                 onClick: async () => {
                   try {
-                    await sendEstimateFromPipeline(estimate.id);
-                    onSend?.();
+                    if (await sendEstimateFromPipeline(estimate.id)) onSend?.();
                   } catch (err) {
-                    window.alert("Send failed: " + err.message);
+                    onNotice?.({ error: true, text: "Send failed: " + err.message });
                   }
                 },
               },
@@ -4103,7 +4106,7 @@ export function MobileEstimateRow({
               icon: <DollarSign size={16} strokeWidth={1.75} />,
               onClick: () => onMarkAnnualPrepayAccepted?.(estimate),
             },
-            (estimate.status === "sent" || estimate.status === "viewed") &&
+            !estimate.archivedAt && ["sent", "viewed"].includes(estimate.status) &&
               // Same token gate as the desktop menu — no token, no customer link.
               Boolean(estimate.token) && {
                 key: "copy-link",
@@ -4151,7 +4154,7 @@ export function MobileEstimateRow({
               onPdfError: setViewError,
               onViewAcceptance,
             }),
-            Boolean(estimate.estimatorEngine) && {
+            Boolean(estimate.estimatorEngine || estimate.agentDraftReview) && {
               key: "engine-review",
               label: "AI draft review",
               icon: <Bot size={16} strokeWidth={1.75} />,
@@ -4193,7 +4196,6 @@ export function MobileEstimateRow({
               key: "delete",
               label: "Delete draft",
               icon: <Trash2 size={16} strokeWidth={1.75} />,
-              variant: "danger",
               onClick: () => onDeleteDraft?.(estimate),
             },
           ]}
@@ -4210,10 +4212,9 @@ export function MobileEstimateRow({
                 onClick={async (evt) => {
                   evt.stopPropagation();
                   try {
-                    await sendEstimateFromPipeline(estimate.id);
-                    onSend?.();
+                    if (await sendEstimateFromPipeline(estimate.id)) onSend?.();
                   } catch (err) {
-                    window.alert("Send failed: " + err.message);
+                    onNotice?.({ error: true, text: "Send failed: " + err.message });
                   }
                 }}
               >
@@ -4224,7 +4225,7 @@ export function MobileEstimateRow({
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="ghost"
                 className="flex-1 whitespace-nowrap"
                 onClick={(evt) => {
                   evt.stopPropagation();
@@ -4273,6 +4274,8 @@ function EstimatesMobileListView({
   const [estimatesTruncated, setEstimatesTruncated] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [search, setSearch] = useState("");
   const [filter, setFilter, callTodayLinksTaken] = useCallTodayLinkFilter(selectedQuote);
   const [dateFilter, setDateFilter] = useState("all");
@@ -4289,12 +4292,16 @@ function EstimatesMobileListView({
   const activeFilterRef = useRef(filter);
   activeFilterRef.current = filter;
   const estimatesRequestRef = useRef(0);
+  // The list holds the open rows or the archived ones, never both.
+  const rowsArchivedRef = useRef(false);
   const refreshEstimates = useCallback(() => {
     const requestId = ++estimatesRequestRef.current;
+    const loadFilter = activeFilterRef.current;
     setError(null);
-    fetchEstimatePipelineRows(activeFilterRef.current, selectedQuote)
+    fetchEstimatePipelineRows(loadFilter, selectedQuote)
       .then(({ rows, truncated }) => {
         if (requestId === estimatesRequestRef.current) {
+          rowsArchivedRef.current = loadFilter === "archived";
           setEstimates(rows);
           setEstimatesTruncated(!!truncated);
         }
@@ -4312,6 +4319,7 @@ function EstimatesMobileListView({
     setEstimates,
     refresh: refreshEstimates,
     onNotInterested: setDeclineTarget,
+    notify: setNotice,
   });
   useEffect(() => {
     setLoading(true);
@@ -4333,7 +4341,7 @@ function EstimatesMobileListView({
         : e.isCommercialProposal
           ? `Mark ${e.customerName || "this proposal"} as won?\n\nThis stamps the proposal as won and creates the customer if none is linked. The customer is NOT texted, NOT auto-scheduled, and NO invoice is created — bill it from the proposal when ready.`
           : `Mark ${e.customerName || "this customer"} as accepted from a verbal yes?\n\nThis stamps the estimate as won for the funnel and activates the customer. The customer is NOT texted, NOT auto-scheduled, and NO setup or annual prepay invoice is created — use the customer link for annual prepay, or schedule the visit on the calendar and draft any invoice manually.`;
-      if (!window.confirm(confirmMsg)) return;
+      if (!(await confirm(confirmMsg, { confirmLabel: "Mark won" }))) return;
       if (!actionLocks.enter(`mark-accepted:${e.id}`)) return;
       try {
         const result = await adminFetch(`/admin/estimates/${e.id}/mark-accepted`, {
@@ -4346,23 +4354,24 @@ function EstimatesMobileListView({
           notes.push("A new customer record was created from the proposal.");
         }
         if (result?.warnings?.length) notes.push(...result.warnings);
-        if (notes.length) window.alert(`Marked won:\n\n${notes.join("\n")}`);
+        if (notes.length) setNotice({ text: `Marked won:\n\n${notes.join("\n")}` });
       } catch (err) {
-        window.alert("Mark accepted failed: " + err.message);
+        setNotice({ error: true, text: "Mark accepted failed: " + err.message });
       } finally {
         actionLocks.leave(`mark-accepted:${e.id}`);
       }
     },
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
   const markEstimateAnnualPrepayAccepted = useCallback(
     async (e) => {
       const annualAmount =
         e.annualTotal > 0 ? e.annualTotal : (e.monthlyTotal || 0) * 12;
       if (
-        !window.confirm(
+        !(await confirm(
           `Mark ${e.customerName || "this customer"} as accepted for annual prepay?\n\nThis activates the customer, creates a pending annual prepay invoice${annualAmount > 0 ? ` for about $${annualAmount.toFixed(2)}` : ""}, and creates the renewal term. The customer is NOT texted, NOT emailed, and NOT auto-scheduled.`,
-        )
+          { confirmLabel: "Mark annual prepay" },
+        ))
       )
         return;
       if (!actionLocks.enter(`annual-prepay:${e.id}`)) return;
@@ -4376,32 +4385,26 @@ function EstimatesMobileListView({
         });
         refreshEstimates();
         if (result?.warnings?.length) {
-          window.alert(
-            `Marked annual prepay accepted, but:\n\n${result.warnings.join("\n")}`,
-          );
+          setNotice({
+            text: `Marked annual prepay accepted, but:\n\n${result.warnings.join("\n")}`,
+          });
         }
       } catch (err) {
-        alert(`Failed to mark annual prepay accepted: ${err.message}`);
+        setNotice({ error: true, text: `Failed to mark annual prepay accepted: ${err.message}` });
       } finally {
         actionLocks.leave(`annual-prepay:${e.id}`);
       }
     },
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
   const sendBookingLink = useCallback(
     async (e) => {
       if (!e.customerPhone) {
-        window.alert(
-          "No phone on file for this estimate — can't text a booking link.",
-        );
+        setNotice({ error: true, text: "No phone on file for this estimate — can't text a booking link." });
         return;
       }
-      if (
-        !window.confirm(
-          `Text ${e.customerName || "the customer"} a booking link so they can self-schedule?`,
-        )
-      )
-        return;
+      const ok = await confirm(`Text ${e.customerName || "the customer"} a booking link so they can self-schedule?`, { confirmLabel: "Text booking link" });
+      if (!ok) return;
       if (!actionLocks.enter(`send-booking:${e.id}`)) return;
       try {
         await adminFetch(`/admin/estimates/${e.id}/send-booking-link`, {
@@ -4409,32 +4412,28 @@ function EstimatesMobileListView({
         });
         refreshEstimates();
       } catch (err) {
-        window.alert("Send booking link failed: " + err.message);
+        setNotice({ error: true, text: "Send booking link failed: " + err.message });
       } finally {
         actionLocks.leave(`send-booking:${e.id}`);
       }
     },
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
   const archiveEstimateMobile = useCallback(
     async (e) => {
-      if (
-        !window.confirm(
-          `Archive this ${e.status} estimate for ${e.customerName || "this customer"}?`,
-        )
-      )
-        return;
+      const ok = await confirm(`Archive this ${e.status} estimate for ${e.customerName || "this customer"}?`, { confirmLabel: "Archive" });
+      if (!ok) return;
       if (!actionLocks.enter(`archive:${e.id}`)) return;
       try {
         await adminFetch(`/admin/estimates/${e.id}/archive`, { method: "POST" });
         refreshEstimates();
       } catch (err) {
-        window.alert("Archive failed: " + err.message);
+        setNotice({ error: true, text: "Archive failed: " + err.message });
       } finally {
         actionLocks.leave(`archive:${e.id}`);
       }
     },
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
   const unarchiveEstimateMobile = useCallback(
     async (e) => {
@@ -4445,7 +4444,7 @@ function EstimatesMobileListView({
         });
         refreshEstimates();
       } catch (err) {
-        window.alert("Unarchive failed: " + err.message);
+        setNotice({ error: true, text: "Unarchive failed: " + err.message });
       } finally {
         actionLocks.leave(`unarchive:${e.id}`);
       }
@@ -4459,16 +4458,12 @@ function EstimatesMobileListView({
         actionLocks,
         performDelete: () => adminFetch(`/admin/estimates/${e.id}`, { method: "DELETE" }),
         onDeleted: refreshEstimates,
+        confirm,
+        notify: setNotice,
       }),
-    [actionLocks, refreshEstimates],
+    [actionLocks, confirm, refreshEstimates],
   );
-  const copyEstimateLinkMobile = useCallback((e) => {
-    // The menu item is token-gated, but keep the guard here too — an id-based
-    // /estimate/<id> URL 404s for customers and must never reach a clipboard.
-    if (!e.token) return;
-    const link = `${window.location.origin}/estimate/${e.token}`;
-    navigator.clipboard?.writeText(link);
-  }, []);
+  const copyEstimateLinkMobile = useCallback((e) => copyEstimateLink(e, setNotice), []);
   const groups = useMemo(() => {
     const now = Date.now();
     const classified = estimates.map((e) => ({
@@ -4524,12 +4519,14 @@ function EstimatesMobileListView({
     tableControlsEnabled,
     callOutcomes,
   ]);
+  // Only the chips of the rows on screen get a count: Archived until its rows load, the rest while they show.
   const filterCounts = useMemo(() => {
+    if (rowsArchivedRef.current) return { archived: estimates.length };
     const counts = {
       all: estimates.length,
     };
     for (const f of pipelineChips()) {
-      if (f.key === "all") continue;
+      if (f.key === "all" || f.key === "archived") continue;
       counts[f.key] = estimates
         .map((e) => ({
           ...e,
@@ -4631,7 +4628,7 @@ function EstimatesMobileListView({
           options={filterOptions.map((option) => ({ value: option.key, label: option.label }))}
           onChange={setFilter}
         />
-        <div className="mt-3 flex items-center gap-2 md:flex-wrap u-mobile-slider">
+        <div className="mt-3 grid grid-cols-2 gap-2">
           {" "}
           <MobileChipSheet
             label="Date"
@@ -4669,6 +4666,8 @@ function EstimatesMobileListView({
           </Button>{" "}
         </div>
       )}
+      {confirmDialog}
+      <ActionNotice notice={notice} />
 
       <div hidden={Boolean(selectedQuote)}>
       {/* Result count — mirrors Customers */}
@@ -4711,6 +4710,8 @@ function EstimatesMobileListView({
               onUnarchive={unarchiveEstimateMobile}
               onDeleteDraft={deleteDraftMobile}
               onCopyLink={copyEstimateLinkMobile}
+              confirm={confirm}
+              onNotice={setNotice}
               onExtend={setExtendTarget}
               onLawnOutline={setOutlineTarget}
               onEngineReview={setEngineReviewTarget}

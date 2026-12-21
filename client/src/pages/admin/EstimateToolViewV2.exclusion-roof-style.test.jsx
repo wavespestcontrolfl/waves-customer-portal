@@ -191,7 +191,7 @@ describe("A different customer or lead link clears the roof style, even with the
     await waitFor(() => expect(view.container.querySelector("#estimate-exclRoofStyle")).toBeTruthy());
     fireEvent.change(view.container.querySelector("#estimate-exclRoofStyle"), { target: { value: "barrel_tile" } });
     fireEvent.change(view.container.querySelector("#estimate-exclBarrelEaveFt"), { target: { value: "40" } });
-    fireEvent.change(screen.getByRole("textbox", { name: /Search customers/ }), { target: { value: searchTerm } });
+    fireEvent.change(screen.getByRole("searchbox", { name: /Search customers/ }), { target: { value: searchTerm } });
     return view;
   }
 
@@ -213,9 +213,9 @@ describe("A different customer or lead link clears the roof style, even with the
     };
     pickAgain();
     // The customer picker, same customer again.
-    fireEvent.change(screen.getByRole("textbox", { name: /Search customers/ }), { target: { value: "Jamie F" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: /Search customers/ }), { target: { value: "Jamie F" } });
     fireEvent.click(await screen.findByRole("button", { name: /Jamie Fixture/ }));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: /Search customers/ })).toHaveValue(""));
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: /Search customers/ })).toHaveValue(""));
     expect(container.querySelector("#estimate-exclRoofStyle").value).toBe("barrel_tile");
     expect(container.querySelector("#estimate-exclBarrelEaveFt").value).toBe("40");
   }, 30000);
@@ -226,9 +226,9 @@ describe("A different customer or lead link clears the roof style, even with the
     await waitFor(() => expect(container.querySelector("#estimate-exclRoofStyle").value).toBe(""));
     fireEvent.change(container.querySelector("#estimate-exclRoofStyle"), { target: { value: "barrel_tile" } });
     fireEvent.change(container.querySelector("#estimate-exclBarrelEaveFt"), { target: { value: "40" } });
-    fireEvent.change(screen.getByRole("textbox", { name: /Search customers/ }), { target: { value: "Dana S" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: /Search customers/ }), { target: { value: "Dana S" } });
     fireEvent.click(await screen.findByRole("button", { name: /Dana Sample.*Lead/ }));
-    await waitFor(() => expect(screen.getByRole("textbox", { name: /Search customers/ })).toHaveValue(""));
+    await waitFor(() => expect(screen.getByRole("searchbox", { name: /Search customers/ })).toHaveValue(""));
     expect(container.querySelector("#estimate-exclRoofStyle").value).toBe("barrel_tile");
     expect(container.querySelector("#estimate-exclBarrelEaveFt").value).toBe("40");
   }, 30000);

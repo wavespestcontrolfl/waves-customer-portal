@@ -1,36 +1,30 @@
+// admin-ui-standard: v1
 import DashboardFeed from "../DashboardFeed";
 import {
   AgingBar,
   ChartCard,
+  fmtInt,
   fmtMoneyCompact,
+  fmtMonth,
 } from "../../../../components/dashboard/charts";
+import { formatETDateOnly } from "../../../../lib/timezone";
 import DashboardSection from "../DashboardSection";
-import MobileFold from "../MobileFold";
+import FoldCard from "../FoldCard";
 import BillingHealthPanel from "../BillingHealthPanel";
 import CashRunwayCard from "../CashRunwayCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
 import { agingVerdict } from "../scorecard-metrics";
 
-function formatSnapshotMonth(isoMonth) {
-  if (!isoMonth || !/^\d{4}-\d{2}-\d{2}/.test(String(isoMonth))) return null;
-  const d = new Date(`${String(isoMonth).slice(0, 10)}T12:00:00Z`);
-  if (Number.isNaN(d.getTime())) return null;
-  const month = d.toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
-  const yr = String(d.getUTCFullYear()).slice(2);
-  return `${month} \u2019${yr}`;
-}
-
 // Two separate facts: work customers already paid for, and invoices nobody sent.
 function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
-  const owed = buyerView?.prepaidOwed?.value;
-  const month = formatSnapshotMonth(buyerView?.prepaidOwed?.month);
+  const { value: owed, month } = buyerView?.prepaidOwed || {};
   return (
     <>
       <KpiTile
         label="Prepaid Owed"
         value={owed != null ? fmtMoneyCompact(owed) : "—"}
-        sub={owed == null ? "unavailable" : month ? `${month} snapshot` : "monthly snapshot"}
+        sub={owed == null ? "unavailable" : month ? `${fmtMonth(month)} snapshot` : "monthly snapshot"}
       />
       <KpiTile
         label="Unsent Drafts"
@@ -42,21 +36,6 @@ function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
   );
 }
 
-function CashRunwaySection({ cashForecast, forbidden, pending, onRetry }) {
-  if (forbidden) return null;
-  return (
-    <div className="mb-5">
-      <ChartCard title="Cash forecast & runway" sub="live bank pool & 13-week lowest projected balance">
-        <DashboardFeed value={cashForecast} pending={pending} label="cash forecast" onRetry={onRetry}>
-          <CashRunwayCard data={cashForecast} />
-        </DashboardFeed>
-      </ChartCard>
-    </div>
-  );
-}
-
-// CASH — are we collecting what we earned? Collections, AR aging, and the
-// autopay/billing machinery that turns MRR into money.
 const AUTOPAY_UNIT = { recurring_plans: "recurring plans" };
 
 function autopaySub(billing) {
@@ -71,6 +50,43 @@ function collectionSub(billing) {
   return `${fmtMoneyCompact(billing.collected)} / ${fmtMoneyCompact(billing.billed)} · ${billing.collectedCount}/${billing.issuedCount} paid`;
 }
 
+// Three tiles with a saved target (kpi_targets, by metricKey). A collection rate on few invoices fades (`n`).
+function CollectionTiles({ kpis, kpiTargets, kpiHistory }) {
+  const { billing, ar } = kpis;
+  const pct = (value) => (value != null ? `${value}%` : "—");
+  const tile = { targets: kpiTargets, history: kpiHistory };
+  return (
+    <>
+      <KpiTile
+        {...tile}
+        label="Collection Rate"
+        metricKey="collection_rate"
+        n={billing?.issuedCount || null}
+        value={pct(billing?.collectionRate)}
+        sub={collectionSub(billing)}
+        chart={{ kind: "gauge", value: billing?.collectionRate, max: 100 }}
+      />
+      <KpiTile
+        {...tile}
+        label="AR Days"
+        metricKey="ar_days"
+        value={ar.days != null ? `${ar.days}d` : "—"}
+        sub={ar.open == null ? "unavailable" : `${fmtMoneyCompact(ar.open)} open · ${ar.overdueCount} overdue`}
+        chart={{ kind: "bullet", value: ar.days }}
+      />
+      <KpiTile
+        {...tile}
+        label="Autopay Coverage"
+        metricKey="recurring_autopay_pct"
+        value={pct(billing?.autopayPct)}
+        sub={autopaySub(billing)}
+        chart={{ kind: "gauge", value: billing?.autopayPct, max: 100 }}
+      />
+    </>
+  );
+}
+
+// CASH: are we collecting what we earned? Collections, AR aging, and the autopay machinery that turns MRR into money.
 export default function CashSection({
   kpis,
   kpisLoading,
@@ -82,106 +98,55 @@ export default function CashSection({
   buyerView,
   cashForecast,
   cashForecastForbidden = false,
-  isMobile,
   pending = {},
   onRetry,
 }) {
+  const through = cashForecast?.window_end;
   return (
-    <DashboardSection
-      id="cash"
-      title="Cash"
-    >
+    <DashboardSection id="cash" title="Cash">
       <div className="mb-4 md:mb-5">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (
             <>
-              {/* Threshold tones come from the kpi_targets store via
-                  metricKey; Collection Rate's old issuedCount>=5 alert guard
-                  is now the tile's generic small-N fade (`n`). */}
-              <KpiTile
-                label="Collection Rate"
-                metricKey="collection_rate"
-                targets={kpiTargets}
-                history={kpiHistory}
-                n={kpis.billing?.issuedCount || null}
-                value={
-                  kpis.billing?.collectionRate != null
-                    ? `${kpis.billing.collectionRate}%`
-                    : "—"
-                }
-                sub={collectionSub(kpis.billing)}
-                chart={{ kind: "gauge", value: kpis.billing?.collectionRate, max: 100 }}
-              />
-              <KpiTile
-                label="AR Days"
-                metricKey="ar_days"
-                targets={kpiTargets}
-                history={kpiHistory}
-                value={kpis.ar.days != null ? `${kpis.ar.days}d` : "—"}
-                sub={kpis.ar.open == null ? "unavailable" : `${fmtMoneyCompact(kpis.ar.open)} open · ${kpis.ar.overdueCount} overdue`}
-                chart={{ kind: "bullet", value: kpis.ar.days }}
-              />
-              <KpiTile
-                label="Autopay Coverage"
-                metricKey="recurring_autopay_pct"
-                targets={kpiTargets}
-                history={kpiHistory}
-                value={
-                  kpis.billing?.autopayPct != null
-                    ? `${kpis.billing.autopayPct}%`
-                    : "—"
-                }
-                sub={autopaySub(kpis.billing)}
-                chart={{ kind: "gauge", value: kpis.billing?.autopayPct, max: 100 }}
-              />
+              <CollectionTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />
               <PrepaidAndDraftTiles staleDrafts={kpis.billing?.staleDrafts} buyerView={buyerView} />
             </>
           )}
         </KpiStrip>
       </div>
 
-      {/* 13-week Cash Forecast summary — owner-only (hidden on 403 for non-owner admins) */}
-      <CashRunwaySection
-        cashForecast={cashForecast}
-        forbidden={cashForecastForbidden}
-        pending={pending.cashForecast}
-        onRetry={onRetry}
-      />
-
-      {/* AR aging — the 90+ buckets are the only place alert-fg */}
-      <div className="mb-5">
+      {/* Owner only: another admin gets a 403 and no card. */}
+      {!cashForecastForbidden && (
         <ChartCard
-          title="Accounts receivable aging"
-          sub={
-            aging?.invoice_count != null
-              ? `${aging.invoice_count} open invoices`
-              : ""
-          }
+          title="Cash forecast & runway"
+          sub={through && `13 weeks, through ${formatETDateOnly(through, { month: "short", day: "numeric" })}`}
+          className="mb-4 md:mb-5"
         >
-          <DashboardFeed value={aging} pending={pending.aging} label="accounts receivable" onRetry={onRetry}>
-            <AgingBar
-              aging={aging?.aging || {}}
-              totalOutstanding={aging?.total_outstanding}
-              totalOverdue={aging?.total_overdue}
-            />
+          <DashboardFeed value={cashForecast} pending={pending.cashForecast} label="cash forecast" onRetry={onRetry}>
+            <CashRunwayCard data={cashForecast} />
           </DashboardFeed>
-          <Verdict verdict={agingVerdict(aging)} />
         </ChartCard>
-      </div>
+      )}
 
-      {/* Billing Health — autopay coverage + won't-bill states */}
-      <DashboardFeed value={billing} pending={pending.billing} label="billing health" onRetry={onRetry}>
-        {billing && (isMobile ? (
-            <MobileFold
-              title="Billing Health"
-              sub={`${billing.total_billable} billable`}
-            >
-              <BillingHealthPanel summary={billing} embedded />
-            </MobileFold>
-          ) : (
-            <BillingHealthPanel summary={billing} />
-          ))}
-      </DashboardFeed>
+      <ChartCard
+        title="Accounts receivable aging"
+        sub={aging?.invoice_count != null && `${aging.invoice_count} open invoices`}
+        className="mb-4 md:mb-5"
+      >
+        <DashboardFeed value={aging} pending={pending.aging} label="accounts receivable" onRetry={onRetry}>
+          <AgingBar aging={aging?.aging} totalOutstanding={aging?.total_outstanding} totalOverdue={aging?.total_overdue} />
+        </DashboardFeed>
+        <Verdict verdict={agingVerdict(aging)} />
+      </ChartCard>
+
+      <FoldCard
+        title="Billing health"
+        sub={billing && `${fmtInt(billing.total_billable)} billable · ${fmtInt(billing.charged_this_month)} charged this month`}
+      >
+        <DashboardFeed value={billing} pending={pending.billing} label="billing health" onRetry={onRetry}>
+          <BillingHealthPanel summary={billing} />
+        </DashboardFeed>
+      </FoldCard>
     </DashboardSection>
   );
 }

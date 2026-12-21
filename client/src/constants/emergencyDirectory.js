@@ -18,12 +18,12 @@ export const CORE_EMERGENCY_CONTACTS = Object.freeze([
   },
   {
     id: 'fl_state_watch', name: 'Florida State Watch Office (24/7)', shortLabel: 'FL State Watch (800-320-0519)', phoneDisplay: '1-800-320-0519', telHref: 'tel:18003200519', primary: false,
-    whenToCall: 'Chemical or tank spill that reaches water, a storm drain, or leaves the property. Call Waves Office right away too.',
+    whenToCall: 'If any amount reaches water or a storm drain, or leaves the property, call FL State Watch, then Adam. Adam decides on the National Response Center.',
     haveReady: 'Street address, product name, estimated amount spilled, and nearest water or drain.',
   },
   {
     id: 'nrc', name: 'National Response Center (24/7)', shortLabel: 'NRC Federal Spill (800-424-8802)', phoneDisplay: '1-800-424-8802', telHref: 'tel:18004248802', primary: false,
-    whenToCall: 'Major hazardous spill reaching waterways — call after 911 and Florida State Watch, and notify Waves Office.',
+    whenToCall: 'Call FL State Watch, then Adam first — Adam decides on calling the National Response Center.',
     haveReady: 'Location, product EPA Reg #, spill containment status, and product SDS Section 1 hotline if needed.',
   },
 ]);
@@ -65,9 +65,9 @@ export const SOS_PLAYBOOKS = Object.freeze([
   {
     id: 'chemical_exposure', title: '1. Chemical Exposure / Eye Splash',
     steps: [
-      'Shut valve; flush skin or eyes 15–20 min with truck eyewash bottles and fresh-water supply (never a mix tank).',
-      'Look up active tank chemical below for EPA Reg #, Signal Word & SDS (or use the truck SDS binder).',
-      'Call Poison Control (1-800-222-1222) or 911; alert Adam & office. If a customer pet is exposed, advise the owner to contact their vet right away, share the product label, and call Adam (never promise payment).',
+      'Shut valve; flush 15–20 min with the fresh-water tank or nearest hose spigot. Never a mix tank.',
+      'Look up active tank chemical below for EPA Reg #, Signal Word & SDS (or use the offline SDS folder on your phone).',
+      'Call 911 or Poison Control (1-800-222-1222), then call Adam at once and tap Alert office. If a customer pet is exposed, advise the owner to contact their vet right away, share the product label, and call Adam (never promise payment).',
     ],
   },
   {
@@ -75,7 +75,7 @@ export const SOS_PLAYBOOKS = Object.freeze([
     steps: [
       'Stop valve/pump; block storm drains or ponds with clay absorbent.',
       'Keep homeowner and pets clear; sweep dry granular into heavy waste bags, never hose to curb.',
-      'Call Adam & office right away. If the spill reaches water or a storm drain, call FL State Watch (1-800-320-0519) and check Section 1 of the chemical SDS for any manufacturer spill line.',
+      'If any amount reaches water or a storm drain, or leaves the property, call FL State Watch (1-800-320-0519), then Adam. For every spill, call Adam at once and tap Alert office so stops get moved.',
     ],
   },
   {
@@ -83,7 +83,7 @@ export const SOS_PLAYBOOKS = Object.freeze([
     steps: [
       'Retreat behind fence or truck cab; wash bites/wounds 5+ min or cool heat stress in A/C.',
       'Medical emergency: call 911 right away for breathing trouble, confusion, fainting, or deep bleeding. Use an EpiPen ONLY for a severe allergic reaction (anaphylaxis) from a sting.',
-      'Non-emergency work injury: call the Waves office first. Photo gate or hazard and alert Adam & Virginia to flag the property and move stops.',
+      'Non-emergency work injury: call Adam first, then tap Alert office so stops get moved. Photo the gate or hazard.',
     ],
   },
   {
@@ -107,7 +107,7 @@ export const SOS_PLAYBOOKS = Object.freeze([
     steps: [
       'Turn on hazards, place cone behind truck, and verify all tank valves are shut tight.',
       'Call 911 if there is an injury, tow needed, or blocked lane; photo plates and never admit fault.',
-      'Insurance card is in the glovebox. Call the Waves office so remaining stops are rescued.',
+      'Insurance card is in the glovebox. Call Adam at once, then tap Alert office so remaining stops get moved.',
     ],
   },
 ]);

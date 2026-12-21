@@ -34,6 +34,18 @@ function deficitAdvice(water, grassLabel) {
   return water.rainCard ? deficitAction() : `Add a little irrigation time to reach the seasonal target for your ${grassLabel}.`;
 }
 
+function deficitPlanAction(weekPlan) {
+  const unrestricted = weekPlan?.unrestricted === true;
+  if (weekPlan.action === 'run' && weekPlan.conditionalOnForecast !== true) {
+    return unrestricted
+      ? 'Follow this week’s watering plan below — it sets this week’s runs from the forecast and what your lawn needs.'
+      : 'Follow this week’s watering plan below — it sets this week’s runs from the forecast and your area’s watering rules.';
+  }
+  return unrestricted
+    ? 'Follow this week’s watering plan below — it weighs the shortfall against the forecast and what your lawn needs.'
+    : 'Follow this week’s watering plan below — it weighs the shortfall against the forecast and your area’s watering rules.';
+}
+
 const STATUS_RANK = { needs_attention: 0, urgent: 0, watch: 1, healthy: 2, strong: 2, tracking: 3 };
 
 function catByKey(categories, key) {
@@ -107,9 +119,7 @@ function buildLawnInsightCards({ categories = [], water = {}, mowing = null, gra
       // conditional plan is never described as "setting runs" (gh-r44,
       // same rule as buildRootCause).
       customerAction: aftercareWaterAction || (hasPlan
-        ? (water.weekPlan.action === 'run' && water.weekPlan.conditionalOnForecast !== true
-          ? 'Follow this week’s watering plan below — it sets this week’s runs from the forecast and your area’s watering rules.'
-          : 'Follow this week’s watering plan below — it weighs the shortfall against the forecast and your area’s watering rules.')
+        ? deficitPlanAction(water.weekPlan)
         // GATE_LAWN_WATER_RAIN: the same advice as the card (the amount per run stays fixed; the wilt signs decide).
         : deficitAdvice(water, grassLabel)),
       // A rain card does not add water (the wilt signs decide), so there is no added water to confirm.

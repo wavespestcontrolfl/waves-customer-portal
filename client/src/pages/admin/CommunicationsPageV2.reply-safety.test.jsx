@@ -103,6 +103,7 @@ it("keeps writing to the chat on screen after a send, and starts over when no ch
   expect(bodies("/communications/sms").map((b) => [b.to, b.body])).toEqual([[alice, "First"], [alice, "Second"]]);
 
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   type("Third"); await send();
   expect(recipientBox()).toHaveValue("");
   expect(messageBox()).toBeDisabled();
@@ -114,6 +115,7 @@ it("a second text to an applicant in the open chat still names the applicant tex
   await setup();
   fireEvent.click(screen.getByText("I can start Monday"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(screen.getByText("I can start Monday"));
   type("Great"); await send();
   type("See you then"); await send();
@@ -246,7 +248,7 @@ it("says how many photos did not fit instead of dropping them", async () => {
 it.each([["Copied", () => Promise.resolve()], ["Copy failed", () => Promise.reject(new Error("denied"))]])("Log Copy answers %s", async (label, writeText) => {
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(writeText) } });
   await setup();
-  fireEvent.click(screen.getByRole("button", { name: "Log View" }));
+  fireEvent.click(screen.getByRole("tab", { name: "Log" }));
   fireEvent.click(screen.getByText("Please check the gate"));
   fireEvent.click(screen.getByRole("button", { name: "Copy" })); await tick();
   expect(screen.getByRole("button", { name: label })).toBeInTheDocument();

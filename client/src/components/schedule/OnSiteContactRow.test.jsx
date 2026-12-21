@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import OnSiteContactRow from './OnSiteContactRow';
 
@@ -13,7 +13,6 @@ afterEach(() => {
 describe('OnSiteContactRow', () => {
   it('renders admin Call and Text buttons and routes Call with onSiteVisitId only', async () => {
     const onMessage = vi.fn();
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
@@ -39,7 +38,11 @@ describe('OnSiteContactRow', () => {
     expect(onMessage).toHaveBeenCalledWith(contact);
 
     fireEvent.click(screen.getByRole('button', { name: /Call Chris Carter/i }));
-    expect(confirmSpy).toHaveBeenCalled();
+    const question = () => within(screen.getByRole('dialog', { name: 'Confirmation' }));
+    await act(async () => { fireEvent.click(question().getByRole('button', { name: 'Cancel' })); });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /Call Chris Carter/i }));
+    await act(async () => { fireEvent.click(question().getByRole('button', { name: 'Call' })); });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [, init] = fetchSpy.mock.calls[0];
     const body = JSON.parse(init.body);

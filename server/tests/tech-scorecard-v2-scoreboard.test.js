@@ -134,18 +134,13 @@ describe('summarizeMonthlyReviews', () => {
 });
 
 describe('buildStayBonusV2 & countConsecutiveGoldPrior', () => {
-  test('returns flat $1,500 / $3,000 / $5,000 milestones and explicit fallbacks', () => {
-    expect(buildStayBonusV2({ hireDate: null, hireDateBad: false }, '2027-05-01', null)).toEqual({ reason: 'no_hire_date' });
-    expect(buildStayBonusV2({ hireDate: null, hireDateBad: true }, '2027-05-01', null)).toEqual({ reason: 'hire_date_invalid' });
-    expect(buildStayBonusV2({ hireDate: '2027-06-01', hireDateBad: false }, '2027-05-01', null)).toEqual({ reason: 'hired_future', hireDate: '2027-06-01' });
+  test('reports stay bonuses as retired while preserving settled historical years', () => {
+    expect(buildStayBonusV2({ hireDate: null, hireDateBad: false }, '2027-05-01', null)).toEqual({ reason: 'retired', settledYears: [] });
     expect(buildStayBonusV2({ hireDate: '2027-01-12', hireDateBad: false }, '2027-05-01', { settledKeys: [], payableKeys: [] })).toEqual({
-      years: 1, amountCents: 150000, dueDate: '2028-01-12', status: 'upcoming', settledYears: [],
+      reason: 'retired', settledYears: [],
     });
-    expect(buildStayBonusV2({ hireDate: '2027-01-12', hireDateBad: false }, '2028-01-20', { settledKeys: [], payableKeys: ['1'] })).toEqual({
-      years: 1, amountCents: 150000, dueDate: '2028-01-12', status: 'due', settledYears: [],
-    });
-    expect(buildStayBonusV2({ hireDate: '2022-01-12', hireDateBad: false }, '2028-01-20', { settledKeys: ['1', '3', '5'], payableKeys: [] })).toEqual({
-      reason: 'all_complete', settledYears: [1, 3, 5],
+    expect(buildStayBonusV2({ hireDate: '2022-01-12', hireDateBad: false }, '2028-01-20', { settledKeys: ['1', '3'], payableKeys: [] })).toEqual({
+      reason: 'retired', settledYears: [1, 3],
     });
   });
 

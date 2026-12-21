@@ -1,11 +1,11 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
 import { useParams } from 'react-router-dom';
 import { COLORS, FONTS } from '../theme-brand';
 import { estimateInnerBox } from '../components/estimate/cardStyles';
 import { CustomerColumn, PublicStateCard } from '../components/brand';
 import CustomerReportHeader from '../components/report/CustomerReportHeader';
 import PestReportCards from '../components/report/PestReportCards';
-import { SectionCard, SectionTitle, TEXT, BODY } from '../components/report/photoReportCard';
+import { SectionCard, SectionTitle, StaffPreviewNote, TEXT, BODY } from '../components/report/photoReportCard';
+import usePhotoReport, { useStaffPreview } from '../hooks/usePhotoReport';
 import { useGlassSurface } from '../glass/glass-engine';
 import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import GuaranteeStrip from '../components/estimate/GuaranteeStrip';
@@ -23,8 +23,10 @@ const BOOK_URL = 'https://wavespestcontrol.com/book?source=pest-report';
 const BG = '#FAF8F3';
 
 function Page({ children, template = false }) {
+  const preview = useStaffPreview();
   return (
     <div className={`pest-report-page${template ? ' customer-report-template' : ''}`} style={{ flex: 1, background: BG, fontFamily: FONTS.body, color: BODY, display: 'flex', flexDirection: 'column' }}>
+      {preview ? <StaffPreviewNote>Preview of the customer&rsquo;s pest report</StaffPreviewNote> : null}
       {/* Liquid glass — same scoped reset as the lawn report so the non-glass
           render stays pixel-identical and printing yields the paper document. */}
       <style>{`
@@ -133,45 +135,19 @@ function tierPerApplication(tier = {}) {
   return null;
 }
 
+// Staff preview (/pest-report/<assessment id>?adminPreview=1) renders this same
+// page from the admin assessment detail. Read-only: the page makes no call to
+// the customer's token route.
 export default function PestReportViewPage() {
   const { token } = useParams();
-  const reqSeqRef = useRef(0);
-  const [report, setReport] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const { report, loading, loadError, refusal, preview, reload } = usePhotoReport(
+    `${API_BASE}/public/pest-identifier/${encodeURIComponent(token || '')}`,
+    `/admin/photo-assessments/pest/${encodeURIComponent(token)}`,
+  );
 
   useGlassSurface(true);
   useNoIndexMeta();
   usePageTitle('Pest Report | Waves Pest Control');
-
-  const load = useCallback(async () => {
-    const seq = ++reqSeqRef.current;
-    setLoading(true);
-    // Token changes reuse this mounted component (React Router param nav) —
-    // stale report/error state from the previous token must not leak.
-    setReport(null);
-    setNotFound(false);
-    setLoadError(false);
-    try {
-      const res = await fetch(`${API_BASE}/public/pest-identifier/${encodeURIComponent(token || '')}`);
-      if (seq !== reqSeqRef.current) return;
-      if (res.status === 404 || res.status === 410) { setNotFound(true); setLoading(false); return; }
-      if (!res.ok) throw new Error(`pest report fetch failed: ${res.status}`);
-      const body = await res.json();
-      if (seq !== reqSeqRef.current) return;
-      setReport(body.report || null);
-    } catch {
-      if (seq === reqSeqRef.current) setLoadError(true);
-    } finally {
-      if (seq === reqSeqRef.current) setLoading(false);
-    }
-  }, [token]);
-
-  useEffect(() => {
-    load();
-    return () => { reqSeqRef.current += 1; };
-  }, [load]);
 
   if (loading) {
     return (
@@ -184,13 +160,20 @@ export default function PestReportViewPage() {
   if (loadError) {
     return (
       <Page>
-        <PublicStateCard state="error" title="We couldn&rsquo;t load that pest report" onRetry={load}>
+        <PublicStateCard state="error" title="We couldn&rsquo;t load that pest report" onRetry={reload}>
           This looks temporary. Your link is still valid&mdash;check your connection and try again.
         </PublicStateCard>
       </Page>
     );
   }
-  if (notFound || !report) {
+  if (preview && !report) {
+    return (
+      <Page>
+        <PublicStateCard state="not-found" contact="none" title="No preview for this assessment" style={{ marginTop: 40 }}>{refusal}</PublicStateCard>
+      </Page>
+    );
+  }
+  if (!report) {
     return (
       <Page>
         <PublicStateCard state="not-found" title="This pest report isn&apos;t available" contact="call" style={{ marginTop: 40 }}>
@@ -222,7 +205,8 @@ export default function PestReportViewPage() {
               : 'Book online in about a minute, or call and a real person will help you right away.'}
           </p>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            <a data-glass-accent="" data-glass-size="primary" href={BOOK_URL} style={{ flex: '1 1 200px', textAlign: 'center', padding: '14px 18px', borderRadius: 10, background: COLORS.yellow, color: TEXT, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, textDecoration: 'none' }}>
+            {/* Staff preview: shown as the customer gets it, but not a link out of the preview. */}
+            <a data-glass-accent="" data-glass-size="primary" href={preview ? undefined : BOOK_URL} style={{ flex: '1 1 200px', textAlign: 'center', padding: '14px 18px', borderRadius: 10, background: COLORS.yellow, color: TEXT, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, textDecoration: 'none' }}>
               Book now
             </a>
             <a href={`tel:${WAVES_PHONE_TEL}`} style={{ flex: '1 1 200px', textAlign: 'center', padding: '14px 18px', borderRadius: 10, background: COLORS.glassNavy, color: COLORS.white, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16, textDecoration: 'none' }}>

@@ -46,47 +46,55 @@ postgres('Dynamic Sales Commission Ladder & Cancellation Ledger (PostgreSQL)', (
       return row.id || row;
     };
 
-    // 5 active recurring plans + 1 annual prepay awaiting Visit #2 + 1 non-exempt early cancel + 1 exempt move cancel
+    // 5 active recurring plans (including termite & rodent at 5%/7.5%/10% steps) + 1 annual prepay + 1 non-exempt early cancel + 1 exempt move cancel
     for (let i = 0; i < 5; i += 1) {
       await trx('commission_plan_events').insert({
         estimate_id: await makeEst(), technician_id: techId, customer_id: custId,
-        service_category: 'pest', is_recurring: true, accepted_on: '2027-02-01',
-        locked_rate_bps: 1300, ladder_tier: 'builder',
+        service_category: i === 0 ? 'termite' : (i === 1 ? 'rodent' : 'pest'),
+        is_recurring: true, accepted_on: '2027-02-01',
+        locked_rate_bps: i < 2 ? 500 : 750, ladder_tier: i < 2 ? 'starter' : 'builder',
       });
     }
     await trx('commission_plan_events').insert({
       estimate_id: await makeEst(), technician_id: techId, customer_id: custId,
       service_category: 'mosquito', is_recurring: true, is_annual_prepay: true, accepted_on: '2027-02-10',
-      visit_1_completed_on: '2027-02-12', locked_rate_bps: 1300, ladder_tier: 'builder',
-      prepay_total_cash_cents: 60000, prepay_paid_commission_cents: 3900, prepay_refunded_cash_cents: 0,
+      visit_1_completed_on: '2027-02-12', locked_rate_bps: 1000, ladder_tier: 'pro',
+      prepay_total_cash_cents: 60000, prepay_paid_commission_cents: 3000, prepay_refunded_cash_cents: 0,
     });
     await trx('commission_plan_events').insert({
       estimate_id: await makeEst(), technician_id: techId, customer_id: custId,
       service_category: 'pest', is_recurring: true, accepted_on: '2027-01-20',
       cancelled_on: '2027-02-20', cancel_reason_code: 'results_pest', cancel_exempt: false,
-      locked_rate_bps: 1000, ladder_tier: 'starter',
+      locked_rate_bps: 500, ladder_tier: 'starter',
     });
     await trx('commission_plan_events').insert({
       estimate_id: await makeEst(), technician_id: techId, customer_id: custId,
-      service_category: 'pest', is_recurring: true, accepted_on: '2027-01-22',
+      service_category: 'tree_shrub', is_recurring: true, accepted_on: '2027-01-22',
       cancelled_on: '2027-02-22', cancel_reason_code: 'moving_or_property_change', cancel_exempt: true,
-      locked_rate_bps: 1000, ladder_tier: 'starter',
+      locked_rate_bps: 500, ladder_tier: 'starter',
     });
 
     const snap = await readTechnicianLadderSnapshot(techId, { asOfDate: '2027-03-01', todayDate: '2027-03-01' }, trx);
-    // 6 active - 1 non-exempt early cancel = 5 effective (Builder 13%); move cancel does not subtract;
-    // shadow delta on prepay ($39 unlocked vs $60 flat 10%) is signed -2100 cents.
+    // Offer v11 single early-cancel exclusion: 6 active plans -> effectivePlans90d = 6 (Pro 10%), no double subtraction!
     expect(snap).toMatchObject({
       activePlans90d: 6,
       earlyCancels90d: 1,
       exemptCancels90d: 1,
-      effectivePlans90d: 5,
-      tier: 'builder',
-      tierRateBps: 1300,
-      prepayAwaitingVisit2Cents: 3900,
+      effectivePlans90d: 6,
+      tier: 'pro',
+      tierRateBps: 1000,
+      prepayAwaitingVisit2Cents: 3000,
       pendingRefundOffsetCents: 0,
-      shadowDeltaVsFlat10Cents: -2100,
+      shadowDeltaVsFlat10Cents: 0,
     });
+
+    // DB CHECK refuses invalid rates (e.g. 600 bps) and negative milestone values
+    const spRate = await trx.transaction();
+    await expect(spRate('commission_plan_events').insert({
+      estimate_id: await makeEst(), technician_id: techId, customer_id: custId,
+      service_category: 'pest', is_recurring: true, accepted_on: '2027-02-15', locked_rate_bps: 600,
+    })).rejects.toThrow(/commission_plan_events_rate_check/);
+    await spRate.rollback().catch(() => {});
   });
 
   it('logs route cancellations idempotently under GATE_DYNAMIC_SALES_LADDER with $0 pay impact and enforces CHECK (pay_impact_cents = 0) at DB level', async () => {

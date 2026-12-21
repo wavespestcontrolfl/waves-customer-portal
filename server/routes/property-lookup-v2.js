@@ -378,13 +378,13 @@ async function performPropertyLookup(address, options = {}) {
     try {
       return await performPropertyLookupCore(address, options, attemptId);
     } catch (err) {
-      if (options.persist !== false) {
+      if (options.persist !== false && !err?.skipAttemptStamp) {
         await stampLookupAttempt(address, 'error', String(err?.message || err).slice(0, 200), attemptId);
       }
       throw err;
     }
   })();
-  if (key) {
+  if (key && typeof options.onBeforeLiveLookup !== 'function') {
     inFlightLookups.set(key, run);
     // Clear the slot on settle; the guard .catch keeps THIS chain from
     // surfacing an unhandled rejection (callers still see the original).
@@ -475,6 +475,30 @@ function cachedUnitFolioStale(record, address, now = Date.now()) {
   if (stamp.status !== 'county_unavailable') return false;
   const checkedAt = Date.parse(stamp.checkedAt);
   return !Number.isFinite(checkedAt) || now - checkedAt >= UNIT_FOLIO_UNAVAILABLE_RETRY_MS;
+}
+
+async function runBeforeLiveLookupHook(options, address) {
+  if (typeof options?.onBeforeLiveLookup === 'function') await options.onBeforeLiveLookup(address);
+}
+
+function resolveAddressStatusSafe(address) {
+  return require('../services/property-lookup/address-status').resolveAddressStatus(address).catch(() => null);
+}
+
+function startAddressStatusBeforeLookup(req, address) {
+  return typeof req?._onBeforeLiveLookup === 'function' ? null : resolveAddressStatusSafe(address);
+}
+
+function finishAddressStatusAfterLookup(earlyPromise, address) {
+  return earlyPromise || resolveAddressStatusSafe(address);
+}
+
+function answerPropertyLookupError(res, err) {
+  if (err?.status >= 400 && err?.status < 500 && err?.code) {
+    return res.status(err.status).json({ error: err.message, code: err.code, ...(err.extra || {}) });
+  }
+  logger.error(`[property-lookup] ${err.message}`);
+  return res.status(500).json({ error: err.message });
 }
 
 async function performPropertyLookupCore(address, options = {}, attemptId) {
@@ -692,13 +716,9 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
   // profile alone. BEFORE the attempt stamp: a probe that declines the
   // live pipeline is not a lookup attempt, and stamping it 'pending' would
   // leave a permanently pending row.
-  if (cacheOnly) return null;
-
-  // Attempt stamp BEFORE geocoding (owner ruling 2026-08-11): a lookup that
-  // dies before saveLookup must still leave a countable row. Fail-open
-  // inside markLookupAttempt; skipped in write-nothing mode.
+  if (cacheOnly) return null; await runBeforeLiveLookupHook(options, address);
+  // Attempt stamp BEFORE geocoding (owner ruling 2026-08-11); skipped in write-nothing mode.
   if (persist) await stampLookupAttempt(address, 'pending', null, attemptId);
-
   const result = {
     address: String(address).trim(),
     propertyRecord: null,
@@ -1469,15 +1489,20 @@ router.post('/property-lookup', async (req, res) => {
     // Address status line (PR 4, GATE_LOOKUP_ADDRESS_STATUS): asked beside the
     // lookup, never ahead of it; resolves null while the gate is off and
     // never rejects.
-    const addressStatusPromise = require('../services/property-lookup/address-status').resolveAddressStatus(address).catch(() => null);
+    const addressStatusPromise = startAddressStatusBeforeLookup(req, address);
     // Scope decision: lookup-callers.js (admin_estimate_tool opts in; a
     // whole-property association job turns the suite leg off for this call).
     const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
-    const callerOptions = lookupOptionsFor('admin_estimate_tool', { refresh: refresh === true, prioritizeAccuracy: true, ...occupancyOption(req.body?.occupancy) });
+    const callerOptions = lookupOptionsFor('admin_estimate_tool', {
+      refresh: refresh === true,
+      prioritizeAccuracy: true,
+      ...occupancyOption(req.body?.occupancy),
+      ...(typeof req._onBeforeLiveLookup === 'function' ? { onBeforeLiveLookup: req._onBeforeLiveLookup } : {}),
+    });
     if (wholeProperty === true) callerOptions.commercialSuiteSizing = false;
     const result = await performPropertyLookup(address, callerOptions);
     result.meta.providerStatus ||= buildProviderStatus();
-    const addressStatus = await addressStatusPromise;
+    const addressStatus = await finishAddressStatusAfterLookup(addressStatusPromise, address);
     if (addressStatus) {
       // The county roll's own answer rides beside it, never folded into it:
       // an address Google confirms can still be missing from the roll.
@@ -1500,8 +1525,7 @@ router.post('/property-lookup', async (req, res) => {
     }
     res.json(result);
   } catch (err) {
-    logger.error(`[property-lookup] ${err.message}`);
-    res.status(500).json({ error: err.message });
+    return answerPropertyLookupError(res, err);
   }
 });
 
@@ -6623,7 +6647,7 @@ router.post('/calculate-estimate', async (req, res) => {
         }
       }
     }
-    const v1 = require('../services/pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('../services/estimate-flea-size-replay').generateWithFleaRecord, pricingEngine.generateEstimate, v1Input, fleaRecord, { enforce: true, isAdmin: req.techRole === 'admin', storedEstimateData: storedBlobForPriceRaise });
+    const v1 = require('../services/pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('../services/estimate-flea-size-replay').generateWithFleaRecord, require('../services/pricing-engine/operator-price-adjustments').bindGenerateEstimateAdjustments(pricingEngine.generateEstimate, req._operatorAdjustmentsAllowed), v1Input, fleaRecord, { enforce: true, isAdmin: req.techRole === 'admin', storedEstimateData: storedBlobForPriceRaise });
     // The same zeroing the save-time recompute applies to a waived setup fee
     // (pest initialFee + solo mosquito membershipSetupFeeWaived), before the mapper sums it.
     const setupFeeWaivedByOperatorOrMove = moveSetupFeeWaived || manualSetupFeeWaived;

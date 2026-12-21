@@ -191,7 +191,7 @@ export function PortalReloadButton({ onClick, children }) {
       variant="primary"
       density="touch"
       onClick={onClick}
-      className="!min-h-12 max-w-full shrink-0 !rounded-[10px] !font-semibold
+      className="!min-h-12 w-full max-w-full shrink-0 md:w-auto [[data-portal-update-bar]_&]:w-auto !rounded-[10px] !font-semibold
         !bg-[var(--waves-gold,#ffd700)] !text-[color:var(--waves-gold-ink,#04395e)] !border-[color:var(--waves-gold-border,#e0bd00)]
         hover:!bg-[var(--waves-gold-hover,#f2cb00)] active:!bg-[var(--waves-gold-active,#e5bf00)]"
     >

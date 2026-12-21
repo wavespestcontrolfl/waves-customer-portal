@@ -118,6 +118,33 @@ describe('applyMinimum', () => {
     expect(out.rows[0]).toBe(lone);
   });
 
+  test('an approved 0-hour storm-closure week gets the full minimum inside stay bounds, less any explicit unpaid leave', async () => {
+    const storm = await applyMinimum(
+      fakeConn([{ id: 'a', paid_week_minimum_hours: '40', hire_date: '2026-01-05', last_day: null }]),
+      [row('a', { approved_zero_hours: true })],
+      { start: WEEK, end: '2026-06-07' },
+    );
+    expect(storm.rows[0]).toMatchObject({ minimum_week_target_minutes: 2400, minimum_week_minutes: 2400 });
+
+    const withUnpaid = await applyMinimum(
+      fakeConn(
+        [{ id: 'a', paid_week_minimum_hours: '40', hire_date: '2026-01-05', last_day: null }],
+        [{ technician_id: 'a', day: '2026-06-01', minutes: '600.00' }],
+      ),
+      [row('a', { approved_zero_hours: true })],
+      { start: WEEK, end: '2026-06-07' },
+    );
+    expect(withUnpaid.rows[0]).toMatchObject({ minimum_week_target_minutes: 1800, minimum_week_minutes: 1800 });
+
+    const afterLastDay = row('a', { approved_zero_hours: true });
+    const ended = await applyMinimum(
+      fakeConn([{ id: 'a', paid_week_minimum_hours: '40', hire_date: '2026-01-05', last_day: '2026-05-28' }]),
+      [afterLastDay],
+      { start: WEEK, end: '2026-06-07' },
+    );
+    expect(ended.rows[0]).toBe(afterLastDay);
+  });
+
   test('explicit unpaid time off lowers the minimum inside stay bounds and stacks with unpaid bank overflow', async () => {
     const unpaid = [
       { technician_id: 'a', day: '2026-06-01', minutes: '600.00' }, // 10 h Mon

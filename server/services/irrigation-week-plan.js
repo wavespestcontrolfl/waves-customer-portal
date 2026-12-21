@@ -53,6 +53,7 @@ function fmtInches(n) {
 // Under a multi-day policy a single prescribed run may land on ANY of the
 // customer's assigned days — never imply there is only one.
 function permittedDayPhrase(plan, restriction = null) {
+  if (restriction?.unrestricted) return 'your watering day';
   const day = Number(plan?.legalMaxEvents) > 1 && Number(plan?.events || 0) <= 1
     ? 'one of your permitted watering days'
     : 'your permitted watering day';
@@ -67,10 +68,15 @@ function permittedDayPhrase(plan, restriction = null) {
 const COUNT_WORDS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven'];
 function multiDayPhrase(plan, restriction = null) {
   const n = Number(plan?.events || 0);
+  if (restriction?.unrestricted) return `${n} watering days this week`;
   const phrase = Number(plan?.legalMaxEvents) > n
     ? `${COUNT_WORDS[n] || n} of your permitted watering days`
     : `each of your ${n} permitted watering days`;
   return withHours(phrase, restriction);
+}
+
+function priorWateringDayLabel(restriction) {
+  return restriction?.unrestricted ? 'previous watering day' : 'previous permitted watering day';
 }
 
 // The policy's hour restriction rides EVERY instruction (email and report
@@ -254,6 +260,7 @@ function decideWeekPlan({
 
 function restrictionNote(restriction) {
   if (!restriction) return '';
+  if (restriction.unrestricted) return wateringTimeLine(restriction);
   const days = Number(restriction.maxDaysPerWeek);
   if (days === 0) {
     return `${restriction.label}: lawn irrigation is not permitted, through ${restriction.expiresOn}.`;
@@ -365,7 +372,7 @@ function renderWeekPlanEmail(plan, { firstName = 'there', grassLabel = 'lawn', r
     // Multi-day: each run is judged on the rain since the PREVIOUS run, so one
     // early soaking cancels one run, not the whole week's water.
     actionLine = plan.events > 1
-      ? `About ${fmtInches(plan.forecastRainInches)} of rain is in this week's forecast near your home, so leave the turf irrigation off for now. On ${multiDayPhrase(plan, restriction)}: if ½" or more has fallen since your previous permitted watering day (skipped or not — since the start of the week, for the first), skip that run; if less than ½" has, run ${fallbackCycle}.`
+      ? `About ${fmtInches(plan.forecastRainInches)} of rain is in this week's forecast near your home, so leave the turf irrigation off for now. On ${multiDayPhrase(plan, restriction)}: if ½" or more has fallen since your ${priorWateringDayLabel(restriction)} (skipped or not — since the start of the week, for the first), skip that run; if less than ½" has, run ${fallbackCycle}.`
       : `About ${fmtInches(plan.forecastRainInches)} of rain is in this week's forecast near your home, so leave the turf irrigation off for now. When ${permittedDayPhrase(plan, restriction)} comes around: if ½" or more has fallen so far this week, skip that run; if less than ½" has, run ${fallbackCycle}.`;
   } else {
     subject = minutes ? `This week: ${minutes} per turf zone, ${name}` : `This week's watering plan, ${name}`;
@@ -406,7 +413,7 @@ function renderWeekPlanEmail(plan, { firstName = 'there', grassLabel = 'lawn', r
       ? 'We couldn\'t get a rain forecast for your area this week, so this plan assumes a dry week — '
       : 'And if the forecast is wrong: ';
     notes.push(lead + (plan.events > 1
-      ? 'before each run, if ½" or more has fallen since your previous permitted watering day (skipped or not — since the start of the week, for the first), skip that run.'
+      ? `before each run, if ½" or more has fallen since your ${priorWateringDayLabel(restriction)} (skipped or not — since the start of the week, for the first), skip that run.`
       : 'if we get ½" or more of rain before your run, skip it.'));
   }
   // "Water you saved": the block frozen in this decision's snapshot, never recomputed
@@ -427,12 +434,18 @@ function renderWeekPlanEmail(plan, { firstName = 'there', grassLabel = 'lawn', r
  * One callout for the lawn report's Water This Week card. Null when there is
  * no plan (the card keeps its current advice copy).
  */
+function reportCardMeta(plan, restriction) {
+  const meta = { action: plan.action, conditionalOnForecast: plan.conditionalOnForecast === true };
+  if (restriction?.unrestricted) meta.unrestricted = true;
+  return meta;
+}
+
 function renderWeekPlanReport(plan, { runMinutes = null, restriction = null, rateTable = undefined } = {}) {
   if (!plan || plan.action === 'unavailable') return null;
   // Every card carries the plan's ACTION so downstream prose (the report's
   // root cause) can agree with what the card below actually says — a
   // "deficit" narrative must not promise runs beside a hold card (gh-r37).
-  const card = (o) => ({ ...o, action: plan.action, conditionalOnForecast: plan.conditionalOnForecast === true });
+  const card = (o) => ({ ...o, ...reportCardMeta(plan, restriction) });
   const minutes = minutesPhrase(plan);
   if (plan.action === 'hold' && plan.reasons.includes('restriction_prohibits')) {
     return card({
@@ -467,7 +480,7 @@ function renderWeekPlanReport(plan, { runMinutes = null, restriction = null, rat
     return card({
       title: 'This week: check the rain before you water',
       detail: plan.events > 1
-        ? `About ${fmtInches(plan.forecastRainInches)} of rain is in this week's forecast. Leave the turf irrigation off for now; on ${multiDayPhrase(plan, restriction)}, run ${cycle} only if less than ½" has fallen since your previous permitted watering day (skipped or not — since the start of the week, for the first).`
+        ? `About ${fmtInches(plan.forecastRainInches)} of rain is in this week's forecast. Leave the turf irrigation off for now; on ${multiDayPhrase(plan, restriction)}, run ${cycle} only if less than ½" has fallen since your ${priorWateringDayLabel(restriction)} (skipped or not — since the start of the week, for the first).`
         : `About ${fmtInches(plan.forecastRainInches)} of rain is in this week's forecast. Leave the turf irrigation off for now; on ${permittedDayPhrase(plan, restriction)}, run ${cycle} only if less than ½" has fallen so far this week.`,
     });
   }
@@ -475,7 +488,7 @@ function renderWeekPlanReport(plan, { runMinutes = null, restriction = null, rat
   // carries the same safeguard); the no-forecast case just says why.
   const rainLead = plan.reasons.includes('forecast_unavailable') ? ' No rain forecast was available for this plan — ' : ' If the forecast is wrong: ';
   const noForecastNote = rainLead + (plan.events > 1
-    ? 'before each run, if ½" or more has fallen since your previous permitted watering day (skipped or not — since the start of the week, for the first), skip that run.'
+    ? `before each run, if ½" or more has fallen since your ${priorWateringDayLabel(restriction)} (skipped or not — since the start of the week, for the first), skip that run.`
     : 'if ½" or more of rain falls before your run, skip it.');
   return card({
     title: minutes ? `This week: ${minutes} per turf zone` : 'This week: one full cycle per turf zone',
@@ -490,6 +503,13 @@ function renderWeekPlanReport(plan, { runMinutes = null, restriction = null, rat
  * two waterings, over both the agronomic plan and a one-day legal limit —
  * codex gh-r24). Null for hold / unavailable plans (nothing to reduce).
  */
+function otherDaysPhrase(remaining, restriction) {
+  if (restriction?.unrestricted) {
+    return remaining === 1 ? 'another watering day this week' : 'your other watering days this week';
+  }
+  return remaining === 1 ? 'one of your other permitted watering days' : 'your other permitted watering days';
+}
+
 function renderWeekPlanAfterTreatment(plan, { restriction = null } = {}) {
   if (!plan || plan.action !== 'run') return null;
   const events = Number(plan.events || 0);
@@ -504,7 +524,7 @@ function renderWeekPlanAfterTreatment(plan, { restriction = null } = {}) {
   const cycles = remaining === 1
     ? (minutes ? `one more cycle of ${minutes} per turf zone` : 'one more full cycle on each turf zone')
     : (minutes ? `${remaining} more cycles of ${minutes} per turf zone` : `${remaining} more full cycles on each turf zone`);
-  const days = remaining === 1 ? 'one of your other permitted watering days' : 'your other permitted watering days';
+  const days = otherDaysPhrase(remaining, restriction);
   // The remaining runs keep the plan's own rain rule: a conditional plan's
   // "only if less than ½" has fallen" clause, or the unconditional
   // one-soaking-skips-one-run safeguard (codex gh-r30).
@@ -522,14 +542,15 @@ function renderWeekPlanAfterTreatment(plan, { restriction = null } = {}) {
 // are known; the caller owns the clock). It must never reach a customer.
 const HOLD_UNTIL_TOKEN = '{holdUntil}';
 const NOT_BEFORE_SENTENCE = `Not before ${HOLD_UNTIL_TOKEN}: if your permitted watering day comes first, use your next permitted day after it; if there isn't one this week, skip that run.`;
+const NOT_BEFORE_SENTENCE_UNRESTRICTED = `Not before ${HOLD_UNTIL_TOKEN}: wait until after that window to run this week's watering; if that falls after this week ends, skip that run.`;
 
 /**
  * The report card's plan while a product watering HOLD is in force: the same
  * plan, with one sentence saying the run may not start before the hold ends.
- * It only ever moves a run later inside the customer's own permitted days or
- * drops it, so it can never create an illegal watering. A report-time overlay,
- * like the credit path: the stored Monday snapshot and its decisionHash are
- * never touched. Null for hold / unavailable plans (no run to shift).
+ * Under a restricted policy it only ever moves a run later inside the
+ * customer's own permitted days or drops it. A report-time overlay, like the
+ * credit path: the stored Monday snapshot and its decisionHash are never
+ * touched. Null for hold / unavailable plans (no run to shift).
  *
  * The detail carries a literal {holdUntil} token — the caller replaces it
  * with the hold's end time.
@@ -538,7 +559,8 @@ function renderWeekPlanNotBefore(plan, { restriction = null, runMinutes = null, 
   if (!plan || plan.action !== 'run') return null;
   const card = renderWeekPlanReport(plan, { runMinutes, restriction, rateTable });
   if (!card) return null;
-  return { title: card.title, detail: `${card.detail} ${NOT_BEFORE_SENTENCE}` };
+  const sentence = restriction?.unrestricted ? NOT_BEFORE_SENTENCE_UNRESTRICTED : NOT_BEFORE_SENTENCE;
+  return { title: card.title, detail: `${card.detail} ${sentence}` };
 }
 
 /**
@@ -924,6 +946,7 @@ function etDateStringPlusDays(ymd, days) {
 // note under the rule in force, so it shows an hours change at once; a sent email keeps the note it was sent with.
 const POLICY_IDENTITY_FIELDS = ['maxDaysPerWeek', 'effectiveFrom', 'expiresOn', 'label', 'hoursNote', 'county'];
 function policyIdentity(p) {
+  if (p?.unrestricted === true) return '["unrestricted"]';
   return JSON.stringify(POLICY_IDENTITY_FIELDS.map((k) => (k === 'maxDaysPerWeek' ? Number(p?.[k]) : String(p?.[k] ?? ''))));
 }
 function samePolicy(a, b) {

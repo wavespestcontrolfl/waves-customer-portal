@@ -89,6 +89,17 @@ it("shows no same-name section when the API does not send one (gate off)", async
   expect(screen.queryByText("Same name")).toBeNull();
 });
 
+it("makes every customer name that opens a record a 44 px phone tap target", async () => {
+  mockApi({ list: phoneOnly });
+  renderPage();
+  const winner = await screen.findByRole("link", { name: "Phone Winner" });
+  const loser = screen.getByRole("link", { name: "Phone Loser" });
+  for (const link of [winner, loser]) {
+    expect(link).toHaveAttribute("href", expect.stringContaining("/admin/customers?customerId="));
+    expect(link).toHaveClass("inline-flex", "min-h-11");
+  }
+});
+
 it("lists same-name groups under their own heading with both phones and both addresses on the cards", async () => {
   mockApi({ list: withSameName });
   renderPage();

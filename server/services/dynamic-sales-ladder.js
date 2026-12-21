@@ -1,8 +1,8 @@
 'use strict';
 
 /**
- * Dynamic Sales Commission Ladder & 4-Layer Cancellation Engine (owner ruling 2026-12-18 "ok do your picks").
- * Dark behind GATE_DYNAMIC_SALES_LADDER; pilot runs through April 30, 2027.
+ * Dynamic Sales Commission Ladder & 2-Half Recurring Milestone Engine (Offer Letter v11, owner 2026-12-20).
+ * Dark behind GATE_DYNAMIC_SALES_LADDER; flat 5% pays when gate is dark.
  */
 const db = require('../models/db');
 const { dynamicSalesLadderLive } = require('../config/feature-gates');
@@ -13,25 +13,37 @@ const { etDateString } = require('../utils/datetime-et');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const PILOT_END_DATE = '2027-04-30';
+const OFFER_V11_EFFECTIVE_ON = '2027-01-01';
+const PILOT_END_DATE = '2099-12-31';
 const ROLLING_WINDOW_DAYS = 90;
+const MILESTONE_DAY_180_DAYS = 180;
 const QUALITY_GATE_MIN_SCORE = 80;
-const STARTER_FLOOR_BPS = 1000;
+const STARTER_FLOOR_BPS = 500;
+const LEGACY_DARK_FLOOR_BPS = 1000;
+
+function darkFloorBpsForDate(asOfDate) {
+  return validDateOnly(String(asOfDate || '')) && String(asOfDate) < OFFER_V11_EFFECTIVE_ON
+    ? LEGACY_DARK_FLOOR_BPS
+    : STARTER_FLOOR_BPS;
+}
 
 const LADDER_TIERS = Object.freeze([
-  Object.freeze({ key: 'starter', label: 'Starter', minPlans: 0, maxPlans: 4, rateBps: 1000 }),
-  Object.freeze({ key: 'builder', label: 'Builder', minPlans: 5, maxPlans: 11, rateBps: 1300 }),
-  Object.freeze({ key: 'closer', label: 'Closer', minPlans: 12, maxPlans: 23, rateBps: 1600 }),
-  Object.freeze({ key: 'top_producer', label: 'Top Producer', minPlans: 24, maxPlans: null, rateBps: 2000 }),
+  Object.freeze({ key: 'starter', label: 'Starter', minPlans: 0, maxPlans: 2, rateBps: 500 }),
+  Object.freeze({ key: 'builder', label: 'Builder', minPlans: 3, maxPlans: 5, rateBps: 750 }),
+  Object.freeze({ key: 'pro', label: 'Pro', minPlans: 6, maxPlans: 11, rateBps: 1000 }),
+  Object.freeze({ key: 'closer', label: 'Closer', minPlans: 12, maxPlans: 23, rateBps: 1250 }),
+  Object.freeze({ key: 'top_producer', label: 'Top Producer', minPlans: 24, maxPlans: null, rateBps: 1500 }),
 ]);
 
 const SERVICE_RATE_CAPS_BPS = Object.freeze({
-  pest: 2000,
-  mosquito: 2000,
-  lawn: 1300,
-  tree_shrub: 1300,
-  commercial: 1000,
-  one_time: 1000,
+  pest: 1500,
+  mosquito: 1500,
+  termite: 1500,
+  rodent: 1500,
+  lawn: 500,
+  tree_shrub: 500,
+  commercial: 500,
+  one_time: 500,
 });
 
 const CANCEL_EXEMPT_REASONS = Object.freeze([
@@ -53,7 +65,7 @@ async function readSalesPilotStart(conn) {
     try { policy = JSON.parse(policy); } catch { return null; }
   }
   if (typeof policy?.effectiveOn !== 'string' || !validDateOnly(policy.effectiveOn)
-    || policy.effectiveOn > PILOT_END_DATE || typeof policy.noticeRef !== 'string' || !policy.noticeRef.trim()) return null;
+    || typeof policy.noticeRef !== 'string' || !policy.noticeRef.trim()) return null;
   return policy.effectiveOn;
 }
 
@@ -134,7 +146,8 @@ function computeEffectivePlanCount(planRows, asOfDate) {
   for (const row of Array.isArray(planRows) ? planRows : []) {
     counts[classifyPlanForWindow(normalizePlanEvent(row, asOfDate), windowStart, asOfDate)] += 1;
   }
-  const effectivePlans90d = Math.max(0, counts.active - counts.early_cancel);
+  // Offer Letter v11: an early cancel before Visit #2 drops out of activePlans90d once (no double subtraction).
+  const effectivePlans90d = counts.active;
   const { tier, nextTier, plansToNextTier } = tierForEffectiveCount(effectivePlans90d);
   return {
     asOfDate,
@@ -159,11 +172,6 @@ function resolveEffectiveAsOfDate(asOfDate) {
   return validDateOnly(str) ? str : null;
 }
 
-function isPilotExpired(effectiveDate, pilotExtended) {
-  if (pilotExtended === true) return false;
-  return !effectiveDate || effectiveDate > PILOT_END_DATE;
-}
-
 function belowQualityFloor(priorMonthQualityScore, isNewHireGrace = false) {
   if (priorMonthQualityScore === null || priorMonthQualityScore === undefined || priorMonthQualityScore === '') {
     return isNewHireGrace !== true;
@@ -172,12 +180,9 @@ function belowQualityFloor(priorMonthQualityScore, isNewHireGrace = false) {
   return !Number.isFinite(num) || num < QUALITY_GATE_MIN_SCORE;
 }
 
-function pilotGuardResult(asOfDate, pilotExtended) {
+function pilotGuardResult(asOfDate) {
   const effectiveDate = resolveEffectiveAsOfDate(asOfDate);
   if (!effectiveDate) return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'invalid_date', qualityFloorApplied: false };
-  if (isPilotExpired(effectiveDate, pilotExtended)) {
-    return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'pilot_ended', qualityFloorApplied: false };
-  }
   return null;
 }
 
@@ -197,28 +202,27 @@ function resolveCommissionRateBps(opts = {}) {
     priorMonthQualityScore = null,
     isNewHireGrace = false,
     asOfDate = null,
-    pilotExtended = false,
   } = opts;
   const { category, capBps } = serviceCapFor(serviceCategory);
   if (isRecurring !== true || capBps === STARTER_FLOOR_BPS) {
-    return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'service_flat_10', qualityFloorApplied: false };
+    return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'service_flat_5', qualityFloorApplied: false };
   }
-  const pilotBlocked = pilotGuardResult(asOfDate, pilotExtended);
-  if (pilotBlocked) return pilotBlocked;
+  const dateBlocked = pilotGuardResult(asOfDate);
+  if (dateBlocked) return dateBlocked;
   const { tier } = tierForEffectiveCount(effectivePlans90d);
   if (belowQualityFloor(priorMonthQualityScore, isNewHireGrace)) {
-    return { rateBps: STARTER_FLOOR_BPS, tier: tier.key, cappedBy: 'quality_floor_10', qualityFloorApplied: true };
+    return { rateBps: STARTER_FLOOR_BPS, tier: tier.key, cappedBy: 'quality_floor_5', qualityFloorApplied: true };
   }
   const rateBps = Math.min(tier.rateBps, capBps);
   return { rateBps, tier: tier.key, cappedBy: rateBps < tier.rateBps ? `${category}_cap` : null, qualityFloorApplied: false };
 }
 
 /**
- * Gate-enforcing wrapper for payroll/sale boundaries: returns flat 10% Starter rate while GATE_DYNAMIC_SALES_LADDER is dark.
+ * Gate-enforcing wrapper for payroll/sale boundaries: returns flat 5% Starter rate while GATE_DYNAMIC_SALES_LADDER is dark.
  */
 function resolveEffectiveCommissionRateForSale(input = {}) {
   if (!dynamicLadderLive()) {
-    return { rateBps: STARTER_FLOOR_BPS, tier: 'starter', cappedBy: 'gate_dark', qualityFloorApplied: false };
+    return { rateBps: darkFloorBpsForDate(input.asOfDate), tier: 'starter', cappedBy: 'gate_dark', qualityFloorApplied: false };
   }
   return resolveCommissionRateBps(input);
 }
@@ -232,6 +236,106 @@ function unlockedPrepayCommission(fullOnKept, firstHalfOriginal, { visit1Complet
   if (visit2CompletedAndActive && !cancelledBeforeVisit2) return fullOnKept;
   if (!visit1Completed) return 0n;
   return firstHalfOriginal < fullOnKept ? firstHalfOriginal : fullOnKept;
+}
+
+function optDateOnly(value) {
+  const str = String(value || '');
+  return validDateOnly(str) ? str : null;
+}
+
+function minBigInt(a, b) {
+  return a < b ? a : b;
+}
+
+function parseMilestoneDates(input) {
+  const acceptedOn = optDateOnly(input.acceptedOn);
+  const visit2PaidOn = optDateOnly(input.visit2PaidOn);
+  const rawDay180 = optDateOnly(input.day180On)
+    || (acceptedOn ? addStaffWorkDays(acceptedOn, MILESTONE_DAY_180_DAYS) : null);
+  const half2TriggerDate = visit2PaidOn && rawDay180 && rawDay180 < visit2PaidOn
+    ? visit2PaidOn
+    : rawDay180;
+  const day180ActiveVerifiedOn = optDateOnly(input.day180ActiveVerifiedOn);
+  const half2ReleaseDate = day180ActiveVerifiedOn && half2TriggerDate && day180ActiveVerifiedOn >= half2TriggerDate
+    ? day180ActiveVerifiedOn
+    : null;
+  return {
+    asOfDate: optDateOnly(input.asOfDate),
+    visit2PaidOn,
+    cancelledOn: optDateOnly(input.cancelledOn),
+    half2TriggerDate,
+    half2ReleaseDate,
+  };
+}
+
+function evaluateMilestoneFlags(dates, { employedOnVisit2, employedOnDay180 }) {
+  const { asOfDate, visit2PaidOn, cancelledOn, half2TriggerDate, half2ReleaseDate } = dates;
+  const cancelledBeforeVisit2 = Boolean(cancelledOn && (!visit2PaidOn || cancelledOn < visit2PaidOn));
+  const half1Met = Boolean(asOfDate && visit2PaidOn && visit2PaidOn <= asOfDate && !cancelledBeforeVisit2);
+  const activeAtDay180 = Boolean(half2TriggerDate && (!cancelledOn || cancelledOn > half2TriggerDate));
+  // Offer v11 safety guard: Day 180 Half 2 requires explicit active verification on/after Day 180 (never auto-pays on null cancel).
+  const half2Met = Boolean(asOfDate && visit2PaidOn && !cancelledBeforeVisit2 && half2ReleaseDate && half2ReleaseDate <= asOfDate && activeAtDay180);
+  return {
+    cancelledBeforeVisit2,
+    activeAtDay180,
+    half1Met,
+    half2Met,
+    half1Triggered: half1Met && employedOnVisit2,
+    half2Triggered: half2Met && employedOnDay180,
+  };
+}
+
+function splitMilestoneEarned(fullOnKept, half1Original, half2Original, { half1Triggered, half2Triggered }) {
+  // Allocate kept commission to Half 1 first and Half 2 second BEFORE gating on employment,
+  // so refunds always reduce Half 2 first even if the tech was not employed on Visit #2.
+  const half1Pool = minBigInt(half1Original, fullOnKept);
+  const half2Pool = minBigInt(half2Original, fullOnKept > half1Original ? fullOnKept - half1Original : 0n);
+  return {
+    half1Earned: half1Triggered ? half1Pool : 0n,
+    half2Earned: half2Triggered ? half2Pool : 0n,
+  };
+}
+
+/**
+ * Offer Letter v11 unified 2-half recurring milestone payout calculator (pure, exact BigInt cents).
+ * Covers monthly memberships, per-visit recurring plans, and annual prepays uniformly:
+ *   - Half 1 (50%): earned on visit2PaidOn when completed & paid while employed (not cancelled before Visit #2).
+ *   - Half 2 (50%): earned on max(day180On, visit2PaidOn) when plan remains active through day180On while employed.
+ *   - Proportional refund adjustment reduces unpaid Half 2 first, then reduces Half 1 (future commission offset only; $0 wage clawback).
+ */
+function computeRecurringMilestoneSchedule(input = {}) {
+  const fyv = toBigIntCents(input.firstYearValueCents ?? 0, 'firstYearValueCents');
+  const refunded = toBigIntCents(input.refundedCashCents ?? 0, 'refundedCashCents');
+  const bps = toBigIntCents(input.rateBps ?? STARTER_FLOOR_BPS, 'rateBps');
+  if (bps > 10000n) throw new Error('rateBps cannot exceed 10000');
+
+  const dates = parseMilestoneDates(input);
+  const employedOnVisit2 = input.employedOnVisit2 !== false;
+  const employedOnDay180 = input.employedOnDay180 !== false;
+  const flags = evaluateMilestoneFlags(dates, { employedOnVisit2, employedOnDay180 });
+
+  const keptCash = fyv > refunded ? fyv - refunded : 0n;
+  const fullOriginal = roundDiv(fyv * bps, 10000n);
+  const fullOnKept = roundDiv(keptCash * bps, 10000n);
+  const half1Original = roundDiv(fullOriginal, 2n);
+  const half2Original = fullOriginal - half1Original;
+  const { half1Earned, half2Earned } = splitMilestoneEarned(fullOnKept, half1Original, half2Original, flags);
+  const openHalf2 = !flags.cancelledBeforeVisit2 && flags.activeAtDay180 && !flags.half2Met && employedOnDay180 && fullOnKept > half1Original;
+  const awaitingHalf2 = openHalf2 ? minBigInt(fullOnKept - half1Original, half2Original) : 0n;
+
+  return {
+    keptCashCents: Number(keptCash),
+    fullOriginalCommissionCents: Number(fullOriginal),
+    fullCommissionOnKeptCents: Number(fullOnKept),
+    half1OriginalCents: Number(half1Original),
+    half2OriginalCents: Number(half2Original),
+    half1EarnedCents: Number(half1Earned),
+    half2EarnedCents: Number(half2Earned),
+    half1Date: flags.half1Met ? dates.visit2PaidOn : null,
+    half2Date: flags.half2Met ? dates.half2ReleaseDate : null,
+    awaitingHalf2Cents: Number(awaitingHalf2),
+    wageClawbackCents: 0,
+  };
 }
 
 /**
@@ -323,7 +427,7 @@ async function readTechnicianLadderSnapshot(technicianId, { asOfDate = etDateStr
 
   const start = dynamicLadderLive() ? await readSalesPilotStart(conn) : null;
   return {
-    gateEnabled: Boolean(start && asOfDate >= start && asOfDate <= PILOT_END_DATE),
+    gateEnabled: Boolean(start && asOfDate >= start),
     pilotEndDate: PILOT_END_DATE,
     ...computeEffectivePlanCount(rows, asOfDate),
     ...prepay,
@@ -425,10 +529,14 @@ async function recordRouteCancelAuditForCase(dbh, insertedCase, { customerId, fa
 }
 
 module.exports = {
+  OFFER_V11_EFFECTIVE_ON,
   PILOT_END_DATE,
   ROLLING_WINDOW_DAYS,
+  MILESTONE_DAY_180_DAYS,
   QUALITY_GATE_MIN_SCORE,
   STARTER_FLOOR_BPS,
+  LEGACY_DARK_FLOOR_BPS,
+  darkFloorBpsForDate,
   LADDER_TIERS,
   SERVICE_RATE_CAPS_BPS,
   CANCEL_EXEMPT_REASONS,
@@ -439,6 +547,7 @@ module.exports = {
   computeEffectivePlanCount,
   resolveCommissionRateBps,
   resolveEffectiveCommissionRateForSale,
+  computeRecurringMilestoneSchedule,
   computeAnnualPrepaySchedule,
   readTechnicianLadderSnapshot,
   recordRouteCancelAudit,

@@ -1,4 +1,4 @@
-const { sourceSchema, policySchema, validate, renderSource, checkRelease, hash } = require('../services/staff-document-source');
+const { policySchema, validate, renderSource, checkRelease, hash } = require('../services/staff-document-source');
 const { recordAnswers, parseSignedName, hasSignatureField } = require('../services/staff-documents');
 const { validateTemplatePayload } = require('../services/document-template-library');
 const starters = require('../services/staff-document-starters');
@@ -8,14 +8,8 @@ const source = (body = '## PTO {#pto-accrual}\nAccrual: {{policy.pto_accrual}}.'
   metadata: { owner_role: 'Office Manager', review_on: day(30), citations: [], fields: [] } });
 const values = { pay_frequency: 'weekly', pay_schedule: 'QA schedule', pto_accrual: [{ after_years: 0, hours_per_year: 40 }], paid_holidays: [], unpaid_holidays: [], equipment_deduction_terms: 'QA terms' };
 
-test('all starters are valid, have stable anchors and remain blocked by explicit owner decisions', () => {
-  for (const starter of starters) {
-    validate(sourceSchema, starter.source);
-    const rendered = renderSource(starter.source, values);
-    expect(rendered.sections.length).toBeGreaterThan(0);
-    expect(rendered.unresolved.join(' ')).toMatch(/DECISION/);
-    expect(() => checkRelease(starter.source, rendered, new Date())).toThrow(/owner/);
-  }
+test('legacy unissued starter drafts are switched off (owner 2026-12-21 pick 5)', () => {
+  expect(starters).toEqual([]);
 });
 test('shared values render consistently while prior rendered copies and hashes remain unchanged', () => {
   const original = renderSource(source(), values);
@@ -67,6 +61,40 @@ test('renders markdown pipe tables, ordered lists, and mixed paragraph+bullet bl
   const escaped = renderSource(source('## Escaped {#escaped}\n| Rule | Formula | Notes |\n|---|---|---|\n| Pay | $23/hr \\| 22% | Final cell |'), values).sections[0].html;
   expect(escaped).toContain('<td>$23/hr | 22%</td>');
   expect(escaped).toContain('<td>Final cell</td>');
+});
+test('renders ### subheadings, inline code, one-level nested lists, and table <br> breaks safely', () => {
+  const md = [
+    '## Field Check {#field-check}',
+    '### Daily Checklist {#daily-checklist}',
+    'Check **`CODE-1`** and *(ref `CODE-2`)* plus `**literal**` and `<img src=x>`.',
+    '',
+    '- Top bullet',
+    '  - Nested bullet A with `ITEM-A`',
+    '  - Nested bullet B',
+    '- Next top bullet',
+    '',
+    '1. First step',
+    '   - Step note one',
+    '   - Step note two',
+    '2. Second step',
+    '',
+    '| Task | Steps |',
+    '|---|---|',
+    '| Mix | **Step A:** wear gear<br>**Step B:** check `<br>` tag<BR />**Step C:** <br onclick="alert(1)"><script>x()</script> |',
+  ].join('\n');
+  const html = renderSource(source(md), values).sections[0].html;
+  expect(html).toContain('<h3>Daily Checklist</h3>');
+  expect(html).not.toContain('### ');
+  expect(html).toContain('<strong><code>CODE-1</code></strong>');
+  expect(html).toContain('<em>(ref <code>CODE-2</code>)</em>');
+  expect(html).toContain('<code>**literal**</code>');
+  expect(html).toMatch(/<code>&(?:lt|#x3C);img src=x&(?:gt|#x3E);<\/code>/);
+  expect(html).toContain('<ul><li>Top bullet<ul><li>Nested bullet A with <code>ITEM-A</code></li><li>Nested bullet B</li></ul></li><li>Next top bullet</li></ul>');
+  expect(html).toContain('<ol><li value="1">First step<ul><li>Step note one</li><li>Step note two</li></ul></li><li value="2">Second step</li></ol>');
+  expect(html).toContain('<td><strong>Step A:</strong> wear gear<br><strong>Step B:</strong> check <code>');
+  expect(html).toMatch(/<code>&(?:lt|#x3C);br&(?:gt|#x3E);<\/code> tag<br><strong>Step C:<\/strong> &(?:lt|#x3C);br onclick=/);
+  expect(html).not.toContain('<script>');
+  expect(html).not.toContain('onclick="alert(1)"');
 });
 test('shared values cannot issue with embedded decision markers or merge placeholders', () => {
   for (const pay_schedule of ['[DECISION: approve the pay dates]', '[DECISION: confirm payday', '[OWNER: pick one', '{{approved.pay_dates}}']) {

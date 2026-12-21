@@ -132,7 +132,7 @@ describe("CallIntelligencePanel", () => {
     render(<CallIntelligencePanel callId={CALL_ID} onJumpToQuote={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: /call intelligence/i }));
     await waitFor(() => expect(screen.getByText("Complete")).toBeInTheDocument());
-    expect(screen.getByText("Not caller's own number — office line, routes to me")).toBeInTheDocument();
+    expect(screen.getByText("Not caller's own number · office line, routes to me")).toBeInTheDocument();
   });
 
   it("hides the Caller ID row when caller_id_disclaimed is absent", async () => {
@@ -224,7 +224,7 @@ describe("CallIntelligencePanel", () => {
     render(<CallIntelligencePanel callId={CALL_ID} />);
     fireEvent.click(screen.getByRole("button", { name: /call intelligence/i }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("boom"));
-    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
   it("edits show the due time as Eastern wall clock and send an instant, never a naive string", async () => {

@@ -50,12 +50,12 @@ describe('VisitBriefPanel — set texts', () => {
 
   it('a tap confirms the customer and the text, then posts only the kind for this visit and shows what went out', async () => {
     const request = makeRequest();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await act(async () => { render(<VisitBriefPanel stop={stopFor(SERVICE)} detail={detail} techLine={{ ...LINE, setTexts: OPTIONS }} request={request} />); });
     expect(screen.getByTestId('set-text-row')).toHaveTextContent('Set texts from your line');
     expect(replyCalls(request)).toHaveLength(1);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Back gate locked' })); });
-    expect(window.confirm).toHaveBeenCalledWith('Text Pat Sample "Back gate locked" from (941) 352-9161?');
+    fireEvent.click(screen.getByRole('button', { name: 'Back gate locked' }));
+    expect(await screen.findByText('Text Pat Sample "Back gate locked" from (941) 352-9161?')).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send text' })); });
     expect(request).toHaveBeenCalledWith('/tech/line/set-text', {
       method: 'POST',
       body: JSON.stringify({ scheduledServiceId: SERVICE.id, kind: 'gate_locked' }),
@@ -68,12 +68,12 @@ describe('VisitBriefPanel — set texts', () => {
 
   it('a declined confirm sends nothing; a refusal shows inline', async () => {
     const request = makeRequest({ send: async () => { throw new Error('This text just went out to the customer'); } });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     await act(async () => { render(<VisitBriefPanel stop={stopFor(SERVICE)} detail={detail} techLine={{ ...LINE, setTexts: OPTIONS }} request={request} />); });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dog outside' })); });
+    fireEvent.click(screen.getByRole('button', { name: 'Dog outside' }));
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Cancel' })); });
     expect(request.mock.calls.some(([p]) => p === '/tech/line/set-text')).toBe(false);
-    confirm.mockReturnValue(true);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Dog outside' })); });
+    fireEvent.click(screen.getByRole('button', { name: 'Dog outside' }));
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Send text' })); });
     expect(await screen.findByRole('alert')).toHaveTextContent('This text just went out to the customer');
   });
 

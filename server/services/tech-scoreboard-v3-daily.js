@@ -7,17 +7,26 @@
  * Dynamic Sales Ladder snapshot via authoritative rate resolver, and Paid-to-the-Cent Friday proof (zero customer PII).
  */
 const { readWeekShareSummary, MAX_PER_SHIFT_BAR_SHIFTS } = require('./production-share');
-const { readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, resolveCommissionRateBps, newHireGrace } = require('./dynamic-sales-ladder');
+const { readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, STARTER_FLOOR_BPS, darkFloorBpsForDate, resolveCommissionRateBps, newHireGrace } = require('./dynamic-sales-ladder');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
 const v2Calc = require('./tech-scorecard-v2-calc');
 const { SOURCE_TYPE: COMMISSION_SOURCE_TYPE } = require('./payroll-commission');
+const { loadMilestonePlanEvents, buildMilestoneEntries } = require('./payroll-commission-milestones');
+const { loadEmploymentStateByTech } = require('./technician-employment-periods');
 const { PayrollError } = require('./payroll-w4');
 const { STAFF_WORK_DATE_SQL, staffWeekStartForWorkDate } = require('../utils/staff-time-work-date');
 
 const EXEMPT_CANCEL_STATUSES = new Set(['cancelled']);
 const CATEGORY_LABELS = Object.freeze({
-  pest: 'Pest plan', mosquito: 'Mosquito plan', lawn: 'Lawn plan', commercial: 'Commercial plan', one_time: 'One-time job',
+  pest: 'Pest plan',
+  mosquito: 'Mosquito plan',
+  termite: 'Termite plan',
+  rodent: 'Rodent plan',
+  lawn: 'Lawn plan',
+  tree_shrub: 'Tree & shrub plan',
+  commercial: 'Commercial plan',
+  one_time: 'One-time job',
 });
 const toInt = (val) => Math.max(0, Math.round(Number(val) || 0));
 const ringPct = (done, target) => (target > 0 ? Math.min(100, Math.round((done * 100) / target)) : null);
@@ -144,7 +153,7 @@ function classifyCommissionSettlements(entries, paidByEntry) {
     due -= openCents;
     const offsetSettledCents = remaining - openCents;
     const status = commCents === 0 && refundCountedCents > 0 ? 'refunded' : (openCents > 0 ? 'open' : (offsetSettledCents > 0 ? 'offset_settled' : 'paid'));
-    return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: CATEGORY_LABELS[String(e.service_category || '').toLowerCase()] || 'Sold plan', rateBps: Number(e.rate_bps) || 1000, countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
+    return { id: e.id, paymentOn: e.payment_on, acceptedOn: e.accepted_on, planLabel: CATEGORY_LABELS[String(e.service_category || '').toLowerCase()] || 'Sold plan', basisType: e.basis_type || 'collected', milestoneLabel: e.milestone_label || null, rateBps: Number(e.rate_bps) || STARTER_FLOOR_BPS, countedCents: Number(e.counted_cents) || 0, commissionCents: commCents, refundCountedCents, paidCents, openCents, offsetSettledCents, status };
   });
 }
 
@@ -153,16 +162,20 @@ async function readFridayPayProof(conn, technicianId, today, clockStatus) {
     .where({ 'c.technician_id': technicianId, 'c.status': 'finalized', 'r.status': 'finalized' }).where('c.pay_date', '<=', today)
     .orderBy([{ column: 'c.pay_date', order: 'desc' }, { column: 'c.week_start', order: 'desc' }])
     .first(conn.raw("to_char(c.week_start, 'YYYY-MM-DD') as week_start"), conn.raw("to_char(c.pay_date, 'YYYY-MM-DD') as pay_date"), 'c.gross_cents', 'c.regular_pay_cents', 'c.overtime_pay_cents', 'c.commission_cents', 'c.review_bonus_cents', 'c.production_share_cents', 'c.tech_rewards_cents', 'c.net_cents');
-  // Own sold-plan commission proof: zero customers join, authoritative payroll rate & refund-offset settlement mirror of desiredLines.
+  // Own sold-plan commission proof: zero customers join, authoritative payroll rate & refund-offset settlement mirror of desiredLines
+  // (includes both invoice-based commission_entries and Offer v11 2-half recurring milestone entries).
   const entries = await conn('commission_entries as n').join('commission_sales as s', 's.id', 'n.sale_id').leftJoin('commission_plan_events as pe', 'pe.sale_id', 's.id')
     .where({ 's.technician_id': technicianId, 'n.technician_id': technicianId }).where('n.payment_on', '<=', today)
     .select('n.id', conn.raw("to_char(n.payment_on, 'YYYY-MM-DD') as payment_on"), conn.raw("to_char(s.accepted_on, 'YYYY-MM-DD') as accepted_on"), 's.rate_bps', 'pe.service_category', 'n.counted_cents', 'n.commission_cents', 'n.refund_counted_cents');
-  const entryIds = entries.map((e) => String(e.id).toLowerCase());
+  const milestoneEvents = await loadMilestonePlanEvents(conn, today, { technicianId, includeCustomer: false });
+  const employmentByTech = milestoneEvents.length ? await loadEmploymentStateByTech(conn, [technicianId]) : new Map();
+  const allEntries = [...entries, ...buildMilestoneEntries(milestoneEvents, employmentByTech, today)];
+  const entryIds = allEntries.map((e) => String(e.id).toLowerCase());
   const paidRows = entryIds.length ? await conn('payroll_pay_lines').where({ technician_id: technicianId, source_type: COMMISSION_SOURCE_TYPE, status: 'paid' })
     .whereRaw("lower(split_part(source_id, ':', 1)) = ANY(?::text[])", [entryIds])
     .select(conn.raw("lower(split_part(source_id, ':', 1)) as entry_id"), conn.raw('SUM(amount_cents)::bigint as paid_cents')).groupByRaw("lower(split_part(source_id, ':', 1))") : [];
   const paidMap = new Map(paidRows.map((r) => [r.entry_id, Number(r.paid_cents) || 0]));
-  return { routeOpen: clockStatus === 'clocked_in', latestCheck: formatFinalizedCheck(latestCheck), ownSoldPlanLines: classifyCommissionSettlements(entries, paidMap).slice(0, 10) };
+  return { routeOpen: clockStatus === 'clocked_in', latestCheck: formatFinalizedCheck(latestCheck), ownSoldPlanLines: classifyCommissionSettlements(allEntries, paidMap).slice(0, 10) };
 }
 
 async function readLeanV3Snapshot(conn, technicianId, { today, asOfDate, isCurrentMonth = true, priorMonthScore, isNewHireGrace = false, currentMonthScore }) {
@@ -173,7 +186,7 @@ async function readLeanV3Snapshot(conn, technicianId, { today, asOfDate, isCurre
   const fridayPay = await readFridayPayProof(conn, technicianId, today, dailyRings?.clockStatus || 'off_duty');
   const rateArgs = { effectivePlans90d: ladder.effectivePlans90d, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: priorMonthScore, isNewHireGrace, asOfDate: effectiveAsOf };
   const previewRate = resolveCommissionRateBps(rateArgs);
-  const liveRate = ladder.gateEnabled ? previewRate : { rateBps: 1000, cappedBy: 'gate_dark' };
+  const liveRate = ladder.gateEnabled ? previewRate : { rateBps: darkFloorBpsForDate(effectiveAsOf), cappedBy: 'gate_dark' };
   return { dailyRings, weeklyPace, fridayPay, salesLadder: { ...ladder, hasLadderEvents: (ladder.activePlans90d + ladder.earlyCancels90d + ladder.exemptCancels90d) > 0, effectiveRateBps: liveRate.rateBps, effectiveCappedBy: liveRate.cappedBy, previewRateBps: previewRate.rateBps, pilotActive: previewRate.cappedBy !== 'pilot_ended', qualityGateMinScore: QUALITY_GATE_MIN_SCORE, qualityGateMet: !previewRate.qualityFloorApplied, currentMonthScore: currentMonthScore ?? null } };
 }
 

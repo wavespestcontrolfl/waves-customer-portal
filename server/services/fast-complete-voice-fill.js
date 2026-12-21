@@ -330,12 +330,57 @@ async function loadLawnReserviceContext(serviceId, knex = db) {
   };
 }
 
+const REGULAR_LAWN_SHEET_LABEL = 'regular lawn';
+async function loadRegularLawnContext(serviceId, knex = db, { techRole = null } = {}) {
+  if (!require('../config/feature-gates').oneBreathCloseoutAllowedForRole?.(techRole)) {
+    return { ok: false, reason: 'not_eligible' };
+  }
+  const lawn = await require('./lawn-fast-complete').buildLawnFastContext(serviceId, { knex });
+  if (!lawn.ok) return { ok: false, reason: lawn.reason === 'not_found' ? 'not_found' : 'not_eligible' };
+  if (!lawn.eligible) return { ok: false, reason: 'not_eligible' };
+  const rawCatalog = await require('./pest-recap').loadRecapCatalogProducts(knex).catch(() => []);
+  const catalog = rawCatalog.filter((row) => row && row.id != null && String(row.name || '').trim() && !HIDDEN_CATEGORIES.has(categoryKey(row)));
+  if (!catalog.length) return { ok: false, reason: 'catalog_unavailable' };
+  const aliases = await loadProductAliases(knex, catalog.map((row) => row.id));
+  const products = catalog.map((row) => {
+    const measure = productMeasure(row);
+    return {
+      id: String(row.id),
+      name: String(row.display_name || row.name).trim(),
+      fullName: String(row.name).trim(),
+      aliases: (aliases.get(String(row.id)) || []).slice(0, 8),
+      measure,
+      units: [...UNITS_BY_MEASURE[measure]],
+      catalogMethod: '',
+    };
+  });
+  const methods = (Array.isArray(lawn.methods) ? lawn.methods : []).map((choice) => choice.value).filter(Boolean);
+  return {
+    ok: true,
+    context: {
+      sheet: 'lawn_fast',
+      label: REGULAR_LAWN_SHEET_LABEL,
+      products,
+      pests: [...PEST_SHEET_PESTS],
+      areas: [...PEST_SHEET_AREAS],
+      activity: [...PEST_SHEET_ACTIVITY],
+      visitMethods: methods,
+      productMethods: methods,
+      anyProductMethod: true,
+      methodWords: LAWN_METHOD_WORDS,
+      sheetWords: LAWN_TRANSCRIBE_WORDS,
+    },
+  };
+}
+
 // The visit a note read is for: any pest visit the report flow takes, else a lawn
-// re-service on its own sheet.
-async function loadNoteContext(serviceId, knex = db) {
+// re-service on its own sheet, else a regular lawn Fast Complete visit (gated by GATE_ONE_BREATH_CLOSEOUT).
+async function loadNoteContext(serviceId, knex = db, opts = {}) {
   const pest = await loadPestContext(serviceId, knex, { anyPestVisit: true });
   if (pest.ok || pest.reason !== 'not_eligible') return pest;
-  return loadLawnReserviceContext(serviceId, knex);
+  const lawnReservice = await loadLawnReserviceContext(serviceId, knex);
+  if (lawnReservice.ok || lawnReservice.reason !== 'not_eligible') return lawnReservice;
+  return loadRegularLawnContext(serviceId, knex, opts);
 }
 
 // The method a product's row offers on the pest sheet, derived EXACTLY as the
@@ -836,7 +881,7 @@ function runsOf(positions) {
 // products_catalog names): said alone, they are weak evidence of the product.
 const COMMON_NAME_WORDS = new Set([
   'action', 'advance', 'agent', 'alpine', 'arena', 'armada', 'badge', 'balanced', 'barricade', 'bloom', 'broadcast', 'care',
-  'certainty', 'chemical', 'city', 'clean', 'common', 'compass', 'complete', 'conserve', 'contact', 'copper', 'delta',
+  'celsius', 'certainty', 'chemical', 'city', 'clean', 'common', 'compass', 'complete', 'conserve', 'contact', 'copper', 'delta',
   'demand', 'dimension', 'dismiss', 'dispatch', 'distance', 'dominion', 'drive', 'eagle', 'foam', 'forbid', 'fusion',
   'ghost', 'green', 'growth', 'gunner', 'headway', 'heritage', 'high', 'image', 'iron', 'keystone', 'landscape', 'large',
   'mainspring', 'manager', 'manicure', 'manor', 'medallion', 'merit', 'moisture', 'monument', 'onslaught', 'organic',
@@ -861,9 +906,12 @@ function nameEvidence(product, tokens) {
     const said = nameTokens.filter((t) => tokens.includes(t));
     const letters = said.filter((t) => hasLetters(t) && t.length > 2);
     const whole = containsRun(tokens, nameTokens) || said.filter(hasLetters).length >= 2;
+    const wholeStrong = (nameTokens.length >= 2 && containsRun(tokens, nameTokens))
+      || (nameTokens.length === 1 && containsRun(tokens, nameTokens) && !COMMON_NAME_WORDS.has(nameTokens[0]))
+      || said.filter(hasLetters).length >= 2;
     const named = whole || said.some(isDistinctiveWord);
     qualifies = qualifies || named;
-    strong = strong || whole || said.some((t) => isDistinctiveWord(t) && !COMMON_NAME_WORDS.has(t));
+    strong = strong || wholeStrong || said.some((t) => isDistinctiveWord(t) && !COMMON_NAME_WORDS.has(t));
     said.forEach((t) => words.add(t));
     if (named) tokens.forEach((t, i) => letters.includes(t) && spots.add(i));
   }
@@ -876,11 +924,12 @@ function nameEvidence(product, tokens) {
 const APPLICATION_WORDS = new Set([
   'used', 'use', 'using', 'applied', 'apply', 'applying', 'sprayed', 'spraying', 'put', 'putting', 'mixed', 'mix', 'mixing',
   'added', 'add', 'treated', 'treating', 'dusted', 'dusting', 'baited', 'baiting', 'laid', 'spread', 'injected', 'hit',
-  'drench', 'drenched', 'drenching', 'sprayed', 'foliar', 'broadcast', 'granules',
+  'drench', 'drenched', 'drenching', 'fog', 'fogged', 'fogging', 'mist', 'misted', 'misting', 'foliar', 'broadcast', 'granules',
   'same', 'usual',
 ]);
 const CONTEXT_WINDOW = 6;
 function hasApplicationContext(run, tokens, breaks, quantities) {
+  if (tokens[run.start] === 'celsius' && tokens[run.start - 1] === 'degrees') return false;
   let from = run.start;
   while (from > 0 && !breaks[from] && run.start - from < CONTEXT_WINDOW) from -= 1;
   let to = run.end;
@@ -1899,9 +1948,9 @@ async function voiceFillFromClip({ serviceId, sheet, audio, mimeType, filename, 
  * Returns { ok: true, text } or { ok: false, reason }: the context reasons plus
  * transcription_failed | transcription_unreliable | nothing_heard.
  */
-async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durationSeconds = 0, knex = db, transcribe = null }) {
+async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durationSeconds = 0, techRole = null, knex = db, transcribe = null }) {
   const ctxStart = Date.now();
-  const loaded = await loadNoteContext(serviceId, knex);
+  const loaded = await loadNoteContext(serviceId, knex, { techRole });
   const ctxMs = Date.now() - ctxStart;
   if (!loaded.ok) return { ok: false, reason: loaded.reason, timings: { ctxMs, transcribeMs: 0 } };
   const transcribeStart = Date.now();
@@ -1916,9 +1965,9 @@ async function transcribeVisitClip({ serviceId, audio, mimeType, filename, durat
  * the context and model reasons, plus note_too_long. An empty note is an empty fill
  * and no model call.
  */
-async function voiceProductsFromNote({ serviceId, note, knex = db, call = callAnthropic }) {
+async function voiceProductsFromNote({ serviceId, note, techRole = null, knex = db, call = callAnthropic }) {
   const text = typeof note === 'string' ? note.trim() : '';
-  const loaded = await loadNoteContext(serviceId, knex);
+  const loaded = await loadNoteContext(serviceId, knex, { techRole });
   if (!loaded.ok) return { ok: false, reason: loaded.reason };
   if (!text) return { ok: true, fill: { products: [], unclear: [] }, chars: 0 };
   // Never cut: a correction near the end would be lost.

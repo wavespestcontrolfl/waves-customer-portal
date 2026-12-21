@@ -221,11 +221,15 @@ export function StatusPill({ status, small = false }) {
   );
 }
 
-export function Card({ children, style }) {
+export function Card({ children, style, className = '' }) {
   // data-glass is inert without html[data-glass-theme] (set unconditionally on
   // the live report view) — glass-theme.css supplies all material.
   return (
-    <section data-glass="card" style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 16, padding: 24, marginBottom: 20, ...style }}>
+    <section
+      data-glass="card"
+      className={className || undefined}
+      style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: 16, padding: 24, marginBottom: 20, ...style }}
+    >
       {children}
     </section>
   );
@@ -621,7 +625,7 @@ function BaselinePhotoCaption({ show, count }) {
   );
 }
 
-export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, lead = false, photoSet = null, baselineNote }) {
+export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, photoSet = null, baselineNote }) {
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
   // opens the expanders too, not only ?mode=pdf/static (codex P1 #5517 r1).
@@ -693,13 +697,9 @@ export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, 
           ) : null}
         </div>
       ) : null}
-      {summary && lead ? (
-        <details open={printOpen} style={{ marginTop: 12 }}>
-          <summary className="lawn-detail-summary" style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: MUTED }}>Technician notes</summary>
-          <p className="sr-v2-body" style={{ margin: '8px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p>
-        </details>
+      {summary ? (
+        <p className="sr-v2-body lawn-photo-summary" style={{ margin: '12px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p>
       ) : null}
-      {summary && !lead ? <p className="sr-v2-body" style={{ margin: '12px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p> : null}
       <BaselinePhotoCaption show={baselineNote} count={set.length + pics.length} />
     </Frame>
   );
@@ -963,11 +963,19 @@ function useBannerNow(frozenBanner, printing) {
   return bannerAtNow(frozenBanner, Date.now(), printing);
 }
 
-export function LawnWateringBanner({ banner: frozenBanner, style = null, setupHref = IRRIGATION_SETUP_HREF }) {
+function activeWateringBanner(banner, printed, hideExpired) {
+  if (!banner || !hideExpired) return banner;
+  const expiresMs = banner.expiresAt ? Date.parse(banner.expiresAt) : NaN;
+  const ended = Array.isArray(banner.lines) && banner.lines.length > 0 && !printed && Number.isFinite(expiresMs) && Date.now() > expiresMs;
+  if (!ended) return banner;
+  return banner.mowHold?.line ? { ...banner, lines: [] } : null;
+}
+
+export function LawnWateringBanner({ banner: frozenBanner, style = null, setupHref = IRRIGATION_SETUP_HREF, hideExpired }) {
   const print = usePrint();
   const printing = usePrintRequested();
   const printed = print || printing;
-  const banner = useBannerNow(frozenBanner, printed);
+  const banner = activeWateringBanner(useBannerNow(frozenBanner, printed), printed, hideExpired);
   const expiresMs = banner?.expiresAt ? Date.parse(banner.expiresAt) : NaN;
   const watering = !!banner && Array.isArray(banner.lines) && banner.lines.length > 0;
   // A label mow hold (banner.mowHold.line) is its own last line. It is part of
@@ -998,7 +1006,7 @@ export function LawnWateringBanner({ banner: frozenBanner, style = null, setupHr
   // sends it for a water-in.
   const setupLine = watering && !ended && !printed && typeof banner.setupLine === 'string' && banner.setupLine ? banner.setupLine : null;
   return (
-    <Card style={{ ...(hold ? { background: COLORS.sand } : {}), ...(style || {}) }}>
+    <Card className="lawn-watering-banner-card" style={{ ...(hold ? { background: COLORS.sand } : {}), ...(style || {}) }}>
       <div data-testid="lawn-watering-banner" data-state={banner.state ?? 'mow'} data-ended={ended ? 'true' : 'false'}>
         <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 6 }}>
           {watering ? 'Watering after today’s visit' : 'Mowing after today’s visit'}
@@ -1212,7 +1220,17 @@ function useChartPrintState() {
 }
 
 // ── 3. Water This Week (stacked bar vs target band) ──────────────────────────────
-export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_HREF, aftercare = null, lead = false, coverageCardShown = false }) {
+function CareContainer({ embedded, children }) {
+  return embedded ? <div className="lawn-weekly-care-row">{children}</div> : <Card>{children}</Card>;
+}
+
+export function hasWaterIntakeContent(water) {
+  if (!water) return false;
+  const known = (v) => v != null && v !== '' && Number.isFinite(Number(v));
+  return known(water.rainInches) || known(water.irrigationInches) || water.scheduleOnFile === false;
+}
+
+export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_HREF, aftercare = null, lead = false, coverageCardShown = false, embedded }) {
   const [barRef, mounted] = useInViewOnce(0.25);
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
@@ -1276,7 +1294,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
   const afterNote = Boolean(aftercare && aftercare.watering);
 
   return (
-    <Card>
+    <CareContainer embedded={embedded}>
       <CardTitle>Water This Week</CardTitle>
       <div className="lawn-fact-list lawn-water-facts" role="group" aria-label="Weekly water readings" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 16, fontSize: 14, color: BODY, marginBottom: 16 }}>
         {hasRain ? <div className="lawn-fact"><span style={{ color: MUTED }}>Rain</span><strong style={{ color: TEXT }}>{inchLabel(rain)}</strong></div> : null}
@@ -1395,7 +1413,7 @@ export function WaterIntakeBar({ water = {}, irrigationHref = IRRIGATION_SETUP_H
           watering schedule yet" (codex P2 r4). */}
       <LongerCyclesLine water={water} />
       <WaterScheduleCta water={water} irrOnFile={irrOnFile} href={irrigationHref} />
-    </Card>
+    </CareContainer>
   );
 }
 
@@ -1425,7 +1443,7 @@ function measuredSourceNote(source) {
   return 'Based on NOAA radar and rain-gauge data — local totals may vary.';
 }
 
-export function RainLast7DaysChart({ days = [], confidence = null, source = null }) {
+export function RainLast7DaysChart({ days = [], confidence = null, source = null, embedded }) {
   const { instant } = useChartPrintState();
   const [chartRef, mounted] = useInViewOnce(0.25);
   const [active, setActive] = useState(null);
@@ -1433,7 +1451,7 @@ export function RainLast7DaysChart({ days = [], confidence = null, source = null
   if (!data.length) return null;
   const max = Math.max(0.25, ...data.map((d) => Number(d.in)));
   return (
-    <Card>
+    <CareContainer embedded={embedded}>
       <CardTitle sub="Why we’re talking about watering. Tap a bar for the day’s total.">Rain in Your Area — Last 7 Days</CardTitle>
       <div ref={chartRef} style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 116, marginTop: 4 }}>
         {data.map((d, i) => {
@@ -1477,12 +1495,19 @@ export function RainLast7DaysChart({ days = [], confidence = null, source = null
           {measuredSourceNote(source)}
         </div>
       ) : null}
-    </Card>
+    </CareContainer>
   );
 }
 
+export function hasMowingContent(mowing) {
+  if (!mowing) return false;
+  const measured = mowing.measuredHeightInches == null ? NaN : Number(mowing.measuredHeightInches);
+  const hasGauge = Number.isFinite(measured) && Number.isFinite(Number(mowing.idealMinInches)) && Number.isFinite(Number(mowing.idealMaxInches));
+  return hasGauge || Boolean(mowing.photoUrl);
+}
+
 // ── 5. Mowing height gauge ───────────────────────────────────────────────────────
-export function MowingHeightGauge({ mowing = {} }) {
+export function MowingHeightGauge({ mowing = {}, embedded }) {
   if (!mowing) return null; // explicit null bypasses the default — e.g. no turf reading this visit
   // Photo-only rows send measuredHeightInches: null — guard the null BEFORE Number()
   // (Number(null) === 0 would otherwise render a false 0-inch / "too short" gauge).
@@ -1498,7 +1523,7 @@ export function MowingHeightGauge({ mowing = {} }) {
   const pct = (v) => `${clamp(((v - axisMin) / (axisMax - axisMin)) * 100)}%`;
   const status = hasGauge ? (mowing.status || (measured < lo ? 'too_short' : measured > hi ? 'too_tall' : 'ideal')) : null;
   return (
-    <Card>
+    <CareContainer embedded={embedded}>
       <CardTitle>Mowing Height</CardTitle>
       {hasGauge ? (
         <>
@@ -1532,7 +1557,7 @@ export function MowingHeightGauge({ mowing = {} }) {
       {mowing.recommendation ? (
         <p className="sr-v2-body" style={{ margin: '12px 0 0', fontSize: FS.bodyLg, color: BODY, lineHeight: LH.body }}>{mowing.recommendation}</p>
       ) : null}
-    </Card>
+    </CareContainer>
   );
 }
 

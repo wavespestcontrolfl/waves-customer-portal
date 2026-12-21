@@ -1,3 +1,4 @@
+import { showAdminDialog } from '../components/admin/showAdminDialog';
 // Annual rate review: the renewal writers (Customer 360 → Annual prepay, both
 // routes, and Invoices → Mark as annual prepay) refuse with 409
 // RENEWAL_AMOUNT_NOTICED when the amount being charged differs from the one
@@ -28,7 +29,7 @@ export function noticedRenewalAmountPrompt({ noticedAmount, chargedAmount }) {
 
 // `send(extra)` posts the request with `extra` merged into its body. `confirmFn`
 // may answer now or later (`useConfirmDialog`); nothing is resent until it says yes.
-export async function sendWithNoticedAmountConfirm(send, confirmFn = (msg) => window.confirm(msg)) {
+export async function sendWithNoticedAmountConfirm(send, confirmFn = (msg) => showAdminDialog(msg, { confirmLabel: 'Charge new amount' })) {
   try {
     return await send({});
   } catch (err) {

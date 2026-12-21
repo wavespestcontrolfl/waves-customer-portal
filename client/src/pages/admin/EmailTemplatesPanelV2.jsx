@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -1184,6 +1185,7 @@ function BlockEditor({ blocks, onChange, variables }) {
 export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash }) {
   const [activeView, setActiveView] = useState("templates");
   const [templates, setTemplates] = useState([]);
+  const { ask, dialog } = useAdminDialogs(templates);
   const [groups, setGroups] = useState([]);
   const [selectedKey, setSelectedKey] = useState(null);
   const [filter, setFilter] = useState("service");
@@ -1657,25 +1659,23 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
   };
 
   const deleteTemplate = async (template) => {
-    if (!template?.template_key) return;
-    if (!window.confirm("Delete this email template? This can't be undone.")) return;
+    const key = template?.template_key;
+    if (!key || !(await ask(`Delete “${template.name || key}”? This can't be undone.`, { confirmLabel: "Delete template" }))) return;
     setBusy(true);
     setToast("");
     try {
       await adminFetch(`/admin/email-templates/${template.template_key}`, { method: "DELETE" });
-      setTemplates((prev) => prev.filter((row) => row.template_key !== template.template_key));
-      if (selectedKey === template.template_key) {
+      setTemplates((prev) => prev.filter((row) => row.template_key !== key));
+      if (selectedKeyRef.current === key) {
         setSelectedKey(null);
         setDetail(null);
       }
       await loadTemplates();
       setToast("Email template deleted");
     } catch (e) {
-      if (e.status === 409 && e.body?.automations?.length) {
-        setToast(`In use by automation(s): ${e.body.automations.join(", ")}. Delete those first.`);
-      } else {
-        setToast(`Template delete failed: ${e.message}`);
-      }
+      setToast(e.status === 409 && e.body?.automations?.length
+        ? `In use by automation(s): ${e.body.automations.join(", ")}. Delete those first.`
+        : `Template delete failed: ${e.message}`);
     } finally {
       setBusy(false);
     }
@@ -1812,6 +1812,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
 
   return (
     <div className="space-y-4">
+      {dialog}
       <div className="flex gap-2 flex-wrap">
         <Button
           variant="secondary" aria-pressed={activeView === "templates"}
@@ -2132,7 +2133,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                 rows={12}
                 value={payload}
                 onChange={(e) => setPayload(e.target.value)}
-                className="font-mono text-12"
+                className="text-16 tabular-nums"
               />
               <div className="flex gap-2 flex-wrap items-center">
                 <Input
