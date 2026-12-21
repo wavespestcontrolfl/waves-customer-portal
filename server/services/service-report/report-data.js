@@ -2886,9 +2886,11 @@ class PinnedAssessmentUnavailable extends Error {
 // to print steps anchored to the close day. Cached lawn PDFs and renders must
 // re-key.
 // p13 (2026-12-20): withCleanPhotoSummary strips unavailable/internal/missing-shot
-// text from photoSummary on web and PDF renders. Cached lawn PDFs that carry
-// the old text must re-key (lawn only: no fleet-wide PDF bust).
-const LAWN_RENDER_STRATEGY = 'p13-lawn-photo-summary-guard-20261220';
+// text from photoSummary on web and PDF renders.
+// p14 (2026-12-21): resolveCustomerPhotoSummary falls back to screened aiSummary
+// when observations contains internal tech coaching, photo-linked kept symptom
+// findings print on 70-84 healthy cards, and seasonal filler strips from todaysResult.
+const LAWN_RENDER_STRATEGY = 'p14-lawn-ai-summary-and-findings-20261221';
 
 // ':wr=1' for a frozen visit; otherwise ':wr=1:<hash>' of the (product, rule)
 // pairs the render would use. Reads the record itself, so a partial row from a

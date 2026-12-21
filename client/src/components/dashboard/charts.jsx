@@ -360,46 +360,46 @@ const serviceOutcome = ({ sent, won, lost, open }) => [
 
 // ─── AR aging stacked bar ─────────────────────────────────────────
 
-// `aging` { current, days_30, days_60, days_90, days_120, days_120_plus }. Six
-// ST-style stacked segments on a green→red severity ramp so the oldest, least-
-// collectible debt (91–120, 121+) stands out for collections triage; those two
-// oldest buckets render in alert red.
-export function AgingBar({ aging = {}, totalOutstanding, totalOverdue, height = 180 }) {
-  const buckets = [
-    { key: 'current',       label: 'Current',     amount: aging.current       || 0, fill: CHART_SUCCESS },
-    { key: 'days_30',       label: '1–30 days',   amount: aging.days_30       || 0, fill: CHART_PRIMARY },
-    { key: 'days_60',       label: '31–60 days',  amount: aging.days_60       || 0, fill: CHART_WARN },
-    { key: 'days_90',       label: '61–90 days',  amount: aging.days_90        || 0, fill: '#FB923C' },
-    { key: 'days_120',      label: '91–120 days', amount: aging.days_120      || 0, fill: '#F87171', severe: true },
-    { key: 'days_120_plus', label: '121+ days',   amount: aging.days_120_plus || 0, fill: CHART_ALERT, severe: true },
-  ];
-  const total = buckets.reduce((s, b) => s + b.amount, 0);
+// Open invoices by age, green for current to red for the oldest, which are the hardest to collect.
+const agingTone = (redPct) => `color-mix(in srgb, ${CHART_ALERT} ${redPct}%, ${CHART_WARN})`;
+const AGING_BUCKETS = [
+  { key: 'current', label: 'Current', fill: CHART_SUCCESS },
+  { key: 'days_30', label: '1–30 days', fill: CHART_PRIMARY },
+  { key: 'days_60', label: '31–60 days', fill: CHART_WARN },
+  { key: 'days_90', label: '61–90 days', fill: agingTone(35) },
+  { key: 'days_120', label: '91–120 days', fill: agingTone(70), severe: true },
+  { key: 'days_120_plus', label: '121+ days', fill: CHART_ALERT, severe: true },
+];
+
+export function AgingBar({ aging = {}, totalOutstanding, totalOverdue }) {
+  const buckets = AGING_BUCKETS.map((b) => ({ ...b, amount: aging[b.key] || 0 }));
+  const total = buckets.reduce((sum, b) => sum + b.amount, 0);
   if (total === 0) return <EmptyState>No outstanding invoices</EmptyState>;
   return (
-    <div>
-      <div className="flex items-baseline justify-between mb-3">
+    <div className="text-14 text-ink-secondary">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
         <div>
-          <div className="u-nums text-22 font-medium tracking-tight">{fmtMoney(totalOutstanding ?? total)}</div>
-          <div className="mt-1 text-ui-caption text-ink-secondary">Outstanding</div>
+          <div className="u-nums text-22 font-medium text-zinc-900">{fmtMoney(totalOutstanding ?? total)}</div>
+          <div className="mt-1">Outstanding</div>
         </div>
-        {totalOverdue != null && totalOverdue > 0 && (
+        {totalOverdue > 0 && (
           <div className="text-right">
-            <div className="u-nums text-14 font-medium text-alert-fg">{fmtMoney(totalOverdue)}</div>
-            <div className="mt-1 text-ui-caption text-ink-secondary">Overdue</div>
+            <div className="u-nums text-22 font-medium text-alert-fg">{fmtMoney(totalOverdue)}</div>
+            <div className="mt-1">Overdue</div>
           </div>
         )}
       </div>
-      <div className="h-3 flex rounded-sm overflow-hidden">
+      <div className="waves-progress-track flex h-3 overflow-hidden">
         {buckets.map((b) => b.amount > 0 && (
           <div key={b.key} style={{ width: `${(b.amount / total) * 100}%`, background: b.fill }} />
         ))}
       </div>
-      <ul className="mt-4 grid grid-cols-3 gap-3 text-ui-caption md:grid-cols-6">
+      <ul className="m-0 mt-4 grid list-none grid-cols-3 gap-3 p-0 md:grid-cols-6">
         {buckets.map((b) => (
           <li key={b.key} className="min-w-0">
-            <div className="ui-label flex items-center gap-2 text-ink-secondary">
-              <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: b.fill }} />
-              <span className="truncate">{b.label}</span>
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: b.fill }} />
+              <span className="whitespace-nowrap">{b.label}</span>
             </div>
             <div className={cn('u-nums mt-1 font-medium', b.severe && b.amount > 0 ? 'text-alert-fg' : 'text-zinc-900')}>
               {fmtMoneyCompact(b.amount)}

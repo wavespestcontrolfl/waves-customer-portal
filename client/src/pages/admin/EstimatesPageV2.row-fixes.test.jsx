@@ -1,0 +1,254 @@
+// @vitest-environment jsdom
+// Estimates list row actions: in-app confirms and notices in place of the browser's own pop-ups, link and send
+// actions on live quotes only, the phone's Follow up and AI draft review, the "Sending" label, and invoice mode
+// taking "Send booking link" away without a reload.
+import React from "react";
+import "@testing-library/jest-dom/vitest";
+import { MemoryRouter } from "react-router-dom";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import EstimatesPageV2 from "./EstimatesPageV2";
+
+vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
+  useCustomerSms: () => vi.fn(),
+  CustomerSmsProvider: ({ children }) => children,
+  openEstimateMessages: vi.fn(),
+}));
+vi.mock("../../hooks/useFeatureFlag", () => ({ useFeatureFlag: () => false }));
+vi.mock("../../components/schedule/CreateAppointmentModal", () => ({ default: () => null }));
+vi.mock("./WinLossSlicesCard", () => ({ default: () => null }));
+vi.mock("./SourcePerformanceCard", () => ({ default: () => null }));
+
+const DAY = 24 * 3600000;
+const ago = (ms) => new Date(Date.now() - ms).toISOString();
+
+function quote(id, name, extra = {}) {
+  return {
+    id,
+    token: `token-${id}`,
+    status: "sent",
+    customerId: `customer-${id}`,
+    customerName: name,
+    customerPhone: "+19415550101",
+    address: "1 Fixture Avenue",
+    monthlyTotal: 40,
+    createdAt: ago(3 * DAY),
+    sentAt: ago(2 * DAY),
+    serviceLines: [],
+    ...extra,
+  };
+}
+
+function response(body, ok = true) {
+  return { ok, status: ok ? 200 : 500, json: async () => body, clone() { return this; } };
+}
+
+let listRows;
+let draftRows;
+let archivedRows;
+let requests;
+let failArchive;
+
+function renderPage(width) {
+  window.innerWidth = width;
+  return render(
+    <MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}>
+      <EstimatesPageV2 />
+    </MemoryRouter>,
+  );
+}
+const rowOf = (container, id) => container.querySelector(`[data-estimate-id="${id}"]`);
+const rowShown = (container, id) => waitFor(() => expect(rowOf(container, id)).not.toBeNull());
+async function openMenu(container, id) {
+  fireEvent.click(within(rowOf(container, id)).getByRole("button", { name: /^Actions for / }));
+  return screen.findByRole("dialog", { name: "Actions" });
+}
+const listReads = () => globalThis.fetch.mock.calls.filter(([url]) => String(url).includes("sentOnly=1")).length;
+
+beforeEach(() => {
+  listRows = [];
+  draftRows = [];
+  archivedRows = [];
+  requests = [];
+  failArchive = false;
+  window.HTMLElement.prototype.scrollIntoView = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url, init = {}) => {
+      const parsed = new URL(String(url), "http://fixture.invalid");
+      if (init.method) {
+        requests.push({ method: init.method, path: parsed.pathname, body: init.body ? JSON.parse(init.body) : null });
+      }
+      if (init.method === "PATCH") {
+        // As on the server: invoice mode decides whether the booking link applies.
+        const id = parsed.pathname.split("/").pop();
+        const body = JSON.parse(init.body);
+        listRows = listRows.map((r) => (r.id === id
+          ? { ...r, ...body, ...("billByInvoice" in body ? { bookingLinkEligible: !body.billByInvoice } : {}) }
+          : r));
+        return response({ success: true });
+      }
+      if (init.method === "POST" && parsed.pathname.endsWith("/archive")) {
+        return failArchive ? response({ error: "Archive refused" }, false) : response({ success: true });
+      }
+      if (parsed.pathname === "/api/admin/estimates") {
+        if (parsed.searchParams.get("archived") === "only") return response({ estimates: archivedRows });
+        if (parsed.searchParams.get("status") === "draft") return response({ estimates: draftRows });
+        if (parsed.searchParams.get("sentOnly") === "1") return response({ estimates: listRows, truncated: false });
+        return response({ estimates: [] });
+      }
+      return response({ resolved: 0, drafted: 0, sources: [] });
+    }),
+  );
+});
+
+afterEach(() => {
+  cleanup();
+  delete navigator.clipboard;
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("(mobile) Follow up shows on waiting quotes under Awaiting Response and Follow Up Now, not only under All", async () => {
+  listRows = [
+    quote("aw-1", "Waiting Customer"),
+    quote("fu-1", "Opened Customer", { status: "viewed", viewedAt: ago(DAY) }),
+  ];
+  const { container } = renderPage(390);
+  await rowShown(container, "aw-1");
+  fireEvent.click(screen.getByText("Awaiting Response (1)"));
+  await waitFor(() => expect(rowOf(container, "fu-1")).toBeNull());
+  expect(within(rowOf(container, "aw-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Follow Up Now (1)"));
+  await rowShown(container, "fu-1");
+  expect(within(rowOf(container, "fu-1")).getByRole("button", { name: "Follow up" })).toBeInTheDocument();
+});
+
+it.each([
+  ["desktop", 1440],
+  ["mobile", 390],
+])("(%s) Copy estimate link copies a live quote's link and says so", async (_label, width) => {
+  const writeText = vi.fn().mockResolvedValue();
+  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+  listRows = [quote("live-1", "Live Customer")];
+  const { container } = renderPage(width);
+  await rowShown(container, "live-1");
+  fireEvent.click(within(await openMenu(container, "live-1")).getByRole("button", { name: "Copy estimate link" }));
+  await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/estimate/token-live-1`));
+  expect(await screen.findByText("Estimate link copied.")).toBeInTheDocument();
+});
+
+it.each([
+  ["desktop", 1440, () => screen.getByRole("button", { name: "Archived", pressed: false })],
+  ["mobile", 390, () => screen.getByText("Archived", { exact: true })],
+])("(%s) an archived quote offers no link to copy and no send; an archived draft can still be deleted", async (_label, width, archivedChoice) => {
+  listRows = [quote("live-1", "Live Customer")];
+  archivedRows = [
+    quote("arch-sent", "Archived Sent", { archivedAt: ago(DAY) }),
+    quote("arch-draft", "Archived Draft", { status: "draft", sentAt: null, archivedAt: ago(DAY) }),
+  ];
+  const { container } = renderPage(width);
+  await rowShown(container, "live-1");
+  fireEvent.click(archivedChoice());
+  // The server refuses to send an archived quote, but deletes a never-sent draft archived or not.
+  for (const [id, deletable] of [["arch-sent", false], ["arch-draft", true]]) {
+    await rowShown(container, id);
+    const row = within(rowOf(container, id));
+    expect(row.queryByRole("button", { name: / estimate to / })).not.toBeInTheDocument();
+    expect(row.queryByRole("button", { name: /^(Send|Resend|Retry sending)$/ })).not.toBeInTheDocument();
+    const menu = await openMenu(container, id);
+    expect(within(menu).queryByRole("button", { name: "Copy estimate link" })).not.toBeInTheDocument();
+    expect(within(menu).queryByRole("button", { name: /^(Send|Resend|Retry sending) estimate$/ })).not.toBeInTheDocument();
+    expect(Boolean(within(menu).queryByRole("button", { name: "Delete draft" }))).toBe(deletable);
+    fireEvent.click(within(menu).getByRole("button", { name: "Close actions menu" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Actions" })).not.toBeInTheDocument());
+  }
+});
+
+it("(mobile) the chips count only the rows on screen: Archived until its rows load, the open lists while they show", async () => {
+  listRows = [quote("aw-1", "Waiting Customer")];
+  archivedRows = [
+    quote("arch-1", "Archived Sent", { archivedAt: ago(DAY) }),
+    quote("arch-2", "Archived Draft", { status: "draft", sentAt: null, archivedAt: ago(DAY) }),
+  ];
+  const { container } = renderPage(390);
+  await rowShown(container, "aw-1");
+  expect(screen.getByText("Awaiting Response (1)")).toBeInTheDocument();
+  expect(screen.queryByText(/^Archived \(/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Archived", { exact: true }));
+  await rowShown(container, "arch-1");
+  expect(screen.getByText("Archived (2)")).toBeInTheDocument();
+  expect(screen.getByText("Awaiting Response", { exact: true })).toBeInTheDocument();
+  expect(screen.queryByText(/^Awaiting Response \(/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  await rowShown(container, "aw-1");
+  expect(screen.getByText("All (1)")).toBeInTheDocument();
+  expect(screen.queryByText(/^Archived \(/)).not.toBeInTheDocument();
+});
+
+it("(mobile) a draft the assistant wrote offers AI draft review in its menu", async () => {
+  draftRows = [quote("ai-1", "Agent Draft", {
+    status: "draft",
+    sentAt: null,
+    source: "ai_agent",
+    agentDraftReview: { reasoning: "Quarterly pest fits the request.", assumptions: [], uncertainty: [] },
+  })];
+  const { container } = renderPage(390);
+  await rowShown(container, "ai-1");
+  fireEvent.click(within(await openMenu(container, "ai-1")).getByRole("button", { name: "AI draft review" }));
+  expect(await screen.findByRole("dialog", { name: "AI draft review" })).toHaveTextContent("Quarterly pest fits the request.");
+});
+
+it.each([
+  ["desktop", 1440],
+  ["mobile", 390],
+])("(%s) a quote that is being sent reads Sending, not Draft", async (_label, width) => {
+  listRows = [quote("snd-1", "Sending Customer", { status: "sending", sentAt: null })];
+  const { container } = renderPage(width);
+  await rowShown(container, "snd-1");
+  expect(within(rowOf(container, "snd-1")).getByText("Sending")).toBeInTheDocument();
+  expect(within(rowOf(container, "snd-1")).queryByText("Draft")).not.toBeInTheDocument();
+});
+
+it("(desktop) turning invoice mode on asks first, then the list asks the server again and Send booking link leaves", async () => {
+  listRows = [quote("inv-1", "Invoice Customer", {
+    status: "viewed",
+    viewedAt: ago(DAY),
+    billByInvoice: false,
+    bookingLinkEligible: true,
+  })];
+  const { container } = renderPage(1440);
+  await rowShown(container, "inv-1");
+  const menu = await openMenu(container, "inv-1");
+  expect(within(menu).getByRole("button", { name: "Send booking link" })).toBeInTheDocument();
+  fireEvent.click(within(menu).getByRole("button", { name: "Invoice mode: Off" }));
+  const reads = listReads();
+  fireEvent.click(await screen.findByRole("button", { name: "Turn on invoice mode" }));
+  await waitFor(() => expect(requests).toContainEqual({
+    method: "PATCH",
+    path: "/api/admin/estimates/inv-1",
+    body: { billByInvoice: true },
+  }));
+  await waitFor(() => expect(listReads()).toBeGreaterThan(reads));
+  const after = await openMenu(container, "inv-1");
+  await waitFor(() => expect(within(after).getByRole("button", { name: "Invoice mode: On" })).toBeInTheDocument());
+  expect(within(after).queryByRole("button", { name: "Send booking link" })).not.toBeInTheDocument();
+});
+
+it("(desktop) Archive asks in the in-app confirm: Cancel archives nothing, and a refused archive says why", async () => {
+  listRows = [quote("arc-1", "Archive Customer", { status: "viewed", viewedAt: ago(DAY) })];
+  const { container } = renderPage(1440);
+  await rowShown(container, "arc-1");
+  fireEvent.click(within(await openMenu(container, "arc-1")).getByRole("button", { name: "Archive" }));
+  const ask = await screen.findByRole("dialog", { name: "Confirmation" });
+  expect(ask).toHaveTextContent("Archive this viewed estimate? It stays accessible under the Archived filter.");
+  fireEvent.click(within(ask).getByRole("button", { name: "Cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument());
+  expect(requests.filter((r) => r.path.endsWith("/archive"))).toEqual([]);
+
+  failArchive = true;
+  fireEvent.click(within(await openMenu(container, "arc-1")).getByRole("button", { name: "Archive" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Archive" }));
+  expect(await screen.findByText("Archive failed: Archive refused")).toBeInTheDocument();
+  expect(requests.filter((r) => r.path.endsWith("/archive"))).toHaveLength(1);
+});
