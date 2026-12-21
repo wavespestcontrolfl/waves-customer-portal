@@ -286,10 +286,14 @@ function evaluateMilestoneFlags(dates, { employedOnVisit2, employedOnDay180 }) {
 }
 
 function splitMilestoneEarned(fullOnKept, half1Original, half2Original, { half1Triggered, half2Triggered }) {
-  const half1Earned = half1Triggered ? minBigInt(half1Original, fullOnKept) : 0n;
-  const afterHalf1 = half1Triggered ? (fullOnKept > half1Earned ? fullOnKept - half1Earned : 0n) : fullOnKept;
-  const half2Earned = half2Triggered ? minBigInt(half2Original, afterHalf1) : 0n;
-  return { half1Earned, half2Earned };
+  // Allocate kept commission to Half 1 first and Half 2 second BEFORE gating on employment,
+  // so refunds always reduce Half 2 first even if the tech was not employed on Visit #2.
+  const half1Pool = minBigInt(half1Original, fullOnKept);
+  const half2Pool = minBigInt(half2Original, fullOnKept > half1Original ? fullOnKept - half1Original : 0n);
+  return {
+    half1Earned: half1Triggered ? half1Pool : 0n,
+    half2Earned: half2Triggered ? half2Pool : 0n,
+  };
 }
 
 /**

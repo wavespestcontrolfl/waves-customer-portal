@@ -166,6 +166,13 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
       day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11', employedOnVisit2: true, employedOnDay180: false,
     });
     expect(departed).toMatchObject({ half1EarnedCents: 4185, half2EarnedCents: 0 });
+
+    // Rehired tech (not employed on Visit #2, rehired by Day 180) on a half-refunded plan -> refund ate Half 2 first -> $0 both halves!
+    const rehiredHalfRefunded = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, refundedCashCents: 27900, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15',
+      day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11', employedOnVisit2: false, employedOnDay180: true,
+    });
+    expect(rehiredHalfRefunded).toMatchObject({ half1EarnedCents: 0, half2EarnedCents: 0 });
   });
 
   test('GUARD 4 (Annual prepay 50/50 split & proportional refund offset): paid stays paid on Visit #1, unpaid half closes on early cancel, refunds offset future commissions only', () => {

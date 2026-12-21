@@ -65,10 +65,12 @@ function loadMilestonePlanEvents(trx, weekEnd, { technicianId = null, includeCus
 }
 
 // Applies the canonical 12-month countedRefund cutoff when persisting payment refunds for milestone plans:
-// decreases (won disputes) always apply; increases only apply while today <= window_end.
+// evaluates through max(weekEnd, today) so historical pay runs never erase later refunds;
+// decreases (won disputes) apply; increases only apply while today <= window_end.
 async function syncMilestoneAutoRefunds(trx, events, weekEnd, today, computeRefundCents) {
+  const evalThrough = weekEnd > today ? weekEnd : today;
   for (const ev of events) {
-    const now = await computeRefundCents(trx, ev, weekEnd);
+    const now = await computeRefundCents(trx, ev, evalThrough);
     const prev = centsOf(ev.milestone_auto_refund_cents);
     const next = now <= prev ? now : (today <= ev.window_end ? now : prev);
     if (next !== prev) {
@@ -82,7 +84,8 @@ async function syncMilestoneAutoRefunds(trx, events, weekEnd, today, computeRefu
 
 const effectiveRefundOf = (ev) => Math.max(centsOf(ev.milestone_refund_cents), centsOf(ev.milestone_auto_refund_cents));
 
-function milestoneEntryRow(ev, { prefix, amountCents, payOn, spanFrom, label, milestoneLabel, countedCents, refundCents }) {
+function milestoneEntryRow(ev, { prefix, amountCents, payOn, spanFrom, spanTo, label, milestoneLabel, countedCents, refundCents }) {
+  const coversTo = spanTo || payOn;
   return {
     id: `${prefix}_${ev.id}`,
     technician_id: ev.technician_id,
@@ -95,9 +98,9 @@ function milestoneEntryRow(ev, { prefix, amountCents, payOn, spanFrom, label, mi
     commission_cents: String(amountCents),
     payment_on: payOn,
     accepted_on: ev.accepted_on,
-    covers_from: clampSpanStart(spanFrom, payOn),
-    covers_to: payOn,
-    custom_note: `${label}: ${customerLabelOf(ev)}, ${monthDay(payOn)}`,
+    covers_from: clampSpanStart(spanFrom, coversTo),
+    covers_to: coversTo,
+    custom_note: `${label}: ${customerLabelOf(ev)}, ${monthDay(coversTo)}`,
   };
 }
 
@@ -146,10 +149,12 @@ function milestoneEntriesForEvent(ev, techState, weekEnd) {
     }));
   }
   if (sched.half2Date) {
-    const from = ev.visit_2_paid_on && ev.visit_2_paid_on <= sched.half2Date ? ev.visit_2_paid_on : ev.accepted_on;
+    const day180 = ev.day_180_on || addStaffWorkDays(ev.accepted_on, MILESTONE_DAY_180_DAYS);
+    const milestoneDate = ev.visit_2_paid_on && day180 < ev.visit_2_paid_on ? ev.visit_2_paid_on : day180;
+    const from = ev.visit_2_paid_on && ev.visit_2_paid_on <= milestoneDate ? ev.visit_2_paid_on : ev.accepted_on;
     rows.push(milestoneEntryRow(ev, {
       prefix: 'm2', amountCents: sched.half2EarnedCents, payOn: sched.half2Date,
-      spanFrom: from, label: 'Commission (2nd half, Day 180)', milestoneLabel: 'Day 180 milestone',
+      spanFrom: from, spanTo: milestoneDate, label: 'Commission (2nd half, Day 180)', milestoneLabel: 'Day 180 milestone',
       countedCents: bases.half2Base, refundCents: bases.half2Refund,
     }));
   }
