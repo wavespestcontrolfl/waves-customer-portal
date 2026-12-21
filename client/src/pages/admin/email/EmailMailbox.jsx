@@ -3,6 +3,7 @@ import { AlertTriangle, Archive, ArrowLeft, Ban, Check, Mail, Paperclip, Sparkle
 import { Button, buttonStyles } from "../../../components/ui/Button";
 import { SearchInput } from "../../../components/ui/SearchInput";
 import useIsMobile from "../../../hooks/useIsMobile";
+import { useAdminDialogs } from "../../../hooks/useAdminDialogs";
 import { ActionFeedback } from "../../../components/ui/ActionFeedback";
 import { Input } from "../../../components/ui/Input";
 import { Select } from "../../../components/ui/Select";
@@ -146,8 +147,27 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
   );
 }
 
+// Trash and Block sender can drop a customer's mail, so each asks first, in the page.
+// Mounted only while the Email tab shows, and keyed by email: leaving the tab or the
+// email dismisses an open question unanswered.
+function AskFirstEmailActions({ email, mailbox }) {
+  const { removeEmail, handleBlockSender, pendingAction } = mailbox;
+  const { ask, dialog } = useAdminDialogs(email.id);
+  const trash = async () => {
+    if (await ask("Move this email to Trash? Gmail deletes Trash for good after 30 days.", { confirmLabel: "Move to Trash" })) removeEmail(email.id, "trash");
+  };
+  const block = async () => {
+    if (await ask(`Block ${email.from_address}? Future emails from this sender go to Trash.`, { confirmLabel: "Block sender" })) handleBlockSender(email);
+  };
+  return <>
+    {dialog}
+    <Button variant="secondary" onClick={trash} disabled={Boolean(pendingAction)} loading={pendingAction === `trash:${email.id}`} className="gap-2"><Trash2 size={16} aria-hidden />Trash</Button>
+    {email.from_address && handleBlockSender && <Button variant="secondary" onClick={block} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`} className="gap-2"><Ban size={16} aria-hidden />Block sender</Button>}
+  </>;
+}
+
 function EmailConversation({ active, mailbox, editor, onBack }) {
-  const { selectedEmail: email, thread, threadState, loadThread, removeEmail, handleReclassify, handleBlockSender, reclassifyLabels, handleDownloadAttachment, pendingAction } = mailbox;
+  const { selectedEmail: email, thread, threadState, loadThread, removeEmail, handleReclassify, reclassifyLabels, handleDownloadAttachment, pendingAction } = mailbox;
   const headingRef = useRef(null), historyRef = useRef(null);
   const previousThreadRef = useRef(null), followLatestRef = useRef(true);
   useEffect(() => { headingRef.current?.focus({ preventScroll: true }); }, [email.id]);
@@ -169,8 +189,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
     <div className="space-y-4 p-4">
       <div className="flex flex-wrap gap-2">
         {!email.is_archived && <Button variant="secondary" onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`} className="gap-2"><Archive size={16} aria-hidden />Archive</Button>}
-        <Button variant="secondary" onClick={() => removeEmail(email.id, "trash")} disabled={Boolean(pendingAction)} loading={pendingAction === `trash:${email.id}`} className="gap-2"><Trash2 size={16} aria-hidden />Trash</Button>
-        {email.from_address && handleBlockSender && <Button variant="secondary" onClick={() => handleBlockSender(email)} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`} className="gap-2"><Ban size={16} aria-hidden />Block sender</Button>}
+        {active && <AskFirstEmailActions key={email.id} email={email} mailbox={mailbox} />}
         <Button variant="secondary" onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`} className="gap-2"><Sparkles size={16} aria-hidden />Reclassify</Button>
         {reclassifyLabels?.length > 0 && <div className="w-full sm:w-48">
           <Select aria-label="Set email label" value="" onChange={(event) => { if (event.target.value) handleReclassify(email.id, event.target.value); }} disabled={Boolean(pendingAction)}>
