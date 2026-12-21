@@ -1609,9 +1609,6 @@ export function SmsTab({
   customerMessages = [],
   customerReadScope = null,
   customerHistoryPreview,
-  customerHistoryError = "",
-  feedbackEnabled = false,
-  onRetryCustomerHistory,
   onSent,
   linkRequest = 0,
 }) {
@@ -3905,11 +3902,6 @@ export function SmsTab({
   return (
     <div className={customer ? undefined : "staff-inbox-sms"}>
       {spamDialog}
-      {customer && feedbackEnabled && customerHistoryError && (
-        <ActionFeedback error onRetry={onRetryCustomerHistory} className="mb-3">
-          {customerHistoryError}
-        </ActionFeedback>
-      )}
       {!customer && (
         <>
           <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} />
@@ -4686,7 +4678,6 @@ export function SmsTab({
         <Suspense fallback={null}>
           <Customer360ProfileV2
             customerId={selected360Id}
-            feedbackEnabled={feedbackEnabled}
             onClose={() => setSelected360Id(null)}
           />
         </Suspense>
@@ -4773,7 +4764,6 @@ export default function CommunicationsPageV2() {
   const SimpleTab = SIMPLE_TABS[activeTab];
   const InboxTab = INBOX_TABS.find(({ key }) => key === activeTab)?.Component;
   const smsParams = new URLSearchParams(location.search);
-  const feedbackEnabled = smsParams.get("feedback") === "1";
   const smsTarget = ["thread", "message", "phone", "fromNumber", "draftId", "draft"].map((key) => smsParams.get(key) || "");
   const smsTargetKey = smsTarget.some(Boolean) ? JSON.stringify(smsTarget) : "";
   const [openedSmsTarget, setOpenedSmsTarget] = useState(smsTargetKey);
@@ -4820,7 +4810,7 @@ export default function CommunicationsPageV2() {
       {activeTab !== "email" && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
-        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} mobileActionTarget={mobileActionSlot} /></div>}
+        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
         <CallsPanelMount isAdmin={isAdminRole} visited={visitedTabs.has("calls")} active={activeTab === "calls"} mobileActionTarget={mobileActionSlot} />
         {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
