@@ -308,7 +308,7 @@ async function resolveUnknownOfficeSource(From, To, fallbackSource, arrivedAtMs 
       .orderBy('created_at', 'desc')
       .first('to_phone', 'created_at', db.raw("metadata->>'location' AS location"));
     const loc = precedingOtherOfficeLocation(call, priorAuto, toLast10);
-    if (loc) return `the ${loc} line`;
+    if (loc) return /\bline$/i.test(loc) ? `the ${loc}` : `the ${loc} line`;
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office source lookup failed', { code: err?.code || err?.name || 'error' });
   }
