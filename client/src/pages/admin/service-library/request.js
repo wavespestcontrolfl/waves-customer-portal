@@ -1,11 +1,15 @@
 import { adminFetch } from "../../../lib/adminFetch";
 
-// Reads the reply. A refusal becomes an error that keeps the server's reason and code.
+// Reads the reply. A refusal becomes an error that keeps the server's reason and code, and what
+// still uses a service the server would not archive.
 export async function request(path, options) {
   const response = await adminFetch(path, options);
   if (response.ok) return response.json();
   const body = await response.json().catch(() => null);
-  throw Object.assign(new Error(body?.error || `HTTP ${response.status}`), { code: body?.code });
+  throw Object.assign(new Error(body?.error || `HTTP ${response.status}`), {
+    code: body?.code,
+    references: body?.references,
+  });
 }
 
 // Every service, archived ones too, read 500 at a time.

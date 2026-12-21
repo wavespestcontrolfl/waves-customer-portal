@@ -31,6 +31,7 @@ import {
   cleanName,
   frequencyLabel,
   priceLabel,
+  stillUsedBy,
   variablePriceSuffix,
 } from "./service-library/catalogLabels";
 import { request } from "./service-library/request";
@@ -50,6 +51,8 @@ const TABS = [
   { key: "truck-cards", label: "Truck cards" },
   { key: "discounts", label: "Discounts" },
 ];
+// A new service sends no closeout rule: the server sets them from its category and name, and the
+// record that opens after the create shows them. Columns no screen reads are not sent either.
 const EMPTY_SVC = {
   name: "",
   service_key: "",
@@ -63,7 +66,6 @@ const EMPTY_SVC = {
   default_duration_minutes: 60,
   min_duration_minutes: "",
   max_duration_minutes: "",
-  scheduling_buffer_minutes: 0,
   requires_follow_up: false,
   follow_up_interval_days: "",
   frequency: "",
@@ -72,39 +74,17 @@ const EMPTY_SVC = {
   base_price: "",
   price_range_min: "",
   price_range_max: "",
-  pricing_model_key: "",
-  is_taxable: false,
-  tax_service_key: "",
   requires_license: false,
   license_category: "",
   min_tech_skill_level: 1,
-  requires_certification: "",
-  default_equipment: "",
   default_products: "",
-  typical_materials_cost: "",
-  requires_service_report: true,
-  requires_application_log: false,
-  required_photo_count: 0,
-  requires_customer_signature: false,
-  requires_customer_notice: false,
-  closeout_requirements_source: "inferred_v1",
   customer_visible: true,
   booking_enabled: true,
   public_quote_selectable: false,
   sort_order: 100,
-  icon: "",
   color: "#18181B",
   is_active: true,
 };
-
-const CLOSEOUT_REQUIREMENT_FIELDS = [
-  "requires_service_report",
-  "requires_application_log",
-  "required_photo_count",
-  "requires_customer_signature",
-  "requires_customer_notice",
-];
-
 
 const CHANGED_ELSEWHERE =
   "This service changed since you opened it. Check the latest values, then make your change again.";
@@ -160,8 +140,6 @@ function serviceFormValues(svc) {
   return {
     ...EMPTY_SVC,
     ...svc,
-    requires_certification: jsonForEdit(svc?.requires_certification),
-    default_equipment: jsonForEdit(svc?.default_equipment),
     default_products: jsonForEdit(svc?.default_products),
   };
 }
@@ -177,7 +155,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
   const [refused, setRefused] = useState(false);
   // While a write runs, nobody can say yet whose copy a newer one is.
   const outdated = refused || (unsaved && !saving && !isNew && svc.updated_at > version.current);
-  const [closeoutTouched, setCloseoutTouched] = useState(false);
   const [error, setError] = useState("");
   // The draft stays when the latest copy cannot be shown.
   const [latestFailed, setLatestFailed] = useState(false);
@@ -193,11 +170,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
     setSaved(latest);
     version.current = svc.updated_at;
   }, [isNew, saving, outdated, svc]);
-  // The server marks the closeout rules "manual" when one of them is sent.
-  const setCloseout = (key, value) => {
-    setCloseoutTouched(true);
-    set(key, value);
-  };
 
   const submit = async () => {
     if (!String(form.name || "").trim()) {
@@ -205,9 +177,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
       return;
     }
     const payload = isNew ? { ...form } : edits;
-    if (isNew) delete payload.closeout_requirements_source;
-    if (isNew && !closeoutTouched)
-      CLOSEOUT_REQUIREMENT_FIELDS.forEach((key) => delete payload[key]);
     setSaving(true);
     setError("");
     try {
@@ -260,24 +229,17 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
       ))}
     </Select>
   );
-  const choice = (key, label) => (
-    <Checkbox
-      id={fieldId(key)}
-      name={key}
-      label={label}
-      checked={!!form[key]}
-      onChange={(event) => set(key, event.target.checked)}
-    />
-  );
-  const closeoutChoice = (key, label) => (
-    <Checkbox
-      id={fieldId(key)}
-      name={key}
-      label={label}
-      checked={!!form[key]}
-      onChange={(event) => setCloseout(key, event.target.checked)}
-    />
-  );
+  // A choice that does not apply to this service is left out.
+  const choice = (key, label, hidden) =>
+    !hidden && (
+      <Checkbox
+        id={fieldId(key)}
+        name={key}
+        label={label}
+        checked={!!form[key]}
+        onChange={(event) => set(key, event.target.checked)}
+      />
+    );
 
   return (
     <div className="space-y-5">
@@ -293,7 +255,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
             })}
           </Field>
           <Field label="Short Name">{input("short_name")}</Field>
-          <Field label="Icon">{input("icon")}</Field>
           <Field label="Category">{select("category", CATEGORIES)}</Field>
           <Field label="Subcategory">{input("subcategory")}</Field>
           <Field label="Billing Type">
@@ -327,9 +288,6 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
           <Field label="Max Duration">
             {input("max_duration_minutes", "number")}
           </Field>
-          <Field label="Schedule Buffer">
-            {input("scheduling_buffer_minutes", "number")}
-          </Field>
         </div>
       </FormSection>
 
@@ -349,35 +307,22 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
           <Field label="Price Range Max">
             {input("price_range_max", "number")}
           </Field>
-          <Field label="Pricing Model Key">{input("pricing_model_key")}</Field>
           <Field label="Sort Order">{input("sort_order", "number")}</Field>
-          <Field label="Typical Materials Cost">
-            {input("typical_materials_cost", "number")}
-          </Field>
         </div>
-        <div className="grid grid-cols-1 gap-4">
-          {[
-            ["requires_certification", "Required Certifications (JSON)"],
-            ["default_equipment", "Default Equipment (JSON)"],
-            ["default_products", "Default Products (JSON)"],
-          ].map(([key, label]) => (
-            <Field key={key} label={label}>
-              <Textarea
-                id={fieldId(key)}
-                name={key}
-                rows={3}
-                value={form[key] || ""}
-                onChange={(event) => set(key, event.target.value)}
-                placeholder='["Example"]'
-              />
-            </Field>
-          ))}
-        </div>
+        <Field label="Default Products (JSON)">
+          <Textarea
+            id={fieldId("default_products")}
+            name="default_products"
+            rows={3}
+            value={form.default_products}
+            onChange={(event) => set("default_products", event.target.value)}
+            placeholder='["Example"]'
+          />
+        </Field>
       </FormSection>
 
       <FormSection title="Compliance & Skills">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Tax Service Key">{input("tax_service_key")}</Field>
           <Field label="License Category">{input("license_category")}</Field>
           <Field label="Min Tech Skill Level">
             {input("min_tech_skill_level", "number")}
@@ -395,13 +340,13 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
         </div>
         <div className="flex flex-wrap gap-x-5 gap-y-3">
           {choice("is_waveguard", "WaveGuard")}
-          {choice("is_taxable", "Taxable")}
           {choice("requires_license", "Requires License")}
           {choice("requires_follow_up", "Requires Follow-up")}
           {choice("customer_visible", "Customer Visible")}
           {choice("booking_enabled", "Booking Enabled")}
           {choice("public_quote_selectable", "Quote Form Selectable")}
-          {choice("is_active", "Active")}
+          {/* An archived service stays off: Restore is how it comes back on. */}
+          {choice("is_active", "Active", svc?.is_archived)}
         </div>
         {form.requires_follow_up && (
           <div className="max-w-sm">
@@ -412,43 +357,42 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
         )}
       </FormSection>
 
-      <FormSection title="Closeout Requirements">
-        <div className="flex flex-wrap gap-x-5 gap-y-3">
-          {closeoutChoice("requires_service_report", "Service report")}
-          {closeoutChoice(
-            "requires_application_log",
-            "Application/material log",
-          )}
-          {closeoutChoice("requires_customer_signature", "Customer signature")}
-          {closeoutChoice("requires_customer_notice", "Customer notice")}
-        </div>
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <Field label="Required Photos">
-            <Input
-              id={fieldId("required_photo_count")}
-              name="required_photo_count"
-              type="number"
-              min="0"
-              step="1"
-              value={form.required_photo_count ?? 0}
-              onChange={(event) =>
-                setCloseout(
-                  "required_photo_count",
-                  event.target.value === "" ? 0 : Number(event.target.value),
-                )
-              }
-            />
-          </Field>
-          <Field label="Requirement Source">
-            <Input
-              id={fieldId("closeout_requirements_source")}
-              name="closeout_requirements_source"
-              value={form.closeout_requirements_source || "manual"}
-              readOnly
-            />
-          </Field>
-        </div>
-      </FormSection>
+      {!isNew && (
+        <FormSection title="Closeout Requirements">
+          <div className="flex flex-wrap gap-x-5 gap-y-3">
+            {choice("requires_service_report", "Service report")}
+            {choice("requires_application_log", "Application/material log")}
+            {choice("requires_customer_signature", "Customer signature")}
+            {choice("requires_customer_notice", "Customer notice")}
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <Field label="Required Photos">
+              <Input
+                id={fieldId("required_photo_count")}
+                name="required_photo_count"
+                type="number"
+                min="0"
+                step="1"
+                value={form.required_photo_count}
+                onChange={(event) =>
+                  set(
+                    "required_photo_count",
+                    event.target.value === "" ? 0 : Number(event.target.value),
+                  )
+                }
+              />
+            </Field>
+            <Field label="Requirement Source">
+              <Input
+                id={fieldId("closeout_requirements_source")}
+                name="closeout_requirements_source"
+                value={form.closeout_requirements_source}
+                readOnly
+              />
+            </Field>
+          </div>
+        </FormSection>
+      )}
 
       <Field label="Description">
         <Textarea
@@ -513,10 +457,13 @@ function useServiceWrites(id, onWritten) {
     version.current = row.updated_at;
     onWritten(row);
   };
+  // A refusal says what still uses the service, when the server counted it.
   const archive = (asked) =>
     request(`/admin/services/${id}`, {
       method: "DELETE",
       body: JSON.stringify({ expected_updated_at: asked }),
+    }).catch((error) => {
+      throw Object.assign(error, { message: stillUsedBy(error.references) || error.message });
     });
   return { version, write, archive };
 }

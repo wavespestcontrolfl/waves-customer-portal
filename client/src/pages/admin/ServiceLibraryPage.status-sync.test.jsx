@@ -157,10 +157,28 @@ describe("ServiceLibraryPage status sync", () => {
     expect(rows[0].is_archived).toBe(false);
   });
 
-  it("refuses an edit typed over an older copy until the latest is loaded", async () => {
-    stubCatalog({ ...base, is_taxable: false, base_price: "45.00", short_name: null });
+  // The server refuses to switch on an archived service: Restore is the way back.
+  it("has no Active box on an archived service, keeps its booking editable, and Restore switches it on", async () => {
+    stubCatalog({ ...base, is_active: false, is_archived: true, booking_enabled: true });
     await openService();
-    writeRow({ is_taxable: true, base_price: "55.00" });
+    const booking = await screen.findByRole("checkbox", { name: "Booking Enabled" });
+    expect(screen.queryByRole("checkbox", { name: "Active" })).not.toBeInTheDocument();
+
+    fireEvent.click(booking);
+    await tap("Save Changes");
+    await waitFor(() => expect(puts).toEqual([{ booking_enabled: false }]));
+
+    await tap("Restore service");
+    await waitFor(() => expect(puts.at(-1)).toEqual({ is_archived: false, is_active: true }));
+    expect(await screen.findByRole("checkbox", { name: "Active" })).toBeChecked();
+    expect(rows[0]).toMatchObject({ is_archived: false, is_active: true, booking_enabled: false });
+  });
+
+  it("refuses an edit typed over an older copy until the latest is loaded", async () => {
+    // is_taxable has no box: someone else's change to it stays, like the price.
+    stubCatalog({ ...base, is_taxable: false, requires_license: false, base_price: "45.00", short_name: null });
+    await openService();
+    writeRow({ is_taxable: true, requires_license: true, base_price: "55.00" });
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Renamed Service" },
     });
@@ -174,12 +192,12 @@ describe("ServiceLibraryPage status sync", () => {
     await waitFor(() =>
       expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55),
     );
-    expect(screen.getByRole("checkbox", { name: "Taxable" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Requires License" })).toBeChecked();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(base.name);
     expect(puts).toEqual([]);
 
     expect(await renameAndSave()).toEqual({ name: "Renamed Service" });
-    expect(rows[0]).toMatchObject({ is_taxable: true, base_price: "55.00" });
+    expect(rows[0]).toMatchObject({ is_taxable: true, requires_license: true, base_price: "55.00" });
   });
 
   it("keeps an unsaved edit when the header status is switched, and saves it after", async () => {
@@ -374,6 +392,35 @@ describe("ServiceLibraryPage status sync", () => {
     const archived = await screen.findByRole("region", { name: /^Archived/ });
     expect(within(archived).getByRole("button", { name: new RegExp(base.name) })).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+  });
+
+  it("says what still uses a service the server would not archive", async () => {
+    stubCatalog(base);
+    const server = fetch;
+    const references = {
+      scheduled_services: 2,
+      scheduled_services_by_type: 1,
+      service_package_items: 0,
+      service_discount_rules: 1,
+      historical_service_records: 40,
+      blocking_total: 4,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, options) =>
+        options?.method === "DELETE"
+          ? { ok: false, status: 409, json: async () => ({ error: "Service is still referenced and cannot be archived", references }) }
+          : server(url, options),
+      ),
+    );
+    await openService();
+    await archiveService();
+
+    expect(alerts()).toContain(
+      "Archive failed: still used by 2 open visits, 1 open visit that names it and 1 discount rule",
+    );
+    expect(rows[0].is_archived).toBe(false);
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(base.name);
   });
 
   it("archives the copy its question was about: a newer one that arrives behind the question is refused", async () => {

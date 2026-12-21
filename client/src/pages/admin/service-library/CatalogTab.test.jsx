@@ -272,11 +272,40 @@ describe("service catalog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Add Service" }));
     expect(address()).toBe("?service=new");
     fireEvent.change(nameBox(), { target: { value: "Flea Visit" } });
+    // The server sets a new service's closeout rules, so the new form has none to show.
+    expect(screen.queryByRole("checkbox", { name: "Customer notice" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Create Service" }));
 
     await waitFor(() => expect(address()).toBe("?service=new-id"));
     expect(nameBox()).toHaveValue("Flea Visit");
+    expect(screen.getByRole("checkbox", { name: "Customer notice" })).toBeInTheDocument();
     expect(posts.map((post) => post.name)).toEqual(["Flea Visit"]);
+    expect(posts[0]).toMatchObject({
+      category: "pest_control",
+      billing_type: "recurring",
+      min_tech_skill_level: 1,
+      color: "#18181B",
+      is_active: true,
+      booking_enabled: true,
+    });
+    for (const unsent of [
+      "icon",
+      "pricing_model_key",
+      "typical_materials_cost",
+      "scheduling_buffer_minutes",
+      "requires_certification",
+      "default_equipment",
+      "is_taxable",
+      "tax_service_key",
+      "requires_service_report",
+      "requires_application_log",
+      "required_photo_count",
+      "requires_customer_signature",
+      "requires_customer_notice",
+      "closeout_requirements_source",
+    ]) {
+      expect(posts[0]).not.toHaveProperty(unsent);
+    }
 
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await row("Flea Visit")).toHaveFocus();
