@@ -22,6 +22,8 @@ describe('MobileDayStrip', () => {
     const selected = days.filter((el) => el.getAttribute('aria-selected') === 'true');
     expect(selected).toHaveLength(1);
     expect(isoOf(selected[0])).toBe('2026-09-04');
+    expect(selected[0]).toHaveClass('waves-pill-selected');
+    expect(days[0]).toHaveClass('waves-seg-btn');
     expect(selected[0]).toHaveTextContent('Fri');
     expect(selected[0]).toHaveTextContent('4');
     expect(selected[0]).toHaveAccessibleName('Friday, September 4, 2026');

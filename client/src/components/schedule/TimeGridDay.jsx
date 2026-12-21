@@ -21,7 +21,7 @@ import {
   pointerWithin,
 } from '@dnd-kit/core';
 import { BookOpen, Leaf, ShieldCheck } from 'lucide-react';
-import { Badge, Button, cn, useConfirmDialog } from '../ui';
+import { Badge, Button, buttonStyles, cn, useConfirmDialog } from '../ui';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import {
@@ -74,9 +74,8 @@ const GRID_HEIGHT = SLOT_COUNT * SLOT_HEIGHT;
 const COL_MIN_WIDTH = 200;
 const TIME_AXIS_WIDTH = 64;
 
-// Monochrome accent palette for per-tech column headers / block left-borders.
-// Cycles per tech order. Avoids hue to keep the V2 zinc ramp intact.
-const TECH_ACCENT_COLORS = ['#18181B', '#52525B', '#A1A1AA', '#D4D4D8'];
+// Keep each route's header and visit edge in sync as the theme changes.
+const TECH_ACCENT_COLORS = ['var(--waves-ocean)', 'var(--waves-navy)', 'var(--waves-ring-quality)', 'var(--waves-ring-reports)'];
 function techAccent(idx) {
   return TECH_ACCENT_COLORS[idx % TECH_ACCENT_COLORS.length];
 }
@@ -439,22 +438,22 @@ function WeekStrip({ date, onDateChange }) {
             onClick={() => onDateChange?.(d.iso)}
             className={cn(
               'flex-1 flex flex-col items-center justify-center py-2 u-focus-ring',
-              isSel ? 'waves-pill-selected' : 'text-zinc-900 hover:bg-zinc-50',
+              isSel ? 'waves-pill-selected' : 'text-[color:var(--text-primary)] hover:bg-[var(--surface-hover)]',
             )}
             style={{ minWidth: 40 }}
           >
             <span className={cn(
-              'text-14 uppercase tracking-label',
-              !isSel && 'text-ink-tertiary',
+              'text-14 font-medium',
+              !isSel && 'text-[color:var(--text-secondary)]',
             )}>{d.dow}</span>
             <span className={cn(
               'u-nums text-14',
-              isSel ? 'font-medium' : isToday ? 'font-medium text-zinc-900' : '',
+              isSel ? 'font-medium' : isToday ? 'font-medium text-[color:var(--waves-ocean)]' : '',
             )}>{d.dom}</span>
             {isToday && !isSel && (
               <span
                 className="mt-0.5"
-                style={{ width: 4, height: 4, borderRadius: '50%', background: '#18181B' }}
+                style={{ width: 4, height: 4, borderRadius: '50%', background: 'var(--waves-ocean)' }}
               />
             )}
           </button>
@@ -503,7 +502,7 @@ function NowLine() {
 // still owed — the dispatch page's owesCompletion predicate decides; this
 // is the only visible cue on the grid that the visit still needs a resume.
 function CloseoutOwedChip({ onClick }) {
-  const className = 'inline-flex items-center h-4 px-1 rounded-xs bg-alert-bg text-alert-fg text-10 font-medium uppercase tracking-label whitespace-nowrap';
+  const className = 'inline-flex items-center min-h-5 px-1 rounded-md bg-alert-bg text-alert-fg text-14 font-medium whitespace-nowrap';
   if (onClick) {
     // All-day strip: the stop's own button opens the customer profile, so
     // the chip carries the resume action itself (Codex #3799 r1).
@@ -708,7 +707,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
       {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && effectiveHeight >= SLOT_HEIGHT * 2 && (
         <span
           className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium"
-          style={{ height: 18, padding: '0 6px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+          style={{ height: 18, padding: '0 6px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
           title="Prepaid"
         >$</span>
       )}
@@ -747,8 +746,8 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
         tiny ? 'py-0' : 'py-1',
         'absolute px-2 rounded-md cursor-grab active:cursor-grabbing select-none overflow-hidden text-14 leading-tight u-focus-ring',
         statusBlockClasses(service.status),
-        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-zinc-900',
-        isSelected && !isDragging && 'ring-2 ring-zinc-900 ring-offset-1 ring-offset-white z-30',
+        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-[var(--waves-ocean)]',
+        isSelected && !isDragging && 'ring-2 ring-[var(--waves-ocean)] ring-offset-1 ring-offset-[var(--surface-primary)] z-30',
       )}
       style={{
         top,
@@ -780,7 +779,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
             e.stopPropagation();
             onViewAudit(service);
           }}
-          className={cn('absolute z-[1] right-0.5 inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring', actionBox)}
+          className={cn('absolute z-[1] right-0.5 inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring', actionBox)}
           title="View completion audit"
           aria-label="View completion audit"
         >
@@ -797,7 +796,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
             onProtocol(service);
           }}
           className={cn(
-            'absolute z-[1] inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring',
+            'absolute z-[1] inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring',
             actionBox,
             hasAuditAction ? 'right-6' : 'right-0.5'
           )}
@@ -816,7 +815,7 @@ function AppointmentBlock({ service, top, height, planned = null, durationMin, l
             onTreatmentPlan(service);
           }}
           className={cn(
-            'absolute z-[1] inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring',
+            'absolute z-[1] inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring',
             actionBox,
             hasAuditAction && hasProtocolAction ? 'right-11' : hasAuditAction || hasProtocolAction ? 'right-6' : 'right-0.5'
           )}
@@ -1059,7 +1058,7 @@ function TechColumn({ tech, services, reminders, onReminderStatusChange, onEditR
       style={{ minWidth: COL_MIN_WIDTH, borderRight: '1px solid var(--border-default, #e4e4e7)' }}
     >
       <div
-        className="sticky top-0 z-10 bg-zinc-50 px-3 py-2 text-14 font-medium text-zinc-900 flex items-center justify-between"
+        className="sticky top-0 z-10 bg-[var(--surface-hover)] px-3 py-2 text-14 font-medium text-[color:var(--text-primary)] flex items-center justify-between"
         style={{ borderBottom: '1px solid var(--border-default, #e4e4e7)', borderTop: accent ? `2px solid ${accent}` : undefined }}
       >
         <span className="truncate min-w-0">{tech.name}</span>
@@ -1084,7 +1083,7 @@ function TechColumn({ tech, services, reminders, onReminderStatusChange, onEditR
         {fits && <LitHours fits={fits} best={best} minutesToTopPx={minutesToTopPx} hourHeight={(60 / SLOT_MIN) * SLOT_HEIGHT} />}
         {sel && (
           <div
-            className="absolute left-0 right-0 bg-zinc-900/10 border border-zinc-900 rounded-sm pointer-events-none z-20"
+            className="absolute left-0 right-0 bg-[var(--waves-ice)] border border-[var(--waves-ocean)] rounded-sm pointer-events-none z-20"
             style={{ top: selTop, height: selHeight }}
           />
         )}
@@ -1308,8 +1307,8 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
       className={cn(
         'px-2 py-2 rounded-md cursor-grab active:cursor-grabbing select-none text-14 leading-tight u-focus-ring',
         statusBlockClasses(service.status),
-        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-zinc-900',
-        isSelected && !isDragging && 'ring-2 ring-zinc-900',
+        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-[var(--waves-ocean)]',
+        isSelected && !isDragging && 'ring-2 ring-[var(--waves-ocean)]',
       )}
       style={{ background: statusBlockFill(service.status) || undefined, border: `1px solid ${statusBlockFill(service.status) || 'var(--border-default, #e4e4e7)'}`, ...dragStyle }}
       title={`${service.customerName || 'Unassigned'} · ${serviceDisplayName(service)} · ${service.windowDisplay || timeLabel}${bulkSelectHint(onToggleSelect)}`}
@@ -1344,7 +1343,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
             e.stopPropagation();
             onTreatmentPlan(service);
           }}
-          className="mt-1 h-7 w-full inline-flex items-center justify-center gap-1 rounded-xs bg-zinc-900 text-white text-14 uppercase tracking-label u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-1 w-full gap-1' })}
         >
           <Leaf size={12} strokeWidth={1.75} />
           Plan
@@ -1359,7 +1358,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
             e.currentTarget.focus({ preventScroll: true });
             onProtocol(service);
           }}
-          className="mt-1 h-7 w-full inline-flex items-center justify-center gap-1 rounded-xs bg-white border-hairline border-zinc-300 text-zinc-900 text-14 uppercase tracking-label u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-1 w-full gap-1' })}
         >
           <BookOpen size={12} strokeWidth={1.75} />
           Protocol
@@ -1373,7 +1372,7 @@ function RailItem({ service, onEdit, onProtocol, onTreatmentPlan, onViewAudit, o
             e.stopPropagation();
             onViewAudit(service);
           }}
-          className="mt-1 h-7 w-full inline-flex items-center justify-center gap-1 rounded-xs bg-white border-hairline border-zinc-300 text-zinc-900 text-14 uppercase tracking-label u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-1 w-full gap-1' })}
         >
           <ShieldCheck size={12} strokeWidth={1.75} />
           Audit

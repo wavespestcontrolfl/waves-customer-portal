@@ -179,7 +179,7 @@ describe('the rodent trapping notice', () => {
     await screen.findByTestId('rodent-trapping-notice');
     const moved = futureDate(45);
     // The modal renders through a portal on document.body.
-    fireEvent.change(document.querySelector('input.waves-sq-date'), { target: { value: moved } });
+    fireEvent.change(document.querySelector('#new-appt-date'), { target: { value: moved } });
     await waitFor(() => expect(lookups(fetcher).map((q) => q.date)).toEqual([futureDate(30), moved]));
   });
 });
