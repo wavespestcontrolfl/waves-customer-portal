@@ -86,7 +86,7 @@ it("all photos rejected: stays on capture with the server's retake message", asy
     photoCount: 1,
   });
   const { container } = render(<LawnAssessmentPanel />);
-  fireEvent.click(await screen.findByText("Alice Example"));
+  await clickFor(alice, "Assess");
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [new File(["x"], "lawn.jpg", { type: "image/jpeg" })] } });
   fireEvent.click(await screen.findByRole("button", { name: /Analyze 1 Photo/ }));
   await screen.findByText(/All photos failed quality check. Please retake/);
@@ -153,7 +153,7 @@ it("a refused analysis shows the server's own reason on the page", async () => {
   stubPhotoReads();
   answers["/admin/lawn-assessment/assess"] = () => fail(400, { error: "Photo 1 is too large. Retake it or remove it." });
   const { container } = render(<LawnAssessmentPanel />);
-  fireEvent.click(await screen.findByText("Alice Example"));
+  await clickFor(alice, "Assess");
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: photoFiles("front") } });
   fireEvent.click(await screen.findByRole("button", { name: /Analyze 1 Photo/ }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Analysis failed: Photo 1 is too large. Retake it or remove it.");
@@ -164,7 +164,7 @@ it("a refused analysis shows the server's own reason on the page", async () => {
 it("picking five photos keeps the first three in pick order and counts the rest", async () => {
   stubPhotoReads();
   const { container } = render(<LawnAssessmentPanel />);
-  fireEvent.click(await screen.findByText("Alice Example"));
+  await clickFor(alice, "Assess");
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: photoFiles("a", "b", "c", "d", "e") } });
   expect(await screen.findByText("3 photos per visit. 2 not added.")).toBeInTheDocument();
   const shown = Array.from(container.querySelectorAll("img")).map((img) => atob(img.getAttribute("src").split(",")[1]));
@@ -219,7 +219,7 @@ it("Back warns before dropping an unconfirmed review, and Stay keeps it", async 
     adjustedScores: { turf_density: 80, weed_suppression: 80, color_health: 80, fungus_control: 80, thatch_level: 80 },
   });
   const { container } = render(<LawnAssessmentPanel />);
-  fireEvent.click(await screen.findByText("Alice Example"));
+  await clickFor(alice, "Assess");
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: photoFiles("front") } });
   fireEvent.click(await screen.findByRole("button", { name: /Analyze 1 Photo/ }));
   await screen.findByRole("button", { name: "Confirm Scores" });
@@ -261,12 +261,13 @@ it("a refused profile save names the customer and the server's reasons", async (
   expect(await screen.findByText("Leave without saving the turf profile?")).toBeInTheDocument();
 });
 
-const scoredRead = (scores = {}) => ok({
+const scoredRead = (scores = {}, extra = {}) => ok({
   assessment: { id: "fixture-assessment" }, season: "peak",
   adjustedScores: { turf_density: 80, weed_suppression: 80, color_health: 80, fungus_control: 80, thatch_level: 80, ...scores },
+  ...extra,
 });
 async function reachReview(container, customer = alice) {
-  fireEvent.click(await screen.findByText(`${customer.firstName} ${customer.lastName}`));
+  await clickFor(customer, "Assess");
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: photoFiles("front") } });
   fireEvent.click(await screen.findByRole("button", { name: /Analyze 1 Photo/ }));
   await screen.findByRole("button", { name: "Confirm Scores" });
@@ -300,6 +301,47 @@ it("a confirmed review locks the fill-in score and the irrigation check", async 
   expect(screen.getByLabelText("Enter Color Health")).toBeDisabled();
   expect(screen.getByLabelText("Inches per week")).toBeDisabled();
   expect(screen.getByLabelText("Irrigation notes")).toBeDisabled();
+  // Done takes the whole row; Retake no longer applies.
+  expect(screen.getByRole("button", { name: "Done" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Retake" })).not.toBeInTheDocument();
+});
+
+it("each scored metric shows its read once, in its score band's theme color", async () => {
+  stubPhotoReads();
+  answers["/admin/lawn-assessment/assess"] = () => scoredRead({ weed_suppression: 60, thatch_level: 40, color_health: null });
+  const { container } = render(<LawnAssessmentPanel />);
+  await reachReview(container);
+  expect(screen.getAllByText("80%")).toHaveLength(2);
+  for (const tile of screen.getAllByText("80%")) expect(tile).toHaveClass("text-waves-success");
+  expect(screen.getByText("60%")).toHaveClass("text-warn-fg");
+  expect(screen.getByText("40%")).toHaveClass("text-alert-fg");
+  expect(screen.getAllByText("AI left this blank")).toHaveLength(1);
+  expect(screen.getByLabelText("Enter Color Health")).toHaveValue(null);
+});
+
+it("a model disagreement tints its own tile, not a card surface that dark mode paints over", async () => {
+  stubPhotoReads();
+  answers["/admin/lawn-assessment/assess"] = () =>
+    scoredRead({}, { divergenceFlags: [{ metric: "color_health", claude: 82, gemini: 58 }] });
+  const { container } = render(<LawnAssessmentPanel />);
+  await reachReview(container);
+  expect(screen.getByText(/AI models disagreed on 1 metric by more than 20 points/)).toBeInTheDocument();
+  const tile = screen.getByText("Claude 82% · Gemini 58%").parentElement;
+  expect(tile).toHaveTextContent("Color Health");
+  expect(tile).toHaveClass("waves-tint-warn");
+  // admin-dark.css gives every .bg-white surface the dark card color, over the tint.
+  expect(tile).not.toHaveClass("bg-white");
+  expect(screen.getByText("Turf Density").parentElement).not.toHaveClass("waves-tint-warn");
+});
+
+it("turf profile choices read as words while the saved values stay the same", async () => {
+  answers["/admin/customers/customer-a/turf-profile"] = () => ok({ profile: { grass_type: "st_augustine", irrigation_type: "in_ground" } });
+  render(<LawnAssessmentPanel />);
+  await clickFor(alice, "Profile");
+  expect(await screen.findByRole("option", { name: "St. Augustine" })).toHaveValue("st_augustine");
+  expect(screen.getByRole("option", { name: "Partial shade" })).toHaveValue("partial_shade");
+  expect(screen.getByRole("option", { name: "In-ground" })).toHaveValue("in_ground");
+  expect(screen.getByLabelText("Grass type")).toHaveValue("st_augustine");
 });
 
 it("a customer with no visit today warns that Confirm texts the customer", async () => {
@@ -334,10 +376,10 @@ it("a stored soil test date fills the date field", async () => {
 it("Back warns before dropping picked photos or a running analysis", async () => {
   stubPhotoReads();
   const { container } = render(<LawnAssessmentPanel />);
-  fireEvent.click(await screen.findByText("Alice Example"));
+  await clickFor(alice, "Assess");
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(await screen.findByText("Blair Example")).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Alice Example"));
+  await clickFor(alice, "Assess");
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: photoFiles("front") } });
   await screen.findByRole("button", { name: /Analyze 1 Photo/ });
   fireEvent.click(screen.getByRole("button", { name: "Back" }));

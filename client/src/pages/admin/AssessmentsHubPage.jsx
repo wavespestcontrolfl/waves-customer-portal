@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <AssessmentsHubPage> — consolidated assessments surface at
  * /admin/lawn-assessments. Two tabs rendered under one command header:
