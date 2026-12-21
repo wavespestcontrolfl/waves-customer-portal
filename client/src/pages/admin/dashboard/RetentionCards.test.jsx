@@ -9,17 +9,17 @@ import { RetentionCohortGrid } from "../../../components/dashboard/charts";
 afterEach(cleanup);
 
 describe("ChurnParetoCard", () => {
-  it("lists every reason with its lost revenue and customers, and keeps the unclassified share in view", () => {
+  it("lists every reason with its lost revenue, customers and running total, and keeps the unclassified share in view", () => {
     render(<ChurnParetoCard data={{
       totals: { mrr: 500, customers: 6 },
       unclassifiedShare: 33,
       reasons: [
-        { code: "moved", label: "Moved away", mrr: 300, customers: 4, mrrShare: 60 },
-        { code: "price", label: "Price", mrr: 0, customers: 0, mrrShare: 0 },
-        { code: "unclassified", label: "Unclassified", mrr: 200, customers: 2, mrrShare: 40 },
+        { code: "moved", label: "Moved away", mrr: 300, customers: 4, mrrShare: 60, cumulativePct: 60 },
+        { code: "price", label: "Price", mrr: 0, customers: 0, mrrShare: 0, cumulativePct: 60 },
+        { code: "unclassified", label: "Unclassified", mrr: 200, customers: 2, mrrShare: 40, cumulativePct: 100 },
       ],
     }} />);
-    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Moved away$3004 customers", "Unclassified$2002 customers"]);
+    expect(screen.getAllByRole("listitem").map((row) => row.textContent)).toEqual(["Moved away$3004 customers60% running total", "Unclassified$2002 customers100% running total"]);
     expect(screen.getByText("33% unclassified")).toBeInTheDocument();
   });
 });

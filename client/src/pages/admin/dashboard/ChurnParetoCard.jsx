@@ -5,8 +5,9 @@ import { churnParetoVerdict } from "./scorecard-metrics";
 import Verdict from "./Verdict";
 
 // Why recurring customers leave (/admin/dashboard/churn-reasons, services/churn-pareto.js): lost recurring revenue
-// per reason, each account at its rate when it left. Reasons are recorded since July 2026, so the share without a
-// reason is always in view.
+// per reason, each account at its rate when it left, largest first with the running total of the loss (the Pareto
+// read: which reasons make up most of it). Reasons are recorded since July 2026, so the share without a reason is
+// always in view.
 const customersText = (n) => `${fmtInt(n)} customer${n === 1 ? "" : "s"}`;
 
 export default function ChurnParetoCard({ data }) {
@@ -29,15 +30,15 @@ export default function ChurnParetoCard({ data }) {
             as="li"
             key={r.code}
             label={r.label}
-            value={(
-              <>
-                <span className="font-medium text-zinc-900">{fmtMoney(r.mrr)}</span>
-                <span className="ml-2">{customersText(r.customers)}</span>
-              </>
-            )}
+            value={<span className="font-medium text-zinc-900">{fmtMoney(r.mrr)}</span>}
             share={(r.mrr / largest) * 100}
             color={r.code === "unclassified" ? CHART_PRIOR : CHART_ALERT}
-          />
+          >
+            <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-14 text-ink-secondary u-nums">
+              <span>{customersText(r.customers)}</span>
+              <span>{r.cumulativePct}% running total</span>
+            </div>
+          </BarRow>
         ))}
       </ul>
       <Verdict verdict={churnParetoVerdict(data)} />
