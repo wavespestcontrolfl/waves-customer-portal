@@ -524,7 +524,11 @@ function ServiceTaxabilityTab() {
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
   const [services, setServices] = useState([]);
-  const read = useTaxRead("/admin/tax/service-taxability", setServices, "services");
+  const read = useTaxRead(
+    "/admin/tax/service-taxability",
+    setServices,
+    "services",
+  );
   const [toggling, setToggling] = useState(null);
   const toggleTaxable = async (s) => {
     if (actionRef.current) return;
@@ -536,14 +540,8 @@ function ServiceTaxabilityTab() {
       // invoice of this service is built on — confirm the FL taxability
       // change before writing it.
       const next = s.isTaxable ? "EXEMPT" : "TAXABLE";
-      if (
-        !(await ask(
-          `Mark "${s.serviceLabel}" as ${next} for FL sales tax? This changes the tax determination used going forward.`,
-          { confirmLabel: "Change tax status" },
-        ))
-      ) {
-        return;
-      }
+      const message = `Mark "${s.serviceLabel}" as ${next} for FL sales tax? This changes the tax determination used going forward.`;
+      if (!(await ask(message, { confirmLabel: "Change tax status" }))) return;
       setToggling(s.id);
       try {
         await adminFetch(`/admin/tax/service-taxability/${s.id}`, {
@@ -737,7 +735,7 @@ export function EquipmentTab() {
   const [form, setForm] = useState(emptyForm);
   // Confirm a vehicle's business use inline (needed before its depreciation
   // computes — a vehicle is unconfirmed until the % is explicitly set).
-  const saveVehicleUse = async (id, pct, exempt) => {
+  const confirmVehicleUse = async (id, pct, exempt) => {
     setVehicle(null);
     if (actionRef.current) return;
     actionRef.current = true;
@@ -816,7 +814,7 @@ export function EquipmentTab() {
   return (
     <div>
       {vehicle && (
-        <VehicleUseDialog vehicle={vehicle} onCancel={() => setVehicle(null)} onSave={saveVehicleUse} />
+        <VehicleUseDialog vehicle={vehicle} onCancel={() => setVehicle(null)} onSave={confirmVehicleUse} />
       )}
       {actionError && (
         <ActionFeedback error className="mb-4 whitespace-pre-wrap">
