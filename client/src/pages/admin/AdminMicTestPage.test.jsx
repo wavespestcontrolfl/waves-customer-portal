@@ -209,4 +209,53 @@ describe("AdminMicTestPage", () => {
     expect(screen.getByRole("button", { name: /Next line/i }).disabled).toBe(false);
     expect(screen.getByRole("button", { name: /New session/i }).disabled).toBe(false);
   });
+
+  it("renders session actions in a single mobile swipe row, keeps failed uploads visible across line switches and new recordings, and clears deleted clips if replacement session creation fails", async () => {
+    let sessionPosts = 0;
+    let clipCalls = 0;
+    global.fetch = vi.fn(async (url, opts = {}) => {
+      if (String(url).endsWith("/admin/mic-test/lines")) {
+        return { ok: true, json: async () => ({ lines: SAMPLE_LINES, storageConfigured: true }) };
+      }
+      if (String(url).endsWith("/admin/mic-test/sessions") && opts.method === "POST") {
+        sessionPosts += 1;
+        if (sessionPosts === 1) return { ok: true, json: async () => ({ sessionId: "11111111-2222-3333-4444-555555555555" }) };
+        return { ok: false, status: 503, json: async () => ({ error: "Try later" }) };
+      }
+      if (String(url).includes("/clips") && opts.method === "POST") {
+        clipCalls += 1;
+        if (clipCalls === 1) throw new Error("offline");
+        const lineNum = Number(opts.body.get("line_number"));
+        return { ok: true, json: async () => ({ clip: { sessionId: "11111111-2222-3333-4444-555555555555", speaker: "owner", pass: "filters_on", lineNumber: lineNum } }) };
+      }
+      if (String(url).includes("/sessions/11111111") && opts.method === "DELETE") {
+        return { ok: true, json: async () => ({ deleted: 1 }) };
+      }
+      return { ok: true, json: async () => ({ clips: [] }) };
+    });
+
+    renderAtMicTest("admin");
+    await waitFor(() => expect(screen.getByTestId("mic-test-prompt")).toBeTruthy());
+
+    // Session actions stay in one ActionSlider mobile swipe row.
+    const actionGroup = screen.getByRole("group", { name: "Session actions" });
+    expect(actionGroup.className).toContain("u-mobile-slider");
+
+    // Line 1 fails to upload; switching to Line 2 and recording Line 2 keeps Line 1 retry visible.
+    await mockHookState.lastOptions.clipHandler(new Blob(["a1"], { type: "audio/webm" }), 5.0, null);
+    await waitFor(() => expect(screen.getByText(/Line 1 \(Filters on\)/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Line 2" }));
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    await mockHookState.lastOptions.clipHandler(new Blob(["a2"], { type: "audio/webm" }), 5.0, null);
+    await waitFor(() => expect(screen.getByText("1 / 25 saved")).toBeTruthy());
+    expect(screen.getByText(/Line 1 \(Filters on\)/)).toBeTruthy();
+
+    // Delete session succeeds, replacement POST fails -> saved clips and session ID are cleared immediately.
+    fireEvent.click(screen.getByRole("button", { name: "Delete session" }));
+    const confirmBtns = await screen.findAllByRole("button", { name: /^Delete session$/i });
+    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
+    await waitFor(() => expect(screen.getByText(/Deleted old session, but could not start a new session/)).toBeTruthy());
+    expect(screen.getByText("0 / 25 saved")).toBeTruthy();
+    expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(true);
+  });
 });
