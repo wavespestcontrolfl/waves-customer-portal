@@ -218,17 +218,38 @@ describe('Schedule & Dispatch audit Batch 1 — Mobile Checkout, Payment & Fast 
   it('P1-20: MobileItemDiscountPickerSheet rejects custom percentage discounts above 100%', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => [] });
-    const promptSpy = vi.spyOn(window, 'prompt').mockReturnValueOnce('150').mockReturnValueOnce('25');
     const onSelect = vi.fn();
 
     render(<MobileItemDiscountPickerSheet desktopVisible onClose={() => {}} onSelect={onSelect} />);
     const pctBtn = screen.getByText('Variable %').closest('button');
-    fireEvent.click(pctBtn);
+    const enter = async (value) => {
+      fireEvent.click(pctBtn);
+      fireEvent.change(screen.getByLabelText('Discount (%)'), { target: { value } });
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add discount' })));
+    };
+    await enter('150');
     expect(onSelect).not.toHaveBeenCalled();
-
-    fireEvent.click(pctBtn);
+    await enter('25');
     expect(onSelect).toHaveBeenCalledWith({ kind: 'custom_discount', discount_type: 'percentage', amount: 25 });
-    promptSpy.mockRestore();
+  });
+
+  it('keeps a cancelled custom amount off the invoice and accepts a blank label with its default', async () => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, json: async () => [] });
+    const onSelect = vi.fn();
+    render(<MobileItemDiscountPickerSheet desktopVisible onClose={() => {}} onSelect={onSelect} />);
+    const enter = async () => {
+      fireEvent.click(screen.getByText('Custom Amount'));
+      fireEvent.change(screen.getByLabelText('Amount ($)'), { target: { value: '-15' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+      return screen.findByLabelText('Label');
+    };
+    expect(await enter()).toHaveValue('Custom Discount');
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Cancel' })));
+    expect(onSelect).not.toHaveBeenCalled();
+    fireEvent.change(await enter(), { target: { value: '' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Add item' })));
+    expect(onSelect).toHaveBeenCalledWith({ kind: 'custom_amount', label: 'Custom Discount', amount: -15 });
   });
 
   it('P1-20: MobileCashTenderSheet clamps the 00 key at 9 digits of cents', () => {
