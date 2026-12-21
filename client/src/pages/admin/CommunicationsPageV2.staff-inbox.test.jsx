@@ -102,6 +102,23 @@ it("keeps inline customer composer outside staff-inbox scope and always visible"
   expect(container.querySelector("#sms-compose-v2")).not.toHaveClass("staff-inbox-composer-collapsed");
 });
 
+it("puts an open chat above its reply box, and Text back keeps the chat and moves the cursor to the message", async () => {
+  const { container } = setup();
+  await tick();
+  const composer = container.querySelector("#sms-compose-v2");
+  const row = screen.getByText("Can we move Tuesday to afternoon?");
+  expect(composer.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(row);
+  const back = screen.getByRole("button", { name: "Back" });
+  expect(back.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  expect(screen.getByRole("button", { name: "Back" })).toBe(back);
+  expect(screen.getByRole("textbox", { name: "Text message" })).toHaveFocus();
+  // One form, the same one: never a second form under the chat.
+  expect(container.querySelectorAll("#sms-compose-v2")).toHaveLength(1);
+  expect(container.querySelector("#sms-compose-v2")).toBe(composer);
+});
+
 it("keeps composer visible for active conversation, reply handlers, deep links, saved drafts, and non-empty state", async () => {
   const { container } = setup();
   await tick();
