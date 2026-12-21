@@ -188,6 +188,13 @@ async function checkPostHog(upsert) {
   }
 }
 
+const TURNSTILE_TOKEN_FAILURE_CODES = new Set([
+  'invalid-input-response',
+  'timeout-or-duplicate',
+  'missing-input-response',
+]);
+const URLSAFE_B64_RE = /^[A-Za-z0-9_-]+$/;
+
 async function verifyTurnstileWidget(secret) {
   const body = new URLSearchParams({ secret, response: 'waves-health-check' });
   const res = await fetchWithTimeout(TURNSTILE_VERIFY_URL, { method: 'POST', body });
@@ -196,8 +203,11 @@ async function verifyTurnstileWidget(secret) {
   if (codes.includes('invalid-input-secret') || codes.includes('missing-input-secret')) {
     return { status: 'expired', error: 'Turnstile secret rejected by Cloudflare' };
   }
-  if (res.ok) return { status: 'healthy', error: null };
-  return { status: 'error', error: `HTTP ${res.status}` };
+  if (!res.ok) return { status: 'error', error: `HTTP ${res.status}` };
+  if (data.success === true || codes.some((c) => TURNSTILE_TOKEN_FAILURE_CODES.has(c))) {
+    return { status: 'healthy', error: null };
+  }
+  return { status: 'error', error: codes.length ? `Turnstile error: ${codes.join(', ')}` : 'Turnstile verification failed' };
 }
 
 async function checkCloudflareTurnstile(upsert) {
@@ -297,13 +307,24 @@ async function checkAppleWallet(upsert) {
   }
 }
 
+function parseGoogleServiceAccount(raw, requireProjectId) {
+  const credentials = JSON.parse(raw);
+  if (typeof credentials.private_key === 'string') {
+    credentials.private_key = credentials.private_key.replace(/\\n/g, '\n');
+  }
+  if (requireProjectId && (!credentials.project_id || !credentials.client_email || !credentials.private_key)) {
+    throw new Error('Service account JSON is missing project_id, client_email, or private_key');
+  }
+  return credentials;
+}
+
 async function checkGoogleServiceAccountToken(platform, envVarName, scope, upsert) {
   const raw = (process.env[envVarName] || '').trim();
   if (!raw) {
     return saveAndReturn(upsert, { platform, tokenType: 'service_account', envVarName, status: 'not_configured', lastError: `Missing ${envVarName}` });
   }
   try {
-    const credentials = JSON.parse(raw);
+    const credentials = parseGoogleServiceAccount(raw, platform === 'fcm');
     const { google } = require('googleapis');
     const auth = new google.auth.GoogleAuth({
       credentials,
@@ -315,12 +336,35 @@ async function checkGoogleServiceAccountToken(platform, envVarName, scope, upser
       PROBE_TIMEOUT_MS,
       'Google OAuth token exchange timed out',
     );
-    if (tokenRes?.token) return saveAndReturn(upsert, { platform, tokenType: 'service_account', envVarName, status: 'healthy' });
+    const token = typeof tokenRes === 'string' ? tokenRes : tokenRes?.token;
+    if (token) return saveAndReturn(upsert, { platform, tokenType: 'service_account', envVarName, status: 'healthy' });
     return saveAndReturn(upsert, { platform, tokenType: 'service_account', envVarName, status: 'expired', lastError: 'Google OAuth returned no access token' });
   } catch (err) {
     const status = /invalid_grant|unauthorized|401|403/i.test(err.message || '') ? 'expired' : 'error';
     return saveAndReturn(upsert, { platform, tokenType: 'service_account', envVarName, status, lastError: cleanErr(err.message) });
   }
+}
+
+function validateVapidConfig(pub, priv, rawSubject) {
+  if (!URLSAFE_B64_RE.test(pub) || Buffer.from(pub, 'base64url').length !== 65) {
+    return 'VAPID_PUBLIC_KEY must be URL-safe base64 decoding to 65 bytes';
+  }
+  if (!URLSAFE_B64_RE.test(priv) || Buffer.from(priv, 'base64url').length !== 32) {
+    return 'VAPID_PRIVATE_KEY must be URL-safe base64 decoding to 32 bytes';
+  }
+  const subject = (rawSubject || 'mailto:contact@wavespestcontrol.com').trim()
+    .replace(/^mailto:\s*<?/, 'mailto:')
+    .replace(/>$/, '')
+    .replace(/\s+/g, '');
+  try {
+    const parsed = new URL(subject);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'mailto:') {
+      return 'VAPID_SUBJECT must use https: or mailto:';
+    }
+  } catch {
+    return 'VAPID_SUBJECT is not a valid URL';
+  }
+  return null;
 }
 
 async function checkWebPush(upsert) {
@@ -330,9 +374,9 @@ async function checkWebPush(upsert) {
   if (!pub || !priv) {
     return saveAndReturn(upsert, { platform, tokenType: 'signing_key', envVarName: 'VAPID_PUBLIC_KEY', status: 'not_configured', lastError: 'Missing VAPID_PUBLIC_KEY or VAPID_PRIVATE_KEY' });
   }
-  const okLen = Buffer.from(pub, 'base64url').length >= 60 && Buffer.from(priv, 'base64url').length >= 30;
-  if (!okLen) {
-    return saveAndReturn(upsert, { platform, tokenType: 'signing_key', envVarName: 'VAPID_PUBLIC_KEY', status: 'error', lastError: 'VAPID key length is invalid' });
+  const errMsg = validateVapidConfig(pub, priv, process.env.VAPID_SUBJECT);
+  if (errMsg) {
+    return saveAndReturn(upsert, { platform, tokenType: 'signing_key', envVarName: 'VAPID_PUBLIC_KEY', status: 'error', lastError: errMsg });
   }
   return saveAndReturn(upsert, { platform, tokenType: 'signing_key', envVarName: 'VAPID_PUBLIC_KEY', status: 'healthy' });
 }
@@ -360,8 +404,9 @@ async function checkAppStoreConnect(upsert) {
 async function checkGoogleStaffSignin(upsert) {
   const platform = 'google_staff_signin';
   const clientId = (process.env.GOOGLE_STAFF_SIGNIN_CLIENT_ID || '').trim();
-  if (!clientId) {
-    return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName: 'GOOGLE_STAFF_SIGNIN_CLIENT_ID', status: 'not_configured', lastError: 'Missing GOOGLE_STAFF_SIGNIN_CLIENT_ID' });
+  const clientSecret = (process.env.GOOGLE_STAFF_SIGNIN_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) {
+    return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName: 'GOOGLE_STAFF_SIGNIN_CLIENT_ID', status: 'not_configured', lastError: 'Missing GOOGLE_STAFF_SIGNIN_CLIENT_ID or GOOGLE_STAFF_SIGNIN_CLIENT_SECRET' });
   }
   if (!clientId.endsWith('.apps.googleusercontent.com')) {
     return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName: 'GOOGLE_STAFF_SIGNIN_CLIENT_ID', status: 'error', lastError: 'GOOGLE_STAFF_SIGNIN_CLIENT_ID format looks invalid' });

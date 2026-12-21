@@ -51,10 +51,10 @@ const OPS_ENV_KEYS = [
   'APNS_KEY', 'APNS_KEY_ID', 'APNS_TEAM_ID',
   'PASS_SIGNER_CERT_B64', 'PASS_SIGNER_KEY_B64', 'PASS_WWDR_CERT_B64',
   'FCM_SERVICE_ACCOUNT',
-  'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY',
+  'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'VAPID_SUBJECT',
   'ASC_KEY_ID', 'ASC_ISSUER_ID', 'ASC_PRIVATE_KEY', 'ASC_APP_ID', 'ASC_API_BASE',
   'PLAY_SERVICE_ACCOUNT_JSON',
-  'GOOGLE_STAFF_SIGNIN_CLIENT_ID',
+  'GOOGLE_STAFF_SIGNIN_CLIENT_ID', 'GOOGLE_STAFF_SIGNIN_CLIENT_SECRET',
   'POSTMASTER_REFRESH_TOKEN', 'GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET',
   'GOOGLE_SMTP_PASSWORD',
   'OPEN_METEO_API_KEY',
@@ -163,9 +163,16 @@ describe('token-health-ops ($0 active integration checks)', () => {
       .mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-response'] }))
       .mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-secret'] }));
     expect((await checkOpsPlatform('cloudflare_turnstile', upsert)).status).toBe('expired');
+
+    global.fetch
+      .mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['internal-error'] }))
+      .mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-response'] }));
+    const svcErr = await checkOpsPlatform('cloudflare_turnstile', upsert);
+    expect(svcErr.status).toBe('error');
+    expect(svcErr.lastError).toContain('internal-error');
   });
 
-  test('APNS and Web Push validate keys locally with zero network calls', async () => {
+  test('APNS and Web Push validate keys locally with exact VAPID byte/base64url/subject checks', async () => {
     process.env.APNS_KEY = ecPrivateKeyPem;
     process.env.APNS_KEY_ID = 'KEY123';
     process.env.APNS_TEAM_ID = 'TEAM123';
@@ -178,7 +185,12 @@ describe('token-health-ops ($0 active integration checks)', () => {
     process.env.VAPID_PRIVATE_KEY = Buffer.alloc(32, 2).toString('base64url');
     expect((await checkOpsPlatform('web_push', upsert)).status).toBe('healthy');
 
-    process.env.VAPID_PUBLIC_KEY = 'short';
+    // 64-byte public key (1 byte short) must fail just like web-push.setVapidDetails().
+    process.env.VAPID_PUBLIC_KEY = Buffer.alloc(64, 1).toString('base64url');
+    expect((await checkOpsPlatform('web_push', upsert)).status).toBe('error');
+
+    // Standard base64 with padding ('=') must fail URL-safe base64 validation.
+    process.env.VAPID_PUBLIC_KEY = `${Buffer.alloc(65, 1).toString('base64url')}=`;
     expect((await checkOpsPlatform('web_push', upsert)).status).toBe('error');
     expect(global.fetch).not.toHaveBeenCalled();
   });
@@ -218,14 +230,16 @@ describe('token-health-ops ($0 active integration checks)', () => {
     }
   });
 
-  test('FCM and Google Play exchange OAuth tokens with bounded transport timeout', async () => {
-    const sa = JSON.stringify({ client_email: 'svc@waves.iam.gserviceaccount.com', private_key: ecPrivateKeyPem });
+  test('FCM and Google Play normalize escaped newlines and exchange OAuth tokens with bounded transport timeout', async () => {
+    const escapedPem = ecPrivateKeyPem.replace(/\n/g, '\\n');
+    const sa = JSON.stringify({ project_id: 'waves-prod', client_email: 'svc@waves.iam.gserviceaccount.com', private_key: escapedPem });
     process.env.FCM_SERVICE_ACCOUNT = sa;
     process.env.PLAY_SERVICE_ACCOUNT_JSON = sa;
 
     mockGetAccessToken.mockResolvedValueOnce({ token: 'ya29.fcm' });
     expect((await checkOpsPlatform('fcm', upsert)).status).toBe('healthy');
     expect(mockGoogleAuth).toHaveBeenCalledWith(expect.objectContaining({
+      credentials: expect.objectContaining({ private_key: ecPrivateKeyPem }),
       clientOptions: { transporterOptions: { timeout: 8000 } },
     }));
 
@@ -246,6 +260,7 @@ describe('token-health-ops ($0 active integration checks)', () => {
 
   test('Google Staff Sign-In, Google Postmaster, Google SMTP, Open-Meteo, and IndexNow validate cleanly and redact secrets', async () => {
     process.env.GOOGLE_STAFF_SIGNIN_CLIENT_ID = '12345.apps.googleusercontent.com';
+    process.env.GOOGLE_STAFF_SIGNIN_CLIENT_SECRET = 'google-client-secret';
     global.fetch.mockResolvedValueOnce(okJson({ issuer: 'https://accounts.google.com' }));
     expect((await checkOpsPlatform('google_staff_signin', upsert)).status).toBe('healthy');
 

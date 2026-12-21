@@ -471,7 +471,7 @@ const ADMIN_INTEGRATIONS = [
     name: 'Google Staff Sign-In',
     platform: 'Google',
     description: 'Google OAuth sign-in for Waves staff',
-    env: { required: ['GOOGLE_STAFF_SIGNIN_CLIENT_ID'], supporting: [] },
+    env: { required: ['GOOGLE_STAFF_SIGNIN_CLIENT_ID', 'GOOGLE_STAFF_SIGNIN_CLIENT_SECRET'], supporting: [] },
     health: { type: 'token-health', key: 'google_staff_signin', primaryEnvKey: 'GOOGLE_STAFF_SIGNIN_CLIENT_ID' },
     gates: [],
   },
