@@ -847,6 +847,7 @@ router.get('/results', async (req, res, next) => {
     const out = await require('../services/ads/ad-results').adResults({
       since: etDateString(addETDays(now, -(days - 1))),
       until: etDateString(now),
+      includeResponse: true,
     });
     return res.json({ period: `${days}d`, ...out });
   } catch (err) { return next(err); }

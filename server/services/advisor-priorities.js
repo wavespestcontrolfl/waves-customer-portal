@@ -7,6 +7,7 @@ const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const { addDateOnlyDays, dateOnlyString, diffDateOnlyDays } = require('../utils/date-only');
 const { adResults } = require('./ads/ad-results');
+const { paidCallbacks } = require('./ads/paid-callbacks');
 
 const LINKS = { ppc: '/admin/ppc?tab=advisor', seo: '/admin/seo?workspace=command&view=advisor', tax: '/admin/tax?tab=filings' };
 const TAX_HISTORY = '/admin/tax?tab=advisor';
@@ -151,12 +152,13 @@ const evalOr = (res, fn, fb) => (res.ok ? fn(res.value) : fb);
 async function buildAdvisorPriorities({ conn = db, now = new Date(), loadAdResults = adResults } = {}) {
   const todayEt = etDateString(now);
   const [since, until, horizon] = [addDateOnlyDays(todayEt, -30), addDateOnlyDays(todayEt, -1), addDateOnlyDays(todayEt, 30)];
-  const [ppcRes, seoRes, taxRes, adRes, calRes] = await Promise.all([
+  const [ppcRes, seoRes, taxRes, adRes, calRes, callbacks] = await Promise.all([
     safeRead(() => conn('ad_advisor_reports').orderBy('date', 'desc').orderBy('created_at', 'desc').first('date', 'grade', 'report_data')),
     safeRead(() => conn('seo_advisor_reports').orderBy('date', 'desc').orderBy('created_at', 'desc').first('date', 'grade', 'report_data')),
     safeRead(() => conn('tax_advisor_reports').orderBy('report_date', 'desc').orderBy('created_at', 'desc').first('report_date', 'grade', 'executive_summary', 'financial_snapshot')),
     safeRead(() => loadAdResults({ since, until, conn })),
     safeRead(() => conn('tax_filing_calendar').whereRaw("COALESCE(status, '') NOT IN (?, ?, ?)", CLOSED).whereRaw('COALESCE(due_date, extended_due_date) <= ?', [horizon]).orderByRaw('COALESCE(due_date, extended_due_date) ASC').limit(12).select('id', 'filing_type', 'title', 'period_label', 'due_date', 'extended_due_date', 'status', 'amount_due')),
+    safeRead(() => paidCallbacks(conn, now)),
   ]);
   const ppcEval = evalOr(ppcRes, (v) => evaluatePpcReport(v, todayEt), { trusted: false, report: null, health: health('ppc', 'PPC advisor', 'unavailable', null, 'Could not read PPC reports.', LINKS.ppc) });
   const seoEval = evalOr(seoRes, (v) => evaluateSeoReport(v, todayEt), { trusted: false, report: null, health: health('seo', 'SEO advisor', 'unavailable', null, 'Could not read SEO reports.', LINKS.seo) });
@@ -166,7 +168,7 @@ async function buildAdvisorPriorities({ conn = db, now = new Date(), loadAdResul
   const adHealth = ppcSummary ? health('ad_results', 'Paid ad results', 'ok', ppcSummary.until, null, LINKS.ppc) : health('ad_results', 'Paid ad results', 'unavailable', null, '30-day paid ad outcomes unavailable.', LINKS.ppc);
   const calHealth = calRes.ok ? health('tax_calendar', 'Tax calendar', 'ok', todayEt, null, LINKS.tax) : health('tax_calendar', 'Tax calendar', 'unavailable', null, 'Could not read tax deadlines.', LINKS.tax);
   const { priority: taxPriority, remaining: deadlines } = pickTaxPriority(calRes.ok ? normalizeDeadlines(calRes.value, todayEt) : []);
-  return { generatedAt: now.toISOString(), asOfDate: todayEt, priorities: [taxPriority, pickPpcPriority(ppcEvidence), pickSeoPriority(seoEval)].filter(Boolean).slice(0, 3), deadlines, health: [ppcEval.health, seoEval.health, taxEval.health, adHealth, calHealth], ppcSummary };
+  return { paidCallbacks: callbacks.ok ? callbacks.value : null, generatedAt: now.toISOString(), asOfDate: todayEt, priorities: [taxPriority, pickPpcPriority(ppcEvidence), pickSeoPriority(seoEval)].filter(Boolean).slice(0, 3), deadlines, health: [ppcEval.health, seoEval.health, taxEval.health, adHealth, calHealth], ppcSummary };
 }
 
 module.exports = { buildAdvisorPriorities, evaluatePpcReport, evaluateSeoReport, evaluateTaxReport, normalizeDeadlines, LINKS };

@@ -40,6 +40,17 @@ describe("PPC dashboard load errors", () => {
     expect(screen.queryByText("No Campaigns Yet")).not.toBeInTheDocument();
   });
 
+  it("still shows paid source results with no synced campaigns", async () => {
+    stubFetch({
+      "/api/admin/ads/campaigns": ok({ campaigns: [] }),
+      "/api/admin/ads/results?period=90d": ok({
+        rows: [{ date: "2026-12-15", campaign: "(no campaign)", platform: "google_lsa", leads: 1 }], totals: { leads: 1 },
+      }),
+    });
+    render(<PPCDashboardPage />);
+    expect(await screen.findByRole("button", { name: "Show days for (no campaign) · Google LSA" })).toBeInTheDocument();
+  });
+
   it("flags a failed secondary load but still renders the campaigns that loaded", async () => {
     stubFetch({
       "/api/admin/ads/campaigns": ok({ campaigns: [CAMPAIGN] }),

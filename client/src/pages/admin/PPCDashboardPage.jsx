@@ -518,11 +518,9 @@ export default function WavesPPCDashboard() {
     return (
       <>
         <SyncHealthNotice loadErrors={loadErrors} syncs={syncStatus} />
-        {/* A failed load is not "no campaigns" — the banner above says so. */}
+        <AdsResultsCard />
         {!loadErrors.includes("campaigns") && (
       <UiCard className="[padding:60px] text-center">
-        {" "}
-        <div className="text-ui-body [margin-bottom:16px]"></div>{" "}
         <div className="text-18 font-medium [margin-bottom:8px] text-zinc-900">
           No Campaigns Yet
         </div>{" "}
