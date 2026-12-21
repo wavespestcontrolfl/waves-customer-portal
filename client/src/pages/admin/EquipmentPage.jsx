@@ -8,6 +8,7 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
+// admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
 // STATUS_COLORS folds cleanly while keeping semantic green/amber/red distinct.

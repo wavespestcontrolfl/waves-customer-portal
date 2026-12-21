@@ -2,9 +2,8 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { Button, Field, Input, Select, Textarea, Card, ActionFeedback } from "../../components/ui";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { etDateString, etDatetimeLocalToISO, formatETDate, formatETTime } from "../../lib/timezone";
+// admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// Match LawnAssessmentPanel's V2 token pass for visual consistency.
-
 // Match LawnAssessmentPanel's V2 token pass for visual consistency.
 
 function adminFetch(path, options = {}) {
@@ -268,14 +267,6 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
       {reconciliationError && <ActionFeedback error onRetry={loadReconciliation} className="mb-4">
           Could not load equipment reconciliation: {reconciliationError}
         </ActionFeedback>}
-      <h2 style={{
-      fontSize: 18,
-      fontWeight: 500,
-      color: "var(--text-primary)",
-      marginBottom: 16
-    }}>
-        Equipment Calibration
-      </h2>{" "}
       <Card style={{
       marginBottom: 16
     }} className="p-4 mb-3">
@@ -287,7 +278,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
             {" "}
             <option value="">— select a spray rig —</option>
             {systems.map(s => <option key={s.id} value={s.id}>
-                {s.name} ({s.system_type}
+                {s.name} ({s.system_type?.replace(/_/g, " ")}
                 {s.tank_capacity_gal ? `, ${s.tank_capacity_gal} gal` : ""})
               </option>)}
           </Select>
@@ -382,9 +373,11 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
               {!readOnly && promptsVerify(activeCalibration) && <div style={{
           marginTop: 10
         }}>
-                  <Button type="button" onClick={() => setVerifyOpen(v => !v)} variant="primary" className="min-w-11" disabled={busy}>
-                    {verifyOpen ? "Close verification" : "Verify Calibration"}
-                  </Button>
+                  {verifyOpen ? <Button type="button" onClick={() => setVerifyOpen(false)} variant="ghost" className="min-w-11" disabled={busy}>
+                      Close verification
+                    </Button> : <Button type="button" onClick={() => setVerifyOpen(true)} variant="primary" className="min-w-11" disabled={busy}>
+                      Verify Calibration
+                    </Button>}
                 </div>}
               {!readOnly && verifyOpen && <Card style={{
           marginTop: 10,
@@ -437,13 +430,6 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
                 resize: "vertical"
               }} disabled={busy} />
                     </Field>
-                  </div>
-                  <div style={{
-            color: "var(--text-tertiary)",
-            marginBottom: 10
-          }}>
-                    Tech is recorded from the signed-in admin/technician
-                    account.
                   </div>
                   <Button type="button" onClick={handleVerifyCalibration} disabled={!canVerify} style={{
             width: "100%"
@@ -505,7 +491,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
           fontSize: 14,
           color: "var(--text-secondary)"
         }}>
-            COMPUTED CARRIER RATE
+            Computed carrier rate
           </div>{" "}
           <div style={{
           fontSize: 24,
@@ -638,28 +624,12 @@ function ReconciliationPanel({
     marginBottom: 16
   }} className="p-4 mb-3">
       <div style={{
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 12,
+      fontSize: 14,
+      fontWeight: 500,
+      color: "var(--text-primary)",
       marginBottom: 12
     }}>
-        <div>
-          <div style={{
-          fontSize: 14,
-          fontWeight: 500,
-          color: "var(--text-primary)"
-        }}>
-            Equipment reconciliation
-          </div>
-          <div style={{
-          fontSize: 14,
-          color: "var(--text-tertiary)",
-          marginTop: 2
-        }}>
-            Links calibrated systems, operational assets, and tax register rows.
-          </div>
-        </div>
+        Equipment reconciliation
       </div>
 
       {!report && <div style={{
