@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  createAudioRecorder, dictationTarget, guardRecording, openRecorderSlot, pickMode, pickRecorderMime, requestMicStream,
+  classifyAudioRoute, createAudioRecorder, dictationTarget, guardRecording, openRecorderSlot, pickMode, pickRecorderMime, requestMicStream,
   stopOnLoginChange, stopQuietly, transcribeClip, transcribeClipWithResend, UNSENT_MESSAGE,
 } from "./serverDictation";
 import useServerDictationMode, { readToken } from "./useServerDictationMode";
@@ -104,11 +104,15 @@ function buildTranscriptMeta({ money, rawText, cleaned, commands, suggestions })
 }
 
 function readTrackCaptureMeta(stream, tapStartedAt) {
-  const settings = stream?.getAudioTracks?.()[0]?.getSettings?.() || {};
+  const track = stream?.getAudioTracks?.()[0];
+  const settings = track?.getSettings?.() || {};
   return {
     tapToStartMs: Math.max(0, Date.now() - tapStartedAt),
     sampleRate: Number.isFinite(settings.sampleRate) ? Math.round(settings.sampleRate) : null,
     echoCancellation: typeof settings.echoCancellation === "boolean" ? settings.echoCancellation : null,
+    noiseSuppression: typeof settings.noiseSuppression === "boolean" ? settings.noiseSuppression : null,
+    autoGainControl: typeof settings.autoGainControl === "boolean" ? settings.autoGainControl : null,
+    audioRoute: classifyAudioRoute(track?.label),
   };
 }
 
@@ -118,7 +122,7 @@ function useWarmGlassesBridge() {
   }, []);
 }
 
-async function acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting }) {
+async function acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting, onMicError }) {
   const isStale = () => !mountedRef.current || slot.cancelled() || readToken() !== clip.token;
   if (isStale()) { release(); doneStarting(); return null; }
   let stream;
@@ -127,7 +131,7 @@ async function acquireValidatedMicStream({ mountedRef, slot, clip, release, done
   } catch (e) {
     release();
     doneStarting();
-    alert(`Microphone unavailable: ${e?.message || e}`);
+    onMicError(`Microphone unavailable: ${e?.message || e}`);
     return null;
   }
   if (isStale()) {
@@ -151,10 +155,11 @@ function useFailedClipState(targetKey, mountedRef, capturing) {
     if (mountedRef.current) setFailedClip(null);
   }, [mountedRef]);
   const save = useCallback((blob, durationSeconds, clip, err, canRetry) => {
-    const retryable = Boolean(canRetry && isRetryableUploadError(err));
+    const kind = err?.kind || "error";
+    const retryable = Boolean(kind === "error" && canRetry && isRetryableUploadError(err));
     const message = err?.unsent ? UNSENT_MESSAGE : (err?.message || UNSENT_MESSAGE);
-    ref.current = { blob: retryable ? blob : null, durationSeconds, clip, retryable, message };
-    if (mountedRef.current) setFailedClip({ message, retryable });
+    ref.current = { blob: retryable ? blob : null, durationSeconds, clip, retryable, message, kind };
+    if (mountedRef.current) setFailedClip({ message, retryable, kind });
   }, [mountedRef]);
   useEffect(() => {
     if (capturing && ref.current) clear();
@@ -173,6 +178,19 @@ function useFailedClipState(targetKey, mountedRef, capturing) {
     };
   }, [clear]);
   return { failedClipRef: ref, failedClip, saveFailedClip: save, discardFailedClip: clear };
+}
+
+function attachMeterSummary(clip, readMeterSummary) {
+  const meter = readMeterSummary?.();
+  if (meter && clip.captureMeta) {
+    clip.captureMeta = { ...clip.captureMeta, peakLevel: meter.peakLevel, firstAudioMs: meter.firstAudioMs, meterActive: meter.meterActive };
+  }
+}
+
+function reportCaptureError({ inlineRetry, mountedRef, saveFailedClip, clip, message }) {
+  if (!mountedRef.current) return;
+  if (inlineRetry) saveFailedClip(null, 0, clip, { message, kind: "mic" }, false);
+  else alert(message);
 }
 
 function handleClipUploadError(e, {
@@ -201,7 +219,14 @@ async function performClipTranscription({
     if (!answer || !stillWanted()) return;
     discardFailedClip();
     const meta = buildTranscriptMeta(answer);
-    if (answer.text && onTranscriptRef.current) onTranscriptRef.current(answer.text, ...(meta ? [meta] : []));
+    if (answer.text && onTranscriptRef.current) {
+      onTranscriptRef.current(answer.text, ...(meta ? [meta] : []));
+    } else if (!answer.text && inlineRetry) {
+      const message = clip.captureMeta?.meterActive
+        ? "No speech heard. Wait for the bars, then tap the mic to try again."
+        : "No speech heard. Tap the mic and try again.";
+      saveFailedClip(null, durationSeconds, clip, { message, kind: "empty" }, false);
+    }
   } catch (e) {
     handleClipUploadError(e, {
       blob, durationSeconds, clip, inlineRetry, mountedRef, stillWanted, resendWantedRef, dropServerMode, saveFailedClip,
@@ -225,7 +250,8 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   const [uploading, setUploading] = useState(false);
   const [uploadAvailable, setUploadAvailable] = useState(false);
   const [activeStream, setActiveStream] = useState(null); const [nativeRecording, setNativeRecording] = useState(false);
-  const { elapsedSeconds, audioLevel } = useMicMeter(activeStream, listening);
+  const { elapsedSeconds, audioLevel, readMeterSummary } = useMicMeter(activeStream, listening);
+  const readMeterSummaryRef = useRef(readMeterSummary); readMeterSummaryRef.current = readMeterSummary;
   // The words so far while a server-mode recording runs (live words); "" otherwise.
   const [liveText, setLiveText] = useState("");
   const liveRef = useRef(null);
@@ -494,8 +520,9 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       startingRef.current = false;
       if (mountedRef.current) setStarting(false);
     };
+    const reportMicError = (message) => reportCaptureError({ inlineRetry, mountedRef, saveFailedClip, clip, message });
     if (isGlassesMicReadySync() && await startGlassesDictationSession({ clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef, setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly })) return;
-    const stream = await acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting });
+    const stream = await acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting, onMicError: reportMicError });
     if (!stream) return;
     clip.captureMeta = readTrackCaptureMeta(stream, tapStartedAt);
     const mimeType = pickRecorderMime();
@@ -508,7 +535,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       stream.getTracks().forEach((t) => t.stop());
       release();
       doneStarting();
-      alert(`Dictation error: ${e?.message || "recorder unavailable"}`);
+      reportMicError(`Dictation error: ${e?.message || "recorder unavailable"}`);
       return;
     }
     // Clip mode: a recording never runs behind a hidden or closing page (a
@@ -553,18 +580,15 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       if (ev.data && ev.data.size) chunks.push(ev.data);
     };
     rec.onstop = () => {
+      attachMeterSummary(clip, readMeterSummaryRef.current);
       finish();
       stream.getTracks().forEach((t) => t.stop());
       recorderRef.current = null;
       setActiveStream(null);
       setListening(false);
       stopLive();
-      if (recordingFailed) {
-        clearLive();
-        return;
-      }
-      const blob = new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" });
-      uploadClip(blob, (Date.now() - startedAt) / 1000, clip);
+      if (recordingFailed) { clearLive(); return; }
+      uploadClip(new Blob(chunks, { type: rec.mimeType || mimeType || "audio/webm" }), (Date.now() - startedAt) / 1000, clip);
     };
     rec.onerror = () => {
       recordingFailed = true;
@@ -574,7 +598,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       setActiveStream(null);
       setListening(false);
       clearLive();
-      alert("Dictation error: recording failed");
+      reportMicError("Dictation error: recording failed");
     };
     try {
       rec.start();
@@ -584,7 +608,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       finish();
       stream.getTracks().forEach((t) => t.stop());
       doneStarting();
-      alert(`Dictation error: ${e?.message || "could not start recording"}`);
+      reportMicError(`Dictation error: ${e?.message || "could not start recording"}`);
       return;
     }
     recorderRef.current = rec;
@@ -594,7 +618,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     doneStarting();
     setActiveStream(stream);
     setListening(true);
-  }, [cancelOpening, uploadClip, uploading, maybeBeginLive, stopLive, clearLive, clipMaxMs]);
+  }, [cancelOpening, uploadClip, uploading, maybeBeginLive, stopLive, clearLive, clipMaxMs, inlineRetry, saveFailedClip]);
 
   const toggle = useCallback((event) => {
     const SR =

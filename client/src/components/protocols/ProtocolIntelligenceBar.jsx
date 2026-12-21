@@ -277,7 +277,7 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
       choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
     <Filters {...{ catalog, grass }}
       chooseGrass={value => { setGrass(value); reset(); }}>
-      <form onSubmit={ask} className="flex w-full items-center gap-2" aria-label="Protocol search">
+      <form data-own-mic="true" onSubmit={ask} className="flex w-full items-center gap-2" aria-label="Protocol search">
         <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="flex-1 min-h-12"
           onChange={e => type(e.target.value)} />
         <DictationButton size={48} title="Dictate search" onAppend={said => type(query ? query + " " + said : said)} />

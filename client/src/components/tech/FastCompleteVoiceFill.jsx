@@ -140,26 +140,31 @@ function buildNoteUndo(prevNote, setNote, text, rawText) {
   };
 }
 
+function applyTrackedNoteReplace(refs, nextText, kind = 'machine') {
+  if (typeof refs.current.setNote !== 'function') return;
+  const before = String(refs.current.note || '');
+  if (nextText === before) return;
+  refs.current.outcome?.onMachineWrite(before, nextText, kind);
+  refs.current.setNote(nextText);
+}
+
 // The note's mic on our own transcriber (owner ruling 2026-10-03), heard with the
 // sheet's product names: `onClip` for VisitNote (undefined with voice fill off), plus
 // in-memory manual resend on dropped clips, guarded Undo/Raw, money warnings, and chips.
-export function useNoteClip({ enabled, request, serviceId, onText, note, setNote, onPendingChange }) {
+export function useNoteClip({ enabled, request, serviceId, onText, note, setNote, onPendingChange, outcome }) {
   const [state, setState] = useState({ error: '', unavailable: false, retrying: false });
   const [pendingClip, setPendingClip] = useState(null);
   const [assist, setAssist] = useState({ undo: null, money: null, suggestions: [] });
-  const refs = useRef({ note, setNote, onPendingChange, mounted: true, manualRetry: false });
-  Object.assign(refs.current, { note, setNote, onPendingChange });
+  const refs = useRef({ note, setNote, onPendingChange, outcome, mounted: true, manualRetry: false });
+  Object.assign(refs.current, { note, setNote, onPendingChange, outcome });
+  if (typeof note === 'string') outcome?.setLatestText?.(note);
   const finishRetry = useCallback(() => {
     if (!refs.current.manualRetry) return;
     refs.current.manualRetry = false;
     refs.current.onPendingChange?.(false);
   }, []);
   useEffect(() => { refs.current.mounted = true; return () => { refs.current.mounted = false; finishRetry(); }; }, [finishRetry]);
-  useEffect(() => {
-    setPendingClip(null);
-    setAssist({ undo: null, money: null, suggestions: [] });
-    setState({ error: '', unavailable: false, retrying: false });
-  }, [serviceId]);
+  useEffect(() => { setPendingClip(null); setAssist({ undo: null, money: null, suggestions: [] }); setState({ error: '', unavailable: false, retrying: false }); }, [serviceId]);
   useEffect(() => {
     if (typeof note !== 'string') return;
     if (!note.trim()) setAssist({ undo: null, money: null, suggestions: [] });
@@ -169,7 +174,9 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
   const applyResponse = useCallback((data) => {
     const text = String(data?.text || '').trim();
     if (!text) return setState((p) => ({ ...p, error: "Didn't catch anything. Tap the mic and try again.", retrying: false }));
+    const prevNote = typeof refs.current.note === 'string' ? refs.current.note : '';
     const nextUndo = buildNoteUndo(refs.current.note, refs.current.setNote, text, data?.rawText);
+    refs.current.outcome?.onDictationInsert(prevNote, joinNoteText(prevNote, text), text.length);
     onText(text);
     setAssist((p) => ({
       undo: nextUndo || p.undo,
@@ -183,8 +190,7 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     if (!blob || !blob.size) return;
     setState((p) => ({ ...p, error: '', retrying: true }));
     try {
-      const form = buildNoteClipForm(blob, durationSeconds);
-      const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, { method: 'POST', body: form, ...captureTelemetryOption(captureMeta) });
+      const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, { method: 'POST', body: buildNoteClipForm(blob, durationSeconds), ...captureTelemetryOption(captureMeta) });
       if (!refs.current.mounted) return;
       setPendingClip(null);
       applyResponse(data);
@@ -197,8 +203,8 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     }
   }, [request, serviceId, applyResponse]);
 
-  const restore = (nextText) => {
-    if (nextText != null && typeof refs.current.setNote === 'function' && refs.current.note === assist.undo?.afterNote) refs.current.setNote(nextText);
+  const restore = (nextText, kind) => {
+    if (nextText != null && refs.current.note === assist.undo?.afterNote) applyTrackedNoteReplace(refs, nextText, kind);
     setAssist((p) => ({ ...p, undo: null }));
   };
   return {
@@ -206,22 +212,17 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     error: state.error, retrying: state.retrying, hasPendingRetry: Boolean(pendingClip),
     retryPending: () => {
       if (!pendingClip || state.retrying) return;
+      refs.current.outcome?.onRetry();
       refs.current.manualRetry = true;
       refs.current.onPendingChange?.(true);
       void onClip(pendingClip.blob, pendingClip.durationSeconds, pendingClip.captureMeta).finally(finishRetry);
     },
     discardPending: () => { setPendingClip(null); setState((p) => ({ ...p, error: '', retrying: false })); },
-    undo: assist.undo, useRaw: () => restore(assist.undo?.rawNote), undoLast: () => restore(assist.undo?.prevNote),
+    undo: assist.undo, useRaw: () => restore(assist.undo?.rawNote, 'raw'), undoLast: () => restore(assist.undo?.prevNote, 'undo'),
     money: assist.money, dismissMoney: () => setAssist((p) => ({ ...p, money: null })),
-    applyMoneyChange: (item) => {
-      if (typeof refs.current.setNote === 'function') refs.current.setNote(String(refs.current.note || '').replace(item.from, item.to));
-      setAssist((p) => ({ ...p, money: dropMoneyChange(p.money, item) }));
-    },
+    applyMoneyChange: (item) => { applyTrackedNoteReplace(refs, String(refs.current.note || '').replace(item.from, item.to)); setAssist((p) => ({ ...p, money: dropMoneyChange(p.money, item) })); },
     suggestions: assist.suggestions,
-    applySuggestion: (item, opt) => {
-      if (typeof refs.current.setNote === 'function') refs.current.setNote(replaceSuggestionWord(String(refs.current.note || ''), item.found, opt));
-      setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== item.found) }));
-    },
+    applySuggestion: (item, opt) => { applyTrackedNoteReplace(refs, replaceSuggestionWord(String(refs.current.note || ''), item.found, opt)); setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== item.found) })); },
     dismissSuggestion: (found) => setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== found) })),
   };
 }
