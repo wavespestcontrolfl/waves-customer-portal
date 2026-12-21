@@ -1,12 +1,9 @@
 // admin-ui-standard: v1
 import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { createPortal } from "react-dom";
-import useIsMobile from "../../../hooks/useIsMobile";
-import useModalFocus from "../../../hooks/useModalFocus";
 import { AdminMobileAction } from "../../../components/admin/AdminMobileActionSlot";
-import { etDateString, etDatetimeLocalToISO, formatETTime, formatETDate } from "../../../lib/timezone";
-import { EditEntryDialog } from "./EntryDialogs";
+import { formatETTime, formatETDate } from "../../../lib/timezone";
+import { AddShiftDialog, EditEntryDialog } from "./EntryDialogs";
 import {
   D, MONO, STATUS_COLORS, TYPE_COLORS, tint,
   adminFetch, sCard, sBtn, sBadge, sInput, fmtHrs, thStyle, tdStyle,
@@ -479,7 +476,7 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
         />
       )}
       {addOpen && (
-        <AddShiftModal
+        <AddShiftDialog
           techs={techs}
           defaultTechId={filters.technicianId}
           onClose={() => setAddOpen(false)}
@@ -492,166 +489,3 @@ function EntriesTab({ confirm, showToast, onOpenApprovals, mobileActionTarget = 
 
 const ConfirmedEntriesTab = withStaffConfirmation(EntriesTab);
 export { ConfirmedEntriesTab as EntriesTab };
-
-// A shift the technician never clocked: the admin enters the Eastern date and
-// start / end times; they are converted to instants here (the server takes
-// instants only) and the server refuses overlaps and approved or paid weeks.
-function AddShiftModal({ techs, defaultTechId, onClose, onSave }) {
-  const isMobile = useIsMobile(640);
-  const dialogRef = useModalFocus(true, onClose);
-  const [form, setForm] = useState({
-    technician_id: defaultTechId || "",
-    date: etDateString(),
-    start: "08:00",
-    end: "17:00",
-    notes: "",
-    edit_reason: "",
-  });
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
-  const labelStyle = { fontSize: 14, color: D.muted, display: "block", marginBottom: 4 };
-  const complete =
-    form.technician_id && form.date && form.start && form.end && form.edit_reason.trim();
-
-  const submit = async () => {
-    const clockIn = etDatetimeLocalToISO(`${form.date}T${form.start}`);
-    const clockOut = etDatetimeLocalToISO(`${form.date}T${form.end}`);
-    if (!clockIn || !clockOut) {
-      setError("Enter a valid date, start time and end time.");
-      return;
-    }
-    setSaving(true);
-    setError("");
-    const failure = await onSave({
-      technician_id: form.technician_id,
-      clock_in: clockIn,
-      clock_out: clockOut,
-      notes: form.notes.trim() || undefined,
-      edit_reason: form.edit_reason.trim(),
-    });
-    if (failure) {
-      setError(failure);
-      setSaving(false);
-    }
-  };
-
-  return createPortal(
-    <div
-      className="staff-foundation staff-legacy"
-      style={{
-        position: "fixed",
-        top: 0,
-        left: 0,
-        right: 0,
-        bottom: 0,
-        background: "rgba(0,0,0,.7)",
-        zIndex: 1000,
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        padding: isMobile ? 0 : 20,
-      }}
-      onClick={onClose}
-    >
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Add missed shift"
-        style={{
-          ...sCard,
-          maxWidth: 500,
-          width: "100%",
-          maxHeight: "100%",
-          overflowY: "auto",
-          boxSizing: "border-box",
-          ...(isMobile
-            ? {
-                width: "100%",
-                maxWidth: "none",
-                height: "100%",
-                maxHeight: "none",
-                borderRadius: 0,
-                marginBottom: 0,
-                boxSizing: "border-box",
-                overflowY: "auto",
-                paddingTop: "calc(20px + env(safe-area-inset-top, 0px))",
-                paddingBottom: "calc(20px + env(safe-area-inset-bottom, 0px))",
-                paddingLeft: "calc(20px + env(safe-area-inset-left, 0px))",
-                paddingRight: "calc(20px + env(safe-area-inset-right, 0px))",
-              }
-            : {}),
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div style={{ fontSize: 16, fontWeight: 700, color: D.heading, marginBottom: 16 }}>
-          Add missed shift
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div>
-            <label htmlFor="add-shift-tech" style={labelStyle}>Tech</label>
-            <select id="add-shift-tech" value={form.technician_id} onChange={set("technician_id")} style={sInput}>
-              <option value="">Choose a tech</option>
-              {techs.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor="add-shift-date" style={labelStyle}>Date</label>
-            <input id="add-shift-date" type="date" value={form.date} onChange={set("date")} style={sInput} />
-          </div>
-          <div>
-            <label htmlFor="add-shift-start" style={labelStyle}>Start time</label>
-            <input id="add-shift-start" type="time" value={form.start} onChange={set("start")} style={sInput} />
-          </div>
-          <div>
-            <label htmlFor="add-shift-end" style={labelStyle}>End time</label>
-            <input id="add-shift-end" type="time" value={form.end} onChange={set("end")} style={sInput} />
-          </div>
-          <div>
-            <label htmlFor="add-shift-notes" style={labelStyle}>Notes</label>
-            <textarea
-              id="add-shift-notes"
-              value={form.notes}
-              onChange={set("notes")}
-              style={{ ...sInput, minHeight: 60, resize: "vertical" }}
-            />
-          </div>
-          <div>
-            <label htmlFor="add-shift-reason" style={{ ...labelStyle, color: D.red }}>
-              Reason (required)
-            </label>
-            <input
-              id="add-shift-reason"
-              type="text"
-              value={form.edit_reason}
-              onChange={set("edit_reason")}
-              style={sInput}
-              placeholder="Why is this shift being added?"
-            />
-          </div>
-          {error && (
-            <div role="alert" style={{ fontSize: 14, color: D.red }}>
-              {error}
-            </div>
-          )}
-          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 8 }}>
-            <button onClick={onClose} style={sBtn(D.card, D.muted)}>
-              Cancel
-            </button>
-            <button
-              disabled={!complete || saving}
-              onClick={submit}
-              style={{ ...sBtn(D.teal, D.white), opacity: complete && !saving ? 1 : 0.5 }}
-            >
-              {saving ? "Adding..." : "Add shift"}
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>,
-    document.body,
-  );
-}

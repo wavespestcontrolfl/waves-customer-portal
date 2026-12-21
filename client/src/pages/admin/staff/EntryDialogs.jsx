@@ -4,7 +4,7 @@ import {
   Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, Textarea, UiSurface,
 } from "../../../components/ui";
 import { staffMondayET as getMonday } from "../../../lib/staffTimeDate";
-import { etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../../lib/timezone";
+import { etDateString, etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../../lib/timezone";
 import { sentenceCase } from "./staffShared";
 
 const ENTRY_TYPES = ["shift", "job", "break", "drive", "admin_time"];
@@ -98,6 +98,82 @@ export function EditEntryDialog({ entry, onClose, onSave, onOpenApprovals }) {
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!form.edit_reason || saving}>{saving ? "Saving…" : "Save changes"}</Button>
+          </DialogFooter>
+        </form>
+      </Dialog>
+    </UiSurface>
+  );
+}
+
+// A shift the technician never clocked: the office enters the Eastern date and the
+// start and end times. They become instants here (the server takes instants only),
+// and the server refuses overlaps and approved or paid weeks.
+export function AddShiftDialog({ techs, defaultTechId, onClose, onSave }) {
+  const [form, setForm] = useState(() => ({
+    technician_id: defaultTechId || "", date: etDateString(), start: "08:00", end: "17:00", notes: "", edit_reason: "",
+  }));
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const set = (key) => (event) => setForm((f) => ({ ...f, [key]: event.target.value }));
+  const complete = form.technician_id && form.date && form.start && form.end && form.edit_reason.trim();
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const clockIn = etDatetimeLocalToISO(`${form.date}T${form.start}`);
+    const clockOut = etDatetimeLocalToISO(`${form.date}T${form.end}`);
+    if (!clockIn || !clockOut) {
+      setError("Enter a valid date, start time and end time.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    const failure = await onSave({
+      technician_id: form.technician_id,
+      clock_in: clockIn,
+      clock_out: clockOut,
+      notes: form.notes.trim() || undefined,
+      edit_reason: form.edit_reason.trim(),
+    });
+    if (failure) {
+      setError(failure);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <UiSurface density="comfortable">
+      <Dialog open onClose={onClose}>
+        <form onSubmit={submit} className="flex min-h-0 flex-col">
+          <DialogHeader>
+            <DialogTitle>Add missed shift</DialogTitle>
+          </DialogHeader>
+          <DialogBody className="grid grid-cols-2 gap-4">
+            <Field label="Tech" className="col-span-2">
+              <Select value={form.technician_id} onChange={set("technician_id")}>
+                <option value="">Choose a tech</option>
+                {techs.map((tech) => <option key={tech.id} value={tech.id}>{tech.name}</option>)}
+              </Select>
+            </Field>
+            <Field label="Date" className="col-span-2">
+              <Input type="date" value={form.date} onChange={set("date")} />
+            </Field>
+            <Field label="Start time">
+              <Input type="time" value={form.start} onChange={set("start")} />
+            </Field>
+            <Field label="End time">
+              <Input type="time" value={form.end} onChange={set("end")} />
+            </Field>
+            <Field label="Notes" className="col-span-2">
+              <Textarea rows={2} value={form.notes} onChange={set("notes")} />
+            </Field>
+            <Field label="Reason" required className="col-span-2">
+              <Input autoComplete="off" value={form.edit_reason} onChange={set("edit_reason")} />
+            </Field>
+            {error && <p role="alert" className="col-span-2 text-ui-caption text-alert-fg">{error}</p>}
+          </DialogBody>
+          <DialogFooter>
+            <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
+            <Button type="submit" disabled={!complete || saving}>{saving ? "Adding…" : "Add shift"}</Button>
           </DialogFooter>
         </form>
       </Dialog>
