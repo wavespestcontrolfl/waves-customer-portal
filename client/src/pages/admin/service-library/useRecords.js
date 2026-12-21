@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 // latest copy was loaded, while the read was under way. The newer copy stays.
 const newerOf = (shown) => (row) => {
   const now = shown.find((other) => other.id === row.id);
-  return now?.updated_at > row.updated_at ? now : row;
+  return Date.parse(now?.updated_at) > Date.parse(row.updated_at) ? now : row;
 };
 
 // A list read from the server. `reload` answers with the rows, or with null when it has none to

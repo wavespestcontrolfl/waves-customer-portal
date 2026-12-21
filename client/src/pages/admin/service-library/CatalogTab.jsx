@@ -5,7 +5,7 @@ import { ActionFeedback, Button, Card } from "../../../components/ui";
 import CatalogList from "./CatalogList";
 import { fetchCatalog, request } from "./request";
 import { assertWholeCents } from "./servicePrices";
-import useOpenService, { NEW } from "./useOpenService";
+import { NEW } from "./useOpenService";
 import useRecords from "./useRecords";
 
 function OpenRecord({ onBack, children }) {
@@ -29,8 +29,8 @@ function OpenRecord({ onBack, children }) {
 // One list of services at every width. The open service takes the list's place.
 // While a service saves, is made or is archived, nothing here can be tapped, so its answer always
 // finds the same service and form. The page holds that lock: it covers the tabs and Add Service too.
-export default function CatalogTab({ saving, setSaving, onNotice, DetailPane }) {
-  const { openId, open, replace, close } = useOpenService();
+export default function CatalogTab({ opened, saving, setSaving, onNotice, DetailPane }) {
+  const { openId, open, replace, close } = opened;
   const { records: services, loading, error, reload, showSaved } = useRecords(fetchCatalog);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
@@ -66,8 +66,9 @@ export default function CatalogTab({ saving, setSaving, onNotice, DetailPane }) 
     onNotice("Latest values loaded");
   };
 
+  // On a phone the last row and the last button scroll clear of the lowest 140 px (tab bar, Safari).
   return (
-    <fieldset disabled={saving} className="m-0 grid min-w-0 gap-4 border-0 p-0">
+    <fieldset disabled={saving} className="m-0 grid min-w-0 gap-4 border-0 p-0 pb-36 md:pb-0">
       {error && (
         <ActionFeedback error onRetry={reload}>
           Service catalog unavailable: {error}

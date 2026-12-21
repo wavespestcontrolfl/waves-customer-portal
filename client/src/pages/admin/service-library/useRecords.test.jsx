@@ -37,6 +37,18 @@ describe("useRecords", () => {
     expect(result.current.records).toEqual([{ id: 1, price: 55, updated_at: at(5) }, { id: 2, name: "Ants", updated_at: at(3) }]);
   });
 
+  it("tells the newer copy by its time, however the two times are written", async () => {
+    const { fetchAll, reads } = heldReads();
+    const { result } = renderHook(() => useRecords(fetchAll));
+    await act(async () => reads[0].resolve([{ id: 1, price: 40, updated_at: "2026-12-19T15:00:00Z" }]));
+
+    act(() => { result.current.reload(); });
+    act(() => result.current.showSaved({ id: 1, price: 55, updated_at: "2026-12-19T15:05:00.500Z" }));
+    await act(async () => reads[1].resolve([{ id: 1, price: 50, updated_at: "2026-12-19T15:05:00Z" }]));
+
+    expect(result.current.records).toEqual([{ id: 1, price: 55, updated_at: "2026-12-19T15:05:00.500Z" }]);
+  });
+
   it("tells the caller nothing came when a newer read has started", async () => {
     const { fetchAll, reads } = heldReads();
     const { result } = renderHook(() => useRecords(fetchAll));

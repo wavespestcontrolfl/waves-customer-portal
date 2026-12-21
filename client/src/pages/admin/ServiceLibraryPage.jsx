@@ -182,7 +182,7 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
   // The draft stays when the latest copy cannot be shown.
   const [latestFailed, setLatestFailed] = useState(false);
   const message = latestFailed ? LATEST_FAILED : outdated ? CHANGED_ELSEWHERE : error;
-  useUnsavedLeaveGuard(unsaved);
+  useUnsavedLeaveGuard(unsaved, undefined, { samePageKeepsWork: staysOnCatalog });
   const set = (key, value) => setForm((current) => ({ ...current, [key]: value }));
   // The form follows the newest copy. Edits move onto it only when this pane's own write made it;
   // someone else's copy has to be loaded, and the edit typed again.
@@ -492,6 +492,10 @@ function tabFromUrl(params) {
   return TABS.some((item) => item.key === tab) ? tab : "catalog";
 }
 
+// A move that stays on the Catalog tab keeps the open form: useOpenService asks about it, and
+// holds the service on screen until the answer.
+const staysOnCatalog = (url) => tabFromUrl(url.searchParams) === "catalog";
+
 function ownValue(record, key) {
   return Object.hasOwn(record, key) ? record[key] : null;
 }
@@ -790,7 +794,8 @@ export default function ServiceLibraryPage() {
   const toastTimer = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromUrl(searchParams);
-  const { openId, open } = useOpenService();
+  const opened = useOpenService();
+  const { openId, open } = opened;
   // A write locks the whole section, the tabs and Add Service included: its answer finds the screen it left.
   const [saving, setSaving] = useState(false);
 
@@ -798,8 +803,14 @@ export default function ServiceLibraryPage() {
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const setTab = (nextTab) => {
+    if (saving) return;
+    // The tab that shows already. Catalog, tapped beside an open service, is that service's Back.
+    if (nextTab === tab) {
+      if (openId) opened.close();
+      return;
+    }
     // Unsaved edits to the open service are asked about before another tab takes its place.
-    if (saving || !confirmLeaveIfGuarded()) return;
+    if (!confirmLeaveIfGuarded()) return;
     const next = new URLSearchParams(searchParams);
     for (const key of ["tab", "protocolTab", "service"]) next.delete(key);
     if (nextTab !== "catalog") next.set("tab", nextTab);
@@ -842,7 +853,7 @@ export default function ServiceLibraryPage() {
         isMobile={isMobile} tab={tab}
         onBackToCatalog={() => setTab("catalog")} onSecondaryNav={setSecondary}
       />
-      {tab === "catalog" && <CatalogTab saving={saving} setSaving={setSaving} onNotice={showToast} DetailPane={DetailPane} />}
+      {tab === "catalog" && <CatalogTab opened={opened} saving={saving} setSaving={setSaving} onNotice={showToast} DetailPane={DetailPane} />}
     </UiSurface>
   );
 }

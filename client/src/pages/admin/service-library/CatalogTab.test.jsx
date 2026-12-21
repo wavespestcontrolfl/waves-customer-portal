@@ -227,6 +227,45 @@ describe("service catalog", () => {
     expect(nameBox()).toHaveValue("Flea Visit");
   });
 
+  // A real browser runs the window's listeners in the order they were added, so React Router sees
+  // the phone's Back before the leave guard does. The record has to stay on screen all the same.
+  it("keeps what was typed when the phone's Back is answered Cancel, where no listener can hide the move from React Router", async () => {
+    vi.spyOn(Event.prototype, "stopImmediatePropagation").mockImplementation(() => {});
+    window.history.replaceState(null, "", "/admin/service-library");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<BrowserRouter><ServiceLibraryPage /></BrowserRouter>);
+    fireEvent.click(await row("Ant Trail"));
+    fireEvent.change(nameBox(), { target: { value: "Ants" } });
+    const typedIn = nameBox();
+
+    act(() => window.history.back());
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(window.location.search).toBe("?service=ant"));
+    expect(nameBox()).toBe(typedIn);
+    expect(nameBox()).toHaveValue("Ants");
+    expect(confirm).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats the Catalog tab, tapped beside an open service, as that service's Back", async () => {
+    window.history.replaceState(null, "", "/admin/service-library");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<BrowserRouter><ServiceLibraryPage /></BrowserRouter>);
+    fireEvent.click(await row("Ant Trail"));
+    fireEvent.change(nameBox(), { target: { value: "Ants" } });
+    const list = window.history.state.idx - 1;
+
+    fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(window.location.search).toBe("?service=ant"));
+    expect(nameBox()).toHaveValue("Ants");
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
+    expect(await row("Ant Trail")).toHaveFocus();
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(window.history.state.idx).toBe(list);
+  });
+
   it("creates a service, opens it, and Back goes to the list instead of the empty form", async () => {
     renderPage();
     await row("Ant Trail");
