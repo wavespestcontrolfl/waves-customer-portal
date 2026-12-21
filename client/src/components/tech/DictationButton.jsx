@@ -164,10 +164,28 @@ function useTalkOverlay(anchorRef, active, barHeight) {
 }
 
 function ActiveTalkBar({ spacerRef, size, overlay, barProps }) {
+  const portalRef = useRef(null);
+  const [nudge, setNudge] = useState({ host: null, x: 0, y: 0 });
+  const measuredFor = useRef(null);
+  useLayoutEffect(() => {
+    const host = overlay?.host;
+    if (!host || host === document.body || !portalRef.current) return;
+    const key = `${overlay.style.left},${overlay.style.top}`;
+    if (measuredFor.current?.key === key && measuredFor.current.host === host) return;
+    measuredFor.current = { key, host };
+    const rect = portalRef.current.getBoundingClientRect();
+    const dx = overlay.style.left - rect.left;
+    const dy = overlay.style.top - rect.top;
+    if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
+    setNudge((n) => ({ host, x: (n.host === host ? n.x : 0) + dx, y: (n.host === host ? n.y : 0) + dy }));
+  }, [overlay]);
+
   const talkBar = <DictationTalkBar {...barProps} docked={Boolean(overlay?.docked)} preserveFocus={Boolean(overlay)} />;
   if (!overlay?.host) {
     return <span ref={spacerRef} className="inline-flex min-w-0 flex-1">{talkBar}</span>;
   }
+  const shift = nudge.host === overlay.host ? nudge : { x: 0, y: 0 };
+  const style = { ...overlay.style, left: overlay.style.left + shift.x, top: overlay.style.top + shift.y };
   return (
     <>
       <span
@@ -177,7 +195,7 @@ function ActiveTalkBar({ spacerRef, size, overlay, barProps }) {
         style={{ width: size, height: size, visibility: "hidden", pointerEvents: "none" }}
       />
       {createPortal(
-        <div className="fixed" data-focused-box-mic="true" style={overlay.style}>
+        <div ref={portalRef} className="fixed" data-focused-box-mic="true" style={style}>
           {talkBar}
         </div>,
         overlay.host,
@@ -211,7 +229,7 @@ export default function DictationButton({
   useDictationPendingSync(Boolean(dict.mode === "upload" && phase), onPendingChange);
   useEffect(() => { if (disabled && dict.listening) dict.cancel(); }, [disabled, dict.listening, dict.cancel]);
 
-  const cancelActive = phase === "starting" ? dict.cancel : dict.abandon;
+  const cancelActive = (phase === "starting" || dict.mode === "speech") ? dict.cancel : dict.abandon;
   useEscapeAbandon(phase === "starting" || phase === "recording", cancelActive);
 
   const barSize = size >= 48 ? "default" : "slim";

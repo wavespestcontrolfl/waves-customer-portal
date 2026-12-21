@@ -86,6 +86,56 @@ describe("DictationButton", () => {
     expect(instance.start).toHaveBeenCalledTimes(1); // no restart
     expect(screen.getByRole("button", { name: "Dictate" })).toHaveAttribute("aria-pressed", "false");
   });
+
+  it("stops SpeechRecognition and drops in-flight results on Escape or Cancel click", () => {
+    window.webkitSpeechRecognition = FakeSpeechRecognition;
+    const onAppend = vi.fn();
+    render(<DictationButton onAppend={onAppend} title="Dictate" />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    const first = FakeSpeechRecognition.instances[0];
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(first.stop).toHaveBeenCalledTimes(1);
+    act(() => first.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: "cancelled" }, length: 1 }] }));
+    expect(onAppend).not.toHaveBeenCalled();
+    act(() => first.onend());
+
+    fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+    const second = FakeSpeechRecognition.instances[1];
+    fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" }));
+    expect(second.stop).toHaveBeenCalled();
+    act(() => second.onresult?.({ resultIndex: 0, results: [{ isFinal: true, 0: { transcript: "cancelled click" }, length: 1 }] }));
+    act(() => second.onend());
+    expect(onAppend).not.toHaveBeenCalled();
+  });
+
+  it("compensates fixed overlay coordinates inside a transformed dialog host", () => {
+    window.webkitSpeechRecognition = FakeSpeechRecognition;
+    const rectSpy = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function rect() {
+      if (this.tagName === "TEXTAREA") return { top: 200, left: 300, right: 660, bottom: 260, width: 360, height: 60, x: 300, y: 200, toJSON() {} };
+      if (this.getAttribute?.("data-focused-box-mic") === "true" && this.classList.contains("fixed")) {
+        const left = parseFloat(this.style.left) || 0;
+        const top = parseFloat(this.style.top) || 0;
+        // Simulate a transformed dialog whose containing block shifts fixed children by (+120, +80).
+        return { top: top + 80, left: left + 120, right: left + 480, bottom: top + 134, width: 360, height: 54, x: left + 120, y: top + 80, toJSON() {} };
+      }
+      return { top: 210, left: 616, right: 656, bottom: 250, width: 40, height: 40, x: 616, y: 210, toJSON() {} };
+    });
+    try {
+      render(
+        <div role="dialog" aria-modal="true">
+          <textarea aria-label="Ask Waves" />
+          <DictationButton onAppend={vi.fn()} title="Dictate" />
+        </div>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Dictate" }));
+      const portal = screen.getByTestId("dictation-recording-status").parentElement;
+      expect(parseFloat(portal.style.left)).toBe(180); // 300 viewport target - 120 host transform offset
+      expect(parseFloat(portal.style.top)).toBe(123); // 203 viewport target - 80 host transform offset
+    } finally {
+      rectSpy.mockRestore();
+    }
+  });
 });
 
 // No SpeechRecognition: the hook records a clip for server transcription,

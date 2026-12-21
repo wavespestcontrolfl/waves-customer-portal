@@ -122,6 +122,25 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     expect(abandon).toHaveBeenCalledTimes(1);
   });
 
+  test('uses speech cancel handler on Escape and Cancel click when mode is speech', () => {
+    const cancel = vi.fn();
+    const abandon = vi.fn();
+    mockDictationState = {
+      ...mockDictationState,
+      mode: 'speech',
+      listening: true,
+      recording: false,
+      cancel,
+      abandon,
+    };
+
+    render(<ComposerHarness />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }));
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(abandon).not.toHaveBeenCalled();
+  });
+
   test('supports optional 1-tap Tidy with Use raw text and Undo, ignores stale Tidy after manual edit, and renders no Send Now confirm', async () => {
     localStorage.setItem('waves_admin_token', 'staff-jwt');
     const fetchMock = vi.fn(async () => ({

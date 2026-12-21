@@ -411,8 +411,8 @@ export function SmsMicButton({ dictation, listening, disabled, onClick }) {
 
 function activeSmsCancel(dictation) {
   if (!dictation) return undefined;
-  const isStarting = Boolean(dictation.starting && !dictation.listening);
-  return isStarting && typeof dictation.cancel === "function" ? dictation.cancel : dictation.abandon;
+  const useCancel = Boolean((dictation.starting && !dictation.listening) || dictation.mode === "speech");
+  return useCancel && typeof dictation.cancel === "function" ? dictation.cancel : dictation.abandon;
 }
 
 /** Bordered SMS message box with the yellow mic bottom-right and talk bar overlay while dictating. */
