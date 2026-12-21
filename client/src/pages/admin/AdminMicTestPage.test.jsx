@@ -168,4 +168,45 @@ describe("AdminMicTestPage", () => {
     const sessionPosts = global.fetch.mock.calls.filter(([u, o]) => String(u).endsWith("/admin/mic-test/sessions") && o?.method === "POST");
     expect(sessionPosts).toHaveLength(1);
   });
+
+  it("locks record, navigation, line selection, and session controls while a retry upload is in flight", async () => {
+    let attempts = 0;
+    let resolveRetry;
+    global.fetch = vi.fn((url, opts = {}) => {
+      if (String(url).endsWith("/admin/mic-test/lines")) {
+        return Promise.resolve({ ok: true, json: async () => ({ lines: SAMPLE_LINES, storageConfigured: true }) });
+      }
+      if (String(url).endsWith("/admin/mic-test/sessions") && opts.method === "POST") {
+        return Promise.resolve({ ok: true, json: async () => ({ sessionId: "11111111-2222-3333-4444-555555555555" }) });
+      }
+      if (String(url).includes("/clips") && opts.method === "POST") {
+        attempts += 1;
+        if (attempts === 1) return Promise.reject(new Error("offline"));
+        return new Promise((resolve) => { resolveRetry = resolve; });
+      }
+      return Promise.resolve({ ok: true, json: async () => ({ clips: [] }) });
+    });
+
+    renderAtMicTest("admin");
+    await waitFor(() => expect(screen.getByTestId("mic-test-prompt")).toBeTruthy());
+
+    await mockHookState.lastOptions.clipHandler(new Blob(["audio"], { type: "audio/webm" }), 5.1, null);
+    const retryBtn = await screen.findByRole("button", { name: "Try again" });
+    fireEvent.click(retryBtn);
+
+    await waitFor(() => expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(true));
+    expect(screen.getByRole("button", { name: /Next line/i }).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: /New session/i }).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: /Delete session/i }).disabled).toBe(true);
+    expect(screen.getByRole("button", { name: "Line 2" }).disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+
+    resolveRetry({
+      ok: true,
+      json: async () => ({ clip: { sessionId: "11111111-2222-3333-4444-555555555555", speaker: "owner", pass: "filters_on", lineNumber: 1 } }),
+    });
+    await waitFor(() => expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(false));
+    expect(screen.getByRole("button", { name: /Next line/i }).disabled).toBe(false);
+    expect(screen.getByRole("button", { name: /New session/i }).disabled).toBe(false);
+  });
 });

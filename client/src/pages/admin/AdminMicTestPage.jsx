@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Navigate, useOutletContext } from "react-router-dom";
 import { Mic, Square, Check, ChevronLeft, ChevronRight, Copy, RotateCcw, Trash2 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -71,6 +71,25 @@ function buildClipFormData(blob, durationSeconds, { speaker, pass, lineNumber })
   return form;
 }
 
+async function postMicTestClip({ sid, blob, durationSeconds, captureMeta, targetSpeaker, targetPass, lineNumber }) {
+  try {
+    const resp = await fetch(`${API_BASE}/admin/mic-test/sessions/${encodeURIComponent(sid)}/clips`, {
+      method: "POST",
+      headers: authHeaders(captureTelemetryHeaders(captureMeta)),
+      body: buildClipFormData(blob, durationSeconds, { speaker: targetSpeaker, pass: targetPass, lineNumber }),
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) return { ok: false, error: data.error || `Upload failed (HTTP ${resp.status}).` };
+    return { ok: true, clip: data.clip };
+  } catch {
+    return { ok: false, error: "Upload failed due to a network error." };
+  }
+}
+
+function isPageBusy(loading, mic, busy) {
+  return loading || mic.listening || mic.starting || mic.uploading || busy;
+}
+
 function useMicTestSession(role, setFeedback) {
   const [lines, setLines] = useState([]);
   const [storageConfigured, setStorageConfigured] = useState(true);
@@ -128,8 +147,7 @@ function useMicTestSession(role, setFeedback) {
   return { lines, storageConfigured, sessionId, savedClips, setSavedClips, loading, createNewSession };
 }
 
-function MicRecordAction({ mic, storageConfigured, sessionReady, currentSaved }) {
-  const busy = mic.starting || mic.uploading;
+function MicRecordAction({ mic, storageConfigured, sessionReady, busy, currentSaved }) {
   const idleLabel = mic.uploading ? "Saving clip…" : currentSaved ? "Record line again" : "Record line";
   return (
     <Button
@@ -167,12 +185,11 @@ function resolveStatusLabel(mic, currentSaved) {
 }
 
 function PromptRecordCard({
-  loading, currentLine, activeIndex, totalLines, currentSaved, mic, storageConfigured, sessionReady, onPrev, onNext, onClearClip,
+  loading, currentLine, activeIndex, totalLines, currentSaved, mic, storageConfigured, sessionReady, locked, onPrev, onNext, onClearClip,
 }) {
   if (loading || !currentLine) {
     return <Card><CardBody><div className="py-8 text-center text-ui-body text-ink-secondary">Loading script…</div></CardBody></Card>;
   }
-  const locked = mic.listening || mic.starting || mic.uploading;
   const filterSummary = formatFilterSummary(currentSaved?.captureMeta);
   return (
     <Card>
@@ -196,7 +213,7 @@ function PromptRecordCard({
           </div>
         )}
         <div className="grid gap-2">
-          <MicRecordAction mic={mic} storageConfigured={storageConfigured} sessionReady={sessionReady} currentSaved={currentSaved} />
+          <MicRecordAction mic={mic} storageConfigured={storageConfigured} sessionReady={sessionReady} busy={locked && !mic.listening} currentSaved={currentSaved} />
           <div className="grid grid-cols-2 gap-2">
             <Button type="button" variant="ghost" disabled={activeIndex <= 0 || locked} onClick={onPrev} className="min-h-[44px] justify-center">
               <ChevronLeft size={18} aria-hidden />
@@ -218,7 +235,7 @@ function PromptRecordCard({
   );
 }
 
-function LineProgressGrid({ lines, speaker, pass, activeIndex, savedMap, onSelect }) {
+function LineProgressGrid({ lines, speaker, pass, activeIndex, savedMap, disabled, onSelect }) {
   const savedCount = lines.filter((l) => savedMap.has(slotKey(speaker, pass, l.n))).length;
   return (
     <Card>
@@ -240,10 +257,11 @@ function LineProgressGrid({ lines, speaker, pass, activeIndex, savedMap, onSelec
               <button
                 key={line.n}
                 type="button"
+                disabled={disabled}
                 aria-label={`Line ${line.n}${done ? " saved" : ""}`}
                 aria-current={active ? "true" : undefined}
                 onClick={() => onSelect(idx)}
-                className={cn("u-nums u-focus-ring inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[10px] border text-ui-body font-medium transition-colors", toneClass)}
+                className={cn("u-nums u-focus-ring inline-flex min-h-[44px] items-center justify-center gap-1 rounded-[10px] border text-ui-body font-medium transition-colors disabled:opacity-50", toneClass)}
               >
                 {line.n}
                 {done && <Check size={14} strokeWidth={2.5} aria-hidden />}
@@ -288,71 +306,81 @@ function SessionFooterBar({ sessionId, copied, busy, onCopy, onNewSession, onDel
 function useMicTestActions({ sessionId, speaker, pass, currentLine, setSavedClips, setFeedback, setActiveIndex, createNewSession, confirm }) {
   const [copied, setCopied] = useState(false);
   const [pendingUpload, setPendingUpload] = useState(null);
-  const [retrying, setRetrying] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
   useEffect(() => { setPendingUpload(null); }, [sessionId]);
 
-  const uploadRecordedClip = useCallback(async ({ blob, durationSeconds, captureMeta, targetSpeaker, targetPass, lineNumber, targetSessionId }) => {
-    const sid = targetSessionId || sessionId;
+  const runExclusive = useCallback(async (fn) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try { await fn(); } finally { busyRef.current = false; setBusy(false); }
+  }, []);
+
+  const uploadRecordedClip = useCallback(async (payload) => {
+    const sid = payload.targetSessionId || sessionId;
     if (!sid) return;
     setFeedback(null);
-    try {
-      const resp = await fetch(`${API_BASE}/admin/mic-test/sessions/${encodeURIComponent(sid)}/clips`, {
-        method: "POST",
-        headers: authHeaders(captureTelemetryHeaders(captureMeta)),
-        body: buildClipFormData(blob, durationSeconds, { speaker: targetSpeaker, pass: targetPass, lineNumber }),
-      });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) {
-        setPendingUpload({ blob, durationSeconds, captureMeta, targetSpeaker, targetPass, lineNumber, targetSessionId: sid });
-        setFeedback({ tone: "error", message: data.error || `Upload failed (HTTP ${resp.status}).` });
-        return;
-      }
-      setPendingUpload(null);
-      const key = slotKey(targetSpeaker, targetPass, lineNumber);
-      setSavedClips((prev) => [...prev.filter((c) => slotKey(c.speaker, c.pass, c.lineNumber) !== key), data.clip]);
-      setFeedback({ tone: "success", message: `Saved line ${lineNumber} (${targetPass === "filters_on" ? "Filters on" : "Filters off"}).` });
-    } catch {
-      setPendingUpload({ blob, durationSeconds, captureMeta, targetSpeaker, targetPass, lineNumber, targetSessionId: sid });
-      setFeedback({ tone: "error", message: "Upload failed due to a network error." });
+    const result = await postMicTestClip({ ...payload, sid });
+    if (!result.ok) {
+      setPendingUpload({ ...payload, targetSessionId: sid });
+      setFeedback({ tone: "error", message: result.error });
+      return;
     }
+    setPendingUpload(null);
+    const key = slotKey(payload.targetSpeaker, payload.targetPass, payload.lineNumber);
+    setSavedClips((prev) => [...prev.filter((c) => slotKey(c.speaker, c.pass, c.lineNumber) !== key), result.clip]);
+    const label = payload.targetPass === "filters_on" ? "Filters on" : "Filters off";
+    setFeedback({ tone: "success", message: `Saved line ${payload.lineNumber} (${label}).` });
   }, [sessionId, setFeedback, setSavedClips]);
 
-  const handleClipRecorded = useCallback(async (blob, durationSeconds, captureMeta) => {
+  const handleClipRecorded = useCallback((blob, durationSeconds, captureMeta) => runExclusive(async () => {
     if (!currentLine || !sessionId) return;
     await uploadRecordedClip({ blob, durationSeconds, captureMeta, targetSpeaker: speaker, targetPass: pass, lineNumber: currentLine.n, targetSessionId: sessionId });
-  }, [currentLine, pass, sessionId, speaker, uploadRecordedClip]);
+  }), [currentLine, pass, runExclusive, sessionId, speaker, uploadRecordedClip]);
 
-  const handleRetryUpload = useCallback(async () => {
-    if (!pendingUpload || !sessionId || retrying || pendingUpload.targetSessionId !== sessionId) return;
-    setRetrying(true);
-    try { await uploadRecordedClip(pendingUpload); } finally { setRetrying(false); }
-  }, [pendingUpload, retrying, sessionId, uploadRecordedClip]);
+  const handleRetryUpload = useCallback(() => runExclusive(async () => {
+    if (!pendingUpload || !sessionId || pendingUpload.targetSessionId !== sessionId) return;
+    await uploadRecordedClip(pendingUpload);
+  }), [pendingUpload, runExclusive, sessionId, uploadRecordedClip]);
 
   const handleClearClip = useCallback(async () => {
-    if (!currentLine || !sessionId) return;
+    if (!currentLine || !sessionId || busyRef.current) return;
     if (!(await confirm(`Clear the saved recording for line ${currentLine.n}?`, { title: "Clear saved clip", confirmLabel: "Clear clip" }))) return;
-    try {
-      const resp = await fetch(`${API_BASE}/admin/mic-test/sessions/${encodeURIComponent(sessionId)}/clips/${speaker}/${pass}/${currentLine.n}`, { method: "DELETE", headers: authHeaders() });
-      if (!resp.ok) { setFeedback({ tone: "error", message: `Could not clear line ${currentLine.n}.` }); return; }
-      const key = slotKey(speaker, pass, currentLine.n);
-      setSavedClips((prev) => prev.filter((c) => slotKey(c.speaker, c.pass, c.lineNumber) !== key));
-      setFeedback({ tone: "success", message: `Cleared line ${currentLine.n}.` });
-    } catch { setFeedback({ tone: "error", message: `Could not clear line ${currentLine.n} (network error).` }); }
-  }, [confirm, currentLine, pass, sessionId, setFeedback, setSavedClips, speaker]);
+    await runExclusive(async () => {
+      try {
+        const resp = await fetch(`${API_BASE}/admin/mic-test/sessions/${encodeURIComponent(sessionId)}/clips/${speaker}/${pass}/${currentLine.n}`, { method: "DELETE", headers: authHeaders() });
+        if (!resp.ok) { setFeedback({ tone: "error", message: `Could not clear line ${currentLine.n}.` }); return; }
+        const key = slotKey(speaker, pass, currentLine.n);
+        setSavedClips((prev) => prev.filter((c) => slotKey(c.speaker, c.pass, c.lineNumber) !== key));
+        setFeedback({ tone: "success", message: `Cleared line ${currentLine.n}.` });
+      } catch { setFeedback({ tone: "error", message: `Could not clear line ${currentLine.n} (network error).` }); }
+    });
+  }, [confirm, currentLine, pass, runExclusive, sessionId, setFeedback, setSavedClips, speaker]);
 
-  const handleDeleteSession = useCallback(async () => {
-    if (!sessionId) return;
-    if (!(await confirm("Delete all saved clips in this mic test session?", { title: "Delete mic test session", confirmLabel: "Delete session" }))) return;
+  const handleNewSession = useCallback(() => runExclusive(async () => {
     try {
-      const resp = await fetch(`${API_BASE}/admin/mic-test/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE", headers: authHeaders() });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok) { setFeedback({ tone: "error", message: data.error || `Could not delete session (HTTP ${resp.status}).` }); return; }
-      setPendingUpload(null);
       await createNewSession();
       setActiveIndex(0);
-      setFeedback({ tone: "success", message: "Deleted old session and started a fresh session." });
-    } catch { setFeedback({ tone: "error", message: "Could not delete session due to a network error." }); }
-  }, [confirm, createNewSession, sessionId, setActiveIndex, setFeedback]);
+      setFeedback(null);
+    } catch (err) { setFeedback({ tone: "error", message: err?.message || "Could not start a new session." }); }
+  }), [createNewSession, runExclusive, setActiveIndex, setFeedback]);
+
+  const handleDeleteSession = useCallback(async () => {
+    if (!sessionId || busyRef.current) return;
+    if (!(await confirm("Delete all saved clips in this mic test session?", { title: "Delete mic test session", confirmLabel: "Delete session" }))) return;
+    await runExclusive(async () => {
+      try {
+        const resp = await fetch(`${API_BASE}/admin/mic-test/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE", headers: authHeaders() });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) { setFeedback({ tone: "error", message: data.error || `Could not delete session (HTTP ${resp.status}).` }); return; }
+        setPendingUpload(null);
+        await createNewSession();
+        setActiveIndex(0);
+        setFeedback({ tone: "success", message: "Deleted old session and started a fresh session." });
+      } catch { setFeedback({ tone: "error", message: "Could not delete session due to a network error." }); }
+    });
+  }, [confirm, createNewSession, runExclusive, sessionId, setActiveIndex, setFeedback]);
 
   const handleCopySession = useCallback(async () => {
     if (!sessionId || !navigator.clipboard?.writeText) return;
@@ -361,15 +389,15 @@ function useMicTestActions({ sessionId, speaker, pass, currentLine, setSavedClip
     setTimeout(() => setCopied(false), 1800);
   }, [sessionId]);
 
-  return { copied, pendingUpload, retrying, handleClipRecorded, handleRetryUpload, handleClearClip, handleDeleteSession, handleCopySession };
+  return { copied, pendingUpload, busy, handleClipRecorded, handleRetryUpload, handleClearClip, handleNewSession, handleDeleteSession, handleCopySession };
 }
 
-function MicTestAlerts({ storageConfigured, feedback, failedMessage, pendingUpload, retrying, onRetry }) {
+function MicTestAlerts({ storageConfigured, feedback, failedMessage, pendingUpload, locked, onRetry }) {
   return (
     <>
       {!storageConfigured && <ActionFeedback error>Private S3 bucket is not configured on this server; clips cannot be saved.</ActionFeedback>}
       {feedback && (
-        <ActionFeedback error={feedback.tone === "error"} onRetry={pendingUpload && !retrying ? onRetry : undefined}>
+        <ActionFeedback error={feedback.tone === "error"} onRetry={pendingUpload && !locked ? onRetry : undefined}>
           {feedback.message}
         </ActionFeedback>
       )}
@@ -397,7 +425,7 @@ export default function AdminMicTestPage() {
 
   if (role && role !== "admin") return <Navigate to="/admin/today" replace />;
 
-  const locked = mic.listening || mic.starting || mic.uploading;
+  const locked = isPageBusy(loading, mic, actions.busy);
   const switchTab = (setter, val) => { if (!locked) { setter(val); setActiveIndex(0); setFeedback(null); } };
   const selectLine = (idx) => { if (!locked) { setActiveIndex(idx); setFeedback(null); } };
 
@@ -409,19 +437,19 @@ export default function AdminMicTestPage() {
         secondarySections={SPEAKER_SECTIONS} secondaryActiveKey={speaker} onSecondaryChange={(v) => switchTab(setSpeaker, v)} secondaryAriaLabel="Reader"
       />
       <div className="grid gap-4">
-        <MicTestAlerts storageConfigured={storageConfigured} feedback={feedback} failedMessage={mic.failedClip?.message} pendingUpload={actions.pendingUpload} retrying={actions.retrying} onRetry={() => void actions.handleRetryUpload()} />
+        <MicTestAlerts storageConfigured={storageConfigured} feedback={feedback} failedMessage={mic.failedClip?.message} pendingUpload={actions.pendingUpload} locked={locked} onRetry={() => void actions.handleRetryUpload()} />
         <PromptRecordCard
           loading={loading} currentLine={currentLine} activeIndex={activeIndex} totalLines={visibleLines.length} currentSaved={currentSaved}
-          mic={mic} storageConfigured={storageConfigured} sessionReady={Boolean(sessionId)}
+          mic={mic} storageConfigured={storageConfigured} sessionReady={Boolean(sessionId)} locked={locked}
           onPrev={() => setActiveIndex((i) => Math.max(0, i - 1))}
           onNext={() => setActiveIndex((i) => Math.min(visibleLines.length - 1, i + 1))}
           onClearClip={() => void actions.handleClearClip()}
         />
-        {visibleLines.length > 0 && <LineProgressGrid lines={visibleLines} speaker={speaker} pass={pass} activeIndex={activeIndex} savedMap={savedMap} onSelect={selectLine} />}
+        {visibleLines.length > 0 && <LineProgressGrid lines={visibleLines} speaker={speaker} pass={pass} activeIndex={activeIndex} savedMap={savedMap} disabled={locked} onSelect={selectLine} />}
         <SessionFooterBar
           sessionId={sessionId} copied={actions.copied} busy={locked}
           onCopy={actions.handleCopySession}
-          onNewSession={() => void createNewSession().then(() => setActiveIndex(0))}
+          onNewSession={() => void actions.handleNewSession()}
           onDeleteSession={() => void actions.handleDeleteSession()}
         />
       </div>
