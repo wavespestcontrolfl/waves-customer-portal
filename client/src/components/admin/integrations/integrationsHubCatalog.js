@@ -622,10 +622,26 @@ function buildTokenFallbackItem(token) {
 function applyTokenExpiryHint(item, tokenByPlatform) {
   const token = tokenByPlatform.get(item.id) || (item.id === "google_apis" ? tokenByPlatform.get("google") : null);
   if (!token) return item;
-  const expiryLabel = item.expiryLabel || (token.expires_at ? formatETDate(token.expires_at) : "");
-  if (token.status === "expiring-soon" && item.state === "connected") {
+  const expiryLabel = token.expires_at ? formatETDate(token.expires_at) : (item.expiryLabel || "");
+  const lastCheckedAt = item.lastCheckedAt || token.last_verified_at || null;
+  if (token.status === "expiring-soon" && item.state !== "needs_attention") {
     const msg = token.last_error || (expiryLabel ? `Token expires ${expiryLabel}.` : "Token is expiring soon.");
-    return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: msg, expiryLabel };
+    const parts = (item.parts || []).map((part) => (
+      part.state === "needs_attention"
+        ? part
+        : { ...part, state: "expiring", tone: "warn", statusLabel: "Expiring soon", detail: msg }
+    ));
+    return {
+      ...item,
+      state: "expiring",
+      badgeTone: "warn",
+      badgeLabel: "Expiring soon",
+      problemMessage: msg,
+      footerText: formatRelativeCheck(lastCheckedAt),
+      lastCheckedAt,
+      expiryLabel,
+      parts,
+    };
   }
   return expiryLabel && !item.expiryLabel ? { ...item, expiryLabel } : item;
 }

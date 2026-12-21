@@ -73,6 +73,7 @@ async function main() {
     if (api === '/admin/settings/linkedin/status') return { configured: true, connected: true, orgVerified: true, hasRefreshToken: true, tokenExpiresAt: now };
     if (api === '/admin/integrations/health') return integrationCatalog;
     if (api === '/admin/kb/tokens/status') return { tokens: [] };
+    if (api === '/admin/kb/tokens/check') return { ok: true, checked: 0, healthy: 0, failures: 0 };
     if (api === '/admin/token-health/check') return { ok: true };
     if (api === '/admin/usage/summary') return { windowDays: 30, totals: { views: 12, activeDays: 4 },
       users: [{ name: 'Fixture operator', views: 12 }], pages: [{ pageKey: 'dispatch', views: 12, activeDays: 4,

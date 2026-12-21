@@ -196,9 +196,21 @@ describe("IntegrationsHubTab", () => {
     await waitFor(() => expect(loc.href).toBe("https://linkedin.example/consent"));
   });
 
-  it("runs Check all via /admin/token-health/check and keeps cards visible if check fails", async () => {
+  it("runs Check all via /admin/token-health/check then /admin/kb/tokens/check and keeps cards visible if check fails", async () => {
     mountHub();
     expect(await screen.findByText("Twilio")).toBeInTheDocument();
+
+    const postOrder = [];
+    overrides["/admin/token-health/check"] = (opts) => {
+      if (opts.method === "POST") postOrder.push("/admin/token-health/check");
+      return jsonResp({ ok: true });
+    };
+    overrides["/admin/kb/tokens/check"] = (opts) => {
+      if (opts.method === "POST") postOrder.push("/admin/kb/tokens/check");
+      return jsonResp({ checked: 2, healthy: 2, failures: 0 });
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Check all" }));
+    await waitFor(() => expect(postOrder).toEqual(["/admin/token-health/check", "/admin/kb/tokens/check"]));
 
     overrides["/admin/token-health/check"] = () => jsonResp({ error: "Upstream unavailable" }, 503);
     fireEvent.click(screen.getByRole("button", { name: "Check all" }));
@@ -353,6 +365,31 @@ describe("IntegrationsHubTab", () => {
     const dialog = screen.getByRole("dialog", { name: "GitHub details" });
     expect(within(dialog).getByText(/Present · GITHUB_TOKEN/)).toBeInTheDocument();
     expect(within(dialog).getByText("Current access token expires 12/20/2026.")).toBeInTheDocument();
+  });
+
+  it("preserves expiring-soon warnings for Facebook and LinkedIn even when integration-health maps expiring-soon to unknown", async () => {
+    overrides["/admin/integrations/health"] = () => jsonResp({
+      integrations: SAMPLE_INTEGRATIONS.map((entry) => (
+        entry.id === "facebook" || entry.id === "linkedin"
+          ? { ...entry, health: { ...entry.health, status: "unknown", label: "Unknown", reason: "No credential check has run yet." } }
+          : entry
+      )),
+    });
+    overrides["/admin/kb/tokens/status"] = () => jsonResp({
+      tokens: [
+        { id: 10, platform: "facebook", status: "expiring-soon", expires_at: "2026-12-25T05:00:00.000Z" },
+        { id: 11, platform: "linkedin", status: "expiring-soon", expires_at: "2026-12-26T05:00:00.000Z" },
+      ],
+    });
+
+    mountHub();
+    expect(await screen.findByText("Token expires 12/25/2026.")).toBeInTheDocument();
+    expect(screen.getByText("Token expires 12/26/2026.")).toBeInTheDocument();
+    expect(screen.queryByText("Sign-in renews itself")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    expect(screen.getByText("Facebook")).toBeInTheDocument();
+    expect(screen.getByText("LinkedIn")).toBeInTheDocument();
   });
 
   it("redirects to /admin/login preserving ?next= on 401", async () => {

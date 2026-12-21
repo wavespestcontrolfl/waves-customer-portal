@@ -155,6 +155,7 @@ function useIntegrationActions({ loadHealth, loadGbp, loadLinkedin, loadTokens }
     setCheckError(null);
     try {
       await fetchAdminJson("/admin/token-health/check", { method: "POST" });
+      await fetchAdminJson("/admin/kb/tokens/check", { method: "POST" });
       await Promise.all([loadHealth(), loadGbp(), loadLinkedin(), loadTokens()]);
     } catch (err) {
       setCheckError(err.message || "Request failed.");
