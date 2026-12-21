@@ -169,6 +169,22 @@ confirmation text shown by the real component is simulated; no message is sent.
 Browser previews are fixture-based UI evidence. They do not exercise the backend,
 provider APIs or database and must not be described as full end-to-end QA.
 
+### Admin UI checks
+
+Start with the [UI contract](design/admin-ui-consistency-contract.md), [navigation guide](admin-sidebar-navigation.md) and [customer workspace](design/customer-360-workspace-notes.md). Run the relevant commands from the worktree root after frontend setup. Use the managed checkout and synthetic accounts. Keep live customer sessions out of the browser runs.
+
+| Change | Command | Report and adjacent screenshots |
+| --- | --- | --- |
+| Sidebar, Menu, search, pins or role visibility | `node scripts/qa/admin-navigation.cjs` | `.tmp/admin-navigation/browser/verification.json` |
+| Header, action row or section sliders | `node scripts/qa/admin-header-actions.cjs` | `.tmp/admin-header-actions/report.json` |
+| Shared controls, density or theme | `node scripts/qa/design-system.cjs` | `.tmp/design-system/browser/report.json` |
+
+Run the focused client checks from `client/` with `./node_modules/.bin/vitest run --maxWorkers=1 src/config/adminNavigation.test.js src/__tests__/admin-ui-standard-guard.test.js src/__tests__/admin-waves-theme-guard.test.js`.
+
+Open `/admin/_design-system` in development to try the notes example and the microphone preview. Changes stay in the page and reset on reload. The microphone preview simulates the visual states without recording audio.
+
+Inspect the screenshots and reports for both themes, clipped controls, page overflow, focus return, unmatched requests and browser errors. Check the changed workflow separately, including pending saves, cancellation, reload, Back/Forward and role restrictions. Browser emulation cannot verify physical device behavior or server authorization.
+
 ## Application QA with a real database
 
 After verifying and selecting a Railway dev/preview cluster as above:

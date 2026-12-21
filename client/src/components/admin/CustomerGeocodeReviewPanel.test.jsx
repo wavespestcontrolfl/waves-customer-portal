@@ -115,20 +115,21 @@ describe("CustomerGeocodeReviewPanel", () => {
   it("confirms before discarding an active draft to open the linked customer", async () => {
     const onSelectCustomer = vi.fn();
     vi.stubGlobal("fetch", vi.fn(() => response({ enabled: true, records: [record()], total: 1 })));
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<CustomerGeocodeReviewPanel onSelectCustomer={onSelectCustomer} />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
     fireEvent.click(screen.getByRole("button", { name: "Review location" }));
     fireEvent.change(screen.getByLabelText("Evidence"), { target: { value: "Do not lose this draft." } });
 
     fireEvent.click(screen.getByRole("button", { name: "Synthetic Customer" }));
-    expect(window.confirm).toHaveBeenCalledOnce();
+    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(dialog).toHaveTextContent("This will discard the unsaved address review draft. Continue?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onSelectCustomer).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Do not lose this draft.");
 
-    window.confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Synthetic Customer" }));
-    expect(onSelectCustomer).toHaveBeenCalledWith("customer-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Discard draft" }));
+    await waitFor(() => expect(onSelectCustomer).toHaveBeenCalledWith("customer-1"));
   });
 
   it.each([
@@ -745,7 +746,6 @@ describe("CustomerGeocodeReviewPanel", () => {
       customer: { ...record().customer, id: "customer-2", first_name: "Other", last_name: "Queue" },
     });
     vi.stubGlobal("fetch", vi.fn(() => response({ enabled: true, records: [first, second], total: 2 })));
-    vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<CustomerGeocodeReviewPanel onSelectCustomer={onSelectCustomer} />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
 
@@ -756,13 +756,15 @@ describe("CustomerGeocodeReviewPanel", () => {
     // guard must fire on EVERY link while any draft is active, not only the
     // link belonging to the row that opened it.
     fireEvent.click(screen.getByRole("button", { name: "Other Queue" }));
-    expect(window.confirm).toHaveBeenCalledOnce();
+    const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+    expect(dialog).toHaveTextContent("This will discard the unsaved address review draft. Continue?");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(onSelectCustomer).not.toHaveBeenCalled();
     expect(screen.getByLabelText("Evidence")).toHaveValue("Keep this row's draft open.");
 
-    window.confirm.mockReturnValue(true);
     fireEvent.click(screen.getByRole("button", { name: "Other Queue" }));
-    expect(onSelectCustomer).toHaveBeenCalledWith("customer-2");
+    fireEvent.click(await screen.findByRole("button", { name: "Discard draft" }));
+    await waitFor(() => expect(onSelectCustomer).toHaveBeenCalledWith("customer-2"));
   });
 
   it("clears a conflict from a direct action once its target leaves the refreshed queue", async () => {
@@ -1087,13 +1089,14 @@ describe("CustomerGeocodeReviewPanel", () => {
   // document navigation, which fires this native prompt a moment later — one
   // confirm is enough for that one navigation.
   it("does not re-prompt the native beforeunload right after confirmDiscardDraft approves a navigation, but re-arms once that tick passes", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     vi.stubGlobal("fetch", vi.fn(() => response({ enabled: true, records: [record()], total: 1 })));
     render(<CustomerGeocodeReviewPanel />);
     fireEvent.click(await screen.findByRole("button", { name: /Address review queue/ }));
     fireEvent.click(screen.getByRole("button", { name: "Review location" }));
 
-    expect(confirmDiscardDraft()).toBe(true);
+    expect(await confirmDiscardDraft(async () => false)).toBe(false);
+    expect(dispatchBeforeUnload().defaultPrevented).toBe(true);
+    expect(await confirmDiscardDraft(async () => true)).toBe(true);
     const approvedEvent = dispatchBeforeUnload();
     expect(approvedEvent.defaultPrevented).toBe(false);
 

@@ -83,3 +83,43 @@ export function leadAppointmentDraft(lead, services) {
     notes: "",
   };
 }
+
+const person = (match = {}) => match.name || "(unnamed)";
+
+// Books the visit: `submit(choice)` sends the form, `confirm` asks. Returns the booking, or null when the answer was no.
+// An email match is no proof of who owns the account, so joining a customer and making a second one each need their own
+// yes. Every other refusal, a technician's "an admin must book it" included, goes to the caller as it is.
+export async function bookLeadAppointment(submit, confirm) {
+  const code = (error) => error?.code;
+  let refused;
+  try {
+    return await submit({});
+  } catch (error) {
+    if (!["EMAIL_MATCH_CONFIRM", "EMAIL_MATCH_AMBIGUOUS"].includes(code(error))) throw error;
+    refused = error;
+  }
+  let question = "Create a separate new customer for this lead instead?";
+  if (code(refused) === "EMAIL_MATCH_CONFIRM") {
+    const match = refused.match || {};
+    if (await confirm(
+      `This lead's email matches existing customer ${person(match)} (${match.emailMasked || "email hidden"}). Attach this booking as an additional property on their account?`,
+      { title: "Customer found", confirmLabel: "Attach to customer" },
+    )) return submit({ attachToAccountId: match.accountId });
+  } else {
+    const list = (refused.candidates || []).map((row) => `${person(row)} (${row.emailMasked || "email hidden"})`).join("\n");
+    question = `This lead's email matches customers in several accounts:\n${list}\n\nCreate a separate new customer instead? To attach to one of them, book from that customer's record.`;
+  }
+  if (!(await confirm(question, { title: "New customer", confirmLabel: "Create customer" }))) return null;
+  const separate = { attachToAccountId: null, createSeparateAccount: true };
+  try {
+    return await submit(separate);
+  } catch (error) {
+    if (code(error) !== "PHONE_MATCH_CONFIRM") throw error;
+    const match = error.match || {};
+    if (!(await confirm(
+      `A customer with this phone already exists (${person(match)}, ${match.phoneMasked || "phone hidden"}). Create a separate customer anyway?`,
+      { title: "Phone already on file", confirmLabel: "Create customer" },
+    ))) return null;
+    return submit({ ...separate, ignorePhoneMatch: true });
+  }
+}
