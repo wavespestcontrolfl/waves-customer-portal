@@ -196,7 +196,8 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     if (!blob || !blob.size) return;
     setState((p) => ({ ...p, error: '', retrying: true }));
     try {
-      const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, { method: 'POST', body: buildNoteClipForm(blob, durationSeconds), ...captureTelemetryOption(captureMeta) });
+      const form = buildNoteClipForm(blob, durationSeconds);
+      const data = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/dictation`, { method: 'POST', body: form, ...captureTelemetryOption(captureMeta) });
       if (!refs.current.mounted) return;
       setPendingClip(null);
       applyResponse(data);
