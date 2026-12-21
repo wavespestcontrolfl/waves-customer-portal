@@ -445,14 +445,19 @@ it.each([
   await waitFor(() => expect(rowIds(container)).toEqual(["v-5h"]));
 });
 
+// A call asks first in the shared confirm, whose yellow button says "Call".
+async function placeCall(container, id) {
+  fireEvent.click(within(rowOf(container, id)).getByRole("button", { name: /via Waves$/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Call" }));
+}
+
 it.each([
   ["desktop", 1440],
   ["mobile", 390],
 ])("(%s) a call placed from the list keeps its row until an outcome is tapped, even once the call connects", async (_label, width) => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   const { container } = renderPage(width, "?tab=estimates&view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: /via Waves$/ }));
+  await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
   // The answered call lands: a fresh read carries lastCalledAt after the last open, which alone takes a row off.
   listRows = ROWS.map((r) => (r.id === "v-5h" ? { ...r, lastCalledAt: new Date().toISOString() } : r));
@@ -469,10 +474,9 @@ it.each([
   ["desktop", 1440, "Follow Up"],
   ["mobile", 390, "Follow up"],
 ])("(%s) a follow-up text sent after a call from the list ends the hold: the row leaves", async (_label, width, name) => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   const { container } = renderPage(width, "?tab=estimates&view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: /via Waves$/ }));
+  await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
   fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name }));
   const box = await screen.findByRole("textbox");
@@ -488,10 +492,9 @@ it.each([
   ["desktop", 1440],
   ["mobile", 390],
 ])("(%s) a call placed from another list holds nothing: once it connects, the row is off Call today", async (_label, width) => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   const { container } = renderPage(width, "?tab=estimates");
   await screen.findByText("Five Hours");
-  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: /via Waves$/ }));
+  await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
   listRows = ROWS.map((r) => (r.id === "v-5h" ? { ...r, lastCalledAt: new Date().toISOString() } : r));
   act(() => routerProbe.navigate("/admin/pipeline?tab=estimates&view=call_today"));
@@ -507,10 +510,9 @@ it.each([
 ])("(%s) a held row leaves at the next minute's quiet re-read when the customer accepts during the call", async (_label, width) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { container } = renderPage(width, "?tab=estimates&view=call_today");
     await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-    fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: /via Waves$/ }));
+    await placeCall(container, "v-5h");
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
     listRows = ROWS.map((r) =>
       r.id === "v-5h" ? { ...r, status: "accepted", lastCalledAt: new Date().toISOString() } : r,
