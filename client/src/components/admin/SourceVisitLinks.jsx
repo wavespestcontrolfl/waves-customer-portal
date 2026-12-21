@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { formatETDateOnly } from "../../lib/timezone";
 import { Button } from "../ui";
 
-const linkClass = "flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring sm:min-h-0";
+const linkClass = "flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring";
 
 // The disclosures mount this reader only when opened. Each endpoint returns
 // record-linked visits and the invoices attached to those specific visits.

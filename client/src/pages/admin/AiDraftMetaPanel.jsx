@@ -177,7 +177,7 @@ export function AiDraftError({ error }) {
   return <ActionFeedback error className="mt-2">{error}</ActionFeedback>;
 }
 
-const CHIP_CLS = buttonStyles({ className: "no-underline" });
+const CHIP_CLS = buttonStyles({ density: "comfortable", className: "no-underline" });
 
 export function AiDraftActionChips({ actions, busy = false, onRunAction }) {
   const list = Array.isArray(actions) ? actions : [];

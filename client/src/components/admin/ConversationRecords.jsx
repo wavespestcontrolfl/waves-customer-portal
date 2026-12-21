@@ -53,7 +53,7 @@ function CheckScheduleDay() {
           onChange={(event) => setDate(event.target.validity.valid ? event.target.value : '')}
           className="u-focus-ring min-h-11 min-w-0 max-w-full rounded-[10px] border border-zinc-300 bg-white px-2 text-16 text-zinc-900" />
       </label>
-      {date && <a className={buttonStyles({ className: "mt-3 flex w-full gap-2 no-underline" })}
+      {date && <a className={buttonStyles({ density: "comfortable", className: "mt-3 flex w-full gap-2 no-underline" })}
         href={scheduleDayUrl(date)} target="_blank" rel="noopener noreferrer">
         Open {formatETDateOnly(date, { weekday: 'short', ...shortDate })} in Schedule
         <ExternalLink size={16} aria-hidden /><span className="sr-only">in a new tab</span>

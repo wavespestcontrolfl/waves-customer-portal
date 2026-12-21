@@ -347,7 +347,7 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
         <a href={p.visit_link} className="inline-block mt-1 text-14 font-medium text-zinc-900 underline">Open visit</a>
       )}
       {firstNameCustomerIds.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline sm:min-h-0">
+        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {firstNameCustomerIds.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
         </a>
       ))}
@@ -389,7 +389,7 @@ export function FamilyEvidence({ payload, openCustomerIds = null, canAttach = fa
         </div>
       ))}
       {ids.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline sm:min-h-0">
+        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {ids.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
         </a>
       ))}
@@ -397,7 +397,7 @@ export function FamilyEvidence({ payload, openCustomerIds = null, canAttach = fa
         {canAttach && (
           <label className="flex items-center gap-1.5 text-14 text-ink-secondary">
             Role
-            <select value={chosenRole} onChange={(e) => setRole(e.target.value)} className="h-11 rounded-md border-hairline border-zinc-200 bg-white px-2 text-16 text-zinc-900 md:h-9">
+            <select value={chosenRole} onChange={(e) => setRole(e.target.value)} className="h-11 rounded-md border-hairline border-zinc-200 bg-white px-2 text-16 text-zinc-900">
               {ATTACH_ROLE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
@@ -585,7 +585,7 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
         </div>
       ))}
       {ids.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline sm:min-h-0">
+        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {ids.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
         </a>
       ))}
@@ -784,7 +784,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.address_line1}
                 onChange={(e) => updateAddress(i, "address_line1", e.target.value)}
                 placeholder="Street address"
-                className="sm:col-span-3 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 md:h-9"
+                className="sm:col-span-3 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <input
                 type="text"
@@ -792,7 +792,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.address_line2}
                 onChange={(e) => updateAddress(i, "address_line2", e.target.value)}
                 placeholder="Unit / Apt (optional)"
-                className="sm:col-span-3 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 md:h-9"
+                className="sm:col-span-3 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <input
                 type="text"
@@ -800,7 +800,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.city}
                 onChange={(e) => updateAddress(i, "city", e.target.value)}
                 placeholder="City"
-                className="sm:col-span-2 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 md:h-9"
+                className="sm:col-span-2 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <input
                 type="text"
@@ -809,7 +809,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.state}
                 onChange={(e) => updateAddress(i, "state", e.target.value)}
                 placeholder="FL"
-                className="sm:col-span-1 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 md:h-9"
+                className="sm:col-span-1 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <input
                 type="text"
@@ -817,13 +817,13 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.zip}
                 onChange={(e) => updateAddress(i, "zip", e.target.value)}
                 placeholder="ZIP"
-                className="sm:col-span-1 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 md:h-9"
+                className="sm:col-span-1 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <select
                 aria-label={`Address ${i + 1} occupancy`}
                 value={addr.occupancy_type}
                 onChange={(e) => updateAddress(i, "occupancy_type", e.target.value)}
-                className="sm:col-span-2 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 md:h-9"
+                className="sm:col-span-2 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               >
                 {OCCUPANCY_OPTIONS.map((opt) => (
                   <option key={opt} value={opt}>{occupancyLabel(opt)}</option>
@@ -922,7 +922,7 @@ export function EmailConfirmForm({ itemId, payload, draft, onChange, onConfirm, 
             onFocus={() => onChange({ selected: "other" })}
             onChange={(e) => onChange({ selected: "other", typed: e.target.value })}
             placeholder="type the correct address"
-            className="h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 flex-1 min-w-0 md:h-9"
+            className="h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 flex-1 min-w-0"
           />
         </label>
       </div>
@@ -1717,7 +1717,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                               Dismiss
                             </Button>
                           )}
-                          {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ size: "sm" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
+                          {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "no-underline" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
                             isAdmin ? (
                               <Button
                                 size="sm"
