@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import {
   useCustomerSms,
   openEstimateMessages,
@@ -118,6 +119,7 @@ import {
   CalendarPlus,
   DollarSign,
   Pencil,
+  AlertTriangle,
 } from "lucide-react";
 const CreateAppointmentModal = lazyPanel(
   () => import("../../components/schedule/CreateAppointmentModal"),
@@ -236,7 +238,7 @@ function AwaitingApprovalFilterButton({ estimates, filter, setFilter, setPage })
       <Button
         type="button"
         size="sm"
-        variant="secondary" aria-pressed={active}
+        aria-pressed={active}
         onClick={() => {
           setFilter(active ? "all" : "awaiting_approval");
           setPage?.(1);
@@ -512,13 +514,13 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
     <div
       role="group"
       aria-label={`Call outcome for ${estimate.customerName || "customer"}`}
-      className={cn("flex md:flex-wrap items-center gap-1.5 u-mobile-slider", className)}
+      className={cn("u-scroll-strip flex items-center gap-1.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1", className)}
     >
       {CALL_OUTCOMES.map((o) => (
         <Button
           key={o.key}
           size="sm"
-          variant="secondary"
+          variant="primary"
           className="whitespace-nowrap"
           disabled={saving}
           onClick={(evt) => {
@@ -532,7 +534,7 @@ export function CallOutcomeButtons({ estimate, onPick, saving = false, className
       {onFollowUp && (
         <Button
           size="sm"
-          variant="secondary"
+          variant="primary"
           className="whitespace-nowrap"
           onClick={(evt) => {
             evt.stopPropagation();
@@ -852,7 +854,6 @@ function RowActionsMenu({ items, label = "More actions" }) {
     <>
       <Button
         type="button"
-        variant="secondary"
         onClick={(event) => {
           event.stopPropagation();
           setOpen(true);
@@ -892,20 +893,9 @@ function RowActionsMenu({ items, label = "More actions" }) {
                   }}
                   disabled={item.disabled}
                   title={item.title || undefined}
-                  className={cn(
-                    "h-auto min-h-11 w-full justify-start gap-3 px-3 py-2 text-left",
-                    item.variant === "danger" &&
-                      "text-alert-fg hover:bg-alert-bg",
-                  )}
+                  className="h-auto min-h-11 w-full justify-start gap-3 px-3 py-2 text-left"
                 >
-                  <span
-                    className={cn(
-                      "w-4 shrink-0",
-                      item.variant === "danger"
-                        ? "text-alert-fg"
-                        : "text-ink-tertiary",
-                    )}
-                  >
+                  <span className="w-4 shrink-0 text-ink-tertiary">
                     {item.icon || null}
                   </span>
                   <span className="flex-1">{item.label}</span>
@@ -1344,7 +1334,7 @@ function EstimatePricingAuditModal({
                   ? ` (${visibleLines.length} of ${audit.lines.length})`
                   : ""}
               </div>{" "}
-              <div className="flex md:flex-wrap gap-1.5 u-mobile-slider">
+              <div className="u-scroll-strip flex gap-1.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
                 {[
                   {
                     key: "all",
@@ -1362,7 +1352,7 @@ function EstimatePricingAuditModal({
                   <Button
                     key={item.key}
                     type="button"
-                    variant="secondary" aria-pressed={focus === item.key}
+                    aria-pressed={focus === item.key}
                     size="sm"
                     onClick={() => setFocus(item.key)}
                   >
@@ -1572,8 +1562,8 @@ function LawnOutlineQuickButton({ estimate, onClick }) {
   const viewed = outline?.viewCount > 0;
   const blocked = outline?.validationStatus === "blocked";
   const stale = outline?.stale;
-  const active =
-    clicked || viewed || ["sent", "viewed"].includes(outline?.status);
+  // Yellow like every action; a blocked or stale outline shows a warning sign instead of a red button.
+  const Icon = blocked || stale ? AlertTriangle : ClipboardList;
   const title = outline
     ? [
         stale &&
@@ -1592,18 +1582,20 @@ function LawnOutlineQuickButton({ estimate, onClick }) {
   return (
     <Button
       type="button"
-      variant={blocked || stale ? "danger" : active ? "primary" : "secondary"}
+      variant="primary"
       onClick={(event) => {
         event.stopPropagation();
         onClick?.(estimate);
       }}
       aria-label={
-        outline ? "Open lawn service outline" : "Generate lawn service outline"
+        outline
+          ? `Open lawn service outline${blocked || stale ? " (needs a look)" : ""}`
+          : "Generate lawn service outline"
       }
       title={title || "Open lawn service outline"}
       className="h-11 w-11 px-0 sm:h-9 sm:w-9"
     >
-      <ClipboardList size={16} strokeWidth={1.75} aria-hidden />
+      <Icon size={16} strokeWidth={1.75} aria-hidden />
     </Button>
   );
 }
@@ -1989,7 +1981,6 @@ function EstimateTableControls({
         label="Estimates"
         search={search}
         onSearchChange={onSearchChange}
-        searchPlaceholder="Search loaded estimates"
         onReset={onReset}
         canReset={canReset}
       >
@@ -2451,7 +2442,7 @@ function EstimatePipelineViewV2({
           Retry
         </Button>{" "}
         {filter !== "all" && (
-          <Button variant="secondary" onClick={() => setFilter("all")}>
+          <Button variant="ghost" onClick={() => setFilter("all")}>
             Show all estimates
           </Button>
         )}
@@ -2654,11 +2645,6 @@ function EstimatePipelineViewV2({
                         "ring-2 ring-zinc-500 ring-offset-2 ring-offset-white transition-shadow",
                     )}
                   >
-                    {e.isPriority && (
-                      <div className="absolute -top-px right-4 bg-alert-fg text-white text-ui-body uppercase tracking-label font-medium px-2 py-0.5 rounded-b-xs">
-                        Urgent
-                      </div>
-                    )}
                     <StatusBadgeV2 status={e.status} />
                     {/* Customer info */}
                     <div className="flex-1 min-w-[150px]">
@@ -2682,6 +2668,7 @@ function EstimatePipelineViewV2({
                             {e.customerName || "Unknown"}
                           </span>
                         )}
+                        {e.isPriority && <Badge tone="alert">Urgent</Badge>}
                         {source && (
                           <span
                             title={source.title}
@@ -2982,19 +2969,17 @@ function EstimatePipelineViewV2({
                      overflow menu. Secondary tools (toggles, audit, preview,
                      copy link, resend, archive, delete) live in the overflow
                      so the inline row stays scannable. */}
-                    <div className="flex items-center gap-1.5 w-full sm:w-auto">
+                    <div className="flex min-w-0 items-center gap-1.5 w-full sm:w-auto sm:max-w-full">
                       {" "}
                       <Button
                         type="button"
-                        variant={e.isPriority ? "danger" : "secondary"}
+                        aria-pressed={Boolean(e.isPriority)}
                         onClick={() => togglePriority(e)}
                         disabled={isEstimateTogglePending(e.id, "isPriority")}
                         title={
                           e.isPriority ? "Remove priority" : "Flag as urgent"
                         }
-                        aria-label={
-                          e.isPriority ? "Remove priority" : "Flag as urgent"
-                        }
+                        aria-label="Urgent"
                         className={cn(
                           "h-11 w-11 shrink-0 px-0 sm:h-9 sm:w-9",
                           isEstimateTogglePending(e.id, "isPriority") &&
@@ -3004,7 +2989,7 @@ function EstimatePipelineViewV2({
                         {" "}
                         <Flag size={16} strokeWidth={1.75} aria-hidden />{" "}
                       </Button>{" "}
-                      <div className="grid grid-cols-2 sm:flex sm:flex-none gap-1.5 flex-1 sm:flex-none">
+                      <div className="u-scroll-strip flex min-w-0 gap-1.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
                         {(e.status === "draft" || e.status === "send_failed") &&
                           canSend && (
                           <Button
@@ -3025,7 +3010,7 @@ function EstimatePipelineViewV2({
                         {!e.archivedAt && e.status === "draft" && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="ghost"
                             className="w-full sm:w-auto whitespace-nowrap"
                             disabled={actionLocks.isBusy(`delete:${e.id}`)}
                             onClick={() => deleteDraftDesktop(e)}
@@ -3068,7 +3053,7 @@ function EstimatePipelineViewV2({
                           !isOpenPlanStartQuote(e) && (
                             <Button
                               size="sm"
-                              variant="secondary"
+                              variant="primary"
                               className="w-full sm:w-auto whitespace-nowrap"
                               onClick={() => setScheduleEstimate(e)}
                             >
@@ -3084,7 +3069,7 @@ function EstimatePipelineViewV2({
                         {canMarkEstimateWon(e) && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="primary"
                             disabled={actionLocks.isBusy(`mark-accepted:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => markEstimateAccepted(e)}
@@ -3096,7 +3081,7 @@ function EstimatePipelineViewV2({
                         {canMarkEstimateAnnualPrepay(e) && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="primary"
                             disabled={actionLocks.isBusy(`annual-prepay:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => markEstimateAnnualPrepayAccepted(e)}
@@ -3125,7 +3110,7 @@ function EstimatePipelineViewV2({
                             {e.bookingLinkEligible === true && (
                               <Button
                                 size="sm"
-                                variant="secondary"
+                                variant="primary"
                                 className="w-full sm:w-auto whitespace-nowrap"
                                 onClick={() => sendBookingLink(e)}
                                 disabled={!e.customerPhone}
@@ -3144,7 +3129,7 @@ function EstimatePipelineViewV2({
                         {e.archivedAt && (
                           <Button
                             size="sm"
-                            variant="secondary"
+                            variant="primary"
                             disabled={actionLocks.isBusy(`unarchive:${e.id}`)}
                             className="w-full sm:w-auto whitespace-nowrap"
                             onClick={() => unarchiveEstimate(e)}
@@ -3365,7 +3350,6 @@ function EstimatePipelineViewV2({
                               key: "delete",
                               label: "Delete draft",
                               icon: <Trash2 size={16} strokeWidth={1.75} />,
-                              variant: "danger",
                               disabled: actionLocks.isBusy(`delete:${e.id}`),
                               onClick: () => deleteDraftDesktop(e),
                             },
@@ -3568,7 +3552,6 @@ function MobileChipSheet({ label, value, options, onChange, title }) {
     <>
       <Button
         type="button"
-        variant="secondary"
         onClick={() => setOpen(true)}
         aria-haspopup="dialog"
         aria-expanded={open}
@@ -3604,7 +3587,7 @@ function MobileChipSheet({ label, value, options, onChange, title }) {
                 <Button
                   key={option.key}
                   type="button"
-                  variant={isActive ? "secondary" : "ghost"}
+                  aria-pressed={isActive}
                   onClick={() => {
                     onChange(option.key);
                     setOpen(false);
@@ -3778,7 +3761,7 @@ function MobileApprovalActions({ filter, estimate, onFollowUp }) {
     <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
       {showAge && <span className="text-14 text-ink-secondary">Sent {timeAgo(estimate.sentAt)}</span>}
       {canFollowUp && (
-        <Button type="button" variant="secondary" className="min-h-11" onClick={() => onFollowUp(estimate)}>
+        <Button type="button" variant="primary" className="min-h-11" onClick={() => onFollowUp(estimate)}>
           Follow up
         </Button>
       )}
@@ -3853,9 +3836,9 @@ export function MobileEstimateRow({
               variant="ghost"
               onClick={openPanel}
               aria-label={`Open ${customerName} customer estimate history`}
-              className="h-auto max-w-full justify-start truncate p-0 text-left"
+              className="h-auto max-w-full !justify-start p-0 text-left"
             >
-              {customerName}
+              <span className="min-w-0 truncate">{customerName}</span>
             </Button>
           ) : (
             <span
@@ -4213,7 +4196,6 @@ export function MobileEstimateRow({
               key: "delete",
               label: "Delete draft",
               icon: <Trash2 size={16} strokeWidth={1.75} />,
-              variant: "danger",
               onClick: () => onDeleteDraft?.(estimate),
             },
           ]}
@@ -4243,7 +4225,7 @@ export function MobileEstimateRow({
               <Button
                 type="button"
                 size="sm"
-                variant="secondary"
+                variant="ghost"
                 className="flex-1 whitespace-nowrap"
                 onClick={(evt) => {
                   evt.stopPropagation();
@@ -4646,7 +4628,7 @@ function EstimatesMobileListView({
           options={filterOptions.map((option) => ({ value: option.key, label: option.label }))}
           onChange={setFilter}
         />
-        <div className="mt-3 flex items-center gap-2 md:flex-wrap u-mobile-slider">
+        <div className="mt-3 grid grid-cols-2 gap-2">
           {" "}
           <MobileChipSheet
             label="Date"

@@ -261,4 +261,30 @@ describe("Unified Knowledge interactions", () => {
     fireEvent.change(screen.getByRole("combobox", { name: "Article collection" }), { target: { value: "ops-rules" } });
     expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
   });
+
+  it("formats selected article Markdown without trapping content inside a 400px scroll box", async () => {
+    const markdownEntry = {
+      ...ENTRY,
+      content: [
+        "## Overview",
+        "Check **`ITEM-1`** and *verify logs*.",
+        "- Primary step",
+        "  - Nested detail",
+        "",
+        "| Phase | Step |",
+        "|---|---|",
+        "| Day 1 | Inspect<br>Document |",
+      ].join("\n"),
+    };
+    adminFetch.mockResolvedValue({ entries: [markdownEntry], total: 1 });
+    const { container } = surface(<BrowseTab showFeedback={vi.fn()} onRefresh={vi.fn()} isMobile={false} canEdit />);
+    fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
+
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(container.querySelector("strong code")).toHaveTextContent("ITEM-1");
+    expect(container.querySelector("em")).toHaveTextContent("verify logs");
+    expect(container.querySelector("li > ul > li")).toHaveTextContent("Nested detail");
+    expect(container.querySelector("table tbody td:nth-child(2) br")).toBeInTheDocument();
+    expect(container.querySelector(".max-h-\\[400px\\]")).toBeNull();
+  });
 });

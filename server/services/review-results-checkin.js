@@ -71,7 +71,6 @@ function buildOnetimeCheckinPlan(visit = {}, { anchorAt = null } = {}) {
   return [
     { day: 3, channel: 'sms', templateKey, sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
     { day: 5, channel: 'sms', templateKey: OUTREACH.DAY0_ASK_TEMPLATE_KEY, sendHourET: CHECKIN_SEND_HOUR_ET, ...(anchor ? { anchorAt: anchor } : {}) },
-    { day: 8, channel: 'email', templateKey: 'final_nudge', ...(anchor ? { anchorAt: anchor } : {}) },
   ];
 }
 
@@ -171,21 +170,12 @@ function checkinPlanBypassed({ resolved, customerRequested, customOverride, askC
   return !resolved?.plan || Boolean(customerRequested) || Boolean(customOverride) || hasCustomComposerOverride(askContext);
 }
 
-async function customerCannotReceiveSmsCheckin(db, customerId) {
-  const customer = await db('customers').where({ id: customerId }).first('phone', 'email').catch(() => null);
-  const prefs = await db('notification_prefs').where({ customer_id: customerId }).first('sms_enabled', 'email_enabled', 'review_request_channel').catch(() => null);
-  const smsUnavailable = (customer && !customer.phone) || prefs?.sms_enabled === false || prefs?.review_request_channel === 'email';
-  const emailAvailable = Boolean(customer?.email) && prefs?.email_enabled !== false;
-  return Boolean(smsUnavailable && emailAvailable);
-}
-
 async function applyResultsCheckinPlan(opts) {
   const args = opts || {};
   const env = args.env || process.env;
   const onetimeOn = isOnetimeCheckinLive(env);
   const recurringPestOn = isRecurringPestCheckinLive(env);
   if ((!onetimeOn && !recurringPestOn) || checkinPlanBypassed(args)) return args.resolved;
-  if (await customerCannotReceiveSmsCheckin(args.db, args.customerId)) return args.resolved;
 
   const visit = await loadVisitForCheckin(args.db, args);
   const anchorAt = args.completedAt || visit?.scheduled_date || null;

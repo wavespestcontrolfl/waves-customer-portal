@@ -16,6 +16,7 @@ const VALID_UUID = '11111111-2222-3333-4444-555555555555';
 beforeEach(() => {
   mockToDataURL.mockReset();
   mockToDataURL.mockResolvedValue('data:image/png;base64,MOCKQR');
+  window.scrollTo = vi.fn();
 });
 
 afterEach(() => {
@@ -100,5 +101,33 @@ describe('TechWalkupQrDrawer', () => {
     });
     expect(writeText).toHaveBeenCalledWith(buildWalkupQrUrl(VALID_UUID));
     expect(screen.getByRole('button', { name: 'Copied' })).toBeInTheDocument();
+  });
+
+  it('hides Hand phone to customer when walk-up setup is disabled', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ enabled: false }),
+    }));
+
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+
+    await waitFor(() => expect(fetch).toHaveBeenCalledWith(
+      expect.stringContaining('/tech/walkup-estimates/setup'),
+      expect.any(Object),
+    ));
+    expect(screen.queryByRole('button', { name: 'Hand phone to customer' })).not.toBeInTheDocument();
+  });
+
+  it('shows Hand phone to customer when setup is enabled and opens hand-phone form', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ enabled: true, consentVersion: 'walkup_device_v1' }),
+    }));
+
+    render(<TechWalkupQrDrawer open onClose={() => {}} staffProfile={{ id: VALID_UUID, name: 'Jordan Lee' }} />);
+
+    const handBtn = await screen.findByRole('button', { name: 'Hand phone to customer' });
+    fireEvent.click(handBtn);
+    expect(screen.getByRole('dialog', { name: 'Get your quote' })).toBeInTheDocument();
   });
 });

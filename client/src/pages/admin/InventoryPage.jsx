@@ -2670,7 +2670,7 @@ function RestockActionCell({
   const busy = receivingId === request.id;
   return (
     <TD>
-      <div className="grid grid-cols-2 gap-2 md:min-w-[260px]">
+      <div className="grid grid-cols-2 gap-2 min-[1101px]:min-w-max">
         <Field label="Amount received">
           <Input
             type="number"
@@ -2685,20 +2685,21 @@ function RestockActionCell({
         <Field label="Unit received">
           <UnitSelect value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""} onChange={(e) => setDraft({ unit: e.target.value })} disabled={busy} />
         </Field>
-        <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")} className={canMarkOrdered ? "" : "col-span-full"}>
-          Receive
-        </Button>
-        {canMarkOrdered && (
-          <Button variant="primary" disabled={busy} onClick={() => runAction(request, "mark_ordered")}>Mark Ordered</Button>
-        )}
-        <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")} className={cancelHere ? "" : "col-span-full"}>
-          Close, already counted
-        </Button>
-        {cancelHere ? (
-          <Button variant="ghost" disabled={busy} onClick={() => askThenEnd(request, "cancel")}>Cancel</Button>
-        ) : (
-          <VendorCancelControls request={request} late={lateOrderReceive} busy={busy} onVendorCancel={onVendorCancel} />
-        )}
+        {/* Buttons never stack (owner 2026-12-20): the three or four share one row that swipes when it is
+            too narrow. In the desktop table the cell is as wide as the row (min-w-max above). */}
+        <div className="col-span-full -m-1 flex gap-2 p-1 u-scroll-strip [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+          <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")}>Receive</Button>
+          {canMarkOrdered && (
+            <Button variant="primary" disabled={busy} onClick={() => runAction(request, "mark_ordered")}>Mark Ordered</Button>
+          )}
+          <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")}>Close, already counted</Button>
+          {cancelHere ? (
+            <Button variant="ghost" disabled={busy} onClick={() => askThenEnd(request, "cancel")}>Cancel</Button>
+          ) : request.order.id && (
+            <Button variant="primary" disabled={busy} onClick={() => onVendorCancel(request)}>Record vendor cancellation</Button>
+          )}
+        </div>
+        {!cancelHere && <OrderOutNote late={lateOrderReceive} />}
       </div>
     </TD>
   );
@@ -2708,20 +2709,13 @@ function RestockActionCell({
 // received by hand) cannot be cancelled: the stock may be on its way. The
 // office receives it, or records the cancellation once the vendor has
 // cancelled it (VendorCancellationDialog; the server checks the same rules).
-function VendorCancelControls({ request, late, busy, onVendorCancel }) {
+function OrderOutNote({ late }) {
   return (
-    <>
-      {request.order.id && (
-        <Button variant="primary" className="col-span-full" disabled={busy} onClick={() => onVendorCancel(request)}>
-          Record vendor cancellation
-        </Button>
-      )}
-      <span className="col-span-full text-ink-secondary text-ui-body">
-        {late
-          ? "Late auto-order — receive it, or record a vendor cancellation."
-          : "Order out — receive it when it arrives, or record a vendor cancellation."}
-      </span>
-    </>
+    <span className="col-span-full text-ink-secondary text-ui-body">
+      {late
+        ? "Late auto-order — receive it, or record a vendor cancellation."
+        : "Order out — receive it when it arrives, or record a vendor cancellation."}
+    </span>
   );
 }
 
@@ -2856,14 +2850,11 @@ function AutoReorderEditor({
         lines={autoForm.perCompletionServiceLines}
         onChange={(lines) => setAutoForm((f) => ({ ...f, perCompletionServiceLines: lines }))}
       />
-      <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">
-        {autoSaving ? "Saving…" : "Save auto-reorder"}
-      </Button>
-      {isStickerMule && (
-        <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>
-          Open Sticker Mule limits
-        </Button>
-      )}
+      {/* Two buttons split the width (owner 2026-12-20); a lone Save fills it. */}
+      <div className={isStickerMule ? "grid grid-cols-2 gap-2 md:flex" : undefined}>
+        {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
+        <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">{autoSaving ? "Saving…" : "Save auto-reorder"}</Button>
+      </div>
     </DetailSection>
   );
 }

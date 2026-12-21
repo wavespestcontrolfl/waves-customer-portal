@@ -15,6 +15,7 @@ const { fertilizerJurisdictionId, resolveAddressCounty } = require('../config/ad
 const { CITY_TO_LOCATION } = require('../config/locations');
 const { normalizeProposal, isProposalAuthoredByEditor } = require('./estimate-proposal');
 const { NORTH_PORT_FERTILIZER_SETBACKS } = require('./lawn-fertilizer-safety');
+const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TEMPLATE_VERSION = 'mvp-1';
@@ -1004,8 +1005,9 @@ const V13_DETAIL_COPY = Object.freeze({
 // the tile, so the tile carries `until` and the page hides it after that day.
 const WATERING_ORDER = Object.freeze({ jurisdictions: Object.freeze(['manatee_county_fl', 'sarasota_county_fl', 'north_port_fl']), until: '2027-03-31' });
 
-// The one-day watering-order tile, or null outside those rule areas or after the order ends.
+// The one-day watering-order tile, or null when unrestricted mode is active, outside those rule areas, or after the order ends.
 function v13WateringOrderTile(jurisdictionId, now) {
+  if (currentRestrictionPolicy(now)?.unrestricted === true) return null;
   const orderLive = WATERING_ORDER.jurisdictions.includes(jurisdictionId) && etDateString(now) <= WATERING_ORDER.until;
   return orderLive ? { ...V13_DETAIL_COPY.wateringOrderTile, until: WATERING_ORDER.until } : null;
 }
@@ -1372,6 +1374,7 @@ module.exports = {
   // Shared with the Tree & Shrub, Pest Control and Mosquito outlines (tree-shrub-, pest- and mosquito-service-outline.js).
   V13_COPY,
   WATERING_ORDER,
+  v13WateringOrderTile,
   activeIngredientText,
   loadActiveCatalogRows,
   addressSummary,

@@ -38,6 +38,11 @@ const {
 // estimate-public shapeFromV1) can hold the customer-visible discounted price
 // at the floor without re-deriving cadence math from constants.
 const { pestProgramFloorPerVisit, pestProgramFloorAnnual } = require('./discount-engine');
+const { deriveModifiers } = require('./modifiers');
+const {
+  sanitizePricerOptions, sanitizePreSlabOptions, sanitizeTrenchingCall, resolveWireMeshMultipliers,
+  allowedPricerKnobs, allowedPricerFlag, allowedPricerValue, allowedBedBugSubcontractCost,
+} = require('./operator-price-adjustments');
 // One-time lawn for new quotes (one lawn price lane): code constants, read once here so no Settings sync or restore reaches them.
 const ONE_TIME_LAWN_NEW_RULE = ONE_TIME.lawn.newRule;
 
@@ -1596,14 +1601,14 @@ function pestVisitCostModel({ roachType = 'none', frequency = 'quarterly', visit
 }
 
 function pricePestControl(property, options = {}) {
+  options = sanitizePricerOptions('pest', options, property, deriveModifiers);
   const {
-    frequency: requestedFrequencyInput = 'quarterly',
+    frequency: requestedFrequencyInput = 'quarterly', roachType: requestedRoachTypeInput = 'none',
     // v2 cadence curve is the live default (owner directive 2026-07-23:
     // monthly at 0.70 underpriced the visit — cost only drops ~5 on-site
     // minutes at monthly cadence). Pass 'v1' explicitly to reprice legacy
     // estimates under the old curve.
     pricingVersion: requestedPricingVersionInput = 'v2',
-    roachType: requestedRoachTypeInput = 'none',
     modifiers = {},
   } = options;
 
@@ -1902,13 +1907,12 @@ function germanRoachCleanoutCostModel(visits, price) {
 }
 
 function pricePestInitialRoach(property, options = {}) {
+  options = sanitizePricerOptions('initialRoach', options);
   const {
     roachType: requestedRoachTypeInput = 'none',
     severity: requestedSeverityInput,
     severitySource,
-    standalone = false,
-    autoFiredFromRecurringPest = false,
-    source,
+    standalone = false, autoFiredFromRecurringPest = false, source,
     priceOverride,
     // Public keyed package (catalog cockroach_control): the treatment count
     // the customer was promised and the verified catalog identity ride the
@@ -2239,6 +2243,7 @@ function oneTimeLawnPlateauMonthly(lawnSqFt, track, schedule = liveLawnMarketSch
 // caller option is ignored; otherwise the caller options override the live
 // config exactly as before.
 function lawnCostFloorTuning(visits, property, options) {
+  options = sanitizePricerOptions('lawn', options);
   if (options.costPlusBasis) return costPlusFloorTuning(options.costPlusBasis, visits, property);
   const num = (v, fallback) => (Number.isFinite(Number(v)) ? Math.max(0, Number(v)) : fallback);
   const routeDensity = String(options.routeDensity || property.routeDensity || LAWN_PRICING_V2.defaultRouteDensity)
@@ -2354,6 +2359,7 @@ function calcLawnAnnualCostFloor(lawnSqFt, track, visits, property = {}, options
 // silently pricing off the market table (same posture as the Bermuda knob
 // error); persistence rethrows failClosed errors rather than CLIENT_FALLBACK.
 function lawnPriceBasis(options) {
+  options = sanitizePricerOptions('lawn', options);
   const on = options.costPlusList === true;
   if (!on) return { costPlusBasis: null, costPlusKnobs: null, marketSchedule: liveLawnMarketSchedule() };
   const { basis, error } = resolveLawnCostPlusBasis(options.costPlusListBasis);
@@ -2379,10 +2385,9 @@ function lawnMarketTrack(track, options) {
 }
 
 function priceLawnCare(property, options = {}) {
+  options = sanitizePricerOptions('lawn', options);
   const {
-    track = 'st_augustine',
-    tier = 'enhanced',
-    lawnFreq,
+    track = 'st_augustine', tier = 'enhanced', lawnFreq,
     // Cost-floor pricing DISARMED by default (owner ruling 2026-07-17:
     // "forget all floors" — the market table prices every quote; the floor
     // math still runs for margin REPORTING: minimumCollectedAnnualPrice and
@@ -3104,7 +3109,7 @@ function priceTreeShrub(property, options = {}) {
     // A replayed quote keeps the density→count table it was sent with
     // (stamped pricingKnobs.treeDensityCounts; the 2026-10-21 audit moved the
     // live table from 3/6/10 to 2/4/6 — Codex #6398 r2).
-    const densityCount = treeShrubDensityCountsFor(options.knobs)[treeDensity];
+    const densityCount = treeShrubDensityCountsFor(allowedPricerKnobs(options))[treeDensity];
     if (densityCount !== undefined && densityCount > 0) {
       treeCount = densityCount;
       treeCountSource = 'density_estimate';
@@ -3132,7 +3137,7 @@ function priceTreeShrub(property, options = {}) {
   // input-level override an admin flip would re-price an ALREADY-SENT quote
   // and then lock/bill the new amount. Same input-first replay mechanism the
   // lawn/pest floor state uses (estimate-public#savedFloorReplayOverrides).
-  const knobs = (options.knobs && typeof options.knobs === 'object') ? options.knobs : {};
+  const knobs = allowedPricerKnobs(options) || {};
   const knobNumber = treeShrubKnobNumber;
   const { recommendedTier, recommendationReasons } = evaluateTreeShrubTierRecommendation(recommendationInput, knobs);
   const requestedTier = options.tier || recommendedTier;
@@ -3547,7 +3552,7 @@ function priceCommercialLawn(property = {}, options = {}) {
   // replays only (savedFloorReplayOverrides): an outstanding tokenized
   // estimate quoted at the minimum must keep its quoted price.
   const minApplied = computedAnnual < cfg.minAnnual;
-  const annual = roundMoney(options.floorsArmed === true ? Math.max(cfg.minAnnual, computedAnnual) : computedAnnual);
+  const annual = roundMoney(allowedPricerFlag(options, 'floorsArmed') ? Math.max(cfg.minAnnual, computedAnnual) : computedAnnual);
   const monthly = roundMoney(annual / 12);
   const perApp = roundMoney(annual / visits);
   const margin = annual > 0 ? roundRatio((annual - floor.annualCost) / annual) : 0;
@@ -4304,7 +4309,7 @@ function priceCommercialTreeShrub(property = {}, options = {}) {
   // demote an outstanding tokenized quote to a manual-quote block.
   // Only the explicit path can surface zero here (the resolver routes
   // estimated/lot-based zeros to the lot-density estimate).
-  if (bedArea === 0 && !estimated && options.floorsArmed !== true) {
+  if (bedArea === 0 && !estimated && !allowedPricerFlag(options, 'floorsArmed')) {
     return commercialPestFamilyManualLine({
       service: 'commercial_tree_shrub',
       name: 'Commercial Tree & Shrub',
@@ -4378,7 +4383,7 @@ function priceCommercialTreeShrub(property = {}, options = {}) {
   // clamp for new pricing; options.floorsArmed re-arms it for saved-estimate
   // replays only (savedFloorReplayOverrides — quoted prices must not drift).
   const minApplied = computedAnnual < cfg.minAnnual;
-  const annual = roundMoney(options.floorsArmed === true ? Math.max(cfg.minAnnual, computedAnnual) : computedAnnual);
+  const annual = roundMoney(allowedPricerFlag(options, 'floorsArmed') ? Math.max(cfg.minAnnual, computedAnnual) : computedAnnual);
   const monthly = roundMoney(annual / 12);
   const perApp = roundMoney(annual / visits);
   const margin = annual > 0 ? roundRatio((annual - annualCost) / annual) : 0;
@@ -4863,10 +4868,8 @@ function resolvePalmPricingV2Mode(treatmentType, options) {
 }
 
 function pricePalmInjection(property, options) {
-  if (!options || typeof options !== 'object' || Array.isArray(options)) {
-    throw new Error('Palm injection options are required');
-  }
-
+  if (!options || typeof options !== 'object' || Array.isArray(options)) throw new Error('Palm injection options are required');
+  options = sanitizePricerOptions('palm', options);
   const { treatmentType, customPricePerPalm } = options;
   const treatment = resolvePalmTreatment(treatmentType, options.legacyComboReplay === true);
   const palmPricingV2 = resolvePalmPricingV2Mode(treatmentType, options);
@@ -5193,11 +5196,9 @@ function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, add
 
 function priceMosquito(property, options = {}) {
   const {
-    tier = null,
+    tier = null, stationCount = 0, dunkCount = 0,
     modifiers = {},
-    stationCount = 0,
-    dunkCount = 0,
-  } = options;
+  } = sanitizePricerOptions('mosquito', options, property, deriveModifiers);
 
   property = property || {};
   const areaResolution = resolveMosquitoTreatableArea(property);
@@ -5512,7 +5513,7 @@ const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key
 function resolveMistingChoice(options) {
   const M = MOSQUITO_MISTING;
   const reasons = [];
-  const stamped = isPlainObject(options.knobs) ? options.knobs : null;
+  const stamped = allowedPricerKnobs(options);
   // An invalid explicit choice records its reason and falls back to the STAMPED normalized choice on a replay (the tier or
   // solution the sent quote was actually priced as), and to the live default only on a fresh quote (Codex #6503 r11).
   const stampedTier = stamped && hasOwn(M.tiers, String(stamped.tier ?? '').toLowerCase()) ? String(stamped.tier).toLowerCase() : null;
@@ -5726,7 +5727,7 @@ function buildMistingPricedResult(base, basis, reasons) {
 function priceMosquitoMisting(property, options = {}) {
   const choice = resolveMistingChoice(options);
   const { reasons } = choice;
-  const basis = resolveMistingBasis(choice, options.knobs);
+  const basis = resolveMistingBasis(choice, allowedPricerKnobs(options));
   const { nozzles, oversize: nozzlesOversize } = resolveMistingNozzles(options.nozzles, basis, reasons);
   const { risers, oversize: risersOversize } = resolveMistingRisers(options.risers, basis, reasons);
   const refillsPerYear = resolveMistingRefills(options.refillsPerYear, basis, reasons);
@@ -6049,7 +6050,7 @@ function priceTermiteBait(property, options = {}) {
     // Anything unrecognized falls back to 'own' — the long-standing behavior.
     ownership: requestedOwnership = 'own',
     modifiers = {},
-  } = options;
+  } = sanitizePricerOptions('termiteBait', options, property, deriveModifiers);
   const ownership = String(requestedOwnership).toLowerCase() === 'rent' ? 'rent' : 'own';
 
   property = property || {};
@@ -6514,7 +6515,7 @@ function priceTrapOnlyRetainer(options = {}) {
   const extraCallbackPrice = extraCallbackCount * cfg.extraCallbackRate;
   const annualPrepaid = billing === 'annual';
   const attachedToCompletedTrappingJob = !!options.attachedToCompletedTrappingJob || !!options.activeTrappingClosedAt;
-  const waiveSetupFee = annualPrepaid || attachedToCompletedTrappingJob || !!options.waiveSetupFee;
+  const waiveSetupFee = annualPrepaid || attachedToCompletedTrappingJob || allowedPricerFlag(options, 'waiveSetupFee');
   const setupFee = waiveSetupFee ? 0 : cfg.setupFee;
   const retainerPrice = annualPrepaid ? plan.annualPrice : plan.monthlyPrice;
   const finalPrice = retainerPrice + setupFee + extraCallbackPrice;
@@ -6598,9 +6599,7 @@ function priceRodentWireMesh(options = {}) {
   const measuredOrEstimated = options.measuredOrEstimated === 'measured' ? 'measured' : 'estimated';
   const meshBase = meshLinearFeet * substrate.ratePerLinearFoot;
   const basePrice = Math.max(meshBase, substrate.minimum);
-  const storyMult = options.storyMultiplier || options.storyMult || 1;
-  const roofMult = options.roofMultiplier || options.roofMult || 1;
-  const constructionMult = options.constructionMultiplier || options.constructionMult || 1;
+  const { storyMult, roofMult, constructionMult } = resolveWireMeshMultipliers(options);
   const adjusted = Math.max(substrate.minimum, Math.round(basePrice * storyMult * roofMult * constructionMult));
   const warnings = [];
   const requiresFieldVerification = measuredOrEstimated === 'estimated' && (
@@ -7800,19 +7799,12 @@ function trenchingRenewalMeta(cfg, replay, warrantyQuoteRequired) {
 }
 
 function priceTrenching(property = {}, options = {}, replay, renewalReplay) {
+  [options, replay, renewalReplay] = sanitizeTrenchingCall(options, replay, renewalReplay);
   const measurements = resolveTrenchingMeasurements(property || {}, options || {});
   const cfg = SPECIALTY.trenching;
   const hasExplicitTrenchingOptions = [
-    'productKey',
-    'applicationRate',
-    'trenchDepthFt',
-    'concreteVolumePadPct',
-    'warrantyTier',
-    'labelConfirmed',
-    'customProductCost',
-    'customProductOzPerFinishedGallon',
-    'customContainerOz',
-    'customPriceOverride',
+    'productKey', 'applicationRate', 'trenchDepthFt', 'concreteVolumePadPct', 'warrantyTier',
+    'labelConfirmed', 'customProductCost', 'customProductOzPerFinishedGallon', 'customContainerOz', 'customPriceOverride',
   ].some((key) => hasValue(options[key])) || hasValue(options.measurements);
   const legacyTrenchingPayload = !hasExplicitTrenchingOptions;
   const explicitProductPayload = hasValue(options.productKey);
@@ -8132,7 +8124,7 @@ function normalizeBoraCareEnum(raw, allowed, fallback, warningCode, warnings, ma
 }
 
 function normalizeBoraCareAtticV2Options(options = {}) {
-  const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const k = allowedPricerKnobs(options);
   const warnings = [];
   const manualReviewReasons = [];
   const treatmentType = normalizeBoraCareEnum(
@@ -8167,7 +8159,7 @@ function boraCareRenewalOffer(knobs) {
 }
 
 function resolveBoraCareBasis(options) {
-  const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const k = allowedPricerKnobs(options);
   const pick = (key, live, allowZero = false) => {
     const v = k ? Number(k[key]) : NaN;
     return Number.isFinite(v) && (allowZero ? v >= 0 : v > 0) ? v : live;
@@ -8280,7 +8272,7 @@ function computeBoraCareV2Metrics({ atticSqFt, surfaceSqFt, totalSqFt, surfaceOn
 }
 
 function finalizeBoraCarePrice(options, { atticSqFt, surfaceSqFt, surfaceOnly, basis, rawPrice }) {
-  const k = options && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const k = allowedPricerKnobs(options);
   const pinned = k ? Number(k.pinnedPrice) : NaN;
   const hasScope = k && (k.pinnedAtticSqFt !== undefined || k.pinnedSurfaceSqFt !== undefined);
   if (Number.isFinite(pinned) && pinned > 0 && hasScope) {
@@ -8465,6 +8457,7 @@ function resolvePreSlabExtendedWarrantyPrice(selected, sqFt, cfg, largeCfg, preS
 }
 
 function computePreSlabLargeFloors(slabSqFt, largeCfg, preSlabLargeRules, options, volumeDiscountMultiplier) {
+  options = sanitizePricerOptions('preSlab', options);
   if (!preSlabLargeRules || slabSqFt <= largeCfg.thresholdSqFt) {
     return { beforeVolume: 0, afterVolume: 0 };
   }
@@ -8486,9 +8479,7 @@ function resolvePreSlabLargeRulesMeta(options, measurement, largeCfg) {
 }
 
 function pricePreSlabTermiticide(input, options = {}) {
-  if (options && typeof options !== 'object') {
-    options = { volumeDiscount: options };
-  }
+  options = sanitizePreSlabOptions(options);
 
   const cfg = SPECIALTY.preSlabTermiticide;
   const productResolution = normalizePreSlabTermiticideProduct(options.productKey, {
@@ -8916,7 +8907,7 @@ function buildStandaloneFireAntLine(area, options, catalogServiceKey, addonCfg) 
       warnings: ['Treatable yard sq ft is required for Fire Ant Yard Treatment.'],
     };
   }
-  const legacyPriceReplay = Number(options.legacyPriceReplay);
+  const legacyPriceReplay = Number(allowedPricerValue(options, 'legacyPriceReplay'));
   if (Number.isFinite(legacyPriceReplay) && legacyPriceReplay > 0 && area <= 20000) {
     return replayLegacyStandaloneFireAntRow(area, legacyPriceReplay, addonCfg, catalogServiceKey, options.history);
   }
@@ -8925,12 +8916,12 @@ function buildStandaloneFireAntLine(area, options, catalogServiceKey, addonCfg) 
     areaSqFt: area,
     visitContext,
     history: options.history,
-    pricingKnobs: options.pricingKnobs,
+    pricingKnobs: allowedPricerKnobs(options, 'pricingKnobs'),
     [BYPASS_AREA_ADDON_GATE]: true,
   });
   if (line.requiresCustomQuote) {
     const overMaxTier = line.customQuoteReason === 'area_addon_area_above_largest_tier';
-    const tiers = areaAddOnKnobsFor('fire_ant_yard', options.pricingKnobs).tiers;
+    const tiers = areaAddOnKnobsFor('fire_ant_yard', allowedPricerKnobs(options, 'pricingKnobs')).tiers;
     const maxTier = Array.isArray(tiers) && tiers.length ? tiers[tiers.length - 1] : 20000;
     return {
       ...line,
@@ -9231,7 +9222,7 @@ function normalizeBedBugOptions(property = {}, options) {
     }
   }
 
-  const subcontractCostValue = options.subcontractCost ?? options.bedbugSubcontractCost;
+  const subcontractCostValue = allowedBedBugSubcontractCost(options);
   let subcontractCost;
   if (quoteRequiredReason) {
     if (method !== 'CHEMICAL' && equipment === 'SUBCONTRACT' && subcontractCostValue !== null && subcontractCostValue !== undefined && subcontractCostValue !== '') {
@@ -9827,7 +9818,7 @@ function priceBedBugTreatment(property, options) {
   }
 
   let result;
-  const legacySubcontractFloor = options.legacyBedBugSubcontractFloor === true;
+  const legacySubcontractFloor = allowedPricerFlag(options, 'legacyBedBugSubcontractFloor');
   if (normalized.method === 'CHEMICAL') result = resolveChemicalPrice(normalized, { legacyRoomRate: options.legacySpecialty1126 === true });
   else if (normalized.method === 'HEAT') result = resolveHeatPrice(property, normalized, { legacySubcontractFloor });
   else result = resolveHybridPrice(property, normalized, { legacySubcontractFloor });
@@ -10644,8 +10635,8 @@ function priceDethatching(lawnSqFt, options = {}) {
   const rawCost = laborCostVal + materialCost + equipmentCost;
   const basePrice = Math.max(cfg.floor, Math.round(rawCost / cfg.marginDivisor));
   const calculatedPrice = Math.round(basePrice + cleanupPriceAdder);
-  const managerApproved = optionBooleanTrue(options.managerApproved);
-  const managerApprovalOverrideReason = normalizeDethatchingManagerApprovalReason(options.managerApprovalReason);
+  const managerApproved = optionBooleanTrue(allowedPricerValue(options, 'managerApproved'));
+  const managerApprovalOverrideReason = normalizeDethatchingManagerApprovalReason(allowedPricerValue(options, 'managerApprovalReason'));
   const requiresManagerApproval = !!(cfg.manualReview?.stAugustineRequiresApproval && grass.isStAugustine);
   const warnings = uniqueList([
     cleanupChoice.warning,
@@ -10821,7 +10812,7 @@ function normalizeAreaAddOnInput(addOnKey, options = {}) {
   }
   const cfg = AREA_ADDONS.items[addOnKey];
   // The tiers this line is judged against: the live row, or the ones a stored estimate was priced with (replay).
-  const tiers = areaAddOnKnobsFor(addOnKey, options.pricingKnobs).tiers;
+  const tiers = areaAddOnKnobsFor(addOnKey, allowedPricerKnobs(options, 'pricingKnobs')).tiers;
   // Not silently priced as one: a caller asking for several applications
   // would be quoted a single visit.
   if (options.applications !== undefined) {
@@ -10874,7 +10865,7 @@ function isTurfPricingV2UnblockedAddOn(addOnKey, pricingKnobs = null) {
 }
 
 function priceAreaAddOn(addOnKey, options = {}) {
-  if ((!options || !options[BYPASS_AREA_ADDON_GATE]) && !isTurfPricingV2UnblockedAddOn(addOnKey, options?.pricingKnobs)) {
+  if ((!options || !options[BYPASS_AREA_ADDON_GATE]) && !isTurfPricingV2UnblockedAddOn(addOnKey, allowedPricerKnobs(options, 'pricingKnobs'))) {
     assertAreaAddOnsEnabled();
   }
   const {
@@ -10934,7 +10925,7 @@ function priceAreaAddOn(addOnKey, options = {}) {
 
   // The knobs this price is made of: the live pricing_config row, or, on a replay of a stored estimate, the ones it was
   // priced with. Stamped on the line (pricingKnobs) so a later edit never re-prices a sent quote.
-  const knobs = areaAddOnKnobsFor(addOnKey, options.pricingKnobs);
+  const knobs = areaAddOnKnobsFor(addOnKey, allowedPricerKnobs(options, 'pricingKnobs'));
   const tierK = (tierSqFt || 0) / 1000;
   const materialCost = tierK * knobs.materialPer1000;
   const onSiteMin = knobs.setupMin + knobs.minPer1000 * tierK;
@@ -11155,7 +11146,7 @@ function resolvePluggingV2Knobs(cfg, stored) {
 function pricePluggingV2(lawnSqFt, spacing, options, cfg) {
   assertEnum(spacing, [12], 'pluggingSpacing');
   const { urgency = 'ROUTINE', afterHours = false } = options;
-  const knobs = resolvePluggingV2Knobs(cfg, options.pluggingPricingKnobs);
+  const knobs = resolvePluggingV2Knobs(cfg, allowedPricerKnobs(options, 'pluggingPricingKnobs'));
   const totalPlugs = Math.ceil(lawnSqFt * 1.0);
   const trays = Math.ceil(totalPlugs / knobs.plugsPerTray);
   const maxSqFt = knobs.maxAutoQuoteTrays * knobs.plugsPerTray;
@@ -11301,7 +11292,7 @@ function resolveOneTimeFoamFloor(k, cfg, cadence) {
 function resolveFoamBasis(options = {}, cadence = null) {
   const cfg = SPECIALTY.foamDrill;
   const rec = SPECIALTY.foamDrillRecurring;
-  const k = options?.knobs && typeof options.knobs === 'object' && !Array.isArray(options.knobs) ? options.knobs : null;
+  const k = allowedPricerKnobs(options);
   const marginRaw = k ? Number(k.marginDivisor) : NaN;
   const basis = {
     canCost: foamKnobNum(k, 'canCost', cfg.canCost),
@@ -11645,6 +11636,7 @@ function priceStingingInsect(options = {}) {
 //   approvedTotalForWaiver:    waive if total approved work exceeds $995
 //   urgency / afterHours:      passed to applyUrgency
 function isExclusionInspectionWaived(options, workSubtotal, ins) {
+  options = sanitizePricerOptions('exclusion', options);
   if (options.waiveInspection || options.hasServiceOptIn) return true;
   if (options.exclusionPricingV2 === true && options.sealScope === 'whole_home' && options.sameDayWholeHomeEligible === true) return true;
   if (Number(options.approvedTotalForWaiver || 0) >= ins.waiveIfApprovedTotalOver) return true;
@@ -11653,11 +11645,9 @@ function isExclusionInspectionWaived(options, workSubtotal, ins) {
 }
 
 function priceExclusion(options = {}) {
+  options = sanitizePricerOptions('exclusion', options);
   const {
-    simple = 0,
-    moderate = 0,
-    advanced = 0,
-    specialty = 0,
+    simple = 0, moderate = 0, advanced = 0, specialty = 0,
     specialtyCustomTotal = 0,   // caller-supplied custom amount when specialty > 0
     homeSqFt = 2000,
     stories = 1,
@@ -11733,6 +11723,7 @@ function priceExclusion(options = {}) {
 // and includes the 1-year re-entry guarantee in the price. The gate (GATE_EXCLUSION_WHOLE_HOME)
 // is decided once, in the estimate engine (wholeHomeSealInputs); the pricer only prices the pick.
 function wholeHomeSealTerms(options = {}) {
+  options = sanitizePricerOptions('exclusion', options);
   if (options.sealScope !== 'whole_home') return null;
   const sized = Number(options.homeSqFt) > 0;
   const sqFt = sized ? Number(options.homeSqFt) : 2000;
@@ -11791,6 +11782,7 @@ function wholeHomeGuaranteeFields(wholeHome, equivalentExclusionPoints, totalLin
 // pricer only prices the pick. A saved estimate's quote-time rates (frozen*) beat the live constants, field by field.
 const TILE_ROOF_STYLES = ['flat_tile', 'barrel_tile'];
 function roofStyleTerms(options, cfg) {
+  options = sanitizePricerOptions('exclusion', options);
   const style = options.roofStyle;
   if (!style) return null;
   const positive = (value, fallback) => (Number(value) > 0 ? Number(value) : fallback);
@@ -12316,7 +12308,7 @@ function calculateFoamPrice(config = {}) {
     cansEstimated,
     isAddOnToLiquid = false,
     accessType = 'accessible',
-  } = config;
+  } = sanitizePricerOptions('foam', config);
   const FOAM_COST_PER_CAN = 30.00;
   const cans = cansEstimated || Math.max(1, Math.ceil(applicationPoints / 10));
   const materialCost = cans * FOAM_COST_PER_CAN;

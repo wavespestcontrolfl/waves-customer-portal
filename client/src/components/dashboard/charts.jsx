@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Dashboard charts. Colours come from the theme variables in chartPrimitives:
 // green = revenue and healthy, blue = main data, amber = soft warning, red = failing only.
 
@@ -8,6 +9,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  PolarAngleAxis,
   RadialBar,
   RadialBarChart,
   ResponsiveContainer,
@@ -15,7 +17,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Badge, Button, Card, CardBody, Field, Select, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from '../ui';
+import { Badge, Button, Card, CardBody, Field, Select, Table, TBody, TD, TH, THead, TR, Tab, TabList, Tabs, UiSurface, cn } from '../ui';
 import {
   CHART_INK,
   CHART_GRID,
@@ -25,7 +27,6 @@ import {
   CHART_PRIMARY,
   CHART_SUCCESS,
   CHART_WARN,
-  CHART_SERIES,
   CHART_TICK_STYLE,
   CHART_TOOLTIP_STYLE,
   fmtMoney,
@@ -37,6 +38,7 @@ import {
   EmptyState,
   Sparkline,
 } from './chartPrimitives';
+import useIsMobile from '../../hooks/useIsMobile';
 
 export {
   CHART_INK,
@@ -177,14 +179,14 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
 // ─── One line over time ───────────────────────────────────────────
 
 // `data` rows carry a `label` for the axis. A null point breaks the line instead of drawing a false zero.
-export function TrendLine({ data, dataKey, label, format, color = CHART_PRIMARY, height = 160, domain }) {
+export function TrendLine({ data, dataKey, label, format, tickFormat = format, color = CHART_PRIMARY, height = 160, domain }) {
   return (
     <div role="img" aria-label={label} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={RESPONSIVE_INITIAL_DIMENSION}>
         <LineChart data={data} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
           <XAxis dataKey="label" tick={CHART_TICK_STYLE} tickLine={false} tickMargin={8} axisLine={{ stroke: CHART_GRID }} interval="equidistantPreserveStart" />
-          <YAxis tick={CHART_TICK_STYLE} tickFormatter={format} tickLine={false} axisLine={false} width={60} domain={domain} />
+          <YAxis tick={CHART_TICK_STYLE} tickFormatter={tickFormat} tickLine={false} axisLine={false} width={60} domain={domain} />
           <Tooltip contentStyle={CHART_TOOLTIP_STYLE} formatter={(v) => [v == null ? 'none' : format(v), label]} />
           <Line
             type="monotone"
@@ -216,7 +218,7 @@ export function ReviewTrendChart({ trend = [], height = 240 }) {
     avgRating: t.avgRating ?? null,
   }));
   return (
-    <div style={{ height }}>
+    <div role="img" aria-label="Reviews by month" style={{ height }}>
       <ResponsiveContainer
         width="100%"
         height="100%"
@@ -233,12 +235,13 @@ export function ReviewTrendChart({ trend = [], height = 240 }) {
           <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
           <XAxis
             dataKey="month"
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
+            tick={CHART_TICK_STYLE}
             tickLine={false}
+            tickMargin={8}
             axisLine={{ stroke: CHART_GRID }}
           />
           <YAxis
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
+            tick={CHART_TICK_STYLE}
             allowDecimals={false}
             tickLine={false}
             axisLine={false}
@@ -431,8 +434,8 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
   const data = [{ name: 'Completed', value: pct, fill: CHART_SUCCESS }];
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(8rem,auto)] gap-4 items-center">
-      <div style={{ height: 180 }}>
+    <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-2">
+      <div role="img" aria-label={total === 0 ? "No visits scheduled today" : `${pct}% of today's visits completed`} style={{ height: 180 }}>
         <ResponsiveContainer
           width="100%"
           height="100%"
@@ -444,8 +447,9 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
             outerRadius="100%"
             data={data}
             startAngle={90}
-            endAngle={90 - (pct / 100) * 360}
+            endAngle={-270}
           >
+            <PolarAngleAxis type="number" domain={[0, 100]} tick={false} axisLine={false} />
             <RadialBar
               dataKey="value"
               background={{ fill: CHART_GRID }}
@@ -456,8 +460,8 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
               x="50%" y="50%"
               textAnchor="middle"
               dominantBaseline="middle"
-              fill="#18181B"
-              style={{ fontSize: 28, fontWeight: 500, letterSpacing: '-0.02em' }}
+              fill={CHART_INK}
+              style={{ fontSize: 28, fontWeight: 500 }}
             >
               {total === 0 ? '—' : `${pct}%`}
             </text>
@@ -607,163 +611,76 @@ export function CaptureGauge({ captureRate, wonCount = 0, lostCount = 0 }) {
   );
 }
 
-// ─── MRR trend (line + customer-count bars) ───────────────────────
-
-// `trend` is an array of { month, mrr, customer_count }.
-export function MrrTrendChart({ trend = [], height = 220 }) {
-  if (!trend.length) return <EmptyState>No MRR history yet</EmptyState>;
-  return (
-    <div style={{ height }}>
-      <ResponsiveContainer
-        width="100%"
-        height="100%"
-        minWidth={0}
-        initialDimension={RESPONSIVE_INITIAL_DIMENSION}
-      >
-        <LineChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
-          <XAxis dataKey="month" tick={{ fill: CHART_TICK, fontSize: 14 }} tickLine={false} axisLine={{ stroke: CHART_GRID }} />
-          <YAxis
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
-            tickFormatter={fmtMoneyCompact}
-            tickLine={false}
-            axisLine={false}
-            width={56}
-          />
-          <Tooltip
-            contentStyle={CHART_TOOLTIP_STYLE}
-            formatter={(v, name) => name === 'mrr' ? [fmtMoney(v), 'MRR'] : [v, 'Customers']}
-          />
-          <Line
-            type="monotone"
-            dataKey="mrr"
-            stroke={CHART_SUCCESS}
-            strokeWidth={1.75}
-            dot={{ r: 2, fill: CHART_SUCCESS, strokeWidth: 0 }}
-            activeDot={{ r: 4 }}
-            isAnimationActive={false}
-          />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-// ─── Lead source attribution (horizontal bars) ────────────────────
-
-// `bySource` is an array of { source, count, mrr_added }, ranked by count.
-export function LeadSourceBars({ bySource = [], maxRows = 8 }) {
-  if (!bySource.length) return <EmptyState>No new customers acquired this period</EmptyState>;
-  const top = bySource.slice(0, maxRows);
-  const max = Math.max(...top.map(r => r.count), 1);
-  return (
-    <ul className="space-y-2">
-      {top.map((r) => (
-        <li key={r.source}>
-          <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-            <span className="text-zinc-900 truncate pr-2">{r.source}</span>
-            <span className="u-nums">
-              <span className="font-medium">{r.count}</span>
-              <span className="text-ink-tertiary ml-2">{fmtMoneyCompact(r.mrr_added)} MRR</span>
-            </span>
-          </div>
-          <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-            <div className="h-full" style={{ width: `${(r.count / max) * 100}%`, background: CHART_PRIMARY }} />
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 // ─── Retention cohort grid ────────────────────────────────────────
 
-// Signup-cohort retention heatmap. Rows = the month a customer converted,
-// columns = whole months since signup (M0 = signup month = 100% base), cell =
-// % of that cohort still a live customer. Monochrome zinc heat (darker = higher
-// retention); the % is always printed so small differences in the high range
-// stay legible. Future cells (a cohort hasn't aged that far yet) are blank.
+// Rows are the month customers joined, columns the whole months since (M0 = the month itself), cells the share still
+// active, darker for more. A phone shows four milestone months, so the grid never scrolls sideways inside the page.
+function cohortColumns(maxOffset, isMobile) {
+  const all = Array.from({ length: maxOffset + 1 }, (_, m) => m);
+  if (!isMobile) return all;
+  const milestones = [Math.min(1, maxOffset), 3, 6, maxOffset];
+  return all.filter((m) => milestones.includes(m));
+}
+
+// Stays under half strength, so the theme's own text colour is readable on every cell. Revenue kept can pass 100%.
+const cohortFill = (pct) => `color-mix(in srgb, ${CHART_PRIMARY} ${Math.round(Math.max(0, Math.min(pct, 100)) * 0.45)}%, transparent)`;
+
+const COHORT_WEIGHTS = [
+  ['retention', 'Customers'],
+  ['retentionMrr', 'Net MRR'],
+];
+
 export function RetentionCohortGrid({ cohorts = [], maxOffset = 0 }) {
-  // Toggle between headcount retention (% of customers still active) and
-  // MRR-weighted retention (% of the cohort's recurring revenue still active).
-  const [weight, setWeight] = useState("customers");
+  const isMobile = useIsMobile();
+  const [weight, setWeight] = useState('retention');
   if (!cohorts.length) return <EmptyState>Not enough customer history yet</EmptyState>;
-  const mrrAvailable = cohorts.some(
-    (c) => Array.isArray(c.retentionMrr) && c.retentionMrr.some((v) => v != null),
-  );
-  const byMrr = weight === "mrr" && mrrAvailable;
-  const cols = Array.from({ length: maxOffset + 1 }, (_, i) => i);
-  // Zinc-900 wash whose opacity tracks retention; text flips to white once the
-  // wash is dark enough to keep contrast readable. Net MRR retention can exceed
-  // 100% (expansion), so the fill is capped — the number still shows the real value.
-  const cellStyle = (pct) => {
-    const fill = Math.min(Math.max(pct, 0), 100) / 100;
-    return {
-      backgroundColor: `rgba(24, 24, 27, ${0.06 + fill * 0.84})`,
-      color: pct >= 45 ? "#fff" : "#3f3f46",
-    };
-  };
+  const hasRevenue = cohorts.some((c) => c.retentionMrr?.some((v) => v != null));
+  const shown = hasRevenue ? weight : 'retention'; // a refresh can come back without revenue
+  const cols = cohortColumns(maxOffset, isMobile);
+  const cellTitle = (c, m, pct) => (shown === 'retentionMrr'
+    ? `${c.label} · month ${m}: ${pct}% net revenue retention vs ${fmtMoney(c.baseMrr)} at signup`
+    : `${c.label} · month ${m}: ${pct}% of ${c.size} retained`);
   return (
-    <UiSurface density="comfortable">
-      {mrrAvailable && (
-        // The explanation wraps under the switch on a narrow phone; the
-        // switch itself never shrinks, so both labels stay whole.
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
-          <div className="inline-flex shrink-0 border-hairline border-zinc-300 rounded-sm overflow-hidden">
-            {[["customers", "Customers"], ["mrr", "Net MRR"]].map(([k, lbl]) => (
-              <Button
-                key={k}
-                type="button"
-                onClick={() => setWeight(k)}
-                variant={weight === k ? "primary" : "secondary"}
-                className="px-3"
-              >
-                {lbl}
-              </Button>
-            ))}
-          </div>
-          <span className="text-ui-caption text-ink-secondary">
-            {byMrr ? "net revenue retained — >100% = expansion" : "share of customers retained"}
-          </span>
-        </div>
+    <UiSurface className="text-14 text-ink-secondary">
+      {hasRevenue && (
+        <Tabs value={weight} onValueChange={setWeight} variant="section" className="mb-3">
+          <TabList scrollable aria-label="Retention of">
+            {COHORT_WEIGHTS.map(([key, label]) => <Tab key={key} value={key}>{label}</Tab>)}
+          </TabList>
+        </Tabs>
       )}
-      <div className="overflow-x-auto">
-        <div className="min-w-max">
-          <div className="flex items-center gap-1 mb-1">
-            <div className="ui-label w-20 shrink-0 text-ink-secondary">Cohort</div>
-            <div className="ui-label w-12 shrink-0 text-right text-ink-secondary">N</div>
-            {cols.map((m) => (
-              <div key={m} className="ui-label w-12 shrink-0 text-center text-ink-secondary">{`M${m}`}</div>
-            ))}
-          </div>
-          {cohorts.map((c) => {
-            const series = byMrr ? c.retentionMrr : c.retention;
-            return (
-              <div key={c.month} className="flex items-center gap-1 mb-1">
-                <div className="w-20 shrink-0 truncate text-ui-caption text-ink-secondary">{c.label}</div>
-                <div className="w-12 shrink-0 text-right u-nums text-ui-caption text-ink-secondary">{fmtInt(c.size)}</div>
-                {cols.map((m) => {
-                  const pct = series?.[m];
-                  if (pct == null) return <div key={m} className="h-11 w-12 shrink-0" />;
-                  const title = byMrr
-                    ? `${c.label} · month ${m}: ${pct}% net revenue retention vs ${fmtMoney(c.baseMrr)} at signup${pct > 100 ? ' (expansion)' : ''}`
-                    : `${c.label} · month ${m}: ${pct}% of ${c.size} retained`;
-                  return (
-                    <div
-                      key={m}
-                      className="flex h-11 w-12 shrink-0 items-center justify-center rounded-xs text-ui-caption u-nums"
-                      style={cellStyle(pct)}
-                      title={title}
-                    >
-                      {Math.round(pct)}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      {shown === 'retentionMrr' && <div className="mb-3">Net revenue retained. Over 100% = expansion.</div>}
+      <table aria-label="Retention by month joined" className="-mx-1 w-[calc(100%+8px)] table-fixed border-separate border-spacing-1">
+        <thead>
+          <tr>
+            <th scope="col" className="w-16 p-0 text-left font-medium">Joined</th>
+            <th scope="col" className="w-8 p-0 text-right font-medium">N</th>
+            {cols.map((m) => <th key={m} scope="col" className="p-0 text-center font-medium">{`M${m}`}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {cohorts.map((c) => (
+            <tr key={c.month}>
+              <th scope="row" className="whitespace-nowrap p-0 text-left font-normal">{c.label}</th>
+              <td className="p-0 text-right u-nums">{fmtInt(c.size)}</td>
+              {cols.map((m) => {
+                const pct = c[shown]?.[m];
+                if (pct == null) return <td key={m} className="p-0" />;
+                return (
+                  <td
+                    key={m}
+                    className="h-9 rounded-[6px] p-0 text-center u-nums text-zinc-900"
+                    style={{ background: cohortFill(pct) }}
+                    title={cellTitle(c, m, pct)}
+                  >
+                    {Math.round(pct)}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </UiSurface>
   );
 }

@@ -86,7 +86,6 @@ it("unlinked inbound thread surfaces deterministic suggestion and links via 1-ta
 
 it("unlinking reconciles older retained messages so stale householdContact never resurrects", async () => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
-  vi.stubGlobal("confirm", vi.fn(() => true));
   const hc = {
     customerId: CUST_ID, customerName: "Alex Rivera", contactName: "Jordan Rivera",
     slotKind: "service_contact", slotRole: "family_member", autoLinked: false,
@@ -124,7 +123,14 @@ it("unlinking reconciles older retained messages so stale householdContact never
   render(<SmsTab active />, { wrapper: MemoryRouter });
   fireEvent.click(await screen.findByText("Newest message today"));
   expect(await screen.findByText(/Household contact on Alex Rivera's account/)).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("button", { name: /^Unlink$/ }));
+  const unlink = screen.getByRole("button", { name: /^Unlink$/ });
+  fireEvent.click(unlink);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(calls.some((c) => c.body?.action === "unlink")).toBe(false);
+  fireEvent.click(unlink);
+  const question = screen.getByRole("dialog", { name: "Confirmation" });
+  const { within } = await import("@testing-library/react");
+  fireEvent.click(within(question).getByRole("button", { name: "Unlink" }));
   await vi.waitFor(() => expect(screen.queryByText(/Household contact on Alex Rivera's account/)).not.toBeInTheDocument());
   expect(screen.getByRole("button", { name: /Mark spam/ })).toBeInTheDocument();
   expect(calls.some((c) => c.path.endsWith("/household-link") && c.body?.action === "unlink")).toBe(true);

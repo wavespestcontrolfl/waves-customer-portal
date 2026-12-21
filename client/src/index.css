@@ -497,6 +497,25 @@ html.admin-app [style*="overflow-x: auto"]:has(> table) {
   -webkit-overflow-scrolling: touch;
 }
 
+/* ui/Table marks a wrapper that does scroll with role="region". One that fits
+   gets no shadow: its covers hid a card's rounded corners and left a faint line
+   at both ends above the list. This also beats the dark twin in admin-dark.css. */
+html.admin-app .u-focus-ring.overflow-x-auto:not([role="region"]):has(> table) {
+  background: none;
+}
+
+/* A wrapper that does scroll keeps its shadow. Directly in a card (no padding
+   between them) it reaches the card's round corners, and its square covers
+   painted over them: it takes the card's corners at the ends it touches. */
+html.admin-app .ui-card > .u-focus-ring.overflow-x-auto[role="region"]:has(> table):first-child {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+html.admin-app .ui-card > .u-focus-ring.overflow-x-auto[role="region"]:has(> table):last-child {
+  border-bottom-left-radius: inherit;
+  border-bottom-right-radius: inherit;
+}
+
 /* Tailwind preflight is intentionally disabled, so native form controls keep
    the browser's content-box default. Inside the admin that can make a
    width:100% field overflow once its padding and border are added. Keep the

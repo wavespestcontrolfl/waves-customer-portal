@@ -13,7 +13,7 @@ afterEach(cleanup);
 it('hides a confirmed empty backlog but shows its failed refresh and retries', () => {
   const onRetry = vi.fn();
   const { rerender } = render(<StaleVisitsCard data={{ visits: [] }} />);
-  expect(screen.queryByText('Stale visits')).not.toBeInTheDocument();
+  expect(screen.queryByText('Overdue visits')).not.toBeInTheDocument();
   rerender(<StaleVisitsCard data={{ visits: [] }} error={new Error('offline')} onRetry={onRetry} />);
   expect(screen.getByRole('alert')).toHaveTextContent('could not be refreshed');
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
@@ -24,6 +24,29 @@ it('keeps previously loaded visit links visible alongside the failure', () => {
   expect(screen.getByRole('link')).toHaveTextContent('Fixture account');
   expect(screen.getByRole('alert')).toHaveTextContent('Showing last loaded data');
 });
+const visit = (id, name, scheduledDate, invoiceStatus = null) => ({ id, href: '/admin/dispatch', customer: { name }, metadata: { serviceType: 'Pest', scheduledDate, status: 'pending', invoiceStatus } });
+
+it('finds a visit by the date the row shows', () => {
+  const visits = [visit('a', 'Fixture One', '2026-12-12'), visit('b', 'Fixture Two', '2026-11-03')];
+  render(<MemoryRouter><StaleVisitsCard data={{ total: 2, visits }} query="dec 12" /></MemoryRouter>);
+  expect(screen.getByText('Fixture One')).toBeInTheDocument();
+  expect(screen.queryByText('Fixture Two')).not.toBeInTheDocument();
+});
+
+it('keeps a failed money check in view when the search matches nothing', () => {
+  render(<StaleVisitsCard data={{ visits: [], hasMore: false, ambiguousChargesError: 'Stuck card charges could not be loaded.' }} query="nobody" />);
+  expect(screen.getByRole('alert')).toHaveTextContent('Stuck card charges could not be loaded.');
+});
+
+it('still says that invoice badges are missing after a later page loads them', async () => {
+  adminFetch.mockReset();
+  adminFetch.mockResolvedValueOnce({ total: 2, sort: 'newest', hasMore: false, invoiceStatusUnavailable: false, visits: [visit('b', 'Fixture Two', '2026-11-03', 'none')] });
+  render(<MemoryRouter><StaleVisitsCard data={{ total: 2, sort: 'newest', hasMore: true, invoiceStatusUnavailable: true, visits: [visit('a', 'Fixture One', '2026-12-12')] }} /></MemoryRouter>);
+  fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+  await screen.findByText('Fixture Two');
+  expect(screen.getByText('Invoice status badges could not be loaded right now.')).toBeInTheDocument();
+});
+
 it('distinguishes initial loading from failed initial load', () => {
   const { rerender } = render(<StaleVisitsCard data={null} pending />);
   expect(screen.getByText('Loading overdue visits…')).toBeInTheDocument();
@@ -34,7 +57,7 @@ it('distinguishes initial loading from failed initial load', () => {
 
 it('keeps an unrequested feed hidden until loading or failure is reported', () => {
   render(<StaleVisitsCard data={null} />);
-  expect(screen.queryByText('Stale visits')).not.toBeInTheDocument();
+  expect(screen.queryByText('Overdue visits')).not.toBeInTheDocument();
 });
 
 it('shows newest-first footer and highlights visits inside the 7-day review-ask window', () => {
@@ -127,7 +150,7 @@ it('renders invoice status badge, Load more pagination button, and EOD unbilled/
       />
     </MemoryRouter>,
   );
-  expect(screen.getByText('invoice draft')).toBeInTheDocument();
+  expect(screen.getByText(/Dec 12 · on site · 3d overdue · invoice draft/)).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Load more' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Oldest first' })).toBeInTheDocument();
   expect(screen.getByText(/Completed self-pay stops without an invoice/)).toBeInTheDocument();
@@ -201,5 +224,5 @@ it('refetches active sort and loaded range on dashboard refresh and clears resol
 
   // Parent dashboard refreshes with empty backlog: card hides cleanly
   rerender(<MemoryRouter><StaleVisitsCard data={{ total: 0, visits: [] }} /></MemoryRouter>);
-  await waitFor(() => expect(screen.queryByText('Stale visits')).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByText('Overdue visits')).not.toBeInTheDocument());
 });

@@ -177,3 +177,21 @@ it("clears previous template settings and disables writes while switching templa
   expect(screen.getByRole("button", { name: "New draft" })).toBeDisabled();
   expect(fetchMock.mock.calls.some(([u, o]) => String(u).includes("/tpl_b") && o?.method === "PUT")).toBe(false);
 });
+
+it("deletes only the named email template after explicit confirmation", async () => {
+  const template = { id: "sample", template_key: "welcome", name: "Welcome", mode: "service", status: "draft" };
+  const deleted = [];
+  vi.stubGlobal("fetch", vi.fn(async (url, { method } = {}) => {
+    if (method === "DELETE") deleted.push(String(url));
+    return { ok: true, json: async () => ({ templates: deleted.length ? [] : [template], template, groups: [], versions: [] }) };
+  }));
+  render(<EmailTemplatesPanelV2 />);
+  const remove = await screen.findByRole("button", { name: "Delete Welcome" });
+  fireEvent.click(remove);
+  expect(screen.getByRole("dialog", { name: "Confirmation" })).toHaveTextContent("Welcome");
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel" })); });
+  expect(deleted).toEqual([]);
+  fireEvent.click(remove);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Delete template" })); });
+  expect(deleted).toEqual([expect.stringMatching(/\/admin\/email-templates\/welcome$/)]);
+});

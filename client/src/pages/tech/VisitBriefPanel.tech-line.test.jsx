@@ -45,11 +45,11 @@ describe('VisitBriefPanel — own tech line', () => {
 
   it('with a line: Call confirms, then asks the server to bridge; a refusal shows inline', async () => {
     const request = vi.fn(async () => { throw new Error('Voice calling is disabled'); });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<VisitBriefPanel stop={stop} detail={detail} techLine={LINE} request={request} />);
     expect(screen.queryByRole('link', { name: /Call/ })).not.toBeInTheDocument();
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Call/ })); });
-    expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining('Pat Sample'));
+    fireEvent.click(screen.getByRole('button', { name: /Call/ }));
+    expect(await screen.findByText(/Ring your phone, then connect you to Pat Sample/)).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Call now' })); });
     expect(request).toHaveBeenCalledWith('/tech/line/call', { method: 'POST', body: JSON.stringify({ scheduledServiceId: SERVICE.id }) });
     expect(await screen.findByRole('alert')).toHaveTextContent('Voice calling is disabled');
   });
@@ -88,9 +88,9 @@ describe('VisitBriefPanel — own tech line', () => {
     vi.useFakeTimers();
     const request = vi.fn(async () => ({ success: true }));
     const onBusyChange = vi.fn();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<VisitBriefPanel stop={stop} detail={detail} techLine={LINE} request={request} onBusyChange={onBusyChange} />);
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Call/ })); });
+    fireEvent.click(screen.getByRole('button', { name: /Call/ }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Call now' })); });
     expect(screen.getByRole('button', { name: /Calling…/ })).toBeDisabled();
     expect(onBusyChange).toHaveBeenLastCalledWith(true);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Calling…/ })); });
@@ -137,11 +137,11 @@ describe('VisitBriefPanel — own tech line', () => {
     expect(onBusyChange).toHaveBeenLastCalledWith(false);
   });
 
-  it('a declined confirm never calls the server', () => {
+  it('a declined confirm never calls the server', async () => {
     const request = vi.fn();
-    vi.spyOn(window, 'confirm').mockReturnValue(false);
     render(<VisitBriefPanel stop={stop} detail={detail} techLine={LINE} request={request} />);
     fireEvent.click(screen.getByRole('button', { name: /Call/ }));
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Cancel' })); });
     expect(request).not.toHaveBeenCalled();
   });
 });

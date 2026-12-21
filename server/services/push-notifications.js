@@ -102,6 +102,18 @@ function androidChannelDisabled(sub, notification) {
   return disabled.includes(fcm.channelIdForNotification(notification));
 }
 
+function milestoneDeviceReady(sub, opts) {
+  if (sub.customer_id != null || sub.role !== 'technician') return false;
+  if (sub.platform === 'ios') return Boolean(sub.device_token && staffAppRouteArgs(sub).length
+    && opts.permittedDevices?.has(String(sub.id)) && apns.status().configured);
+  if (opts.pushOnly || sub.platform === 'android' || !webpush || !vapidConfigured) return false;
+  try {
+    const { endpoint, keys } = JSON.parse(sub.subscription_data);
+    return new URL(endpoint).protocol === 'https:' && Buffer.from(keys.auth, 'base64url').length === 16
+      && Buffer.from(keys.p256dh, 'base64url').equals(require('node:crypto').ECDH.convertKey(keys.p256dh, 'prime256v1', 'base64url'));
+  } catch { return false; }
+}
+
 async function sendSubscription(sub, notification, options) {
   // iOS (Capacitor) subscriptions deliver via APNs, not web-push. Routing here
   // keeps every caller (sendToCustomer / sendToAdmins / sendToAdminUsers)
@@ -439,32 +451,33 @@ class PushNotificationService {
   // fetch (fcm.js shouldContinue), which can take most of a send window. A
   // false answer skips that device and every later one — the tech's lock
   // screen should end on the newer change's own push, not this one.
-  async sendToAdminUsers(adminUserIds, notificationForUser, {
-    beforeDispatch = null, beforeHandoff = null, deliveredSubscriptionIds = null, onDelivered = null,
-  } = {}) {
+  async sendToAdminUsers(adminUserIds, notificationForUser, opts = {}) {
+    const { beforeDispatch, beforeHandoff, deliveredSubscriptionIds, onDelivered } = opts;
     const ids = [...new Set((adminUserIds || []).filter(Boolean))];
     if (ids.length === 0) return summarize([], 0);
-    const subs = await staffMfaPushFilter(db('push_subscriptions as ps')
+    const registered = await staffMfaPushFilter(db('push_subscriptions as ps')
       .join('technicians as t', 'ps.admin_user_id', 't.id')
       .whereIn('ps.admin_user_id', ids)
       .where({ 'ps.active': true, 't.active': true })
       .whereRaw('ps.staff_token_version = t.auth_token_version')
       .whereIn('t.role', ['admin', 'technician']))
       .select('ps.*');
+    // Milestones reserve a daily slot at handoff, only for a usable transport.
+    const subs = opts.staffMilestone ? registered.filter((sub) => milestoneDeviceReady(sub, opts)) : registered;
     if (subs.length && typeof beforeDispatch === 'function' && (await beforeDispatch()) === false) {
       return { ...summarize([], subs.length), superseded: true };
     }
     const results = [];
-    const delivered = new Set(deliveredSubscriptionIds || []);
+    const delivered = new Set(deliveredSubscriptionIds);
     let superseded = false;
     // A throw stops the remaining devices, as FCM's shouldContinue already
     // treats one — it never rejects the fan-out, which would discard the
     // earlier devices' results (and deliveredSubscriptionIds).
     const stillCurrent = beforeHandoff
-      ? async () => {
+      ? async (sub) => {
         if (superseded) return false;
         try {
-          if ((await beforeHandoff()) === false) superseded = true;
+          if ((await beforeHandoff(sub)) === false) superseded = true;
         } catch (err) {
           logger.warn(`[push] beforeHandoff failed (${err.code || err.name || 'error'}); remaining devices skipped`);
           superseded = true;
@@ -479,14 +492,14 @@ class PushNotificationService {
         continue;
       }
       // Android defers the check to FCM's post-OAuth boundary (below).
-      if (stillCurrent && sub.platform !== 'android' && !(await stillCurrent())) {
+      if (stillCurrent && sub.platform !== 'android' && !(await stillCurrent(sub))) {
         results.push({ sent: false, skipped: true, reason: 'superseded', ...leg });
         continue;
       }
       const notification = typeof notificationForUser === 'function'
         ? notificationForUser(sub.admin_user_id, sub)
         : notificationForUser;
-      const result = await sendSubscription(sub, notification, stillCurrent ? { shouldContinue: stillCurrent } : undefined)
+      const result = await sendSubscription(sub, notification, stillCurrent ? { shouldContinue: () => stillCurrent(sub) } : undefined)
         .catch(() => ({ sent: false, failed: true, reason: 'provider_failure' }));
       results.push({ ...result, ...leg });
       if (result.sent) {

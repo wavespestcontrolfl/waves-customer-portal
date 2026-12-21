@@ -332,12 +332,12 @@ function fitBody(text) {
 // entry keeps the row's route data, so a device the sender routes by an
 // older read of its row never counts.
 const SIGN_IN_STANDS_SQL = "CASE WHEN jsonb_typeof(ps.subscription_data::jsonb->'session_exp') = 'number' "
-  + "THEN (ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM now()) ELSE false END";
+  + "THEN (ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM clock_timestamp()) ELSE false END";
 const routeData = (value) => (typeof value === 'string' ? value : JSON.stringify(value ?? null));
-async function namedDevices(technicianId, conn) {
+function namedDeviceRows(technicianId, conn) {
   const { STAFF_APP_BUNDLE_ID } = require('./apns');
   const { staffMfaPushFilter } = require('./push-notifications');
-  const rows = await staffMfaPushFilter(conn('push_subscriptions as ps')
+  return staffMfaPushFilter(conn('push_subscriptions as ps')
     .join('technicians as t', 'ps.admin_user_id', 't.id')
     .where({ 'ps.admin_user_id': technicianId, 'ps.active': true, 'ps.platform': 'ios', 't.active': true })
     .whereIn('t.role', ['admin', 'technician'])
@@ -347,8 +347,9 @@ async function namedDevices(technicianId, conn) {
     .whereRaw('NOT EXISTS (SELECT 1 FROM push_subscriptions o WHERE o.id <> ps.id AND lower(o.device_token) = lower(ps.device_token))')
     .whereRaw(SIGN_IN_STANDS_SQL))
     .select('ps.id', 'ps.device_token', 'ps.subscription_data');
-  return new Map(rows.map((row) => [String(row.id), { token: row.device_token, data: routeData(row.subscription_data) }]));
 }
+const deviceMap = (rows = []) => new Map(rows.map((row) => [String(row.id), { token: row.device_token, data: routeData(row.subscription_data) }]));
+const namedDevices = async (id, conn) => deviceMap(await namedDeviceRows(id, conn));
 
 // What one device shows (sendToAdminUsers' per-device form, which the sender
 // calls right after that device's recheck): the visit's details only on a
@@ -356,11 +357,11 @@ async function namedDevices(technicianId, conn) {
 // same route data the sender sends by; any other, the first line only. A
 // verified device gets `push` itself, so a recheck that clears its second
 // line still reaches it.
-const forDevice = (push, verifiedNow) => (_adminUserId, sub) => {
+const forDevice = (push, verifiedNow, fallback = null) => (_adminUserId, sub) => {
   const seen = sub && sub.platform === 'ios' && sub.device_token ? verifiedNow().get(String(sub.id)) : null;
   return seen && seen.token === sub.device_token && seen.data === routeData(sub.subscription_data)
     ? push
-    : { ...push, body: '' };
+    : fallback || { ...push, body: '' };
 };
 
 /**
@@ -1703,6 +1704,7 @@ async function refreshVisitCards(rows, conn = db) {
 }
 
 module.exports = {
+  namedDeviceRows, deviceMap, forDevice,
   // The per-visit ordering chain, shared with visit-prep-tech-alert.js so a
   // photo alert and a move/cancel notice for the same visit deliver in
   // commit order (one queue, not two).

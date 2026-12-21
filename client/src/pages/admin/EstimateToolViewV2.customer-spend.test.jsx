@@ -10,7 +10,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2 from "./EstimateToolViewV2";
 
@@ -53,9 +53,7 @@ let releaseCustomerB;
 const customerBPending = () => new Promise((resolve) => { releaseCustomerB = resolve; });
 
 async function linkCustomer(container, fullName) {
-  const search = container.querySelector(
-    'input[placeholder="Name, phone, email, or address..."]',
-  );
+  const search = within(container).getByRole("searchbox", { name: /Search customers/ });
   fireEvent.change(search, { target: { value: fullName } });
   const row = await waitFor(
     () => {

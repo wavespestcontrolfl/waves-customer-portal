@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <AssessmentsHubPage> — consolidated assessments surface at
  * /admin/lawn-assessments. Two tabs rendered under one command header:
@@ -103,7 +104,7 @@ export default function AssessmentsHubPage() {
             </div>
           }
         >
-          <LawnAssessmentPanel embedded onSecondaryNav={setSecondary} />
+          <LawnAssessmentPanel onSecondaryNav={setSecondary} />
         </Suspense>
       ) : (
         <PhotoAssessmentsPage embedded onSecondaryNav={setSecondary} />
