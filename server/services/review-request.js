@@ -715,8 +715,10 @@ function reviewPrefsStopReason(prefs) {
   if (prefs.sms_enabled === false || prefs.review_request_channel === "email") return "no_review_channel";
   return null;
 }
+const EMAIL_DISABLED_CHANNELS = new Set(["email", "email_disabled"]);
+
 async function enrollSmsUnavailableReason(customerId, reviewChannel) {
-  if (reviewChannel === "email" || reviewChannel === "email_disabled") return "email_review_requests_disabled";
+  if (EMAIL_DISABLED_CHANNELS.has(reviewChannel)) return "email_review_requests_disabled";
   const [customer, prefs] = await Promise.all([
     db("customers").where({ id: customerId }).first("phone", "service_contact_phone").catch(() => null),
     db("notification_prefs").where({ customer_id: customerId }).first("review_request", "sms_enabled", "review_request_channel").catch(() => null),
@@ -2205,6 +2207,7 @@ const ReviewService = {
     reportTextAnchor = null, isBackfill,
     askContext, firstTouchAtOverride, customReviewDelayDays, reviewChannel, reviewFollowupCount,
   }) {
+    if (EMAIL_DISABLED_CHANNELS.has(reviewChannel)) return { started: false, reason: "email_review_requests_disabled" };
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
     // asked for (completion panel, or the visit record for a combined visit) still goes. A failed
@@ -7380,8 +7383,8 @@ const ReviewService = {
       if (handled) return handled;
     }
     if (seq.current_step >= plan.length) return stop("completed");
-    if (hasDisabledEmailAskContext(seq.ask_context)) return stop("email_review_requests_disabled");
-    if (OUTREACH.isEmailAskStep(plan[seq.current_step])) return skipStep("email_review_requests_disabled");
+    if (hasDisabledEmailAskContext(seq.ask_context)) return stop("email_disabled");
+    if (OUTREACH.isEmailAskStep(plan[seq.current_step])) return skipStep("email_disabled");
     // The send-time guard also runs BEFORE the spacing / cap holds for an ask
     // step, so a click ends (or skips) it now instead of leaving it deferred for
     // days; sendOutreachTouch re-checks at the provider boundary.
@@ -8747,6 +8750,7 @@ ReviewService.REVIEW_TOKEN_RE = REVIEW_TOKEN_RE;
 ReviewService.LEGACY_REVIEW_DELAY_MINUTES = LEGACY_REVIEW_DELAY_MINUTES;
 ReviewService.REVIEW_AFTER_REPORT_DELAY_MINUTES = REVIEW_AFTER_REPORT_DELAY_MINUTES;
 ReviewService.supersedeQueuedAsks = supersedeQueuedAsks;
+ReviewService.nextTouchRunAt = nextTouchRunAt;
 ReviewService.customerNeverAskedForReview = customerNeverAskedForReview;
 ReviewService.customerHasLinkedGoogleReview = customerHasLinkedGoogleReview;
 ReviewService.firstAskLockVisit = firstAskLockVisit;

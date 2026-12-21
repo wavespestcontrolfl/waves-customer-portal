@@ -1159,6 +1159,11 @@ router.post('/outreach/start-sequence', requireAdmin, async (req, res, next) => 
           // explicit plan in the request body still wins.
           let effectivePlan = explicitPlan;
           let seriesFinal = false;
+          // If stripping a leading email step promoted a delayed step (day > 0)
+          // to index 0, schedule it for its intended day instead of firing now.
+          const firstTouchAt = explicitPlan && Number(explicitPlan[0].day) > 0
+            ? ReviewService.nextTouchRunAt({ startedAt: new Date(), step: explicitPlan[0] })
+            : null;
           if (!effectivePlan) {
             const resolved = await ReviewService.resolveSequencePlanForEnrollment({ customerId });
             if (resolved.error) return { started: false, reason: 'plan_resolution_failed' };
@@ -1166,7 +1171,7 @@ router.post('/outreach/start-sequence', requireAdmin, async (req, res, next) => 
             effectivePlan = resolved.plan;
             seriesFinal = resolved.seriesFinal === true;
           }
-          return ReviewService.startReviewSequence({ customerId, plan: effectivePlan, seriesFinal, startedBy: req.technicianId });
+          return ReviewService.startReviewSequence({ customerId, plan: effectivePlan, firstTouchAt, seriesFinal, startedBy: req.technicianId });
         },
         { recordHealth: false }); // per-customer lock, not a scheduled job
         if (r && r.skipped) {
