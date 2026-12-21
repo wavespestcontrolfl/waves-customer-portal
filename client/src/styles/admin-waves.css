@@ -472,32 +472,6 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2 .waves-section-row .ui-workspace-nav-action[aria-current="page"] {
     background-color: transparent; border-color: transparent;
   }
-  .admin-shell-v2 nav[aria-label="Lead tools"] {
-    display: grid;
-    grid-template-columns: 1.2fr 1fr 1fr;
-    gap: 6px;
-    overflow: visible;
-    margin-bottom: 8px;
-  }
-  .admin-shell-v2 nav[aria-label="Lead tools"] > button,
-  .admin-shell-v2 nav[aria-label="Lead tools"] button[aria-expanded] {
-    width: 100%;
-    min-width: 0;
-    height: auto;
-    min-height: 44px;
-    padding: 8px 4px;
-    gap: 4px;
-    white-space: normal;
-    text-align: center;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-  }
-  .admin-shell-v2 nav[aria-label="Lead tools"] button[aria-expanded]:not([aria-current]) {
-    color: var(--waves-ocean);
-  }
-  .admin-shell-v2 .lead-queue-search > div { flex-basis: 140px; }
-  .admin-shell-v2 .lead-queue-search :is(input, button) { border-radius: 9px; min-height: 44px; }
-  .admin-shell-v2 .lead-queue-search > button { padding-inline: 10px; }
   .admin-shell-v2 .lead-queue-table[data-mode="phone"] .lead-queue-record {
     padding: 9px clamp(9px, 3vw, 14px) 12px;
     border-color: var(--border-default);
