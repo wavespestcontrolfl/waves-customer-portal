@@ -8261,7 +8261,7 @@ function CustomerPayerEditor({ c, isAdmin, payer }) {
               {field.key === "apEmail" && (
                 <div className="text-14 text-ink-secondary mb-2">
                   Without an email, invoices to this payer can’t be delivered
-                  until one is added in Finance → Payers.
+                  until one is added in Money → Payers.
                 </div>
               )}
             </div>
