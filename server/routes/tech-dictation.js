@@ -55,7 +55,7 @@ const { normalizeSpokenMoney } = require('../utils/spoken-money');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
-const { formatDictationDeterministic, normalizeSmsPunctuation } = require('../utils/dictation-format');
+const { formatDictationDeterministic, formatSmsNumbers, normalizeSmsPunctuation } = require('../utils/dictation-format');
 const { buildDictationSuggestions } = require('../utils/dictation-suggestions');
 
 const ALLOWED_CHANNELS = new Set(['sms', 'tech_note', 'search', 'general']);
@@ -236,7 +236,8 @@ router.post('/tidy', (req, res, next) => (gateOn() && tidyGateOn() ? next() : re
       const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
       const base = moneyChanged ? raw : cleanupRes.text;
       const { text: respelled } = respellRecordName(base, recordName || {});
-      const finalText = scrubPansDetailed(channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled).text.trim();
+      const channelFormatted = channel === 'sms' ? normalizeSmsPunctuation(formatSmsNumbers(respelled)) : respelled;
+      const finalText = scrubPansDetailed(channelFormatted).text.trim();
       const cleaned = !moneyChanged && cleanupRes.cleaned && finalText !== raw;
       const suggestions = suggestionsForChannel(channel, finalText, recordName, cleanupContext);
       logger.info(`[server-dictation] tidy tech=${req.technicianId} channel=${channel} rawChars=${raw.length} outChars=${finalText.length} cleaned=${cleaned} totalMs=${Date.now() - totalStart}`);

@@ -8,6 +8,13 @@
  */
 
 const { editDistance } = require('./dictation-suggestions');
+const {
+  formatNumberRanges,
+  formatUnitQuantities,
+  formatSpokenLargeMeasurements,
+  formatSmsNumbers,
+  canonicalCountToken,
+} = require('./dictation-sms-numbers');
 
 const DIGIT_WORDS = {
   zero: '0', oh: '0', one: '1', two: '2', three: '3', four: '4',
@@ -32,8 +39,6 @@ const SMALL_NUM_WORDS = {
   sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20,
   thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90,
 };
-
-const UNIT_NOUNS = 'minutes?|mins?|hours?|hrs?|seconds?|days?|weeks?|months?|years?|visits?|stops?|treatments?|applications?|gallons?|gals?|ounces?|oz|pounds?|lbs?|feet|ft|inches?|rooms?|bedrooms?|traps?|stations?|bags?|coats?';
 
 // Explicit multi-word break phrases (safe anywhere as standalone phrases).
 const PARA_BREAK_PHRASE_RE = /\s*[,.;:!?-]*\s*\b(?:new\s+paragraph|paragraph\s+break|next\s+paragraph|space\s+or\s+break|space\s+break)\b\s*[,.;:!?-]*\s*/gi;
@@ -90,12 +95,22 @@ function parseSmallNumber(raw) {
   return null;
 }
 
-const FRACTION_RULES = [
+const FRACTION_RULES_NUM = [
   [/\btwo[-\s]thirds\b/gi, '2/3'],
   [/\bone[-\s]third\b/gi, '1/3'],
-  [/\bthree[-\s](?:quarters|fourths)\b/gi, '3/4'],
-  [/\bone[-\s](?:quarter|fourth)\b/gi, '1/4'],
+  [/\bthree[-\s]fourths\b/gi, '3/4'],
+  [/\bthree[-\s]quarters\b(?!\s+(?:left|remaining|on|of\s+the\s+plan)\b)/gi, '3/4'],
+  [/\bone[-\s](?:quarter|fourth)\b(?!\s+(?:left|remaining|on|of\s+the\s+plan)\b)/gi, '1/4'],
   [/\bone[-\s]half\b/gi, '1/2'],
+];
+
+const FRACTION_RULES_SMS = [
+  [/\b(two)\s+(thirds)\b/gi, '$1-$2'],
+  [/\b(one)\s+(third)\b/gi, '$1-$2'],
+  [/\b(three)\s+(fourths)\b/gi, '$1-$2'],
+  [/\b(three)\s+(quarters)\b(?!\s+(?:left|remaining|on|of\s+the\s+plan)\b)/gi, '$1-$2'],
+  [/\b(one)\s+(fourth)\b/gi, '$1-$2'],
+  [/\b(one)\s+(half)\b/gi, '$1-$2'],
 ];
 
 const DECIMAL_UNIT_NOUNS = 'percent|gallons?|gals?|ounces?|oz|pounds?|lbs?|feet|ft|inches?';
@@ -108,13 +123,13 @@ const BARE_DECIMAL_LEAD_IN_RE = /^(?:apply|applied|use|used|using|mix|mixed|add|
 
 const RATE_VERB_AT_RE = /\b(?:spray(?:ed|ing)?|mix(?:ed|ing)?|appl(?:y|ied|ying)|treat(?:ed|ing)?|dilut(?:e|ed|ing)|us(?:e|ed|ing))\s+at\s+$/i;
 
-function replaceSpokenDecimals(text) {
+function replaceSpokenDecimals(text, { sms = false } = {}) {
   return text.replace(DECIMAL_UNIT_RE, (match, prevWord, seq, unit, offset, full) => {
     const before = full.slice(0, offset);
     if (LARGE_PREFIX_RE.test(before) || (/\bat\s+$/i.test(before) && /^one$/i.test(prevWord || '') && !RATE_VERB_AT_RE.test(before))) return match;
     const digits = seq.toLowerCase().split(/\s+/).map((w) => DIGIT_WORDS[w] ?? '').join('');
     if (!digits) return match;
-    const suffix = unit.toLowerCase() === 'percent' ? '%' : ` ${unit}`;
+    const suffix = unit.toLowerCase() === 'percent' ? (sms ? ' percent' : '%') : ` ${unit}`;
     if (!prevWord) return `0.${digits}${suffix}`;
     const lowerPrev = prevWord.toLowerCase();
     if (/^\d+$/.test(prevWord)) return `${prevWord}.${digits}${suffix}`;
@@ -125,9 +140,10 @@ function replaceSpokenDecimals(text) {
   });
 }
 
-function formatDictationNumbers(rawText) {
+function formatDictationNumbers(rawText, { channel = 'general' } = {}) {
   let text = String(rawText || '');
   if (!text) return text;
+  const sms = channel === 'sms';
 
   // 1. Mixed half quantities: "one and a half gallons" -> "1.5 gallons", "twenty-one and a half" -> "21.5"
   text = text.replace(
@@ -138,11 +154,11 @@ function formatDictationNumbers(rawText) {
     },
   );
 
-  // 2. Common fractions: "Two thirds" -> "2/3"
-  for (const [re, out] of FRACTION_RULES) text = text.replace(re, out);
+  // 2. Common fractions (SMS keeps hyphenated words; notes/general use numeric fractions).
+  for (const [re, out] of (sms ? FRACTION_RULES_SMS : FRACTION_RULES_NUM)) text = text.replace(re, out);
 
   // 3. Spoken decimals before percent or continuous measurement units ("point five ounces" -> "0.5 ounces")
-  text = replaceSpokenDecimals(text);
+  text = replaceSpokenDecimals(text, { sms });
 
   // 4. Gate / door / lockbox / keypad / access codes (preserves leading zeros + #/*)
   const codeToken = '(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|pound|hash|star|asterisk)';
@@ -200,17 +216,14 @@ function formatDictationNumbers(rawText) {
     },
   );
 
-  // 6. Quantities with explicit units: "fifteen minutes" -> "15 minutes"
-  const numWordPat = '(?:(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[-\\s](?:one|two|three|four|five|six|seven|eight|nine))?|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|two|three|four|five|six|seven|eight|nine)';
-  const qtySkipRe = new RegExp(`\\b(?:hundred|thousand|million|billion)(?:\\s+and)?(?:\\s+(?:${numWordPat}))?(?:\\s+point(?:\\s+${DIGIT_TOKEN_PAT}){0,3})?\\s*$`, 'i');
-  text = text.replace(
-    new RegExp(`\\b(${numWordPat})\\s+(${UNIT_NOUNS})\\b`, 'gi'),
-    (match, numStr, unit, offset, full) => {
-      if (qtySkipRe.test(full.slice(0, offset))) return match;
-      const val = parseSmallNumber(numStr);
-      return val != null ? `${val} ${unit}` : match;
-    },
-  );
+  // 6. Spoken ranges and quantities with explicit closed units (both ends of ranges formatted consistently).
+  if (sms) {
+    text = formatSmsNumbers(text);
+  } else {
+    text = formatSpokenLargeMeasurements(text, { sms: false });
+    text = formatNumberRanges(text, { sms: false });
+    text = formatUnitQuantities(text, { sms: false });
+  }
 
   return text;
 }
@@ -317,12 +330,19 @@ function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
  * with close spelling distance), explicit filler words, and explicit typed
  * self-corrections. Any reordered or substituted content word is rejected.
  */
+function tokensEquivalent(beforeTok, afterTok) {
+  if (beforeTok === afterTok) return true;
+  const bNum = canonicalCountToken(beforeTok);
+  const aNum = canonicalCountToken(afterTok);
+  return bNum !== null && aNum !== null && bNum === aNum;
+}
+
 function preservesWordOrder(b, a, spans, verifiedNames, commaAfter) {
   if (!a.length) return false;
   const correctionByStart = new Map(spans.map((s) => [s.start, s.end]));
   const nameSet = buildNameSet(verifiedNames);
   const failed = new Set();
-  const tokenMatches = (bi, tok) => b[bi] === tok || isVerifiedNameReplacement(b, bi, tok, nameSet);
+  const tokenMatches = (bi, tok) => tokensEquivalent(b[bi], tok) || isVerifiedNameReplacement(b, bi, tok, nameSet);
   const skipTarget = (bi) => {
     if (FILLER_WORDS.has(b[bi])) return bi + 1;
     if (b[bi] === 'you' && b[bi + 1] === 'know' && commaAfter.has(bi - 1) && commaAfter.has(bi + 1)) return bi + 2;
@@ -346,7 +366,12 @@ function preservesWordOrder(b, a, spans, verifiedNames, commaAfter) {
 function extractProtectedNums(tokens, skipSpans = []) {
   const skipped = new Set();
   for (const s of skipSpans) for (let idx = s.start; idx < s.end; idx += 1) skipped.add(idx);
-  return tokens.flatMap((tok, i) => (skipped.has(i) ? [] : (tok.match(PROTECTED_NUM_RE) || [])));
+  return tokens.flatMap((tok, i) => {
+    if (skipped.has(i)) return [];
+    const canon = canonicalCountToken(tok);
+    if (canon !== null) return [canon];
+    return tok.match(PROTECTED_NUM_RE) || [];
+  });
 }
 
 /** Rejects LLM cleanup if numbers, signs, negations, or non-filler word order changed. */
@@ -370,7 +395,7 @@ function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
 
 function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {
   const { text: afterCmds, commands } = extractVoiceCommands(rawText);
-  let text = formatDictationNumbers(afterCmds);
+  let text = formatDictationNumbers(afterCmds, { channel });
   if (channel === 'sms') text = normalizeSmsPunctuation(text);
   return { text, commands };
 }
@@ -378,6 +403,7 @@ function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {
 module.exports = {
   extractVoiceCommands,
   formatDictationNumbers,
+  formatSmsNumbers,
   normalizeSmsPunctuation,
   validateProtectedFacts,
   formatDictationDeterministic,

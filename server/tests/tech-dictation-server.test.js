@@ -451,6 +451,16 @@ describe('server dictation endpoint', () => {
         const panBody = await panRes.json();
         expect(JSON.stringify(panBody)).not.toContain('4111 1111 1111 1111');
 
+        // Post-Tidy re-applies SMS number style when channel=sms while leaving tech_note numerals intact.
+        mockCleanup.mockImplementationOnce(async () => ({ text: 'We can return in 2 days and treat 1500 square feet.', cleaned: true }));
+        const smsNumRes = await fetch(`${baseUrl}/api/tech/dictation/tidy?channel=sms`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Um we can return in 2 days and treat 1500 square feet.' }),
+        });
+        expect(smsNumRes.status).toBe(200);
+        expect((await smsNumRes.json()).text).toBe('We can return in two days and treat 1,500 square feet.');
+
         // Gate off -> POST /tidy returns 404.
         delete process.env.GATE_DICTATION_CLEANUP;
         const offRes = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {

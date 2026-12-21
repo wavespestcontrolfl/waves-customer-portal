@@ -12,8 +12,10 @@ describe('dictation-format (deterministic $0 layer)', () => {
     const { text, commands } = formatDictationDeterministic(raw, { channel: 'sms' });
     expect(commands.breaks).toBe(1);
     expect(text).toBe(
-      "2/3 of the way there. I'm going to circle back tomorrow morning at 7 AM to finish up and do a double coat on the infested area.\n\nDo you have a gate code or garage door code so I can let myself in?",
+      "Two-thirds of the way there. I'm going to circle back tomorrow morning at 7 AM to finish up and do a double coat on the infested area.\n\nDo you have a gate code or garage door code so I can let myself in?",
     );
+    // Visit notes keep numeric fraction shorthand ("2/3").
+    expect(formatDictationDeterministic(raw, { channel: 'tech_note' }).text).toMatch(/^2\/3 of the way there\./);
   });
 
   test('handles spoken paragraph and line break commands without touching normal speech', () => {
@@ -111,5 +113,91 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Your balance is − $50.', 'Your balance is $50.')).toBe(false);
     expect(validateProtectedFacts('Your balance is - $50.', 'Your balance is $50.')).toBe(false);
     expect(validateProtectedFacts('Credit (-$50.) applied.', 'Credit ($50.) applied.')).toBe(false);
+    // Word <-> numeral equivalence passes for exact 0-99 count values while blocking swaps, unit changes, and dropped hedges.
+    expect(validateProtectedFacts('We can return in 2 days.', 'We can return in two days.')).toBe(true);
+    expect(validateProtectedFacts('We can return in two days.', 'We can return in 2 days.')).toBe(true);
+    expect(validateProtectedFacts('We can return in 2 days.', 'We can return in three days.')).toBe(false);
+    expect(validateProtectedFacts('We can return in 2 days.', 'We can return in two weeks.')).toBe(false);
+    expect(validateProtectedFacts('2 visits in 3 weeks.', '3 visits in 2 weeks.')).toBe(false);
+    expect(validateProtectedFacts('Total is $2.', 'Total is two.')).toBe(false);
+    expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
+    expect(validateProtectedFacts('Possibly ghost ants near kitchen.', 'Ghost ants near kitchen.')).toBe(false);
+    expect(validateProtectedFacts('Appears to be chinch bug damage.', 'Chinch bug damage.')).toBe(false);
+  });
+
+  test('fixes spoken range bug on all channels and applies Microsoft number style on SMS only', () => {
+    // Non-SMS (visit notes) converts both ends of spoken ranges consistently.
+    expect(formatDictationDeterministic('Recheck in six to eight weeks.', { channel: 'tech_note' }).text).toBe('Recheck in 6 to 8 weeks.');
+    expect(formatDictationDeterministic('Mix one to two ounces per gallon.', { channel: 'tech_note' }).text).toBe('Mix 1 to 2 ounces per gallon.');
+    expect(formatDictationDeterministic('Point zero six percent mix.', { channel: 'tech_note' }).text).toBe('0.06% mix.');
+
+    // SMS table from owner 2026-12-20 number style ruling (synthetic names only).
+    const smsCases = [
+      ['Hi Testa, we can return in two days.', 'Hi Testa, we can return in two days.'],
+      ['Hi Testa, we can return in 2 days.', 'Hi Testa, we can return in two days.'],
+      ['We have 2 visits left.', 'We have two visits left.'],
+      ['We did 3 treatments this quarter.', 'We did three treatments this quarter.'],
+      ['Service runs every 3 months.', 'Service runs every three months.'],
+      ['Follow up in six to eight weeks.', 'Follow up in six to eight weeks.'],
+      ['Follow up in 6-8 weeks.', 'Follow up in six to eight weeks.'],
+      ['Follow up in six to twelve weeks.', 'Follow up in 6 to 12 weeks.'],
+      ['Allow ten to fifteen minutes to dry.', 'Allow 10 to 15 minutes to dry.'],
+      ['We reduced activity by fifty percent.', 'We reduced activity by 50 percent.'],
+      ['Used 0.06% mix on perimeter.', 'Used 0.06 percent mix on perimeter.'],
+      ['Point zero six percent mix.', '0.06 percent mix.'],
+      ['Treated one thousand five hundred square feet.', 'Treated 1,500 square feet.'],
+      ['Treated 2000 square feet of turf.', 'Treated 2,000 square feet of turf.'],
+      ['Treated 12500 square feet of turf.', 'Treated 12,500 square feet of turf.'],
+      ['Booked for December fourth.', 'Booked for December 4.'],
+      ['Booked for December 4th.', 'Booked for December 4.'],
+      ['2 visits are left on your plan.', 'Two visits are left on your plan.'],
+      ['12 stations were checked today.', 'Twelve stations were checked today.'],
+      ['Used two and a half gallons around the home.', 'Used 2.5 gallons around the home.'],
+      ['Mix one to two ounces per gallon.', 'Mix 1 to 2 ounces per gallon.'],
+      ['Keep pets back 3 feet from the edge.', 'Keep pets back 3 feet from the edge.'],
+      ['We can arrive at twelve PM.', 'We can arrive at noon.'],
+      ['12:00 PM works great.', 'Noon works great.'],
+      ['9:30 AM works, 12 stations checked in 15 minutes.', '9:30 AM works, 12 stations checked in 15 minutes.'],
+      ['Gate code is 1234 and two technicians came.', 'Gate code is 1234 and two technicians came.'],
+      ['Found three roaches and two egg cases.', 'Found three roaches and two egg cases.'],
+    ];
+
+    for (const [input, expected] of smsCases) {
+      const first = formatDictationDeterministic(input, { channel: 'sms' }).text;
+      expect(first).toBe(expected);
+      // Idempotency: running SMS formatting a second time never mutates output.
+      expect(formatDictationDeterministic(first, { channel: 'sms' }).text).toBe(expected);
+      // GSM-7 safety: never introduce en/em dashes or curly quotes.
+      expect(first).not.toMatch(/[\u2013\u2014\u2018\u2019\u201C\u201D]/);
+    }
+  });
+
+  test('never corrupts money, addresses, codes, phone numbers, identifiers, or product labels in SMS', () => {
+    const immutable = [
+      'Your total is $99 and balance is $61.33.',
+      'Estimate is $40-$50 depending on square footage.',
+      'About sixty one thirty three for the visit.',
+      'That is 5 dollars off or 5 bucks credit.',
+      'Call 941-555-0175 and use gate code 0047 or 4321#.',
+      'Lockbox 2580 is on the side gate.',
+      'Service at 1234 Tamiami Trail, Unit 4, Apt 3.',
+      '12 Oak St is on the route near I-4.',
+      'Check Station 4, Step 2, reply 1 for visit 2 of 3.',
+      'Water pH 6 and soil test from 2026 in 34202.',
+      'Applied 2,4-D, 16-4-8, 0-0-7, Dominion 2L, Q4 Plus, In2Care, and Tempo 1% Dust.',
+      'EPA Reg. No. 7969-210 on file.',
+      'We can stop by at 12:30 PM tomorrow.',
+      'You may first want to trim the hedges.',
+      'Saw two in the kitchen and treated two yards.',
+      'Wait a second before letting pets out.',
+      'Three quarters left on the plan.',
+      '2.5 gallons applied to the lawn.',
+      '1. Check the gate latch.',
+      'About two to three hundred ants near the porch.',
+      'Last 4 of card 4242 is on file.',
+    ];
+    for (const line of immutable) {
+      expect(formatDictationDeterministic(line, { channel: 'sms' }).text).toBe(line);
+    }
   });
 });
