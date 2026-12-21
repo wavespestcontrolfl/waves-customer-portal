@@ -144,7 +144,7 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
 function GlassesPhotoButton({ glasses, disabled }) {
   if (!glasses.connected && !glasses.capturing) return null;
   return <>
-    <Button variant="secondary" className="tech-visit-action tech-visit-wide mt-2.5" onClick={glasses.take} loading={glasses.cameraBusy} disabled={disabled}><Glasses size={18} aria-hidden="true" /> Take with glasses</Button>
+    <Button className="tech-visit-action tech-visit-primary tech-visit-wide mt-2.5" onClick={glasses.take} loading={glasses.cameraBusy} disabled={disabled}><Glasses size={18} aria-hidden="true" /> Take with glasses</Button>
     {glasses.capturing && <p role="status" className="tech-visit-muted">Starting the glasses camera…</p>}
   </>;
 }
