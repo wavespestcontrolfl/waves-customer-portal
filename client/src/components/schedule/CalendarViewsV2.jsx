@@ -187,8 +187,7 @@ export function WeekViewV2({ startDate, onDateClick }) {
               key={day.date}
               onClick={() => onDateClick(day.date)}
               className={cn(
-                'text-left rounded-[14px] p-3 transition-colors u-focus-ring min-h-[140px]',
-                'border-hairline',
+                'text-left rounded-[14px] p-3 transition-colors u-focus-ring min-h-[140px] border-hairline',
                 isToday
                   ? 'bg-[var(--surface-primary)] border-[var(--waves-ocean)] ring-1 ring-[var(--waves-ocean)]'
                   : isSelected
