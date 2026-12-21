@@ -238,7 +238,7 @@ function renderWateringBlock({ minutes, policy }) {
       ? `Run each grass zone about ${minutes} minutes.`
       : 'Each Monday\'s email tells you how many minutes to run each zone.';
     const timeLine = wateringTimeLine(policy);
-    return timeLine ? `${lead} ${timeLine}` : lead;
+    return `${lead} If your lawn service report says water in today, follow that first.${timeLine ? ` ${timeLine}` : ''}`;
   }
   const days = Number(policy.maxDaysPerWeek);
   const through = policy.expiresOn ? `, through ${formatDisplayDate(policy.expiresOn, { fallback: policy.expiresOn })}` : '';

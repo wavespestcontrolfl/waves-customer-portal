@@ -1777,7 +1777,7 @@ describe('sprinkler timer guide', () => {
     const { MORNING_LINE_UNRESTRICTED } = require('../services/lawn-watering-time-line');
     mockRestrictionPolicy = { unrestricted: true, maxDaysPerWeek: 7, noHourRestriction: true };
     const freeBlock = await buildWateringBlock(customerRow);
-    expect(freeBlock).toBe(`Run each grass zone about 35 minutes. ${MORNING_LINE_UNRESTRICTED}`);
+    expect(freeBlock).toBe(`Run each grass zone about 35 minutes. If your lawn service report says water in today, follow that first. ${MORNING_LINE_UNRESTRICTED}`);
     expect(freeBlock).not.toMatch(/county|allows|through|SWFWMD/i);
   });
 

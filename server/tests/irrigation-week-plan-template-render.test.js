@@ -177,6 +177,7 @@ describe('irrigation.weekly_plan template', () => {
       });
       expect(freeGuide.missingPayload || []).toEqual([]);
       expect(freeGuide.text).toContain('Run each grass zone about 35 minutes.');
+      expect(freeGuide.text).toContain('If your lawn service report says water in today, follow that first.');
       expect(freeGuide.text).toContain('between 4 and 6 AM');
       expect(freeGuide.text).not.toMatch(/once a week|water district|assigned day|allowed hours|county/i);
       expect(freeGuide.html).not.toMatch(/once a week|water district|assigned day|allowed hours|county/i);
