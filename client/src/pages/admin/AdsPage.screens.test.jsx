@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AdsPage from "./AdsPage";
@@ -14,37 +14,40 @@ const CAMPAIGN = {
   budget_mode: "stop", daily_budget_current: "0.05", daily_budget_base: "5.00",
   last7d: { spend: 0.3, conversionValue: 12, conversions: 1, clicks: 4, roas: 40, cpa: 0.3 },
 };
-const days = Array.from({ length: 14 }, (_, i) => ({
-  date: `2026-10-${String(29 + i).padStart(2, "0")}`,
-  dayName: ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"][i % 7],
-  dayLabel: `Day ${i}`,
-  booked: i, slots: 8, utilizationPct: Math.round((i / 8) * 100), colorZone: i > 7 ? "red" : "green",
-  isSunday: i % 7 === 3,
-}));
-const HEATMAP = {
-  heatmap: { all: { days, weeklyBooked: 91, weeklySlots: 112, weeklyUtilization: 81, techs: 1 } },
-  thresholds: { green: 70, yellow: 85, orange: 95 },
+const ROUTE_FILL = {
+  status: "watch_only",
+  gates: { routeFillLive: false, budgetLivePush: true, effectiveMode: "watch_only", lastRunMode: "watch_only", mismatch: false },
+  health: { lastStatus: "succeeded", isStale: false, ageMinutes: 10, consecutiveFailures: 0, lastError: null },
+  window: { at: "2026-12-20T18:00:00.000Z", startDate: "2026-12-20", endDate: "2027-01-02" },
+  portfolio: { status: "ok", monthKey: "2026-12", monthSpend: 1800, capDollars: 4500, warnDollars: 3600, pctOfCap: 40, tripped: false, latched: false, isFloor: false, byPlatform: { google_ads: 900, google_lsa: 900, facebook: 0 }, alertableStaleJobs: [], scopeNote: "Watch-only mode." },
+  capacityPool: { sharedPool: true, openStops: 38, staffedCapacity: 102, bookedStops: 64, sundayOpen: 14, stopThreshold: 6, runThreshold: 12 },
   campaigns: [{
-    ...CAMPAIGN,
-    lastChange: {
-      campaign_id: CAMPAIGN.id, created_at: "2026-10-27T18:00:00.000Z", previous_mode: "spent", new_mode: "stop",
-      previous_budget: "5.00", new_budget: "0.05", reason: "Capacity 100% for general on 2026-10-28",
-      trigger: "auto", google_ads_updated: true,
-    },
+    id: "c1", line: "pest", campaignName: "Waves Pest Search - Route Fill", pausedInGoogle: true,
+    dailyBudgetBase: 1, maxClickDollars: 15, cpaCeilingDollars: 400,
+    decision: { action: "base", reason: "38 open stops" },
+    config: { verified: true, ok: true, currentZips: 32, expectedZips: 32, nonSearch: false, error: null },
+    cpaGuard: { status: "no_recorded_warning", spend: null, ceilingDollars: 400 },
+    lowStreak: { count: 0, neededChecks: 2 },
+    recoveryHold: { active: false, missingAnchor: false, earliestRestoreAt: null, restoreCeilingDollars: null },
+    ownerHold: { active: false }, stopPending: false,
   }],
-  recentChanges: [{
-    created_at: "2026-10-27T18:00:00.000Z", campaign_name: "Waves Pest Control - GBP Search",
-    previous_mode: "spent", new_mode: "stop", previous_budget: "5.00", new_budget: "0.05",
-    reason: "Capacity 100% for general on 2026-10-28", trigger: "auto", google_ads_updated: true,
+  watchOnlySummary: { windowDays: 14, totalChecks: 12, wouldChangeCount: 1 },
+  recentBudgetChanges: [{
+    createdAt: "2026-10-27T18:00:00.000Z", campaignName: "Waves Pest Search - Route Fill",
+    previousMode: "spent", newMode: "stop", previousBudget: 5, newBudget: 0.05,
+    reason: "Low open stops", trigger: "auto", googleAdsUpdated: true,
   }],
 };
 
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => "fixture-token" });
   vi.stubGlobal("fetch", vi.fn(async (url) => {
+    if (url.endsWith("/admin/ads/gap-rule")) {
+      return { ok: false, status: 404, json: async () => ({ error: "gap_rule_off" }) };
+    }
     const data = url.endsWith("/campaigns")
       ? { campaigns: [CAMPAIGN, { ...CAMPAIGN, id: "c2", campaign_name: "Display test", campaign_type: "OUTCOME_LEADS", target_area: "Venice" }] }
-      : url.endsWith("/capacity-heatmap") ? HEATMAP : null;
+      : url.endsWith("/route-fill") ? ROUTE_FILL : null;
     if (!data) throw new Error(`Unexpected fixture request: ${url}`);
     return { ok: true, json: async () => data };
   }));
@@ -71,27 +74,15 @@ it("Overview labels ad-platform value as reported, not revenue, drops Trend, and
   expect(screen.queryByText(/•\s*2$/)).not.toBeInTheDocument();
 });
 
-it("Capacity shows 14 day cards, the campaign's real budget and latest change, and the changes table", async () => {
+it("Route Fill (and ?tab=capacity alias) shows watch-only status, shared pool, paused honesty, and stacked changes", async () => {
   await open("capacity");
-  expect(await screen.findByText("Capacity and ad budget — next 14 days")).toBeInTheDocument();
-  expect(screen.getAllByTestId("capacity-day")).toHaveLength(14);
-  expect(screen.getByText("Today's budget $0.05/day (base $5.00/day)")).toBeInTheDocument();
-  expect(screen.getByText(/Latest change: Oct 27, 2:00 PM — Spent → Stop — Capacity 100% for general on 2026-10-28/)).toBeInTheDocument();
-  // no per-day mode label on the cards
-  for (const card of screen.getAllByTestId("capacity-day")) {
-    expect(card).not.toHaveTextContent(/base|spent|stop/i);
-  }
-  const table = screen.getByRole("table");
-  for (const h of ["When (ET)", "Change", "Why", "Who", "Sent to Google"]) {
-    expect(within(table).getByRole("columnheader", { name: h })).toBeInTheDocument();
-  }
-  const row = within(table).getAllByRole("row")[1];
-  expect(row).toHaveTextContent("Oct 27, 2:00 PM");
-  expect(row).toHaveTextContent("Spent → Stop ($5.00/day → $0.05/day)");
-  expect(row).toHaveTextContent("Auto");
-  expect(row).toHaveTextContent("Yes");
-  expect(screen.getByText(/70% or less: full budget/)).toBeInTheDocument();
-  expect(screen.getByText(/71–95%: keeps the current budget/)).toBeInTheDocument();
-  expect(screen.getByText(/over 95%: 1% of budget/)).toBeInTheDocument();
-  expect(screen.getByText(/On Sundays the rule checks Monday/)).toBeInTheDocument();
+  expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
+  expect(screen.getByText("Shared crew pool")).toBeInTheDocument();
+  expect(screen.getByText("Paused in Google")).toBeInTheDocument();
+  expect(screen.getByText("Verified · 32 ZIPs")).toBeInTheDocument();
+  expect(screen.getByText("Real Google budget changes")).toBeInTheDocument();
+  expect(screen.getByText("Oct 27, 2:00 PM ET")).toBeInTheDocument();
+  expect(screen.getByText(/Spent to 1% stop \(\$5 to \$0\.05\/day\)/)).toBeInTheDocument();
+  expect(screen.getByText("Sent to Google")).toBeInTheDocument();
+  expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });
