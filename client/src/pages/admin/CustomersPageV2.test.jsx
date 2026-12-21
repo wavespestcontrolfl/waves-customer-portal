@@ -117,13 +117,6 @@ function VerifiedAdminOutlet() {
   return <Outlet context={{ user: { id: 'verified-admin', role: 'admin' } }} />;
 }
 
-const CUSTOMER_VIEW_STORAGE_KEY = 'waves_admin_table_views:v1:verified-admin:admin:customers';
-
-function storeCustomerViews(current, views = []) {
-  localStorage.setItem(CUSTOMER_VIEW_STORAGE_KEY, JSON.stringify({ version: 1, current }));
-  localStorage.setItem(`${CUSTOMER_VIEW_STORAGE_KEY}:views`, JSON.stringify({ version: 1, views }));
-}
-
 function VerifiedDirectory({ remountable = false }) {
   return <Routes>
     <Route element={<VerifiedAdminOutlet />}>
@@ -178,12 +171,12 @@ describe('CustomersPageV2 workflow state', () => {
     expect(reads()).toHaveLength(3);
   });
 
-  it('clears the popup filters while preserving list, search and sort on compact phone, and exposes saved views in filters View section when enabled', async () => {
+  it('clears the popup filters while preserving list, search and sort on compact phone, with no saved views in the filters View section', async () => {
     vi.stubGlobal('innerWidth', 390);
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?'));
     render(
-      <MemoryRouter initialEntries={['/admin/customers?healthRisk=at_risk&savedViews=1']}>
+      <MemoryRouter initialEntries={['/admin/customers?healthRisk=at_risk']}>
         <VerifiedDirectory remountable />
       </MemoryRouter>,
     );
@@ -204,7 +197,7 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'No card' }));
     await waitFor(() => expect(filterBtn).toHaveTextContent('2'));
     fireEvent.click(dialog.getByRole('button', { name: 'View' }));
-    expect(dialog.getByRole('button', { name: 'Customers saved views' })).toBeVisible();
+    expect(dialog.queryByRole('button', { name: 'Customers saved views' })).not.toBeInTheDocument();
     fireEvent.change(dialog.getByLabelText('Customers sort'), { target: { value: 'desc' } });
     await waitFor(() => expect(String(reads().at(-1)[0])).toContain('order=desc'));
     fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
@@ -272,8 +265,8 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByRole('button', { name: 'Call Avery Customer via Waves', hidden: true })).toBeInTheDocument();
   });
 
-  // The Map plots coordinates the server withholds from a technician, and three filters read fields it also
-  // withholds (cards, status, balance): they would be empty or count as active and change nothing.
+  // Three filters read fields the server withholds from a technician (cards, status, balance): they would be
+  // empty or count as active and change nothing.
   it.each(['/admin/customers', '/admin/customers?view=map'])('gives a technician no Map and no cards, status or balance filter at %s', async (entry) => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
@@ -321,19 +314,6 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.click(screen.getByRole('tab', { name }));
     await waitFor(() => expect(screen.getByTestId('directory-url').textContent).not.toContain('healthRisk'));
     expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  it('keeps At risk when a saved view of the same list replaces the alert link', async () => {
-    storeCustomerViews({ search: '' }, [{ id: 'risk', name: 'Risk', state: { search: 'Named', section: 'at_risk' } }]);
-    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
-    render(<MemoryRouter initialEntries={['/admin/customers?savedViews=1&healthRisk=at_risk']}><VerifiedDirectory remountable /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole('button', { name: 'Customers saved views' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Customers saved view' }), { target: { value: 'risk' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Use view' }));
-    await waitFor(() => expect(screen.getByTestId('directory-url')).not.toHaveTextContent('healthRisk'));
-    await act(async () => {}); // the page reacts to its new address
-    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toHaveValue('Named');
-    expect(screen.getByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
   });
 
   it('resets the search but keeps the list that the alert link opened', async () => {
@@ -453,7 +433,7 @@ describe('CustomersPageV2 workflow state', () => {
     await waitFor(() => expect(calls.some((u) => u.includes('/admin/communications/messages/read'))).toBe(true));
   });
 
-  it('hides Opportunities from the header while keeping New customer and ?view=intelligence bookmarks', async () => {
+  it('hides Opportunities from the header while keeping New customer', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
@@ -722,113 +702,6 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.queryByRole('searchbox', { name: 'Customers search' })).not.toBeInTheDocument();
   });
 
-  it('hydrates remembered settings before the first request, sanitizes columns, and persists current paging on remount', async () => {
-    storeCustomerViews({
-      search: 'Remembered',
-      section: 'active',
-      healthFilters: { healthRisk: 'low' },
-      page: 3,
-      pageSize: 25,
-      visibleColumns: ['attention', 'unknown', 'attention'],
-      customerId: 'must-not-survive',
-    });
-    const requests = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname === '/api/admin/customers') {
-        requests.push(parsed.searchParams);
-        return response({ ...list, total: 125, totalPages: 5 });
-      }
-      return response({});
-    }));
-
-    render(<MemoryRouter initialEntries={['/admin/customers?savedViews=1']}>
-      <VerifiedDirectory remountable />
-    </MemoryRouter>);
-
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(requests).toHaveLength(1);
-    expect(Object.fromEntries(requests[0])).toMatchObject({
-      search: 'Remembered', section: 'active', healthRisk: 'low', page: '3', limit: '25',
-    });
-    expect(screen.getByRole('columnheader', { name: /Customer/ })).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: 'Attention' })).toBeInTheDocument();
-    expect(screen.queryByRole('columnheader', { name: 'Property' })).not.toBeInTheDocument();
-
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Customers search' }), {
-      target: { value: 'Changed' },
-    });
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({
-      search: 'Changed', page: '1', limit: '25',
-    }));
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
-    const beforeRemount = requests.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Remount directory' }));
-    await waitFor(() => expect(requests.length).toBeGreaterThan(beforeRemount));
-    expect(Object.fromEntries(requests.at(-1))).toMatchObject({
-      search: 'Changed', page: '2', limit: '25',
-    });
-  });
-
-  it('lets the alert link win over the saved list, then leaves it when a named view is applied', async () => {
-    storeCustomerViews(
-      {
-        search: 'Avery',
-        filterTier: 'Gold',
-        healthFilters: { healthRisk: 'low' },
-        page: 4,
-        pageSize: 25,
-      },
-      [{
-        id: 'all-healthy',
-        name: 'All healthy',
-        state: { search: 'Named', healthFilters: { healthRisk: '' }, pageSize: 50 },
-      }],
-    );
-    const requests = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname === '/api/admin/customers') {
-        requests.push(parsed.searchParams);
-        return response({ ...list, total: 200, totalPages: 8 });
-      }
-      return response({});
-    }));
-
-    render(<MemoryRouter initialEntries={['/admin/customers?savedViews=1&healthRisk=at_risk']}>
-      <VerifiedDirectory remountable />
-    </MemoryRouter>);
-
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(Object.fromEntries(requests[0])).toMatchObject({ section: 'at_risk', page: '1', limit: '25' });
-    // The alert counts everyone at risk: nothing staff looked for before may hide one of them.
-    expect(['search', 'tier', 'healthRisk'].filter((key) => requests[0].has(key))).toEqual([]);
-    fireEvent.click(screen.getByRole('button', { name: 'Customers saved views' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Customers saved view' }), {
-      target: { value: 'all-healthy' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Use view' }));
-
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({
-      search: 'Named', page: '1', limit: '50',
-    }));
-    expect(requests.at(-1).has('section')).toBe(false);
-    await waitFor(() => expect(screen.getByTestId('directory-url')).not.toHaveTextContent('healthRisk'));
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-    await waitFor(() => expect(requests.at(-1).get('page')).toBe('2'));
-    fireEvent.click(screen.getByRole('button', { name: 'Customers saved views' }));
-    fireEvent.change(await screen.findByRole('combobox', { name: 'Customers saved view' }), {
-      target: { value: 'all-healthy' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Use view' }));
-    await waitFor(() => expect(requests.at(-1).get('page')).toBe('1'));
-    const beforeRemount = requests.length;
-    fireEvent.click(screen.getByRole('button', { name: 'Remount directory' }));
-    await waitFor(() => expect(requests.length).toBeGreaterThan(beforeRemount));
-    expect(requests.at(-1).has('section')).toBe(false);
-  });
-
   it('pages and sorts server requests with shared controls by default', async () => {
     const requests = [];
     vi.stubGlobal('fetch', vi.fn((url) => {
@@ -869,94 +742,14 @@ describe('CustomersPageV2 workflow state', () => {
     await waitFor(() => expect(requests.at(-1).get('order')).toBe('asc'));
   });
 
-  it('uses preview page sizes only for the workspace directory', async () => {
-    const requests = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname === '/api/admin/customers') {
-        requests.push(parsed.searchParams);
-        const limit = Number(parsed.searchParams.get('limit'));
-        return response({ ...list, total: 250, totalPages: Math.ceil(250 / limit) });
-      }
-      return response({});
-    }));
-
-    function MapBookmarkJump() {
-      const navigate = useNavigate();
-      const loc = useLocation();
-      return <button type="button" onClick={() => {
-        const p = new URLSearchParams(loc.search);
-        p.set('view', 'map');
-        navigate(`${loc.pathname}?${p.toString()}`);
-      }}>Jump to Map</button>;
-    }
-    render(<MemoryRouter initialEntries={['/admin/customers']}><MapBookmarkJump /><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('searchbox', { name: 'Customers search' });
-    fireEvent.change(screen.getByRole('combobox', { name: 'Customers rows per page' }), {
-      target: { value: '25' },
-    });
-    await waitFor(() => expect(requests.at(-1).get('limit')).toBe('25'));
-
-    fireEvent.click(screen.getByRole('button', { name: 'Jump to Map', exact: true }));
-    await waitFor(() => expect(requests.at(-1).get('limit')).toBe('500'));
-    expect(screen.queryByRole('searchbox', { name: 'Customers search' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Customers pagination' })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole('button', { name: 'Directory', exact: true }));
-    await waitFor(() => expect(requests.at(-1).get('limit')).toBe('25'));
-    expect(await screen.findByRole('searchbox', { name: 'Customers search' })).toBeInTheDocument();
-  });
-
-  it('keeps saved Directory settings across a failed and retried 500-row Map view', async () => {
-    storeCustomerViews({ page: 2, pageSize: 25, search: 'Map-safe' });
-    const requests = [];
-    let mapReads = 0;
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname !== '/api/admin/customers') return response({});
-      requests.push(parsed.searchParams);
-      if (parsed.searchParams.get('limit') === '500') {
-        mapReads += 1;
-        if (mapReads === 1) return response({ error: 'Map customers unavailable' }, 503);
-        return response({ ...list, total: 50, totalPages: 1 });
-      }
-      return response({ ...list, total: 50, totalPages: 2 });
-    }));
-
-    function MapBookmarkJump() {
-      const navigate = useNavigate();
-      const loc = useLocation();
-      return <button type="button" onClick={() => {
-        const p = new URLSearchParams(loc.search);
-        p.set('view', 'map');
-        navigate(`${loc.pathname}?${p.toString()}`);
-      }}>Jump to Map</button>;
-    }
-    render(<MemoryRouter initialEntries={['/admin/customers?savedViews=1']}>
-      <MapBookmarkJump />
-      <VerifiedDirectory />
-    </MemoryRouter>);
-    await screen.findByRole('button', { name: 'Customers saved views' });
-    expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '2', search: 'Map-safe', limit: '25' });
-
-    fireEvent.click(screen.getByRole('button', { name: 'Jump to Map', exact: true }));
-    expect(await screen.findByText('Map customers unavailable')).toBeInTheDocument();
-    expect(requests.filter((params) => params.get('limit') === '500').map(Object.fromEntries)).toEqual([
-      expect.objectContaining({ page: '1', search: 'Map-safe', limit: '500' }),
-    ]);
-    expect(screen.queryByRole('button', { name: 'Customers saved views' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-    await waitFor(() => expect(mapReads).toBe(2));
-    expect(requests.filter((params) => params.get('limit') === '500').map(Object.fromEntries)).toEqual([
-      expect.objectContaining({ page: '1', search: 'Map-safe', limit: '500' }),
-      expect.objectContaining({ page: '1', search: 'Map-safe', limit: '500' }),
-    ]);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Directory', exact: true }));
-    await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({
-      page: '2', search: 'Map-safe', limit: '25',
-    }));
-    expect(await screen.findByRole('button', { name: 'Customers saved views' })).toBeInTheDocument();
+  it.each(['/admin/customers?view=map', '/admin/customers?view=intelligence'])('opens the Directory for the removed view link %s', async (path) => {
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={[path]}><CustomersPageV2 /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Customers pagination' })).toBeInTheDocument();
+    const urls = fetch.mock.calls.map(([url]) => String(url));
+    expect(urls.filter((url) => url.includes('limit=500') || url.includes('/customers/intelligence'))).toEqual([]);
   });
 
   it('shows every row the server returned for Last visited, even after 8 PM Eastern', async () => {
@@ -1078,7 +871,7 @@ describe('CustomersPageV2 workflow state', () => {
     }));
 
     render(
-      <MemoryRouter initialEntries={['/admin/customers?savedViews=1']}>
+      <MemoryRouter initialEntries={['/admin/customers?fixture=1']}>
         <RemountableDirectory />
       </MemoryRouter>,
     );
@@ -1099,7 +892,7 @@ describe('CustomersPageV2 workflow state', () => {
     });
     expect(requests.at(-1).has('search')).toBe(false);
     expect(requests.at(-1).has('tier')).toBe(false);
-    expect(screen.getByTestId('directory-url')).toHaveTextContent('savedViews=1');
+    expect(screen.getByTestId('directory-url')).toHaveTextContent('fixture=1');
   });
 
   it('ignores a stale preview search response after a newer request wins', async () => {
@@ -1138,17 +931,17 @@ describe('CustomersPageV2 workflow state', () => {
   it('keeps the rest of the address while opening and closing a profile', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(
-      <MemoryRouter initialEntries={['/admin/customers?savedViews=1']}>
+      <MemoryRouter initialEntries={['/admin/customers?fixture=1']}>
         <RemountableDirectory />
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Open Avery Customer customer profile' }));
     expect(await screen.findByTestId('customer-profile')).toHaveTextContent('customer-a');
-    expect(screen.getByTestId('directory-url')).toHaveTextContent('savedViews=1');
+    expect(screen.getByTestId('directory-url')).toHaveTextContent('fixture=1');
     expect(screen.getByTestId('directory-url')).toHaveTextContent('customerId=customer-a');
     fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
     await screen.findByRole('searchbox', { name: 'Customers search' });
-    expect(screen.getByTestId('directory-url')).toHaveTextContent('?savedViews=1');
+    expect(screen.getByTestId('directory-url')).toHaveTextContent('?fixture=1');
     expect(screen.getByTestId('directory-url')).not.toHaveTextContent('customerId');
   });
 
@@ -1315,24 +1108,6 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByRole('searchbox', { name: 'Customers search' })).toHaveValue('Customer');
     fireEvent.click(await screen.findByRole('button', { name: 'Open Blake Customer customer profile' }));
     expect(within(screen.getByRole('region', { name: 'Customer 360 workspace' })).getByTestId('customer-profile')).toHaveTextContent('customer-b');
-  });
-
-  it('shows a retryable customer-load error on the Map view', async () => {
-    vi.stubGlobal('fetch', vi.fn((url) => (
-      String(url).includes('/admin/customers?')
-        ? response({ error: 'Map customers unavailable' }, 503)
-        : response({})
-    )));
-
-    render(
-      <MemoryRouter initialEntries={['/admin/customers?view=map']}>
-        <CustomersPageV2 />
-      </MemoryRouter>,
-    );
-
-    expect(await screen.findByText('Failed to load customers')).toBeInTheDocument();
-    expect(screen.getByText('Map customers unavailable')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   });
 
   it('phone-match 409 shows the confirm choices and resubmits with confirmAttach', async () => {

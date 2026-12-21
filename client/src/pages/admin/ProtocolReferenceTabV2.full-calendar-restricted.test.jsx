@@ -55,6 +55,16 @@ it("technician: the full calendar has no Mat$/Lab$ columns and the service-progr
   expect(screen.queryByText(/Expected:/)).not.toBeInTheDocument();
 });
 
+it("the full calendar's button says whether the calendar is open", async () => {
+  viewerRole = "admin";
+  render(<ProtocolReferenceTabV2 />);
+  await screen.findByText("Tier Legend");
+  const show = screen.getByRole("button", { name: "View full calendar" });
+  expect(show).toHaveAttribute("aria-expanded", "false");
+  fireEvent.click(show);
+  expect(screen.getByRole("button", { name: "Hide full calendar" })).toHaveAttribute("aria-expanded", "true");
+});
+
 it("control: an admin still sees the Mat$/Lab$ columns with their figures and the cost strip", async () => {
   viewerRole = "admin";
   render(<ProtocolReferenceTabV2 />);

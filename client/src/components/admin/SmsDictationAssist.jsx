@@ -321,7 +321,7 @@ export function MoneyWarningBanner({ money, busy, onDismiss, onApply, testId = "
             type="button"
             disabled={busy}
             onClick={() => onApply(c)}
-            className="waves-dictation-choice u-nums inline-flex min-h-[44px] sm:min-h-[34px] items-center justify-center px-3 py-1 text-ui-body disabled:opacity-50"
+            className="waves-dictation-choice u-nums inline-flex min-h-[44px] items-center justify-center px-3 py-1 text-ui-body disabled:opacity-50"
           >
             Use {c.to}
           </button>
@@ -352,7 +352,7 @@ export function SuggestionChips({ suggestions, busy, onApply, onDismiss, testId 
               type="button"
               disabled={busy}
               onClick={() => onApply(item, opt)}
-              className="waves-dictation-choice inline-flex min-h-[44px] sm:min-h-[34px] items-center justify-center px-3 py-1 text-ui-body disabled:opacity-50"
+              className="waves-dictation-choice inline-flex min-h-[44px] items-center justify-center px-3 py-1 text-ui-body disabled:opacity-50"
             >
               {opt}
             </button>

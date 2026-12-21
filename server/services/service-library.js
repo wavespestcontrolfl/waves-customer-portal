@@ -320,7 +320,8 @@ function assertPricingConsistency(merged) {
   if (min != null && max != null && min > max) {
     throw validationError('price_range_min cannot exceed price_range_max');
   }
-  if (merged.pricing_type === 'fixed' && !(num(merged.base_price) > 0)) {
+  // In whole cents, as the column keeps it: 0.004 would save as $0.00.
+  if (merged.pricing_type === 'fixed' && !(Math.round(num(merged.base_price) * 100) > 0)) {
     throw validationError('Fixed pricing requires a base price greater than zero');
   }
 }

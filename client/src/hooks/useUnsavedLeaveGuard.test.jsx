@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render as renderPlain, waitFor } from "@testing-library/react";
-import { BrowserRouter, MemoryRouter, useNavigate } from "react-router-dom";
+import { act, cleanup, fireEvent, render as renderPlain, screen, waitFor } from "@testing-library/react";
+import { BrowserRouter, MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { useUnsavedLeaveGuard } from "./useUnsavedLeaveGuard";
-import { confirmLeaveIfGuarded } from "../lib/navigation-guard";
+import { confirmLeaveIfGuarded, installHistoryGuard } from "../lib/navigation-guard";
 
 const render = (ui) => renderPlain(ui, { wrapper: MemoryRouter });
 
@@ -153,5 +153,43 @@ describe("useUnsavedLeaveGuard", () => {
     await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(window.location.search).toBe("?tab=files"));
     expect(confirmSpy).toHaveBeenCalledTimes(1);
+  });
+
+  // Chrome runs a window's listeners in the order they were added, a capture listener added later too. React
+  // Router adds its listener when it mounts, so it saw a refused Back first and the editor lost what was typed.
+  it("keeps the editor and what was typed when Back is answered Cancel, in Chrome's listener order too", async () => {
+    installHistoryGuard(); // as main.jsx does, before the app renders
+    const add = window.addEventListener;
+    vi.spyOn(window, "addEventListener").mockImplementation(function inOrder(type, listener, options) {
+      return add.call(this, type, listener, type === "popstate" ? false : options);
+    });
+    const remove = window.removeEventListener;
+    vi.spyOn(window, "removeEventListener").mockImplementation(function inOrder(type, listener, options) {
+      return remove.call(this, type, listener, type === "popstate" ? false : options);
+    });
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    let navigate;
+    function Editor() {
+      const [name, setName] = React.useState("");
+      useUnsavedLeaveGuard(name !== "", "Leave?");
+      return <input aria-label="Name" value={name} onChange={(event) => setName(event.target.value)} />;
+    }
+    function Pages() {
+      navigate = useNavigate();
+      return (
+        <Routes>
+          <Route path="/admin/editor" element={<Editor />} />
+          <Route path="*" element={null} />
+        </Routes>
+      );
+    }
+    window.history.replaceState(null, "", "/admin/other");
+    renderPlain(<BrowserRouter useTransitions={false}><Pages /></BrowserRouter>);
+    act(() => navigate("/admin/editor"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Typed" } });
+    act(() => { window.history.back(); });
+    await waitFor(() => expect(confirmSpy).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(window.location.pathname).toBe("/admin/editor"));
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Typed");
   });
 });

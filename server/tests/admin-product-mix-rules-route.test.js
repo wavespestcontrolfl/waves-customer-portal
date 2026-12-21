@@ -128,7 +128,7 @@ describe('an admin', () => {
     mockFirst = { id: 'r9', product_a_id: A, product_b_id: B, verdict: 'never', reason: 'Owner said no.', active: true, version: 3 };
     const res = await call('post', '/api/admin/product-mix-rules', good);
     expect(res.status).toBe(409);
-    expect(res.body).toMatchObject({ error: 'A rule for this pair already exists. Edit that one.', rule: { id: 'r9', verdict: 'never', version: 3 } });
+    expect(res.body).toMatchObject({ error: 'A rule for this pair already exists. Edit that one.', code: 'RULE_EXISTS', rule: { id: 'r9', verdict: 'never', version: 3 } });
     expect(mockWrites).toEqual([]);
     expect(mockAudit).toEqual([]);
   });
@@ -172,6 +172,16 @@ describe('an admin', () => {
 
   test('edit of a rule that does not exist is a 404', async () => {
     expect((await call('put', '/api/admin/product-mix-rules/00000000-0000-4000-8000-0000000000ff', { ...good, version: 1 })).status).toBe(404);
+  });
+
+  test('a save or a Remove from an older copy is a 409 record_changed, so the screen can offer the latest; nothing is written', async () => {
+    const id = '00000000-0000-4000-8000-0000000000ee';
+    mockFirst = { id, product_a_id: A, product_b_id: B, verdict: 'caution', reason: 'Approved weed mix.', active: true, version: 5 };
+    const stale = { error: 'This rule changed since you opened it. Check the latest values, then make your change again.', code: 'record_changed' };
+    expect(await call('put', `/api/admin/product-mix-rules/${id}`, { ...good, version: 4 })).toEqual({ status: 409, body: stale });
+    expect(await call('delete', `/api/admin/product-mix-rules/${id}?version=4`)).toEqual({ status: 409, body: stale });
+    expect(mockWrites).toEqual([]);
+    expect(mockAudit).toEqual([]);
   });
 
   test('an edit without the version the form loaded is a 400 and writes nothing', async () => {

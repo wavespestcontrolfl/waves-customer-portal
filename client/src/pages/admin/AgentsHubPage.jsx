@@ -1,7 +1,8 @@
+// admin-ui-standard: v1
 /**
  * <AgentsHubPage> — unified agent oversight surface at /admin/agents.
  * Visible everyday tabs:
- *   - "Overview" — AgentOpsPage (fleet health cards), or the Control center once features.ledger is enabled
+ *   - "Overview" — AgentControlCenterTab (the areas board, then lane cards)
  *   - "Runs"     — AgentActivityTab (?tab=activity)
  *   - "Models"   — AgentModelsTab (?tab=models; back in the row, owner 2026-12-20)
  *
@@ -17,7 +18,7 @@ import React, { useState, useCallback, useEffect } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Bot } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import AgentOpsPage from "./AgentOpsPage";
+import { Button, UiSurface } from "../../components/ui";
 import AgentShadowDraftsPage from "./AgentShadowDraftsPage";
 import PendingDraftsTab from "./PendingDraftsTab";
 import AgentActivityTab from "./AgentActivityTab";
@@ -60,9 +61,8 @@ const VALID_TABS = TAB_LIST.map((t) => t.key);
 // Literal classes so Tailwind keeps them: one column per visible tab.
 const XL_COLS = { 2: "xl:grid-cols-2", 3: "xl:grid-cols-3", 5: "xl:grid-cols-5" };
 // Tabs that read ?area= get the product-area strip under the tab row
-// (AdminCommandHeader's secondary row). Overview joins while it renders the
-// Control center (the old Overview does not read the area).
-const AREA_TABS = new Set([TABS.MODELS]);
+// (AdminCommandHeader's secondary row).
+const AREA_TABS = new Set([TABS.OVERVIEW, TABS.MODELS]);
 const ALL_AREAS = "all";
 const AREA_LABELS = {
   sms: "SMS",
@@ -79,32 +79,49 @@ const AREA_LABELS = {
   office: "Office",
 };
 const areaLabel = (area) => AREA_LABELS[area.key] || area.label || area.key;
-function readsArea(tab, controlCenter) {
-  return AREA_TABS.has(tab) || (controlCenter && tab === TABS.OVERVIEW);
-}
 
-// Overview is the Control center once the ledger phase exists, else the
-// fleet-health page it has always been.
-function OverviewTab({ controlCenter, areas }) {
-  return controlCenter ? <AgentControlCenterTab areas={areas} /> : <AgentOpsPage embedded />;
+// Overview is the Control center. It waits for the hub probe, because it
+// checks a deep link's ?area= against the product areas before its first read.
+function OverviewTab({ hub, onRetry }) {
+  if (hub.areas) return <AgentControlCenterTab areas={hub.areas} />;
+  return (
+    <UiSurface density="comfortable" className="flex flex-col gap-4 px-3 pb-6 md:px-0">
+      {hub.failed ? (
+        <div className="flex items-center justify-between gap-3 text-14 text-alert-fg" role="alert">
+          <span>Failed to load Agents</span>
+          <Button onClick={onRetry}>Retry</Button>
+        </div>
+      ) : (
+        <div className="py-6 text-14 text-ink-secondary" role="status">
+          Loading…
+        </div>
+      )}
+    </UiSurface>
+  );
 }
 
 export default function AgentsHubPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const { area, set: setHubParams } = useHubParams();
-  // One probe: which gated surfaces exist + the product areas the strip
-  // filters by (GET /admin/agents/control/hub). Fails closed to no extras.
-  const [hub, setHub] = useState({ features: {}, areas: [] });
+  // One probe: the product areas the strip filters by
+  // (GET /admin/agents/control/hub). `areas` is null until it answers; a
+  // failed probe leaves the other tabs without the strip and Overview on Retry.
+  const [hub, setHub] = useState({ areas: null, failed: false });
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let disposed = false;
     adminFetch("/admin/agents/control/hub")
-      .then((d) => { if (!disposed) setHub({ features: d?.features || {}, areas: Array.isArray(d?.areas) ? d.areas : [] }); })
-      .catch(() => { if (!disposed) setHub({ features: {}, areas: [] }); });
+      .then((d) => { if (!disposed) setHub({ areas: Array.isArray(d?.areas) ? d.areas : [], failed: false }); })
+      .catch(() => { if (!disposed) setHub({ areas: null, failed: true }); });
     return () => { disposed = true; };
-  }, []);
+  }, [attempt]);
+  const retryHub = () => {
+    setHub({ areas: null, failed: false });
+    setAttempt((n) => n + 1);
+  };
+  const areas = hub.areas || [];
   // Auto-Dispatch is autonomous. Its diagnostic deep links remain admin-only,
   // but it is no longer a section in the everyday navigation.
-  const controlCenter = hub.features.ledger === true;
   const paramTab = searchParams.get(TAB_KEY);
   const diagnosticDispatch = paramTab === TABS.DISPATCH && getAdminUser()?.role === "admin";
   const tab = diagnosticDispatch || VALID_TABS.includes(paramTab) ? paramTab : TABS.OVERVIEW;
@@ -131,9 +148,9 @@ export default function AgentsHubPage() {
   // (Codex #2961 r15).
   useRenderedTabBeacon("/admin/agents", tab, [searchParams]);
 
-  const showAreas = readsArea(tab, controlCenter) && hub.areas.length > 0;
-  const areaSections = showAreas ? [{ key: ALL_AREAS, label: "All" }, ...hub.areas.map((a) => ({ key: a.key, label: areaLabel(a) }))] : [];
-  const activeArea = hub.areas.some((a) => a.key === area) ? area : ALL_AREAS;
+  const showAreas = AREA_TABS.has(tab) && areas.length > 0;
+  const areaSections = showAreas ? [{ key: ALL_AREAS, label: "All" }, ...areas.map((a) => ({ key: a.key, label: areaLabel(a) }))] : [];
+  const activeArea = areas.some((a) => a.key === area) ? area : ALL_AREAS;
 
   return (
     <div className="flex flex-col bg-surface-page min-h-[calc(100vh-64px)] max-w-[1300px] mx-auto">
@@ -163,7 +180,7 @@ export default function AgentsHubPage() {
         ) : tab === TABS.MODELS ? (
           <AgentModelsTab />
         ) : (
-          <OverviewTab controlCenter={controlCenter} areas={hub.areas} />
+          <OverviewTab hub={hub} onRetry={retryHub} />
         )}
       </div>
     </div>

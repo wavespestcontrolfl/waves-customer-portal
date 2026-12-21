@@ -65,20 +65,22 @@ describe("dashboard totals use paid minutes", () => {
   const mount = async (rows) => {
     vi.stubGlobal("fetch", vi.fn(async () => json(dashboard(rows))));
     render(<DashboardTab showToast={() => {}} />);
-    await waitFor(() => expect(screen.getByText("Today's Labor")).toBeInTheDocument());
+    return screen.findByRole("region", { name: "Today" });
   };
+  // A number reads from its label in the Today card.
+  const stat = (today, label) => within(today).getByText(label, { selector: "dt" }).nextElementSibling.textContent;
 
-  it("takes the unpaid lunch off Total Hours and Labor Cost", async () => {
-    await mount([day({ work_date: "2026-10-28", unpaid_meal_minutes: "30.00" })]);
+  it("takes the unpaid lunch off the hours and the labor cost", async () => {
+    const today = await mount([day({ work_date: "2026-10-28", unpaid_meal_minutes: "30.00" })]);
     // 630 shift - 30 unpaid = 600 min = 10.0 h at $20 = $200.00
-    expect(screen.getByText("Total Hours").parentElement).toHaveTextContent("10.0h");
-    expect(screen.getByText("Labor Cost").parentElement).toHaveTextContent("$200.00");
+    expect(stat(today, "Hours")).toBe("10.0h");
+    expect(stat(today, "Labor cost")).toBe("$200.00");
   });
 
   it("is exactly the shift figures when no lunch is on the row", async () => {
-    await mount([day({ work_date: "2026-10-28" })]);
-    expect(screen.getByText("Total Hours").parentElement).toHaveTextContent("10.5h");
-    expect(screen.getByText("Labor Cost").parentElement).toHaveTextContent("$210.00");
+    const today = await mount([day({ work_date: "2026-10-28" })]);
+    expect(stat(today, "Hours")).toBe("10.5h");
+    expect(stat(today, "Labor cost")).toBe("$210.00");
   });
 });
 

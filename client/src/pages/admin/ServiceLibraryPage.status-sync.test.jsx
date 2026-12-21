@@ -5,11 +5,6 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
-vi.mock("../../components/admin/MobileServiceLibrary", () => ({
-  default: () => <div>Mobile services workspace</div>,
-}));
-
 import ServiceLibraryPage from "./ServiceLibraryPage";
 
 const STALE = "This service changed since you opened it. Check the latest values, then make your change again.";

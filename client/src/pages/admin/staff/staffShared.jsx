@@ -1,7 +1,7 @@
+import { formatETDate, formatETDateOnly, formatETTime } from "../../../lib/timezone";
+import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
+
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// STATUS_COLORS / TYPE_COLORS / DOC_CAT_COLORS pulled out of palette into
-// explicit hex maps so completed/exported, shift/drive, and sop/offer_letter
-// stay visually distinct (would all collapse to zinc-900 under naive fold).
 export const D = {
   bg: "var(--staff-bg, #F4F4F5)",
   card: "var(--staff-card, #FFFFFF)",
@@ -159,25 +159,18 @@ export const effectivePayRate = (tech, fallbackRate = DEFAULT_LABOR_RATE) => {
   return resolveLaborRate(fallbackRate);
 };
 export const ymdOnly = (v) => (v == null ? "" : String(v).slice(0, 10));
-
-export const STATUS_COLORS = {
-  active: "var(--staff-green, #15803D)", // green-700
-  completed: "var(--staff-zinc-strong, #3F3F46)", // zinc-700 — distinct from exported
-  edited: "var(--staff-amber, #A16207)", // amber-700
-  voided: "var(--staff-red, #991B1B)", // alert-fg red
-  pending: "var(--staff-amber, #A16207)", // amber (mirrors edited = needs attention)
-  approved: "var(--staff-green, #15803D)", // green (mirrors active = good state)
-  disputed: "var(--staff-red, #991B1B)", // red (mirrors voided = bad state)
-  rejected: "var(--staff-red, #991B1B)", // red
-  exported: "var(--staff-zinc-mid, #52525B)", // zinc-600 — distinct from completed
+// The new-look Staff tabs. Tag tones: amber waits for a person, red was refused or disputed.
+export const STATUS_TONE = { pending: "warn", edited: "warn", rejected: "alert", disputed: "alert", voided: "alert", approved: "strong", exported: "strong", active: "strong" };
+// A stored value in plain words: "admin_time" -> "Admin time".
+export const sentenceCase = (value) => {
+  const text = String(value || "").replace(/_/g, " ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
 };
-export const TYPE_COLORS = {
-  shift: "var(--staff-zinc-strong, #3F3F46)", // zinc-700
-  job: "var(--staff-green, #15803D)", // green
-  break: "var(--staff-amber, #A16207)", // amber
-  drive: "var(--staff-accent, #18181B)", // zinc-900 — distinct from shift
-  admin_time: "var(--staff-muted, #71717A)", // zinc-500
-};
+// A work date in plain words: "Mon, Dec 14".
+export const dayWords = (value) => formatETDateOnly(ymdOnly(value), { weekday: "short", month: "short", day: "numeric" });
+// A Monday's week in plain words: "Dec 14 to Dec 20, 2026".
+export const weekWords = (monday) =>
+  `${formatETDateOnly(monday, { month: "short", day: "numeric" })} to ${formatETDateOnly(addStaffCalendarDays(monday, 6), { month: "short", day: "numeric", year: "numeric" })}`;
 
 export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
@@ -190,17 +183,6 @@ export const thStyle = {
   borderBottom: `1px solid ${D.border}`,
 };
 export const tdStyle = { padding: "8px 6px", color: D.text, fontSize: 14 };
-// A timesheet day cell's button: fills the cell and looks like the cell text.
-export const dayCellButton = {
-  width: "100%",
-  padding: 0,
-  background: "transparent",
-  border: "none",
-  color: "inherit",
-  font: "inherit",
-  textAlign: "left",
-  cursor: "pointer",
-};
 
 // The signed-in staff profile AdminLayoutV2 stores at login; role decides
 // which roster actions render (the server enforces it regardless).
@@ -216,42 +198,19 @@ export function readStaffRole() {
   return readStaffProfile().role || null;
 }
 
-export function MiniStat({ label, value }) {
+const STAT_TONE = { warn: "text-warn-fg", alert: "text-alert-fg" };
+// Labelled numbers, each [label, value, tone?] with tone "warn" or "alert": three to a row on a
+// phone, more on wider screens.
+export function StatList({ stats }) {
   return (
-    <div style={{ textAlign: "center" }}>
-      {" "}
-      <div
-        style={{
-          fontSize: 14,
-          fontWeight: 700,
-          color: D.heading,
-          fontFamily: MONO,
-        }}
-      >
-        {value}
-      </div>{" "}
-      <div style={{ fontSize: 14, color: D.muted }}>{label}</div>{" "}
-    </div>
-  );
-}
-
-export function StatCard({ label, value, color }) {
-  return (
-    <div
-      style={{
-        ...sCard,
-        textAlign: "center",
-        borderLeft: `3px solid ${color}`,
-      }}
-    >
-      {" "}
-      <div style={{ fontSize: 20, fontWeight: 700, color, fontFamily: MONO }}>
-        {value}
-      </div>{" "}
-      <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-        {label}
-      </div>{" "}
-    </div>
+    <dl className="m-0 grid grid-cols-3 gap-x-4 gap-y-3 sm:grid-cols-[repeat(auto-fill,minmax(104px,1fr))]">
+      {stats.map(([label, value, tone]) => (
+        <div key={label} className="grid gap-0.5">
+          <dt className="text-ui-caption text-ink-secondary">{label}</dt>
+          <dd className={`m-0 u-nums font-semibold ${STAT_TONE[tone] || ""}`}>{value}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -279,34 +238,12 @@ export function LoadFailedNotice({ children, onRetry }) {
   );
 }
 
-export function UtilRing({ pct, size = 32 }) {
-  const r = (size - 4) / 2;
-  const circ = 2 * Math.PI * r;
-  const filled = circ * (pct / 100);
-  const color = pct >= 70 ? D.green : pct >= 50 ? D.amber : D.red;
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-      {" "}
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={D.border}
-        strokeWidth={3}
-      />{" "}
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth={3}
-        strokeDasharray={`${filled} ${circ - filled}`}
-        strokeDashoffset={circ / 4}
-        strokeLinecap="round"
-        style={{ transition: "stroke-dasharray 0.5s" }}
-      />{" "}
-    </svg>
-  );
+// An entry's day in plain words: "Tue, Dec 15".
+export const entryDay = (iso) => formatETDate(iso, { weekday: "short", month: "short", day: "numeric" });
+// An entry's clock times: "7:00 AM to 4:00 PM". A clock-out on another day names that day; an
+// entry still open shows its clock-in only.
+export function timeRange(e) {
+  if (!e.clock_out) return formatETTime(e.clock_in);
+  const outDay = entryDay(e.clock_out) === entryDay(e.clock_in) ? "" : `${entryDay(e.clock_out)}, `;
+  return `${formatETTime(e.clock_in)} to ${outDay}${formatETTime(e.clock_out)}`;
 }

@@ -1,30 +1,17 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { formatETDateOnly, formatETTime } from "../../../lib/timezone";
+import { formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
-import { API_BASE, DAYS, adminFetch, fmtHrs, paidMinutesOf, unpaidMinutesOf } from "./staffShared";
+import { API_BASE, DAYS, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf, weekWords } from "./staffShared";
 
 // =============================================================================
 // TIMESHEET TAB
 // =============================================================================
 const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
-// Tag tones: amber waits for a person, red was refused or disputed.
-const STATUS_TONE = {
-  pending: "warn", edited: "warn", rejected: "alert", disputed: "alert", voided: "alert",
-  approved: "strong", exported: "strong", active: "strong",
-};
 // Hours of a day: dark once approved or exported, amber while they wait, red when refused or disputed.
 const HOURS_CLASS = { approved: "text-zinc-900", exported: "text-zinc-900", pending: "text-warn-fg", edited: "text-warn-fg" };
-// "admin_time" -> "Admin time"
-const words = (value) => {
-  const text = String(value || "").replace(/_/g, " ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
-};
-const dayWords = (ymd) => formatETDateOnly(ymd, { weekday: "short", month: "short", day: "numeric" });
-const weekWords = (start, end) =>
-  `${formatETDateOnly(start, { month: "short", day: "numeric" })} to ${formatETDateOnly(end, { month: "short", day: "numeric", year: "numeric" })}`;
 
 export function TimesheetTab({ showToast, onOpenApprovals }) {
   const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
@@ -160,7 +147,7 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
 
   if (loading) return <p role="status" className="m-0 py-10 text-center text-ink-secondary">Loading…</p>;
 
-  const week = weekWords(weekStart, weekEnd);
+  const week = weekWords(weekStart);
   return (
     <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div className="grid gap-3 sm:flex sm:items-center sm:justify-between">
@@ -241,7 +228,7 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
                   <TD nums align="right" data-label="OT">
                     <span className={totalOT > 0 ? "font-semibold text-alert-fg" : "text-ink-secondary"}>{(totalOT / 60).toFixed(1)}</span>
                   </TD>
-                  <TD data-label="Status"><Badge tone={STATUS_TONE[weekStatus]}>{words(weekStatus)}</Badge></TD>
+                  <TD data-label="Status"><Badge tone={STATUS_TONE[weekStatus]}>{sentenceCase(weekStatus)}</Badge></TD>
                 </TR>
               );
             })}
@@ -270,7 +257,7 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
                   <TR key={e.id}>
                     <TD>
                       <span className="inline-flex flex-wrap gap-x-3">
-                        <Badge>{words(e.entry_type)}</Badge>
+                        <Badge>{sentenceCase(e.entry_type)}</Badge>
                         {AUTO_CLOCK_IN_SOURCES.has(e.source) && (
                           <Badge title="Clocked in automatically from truck GPS arrival" data-testid="auto-clock-in-badge">GPS in</Badge>
                         )}
@@ -282,7 +269,7 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
                     <TD data-label="Customer">
                       {e.customer_first_name ? `${e.customer_first_name} ${e.customer_last_name || ""}`.trim() : "--"}
                     </TD>
-                    <TD data-label="Status"><Badge tone={STATUS_TONE[e.status] || "neutral"}>{words(e.status)}</Badge></TD>
+                    <TD data-label="Status"><Badge tone={STATUS_TONE[e.status] || "neutral"}>{sentenceCase(e.status)}</Badge></TD>
                   </TR>
                 ))}
               </TBody>

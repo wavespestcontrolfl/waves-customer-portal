@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -84,17 +85,18 @@ function BankPayout({ name, payout, weekStart, busy, onSet }) {
 
 function EntriesTable({ title, entries, onEdit, onRemove, busy }) {
   if (!entries.length) return null;
-  return <Table aria-label={title}>
+  // A card for each day off up to 1100px (payroll-records.css), the same table on wider screens.
+  return <Table aria-label={title} layout="records" containerClassName="payroll-list-records">
     <THead><TR>
       <TH>Date</TH><TH>Employee</TH><TH>Kind</TH><TH align="right">Hours</TH><TH>Note</TH><TH aria-label="Actions" />
     </TR></THead>
     <TBody>
       {entries.map(entry => <TR key={entry.id}>
-        <TD>{dayLabel(entry.workDate)}</TD>
-        <TD>{entry.name}</TD>
-        <TD>{kindWord(entry.kind)}{entry.illness ? ' (illness)' : ''}</TD>
-        <TD nums align="right">{entry.hours}</TD>
-        <TD>{entry.note || ''}</TD>
+        <TD data-label="Date">{dayLabel(entry.workDate)}</TD>
+        <TD data-label="Employee">{entry.name}</TD>
+        <TD data-label="Kind">{kindWord(entry.kind)}{entry.illness ? ' (illness)' : ''}</TD>
+        <TD nums align="right" data-label="Hours">{entry.hours}</TD>
+        <TD data-label="Note">{entry.note || null}</TD>
         <TD>
           <div className="flex gap-2">
             <Button disabled={busy} onClick={() => onEdit(entry)} aria-label={`Edit time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Edit</Button>

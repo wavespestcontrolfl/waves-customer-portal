@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import React, { useEffect, useState } from "react";
 import { Button } from "../ui";
@@ -13,11 +14,11 @@ function HouseholdContactActions({ hc, contactPhone, busy, onAction }) {
   return (
     <>
       {hc.autoLinked && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction(confirmPayload)}>
+        <Button size="sm" variant="primary" disabled={busy} onClick={() => onAction(confirmPayload)}>
           Confirm
         </Button>
       )}
-      <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction({ action: "unlink", phone: contactPhone, customerId: hc.customerId }, unlinkPrompt)}>
+      <Button size="sm" variant="primary" disabled={busy} onClick={() => onAction({ action: "unlink", phone: contactPhone, customerId: hc.customerId }, unlinkPrompt)}>
         Unlink
       </Button>
     </>
@@ -34,7 +35,7 @@ function HouseholdSuggestionActions({ suggestion, contactPhone, busy, onAction }
     role: "family_member",
   };
   return (
-    <Button size="sm" variant="secondary" disabled={busy} onClick={() => onAction(linkPayload)}>
+    <Button size="sm" variant="primary" disabled={busy} onClick={() => onAction(linkPayload)}>
       Link to account
     </Button>
   );
@@ -74,10 +75,10 @@ function HouseholdStripBody({ hc, suggestion, contactPhone, busy, actionError, o
   const label = stripLabel(hc, suggestion);
   return (
     <div className="mb-3 rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-      <div className="text-14 md:text-13 text-zinc-700 min-w-0">
+      <div className="text-14 text-zinc-700 min-w-0">
         {label && <span className="font-medium text-zinc-900">{label}</span>}
         {showFull && <span className="ml-2 text-zinc-500">All 3 contact slots full</span>}
-        {actionError && <div className="text-14 md:text-13 text-alert-fg mt-0.5">{actionError}</div>}
+        {actionError && <div className="text-14 text-alert-fg mt-0.5">{actionError}</div>}
       </div>
       <div className="flex items-center gap-2 shrink-0 flex-wrap">
         {hc ? (

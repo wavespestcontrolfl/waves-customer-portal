@@ -9,7 +9,7 @@
 // tiles/columns when it reads back "technician".
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DashboardTab } from "./staff/DashboardTab";
 
@@ -31,6 +31,10 @@ const BASE_RESPONSE = {
   weekStart: "2026-09-22",
 };
 
+// Each tech, Today and This week is a named region; a number reads from its label.
+const region = (name) => screen.findByRole("region", { name });
+const stat = (scope, label) => within(scope).getByText(label, { selector: "dt" }).nextElementSibling.textContent;
+
 function stubFetch(response) {
   vi.stubGlobal(
     "fetch",
@@ -41,30 +45,29 @@ function stubFetch(response) {
   );
 }
 
-it("hides Jobs Done / Utilization (and the per-tech Jobs/Revenue/Utilization) for a technician (restricted) viewer", async () => {
+it("hides labor cost, revenue, jobs and utilization (and the per-tech jobs, revenue and utilization) for a technician (restricted) viewer", async () => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   stubFetch({ ...BASE_RESPONSE, viewerRole: "technician" });
   render(<DashboardTab showToast={() => {}} />);
 
-  await waitFor(() => expect(screen.getByText("Today's Labor")).toBeInTheDocument());
-
-  // Aggregate "Today's Labor" stat cards — Revenue/Jobs Done/Utilization
-  // all derive from fields the server never sent this viewer.
-  expect(screen.getByText("Total Hours")).toBeInTheDocument();
-  // Labor cost implies a coworker wage: office-only.
-  expect(screen.queryByText("Labor Cost")).not.toBeInTheDocument();
-  expect(screen.queryByText("Jobs Done")).not.toBeInTheDocument();
-  expect(screen.queryByText("Utilization")).not.toBeInTheDocument();
-
-  // Per-tech mini-card — Jobs/Revenue MiniStats and the utilization ring.
-  expect(screen.queryByText("Jobs")).not.toBeInTheDocument();
-  expect(screen.queryByText(/Utilization: \d+%/)).not.toBeInTheDocument();
-
-  // "This Week" summary line drops its Revenue segment.
-  expect(screen.queryByText(/Revenue:/)).not.toBeInTheDocument();
+  // Today's team totals: revenue, jobs and utilization derive from fields the server never sent this
+  // viewer, and labor cost implies a coworker wage.
+  const today = await region("Today");
+  expect(stat(today, "Hours")).toBe("8.0h");
+  for (const label of ["Labor cost", "Revenue", "Jobs", "Utilization"]) {
+    expect(within(today).queryByText(label)).not.toBeInTheDocument();
+  }
+  // The tech's card keeps only hours.
+  const card = await region("Field Tech");
+  expect(stat(card, "Hours")).toBe("8.0h");
+  for (const label of ["Jobs", "Revenue", "Utilization"]) {
+    expect(within(card).queryByText(label)).not.toBeInTheDocument();
+  }
+  // This week drops revenue.
+  expect(within(await region("This week")).queryByText("Revenue")).not.toBeInTheDocument();
 });
 
-it("codex round-3 P2: shows the current job's service_type (not a blank 'Job: ') for a restricted viewer, whose currentJob has no customer name", async () => {
+it("codex round-3 P2: shows the current job's service_type for a restricted viewer, whose currentJob has no customer name", async () => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   stubFetch({
     ...BASE_RESPONSE,
@@ -75,11 +78,26 @@ it("codex round-3 P2: shows the current job's service_type (not a blank 'Job: ')
   });
   render(<DashboardTab showToast={() => {}} />);
 
-  await waitFor(() => expect(screen.getByText("Today's Labor")).toBeInTheDocument());
-  expect(screen.getByText(/Job: Quarterly Pest Control/)).toBeInTheDocument();
+  const card = await region("Field Tech");
+  expect(within(card).getByText("Clocked in")).toBeInTheDocument();
+  expect(within(card).getByText(/^On a job: Quarterly Pest Control · /)).toBeInTheDocument();
 });
 
-it("codex round-3 P2: hides the OT summary text and the bar chart's overtime split for a restricted viewer", async () => {
+it("names the customer of the current job for an office viewer", async () => {
+  localStorage.setItem("waves_admin_token", "synthetic-token");
+  stubFetch({
+    ...BASE_RESPONSE,
+    viewerRole: "admin",
+    activeShifts: [
+      { id: "shift-1", technician_id: "tech-1", tech_name: "Field Tech", clock_in: new Date().toISOString(), onBreak: false, currentJob: { first_name: "Sample", last_name: "Customer", service_type: "Quarterly Pest Control" } },
+    ],
+  });
+  render(<DashboardTab showToast={() => {}} />);
+
+  expect(within(await region("Field Tech")).getByText(/^On a job: Sample Customer · /)).toBeInTheDocument();
+});
+
+it("codex round-3 P2: hides the overtime number, the chart key and the chart's overtime split for a restricted viewer", async () => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   stubFetch({
     ...BASE_RESPONSE,
@@ -88,23 +106,23 @@ it("codex round-3 P2: hides the OT summary text and the bar chart's overtime spl
   });
   render(<DashboardTab showToast={() => {}} />);
 
-  await waitFor(() => expect(screen.getByText("Today's Labor")).toBeInTheDocument());
-  expect(screen.queryByText(/OT:/)).not.toBeInTheDocument();
-  // No Reg/OT key either: this viewer's bars carry no overtime split.
-  expect(screen.queryByText("Reg")).not.toBeInTheDocument();
-  expect(screen.queryByText("OT")).not.toBeInTheDocument();
+  const week = await region("This week");
+  expect(within(week).queryByText("Overtime")).not.toBeInTheDocument();
+  // No Regular/Overtime key either: this viewer's columns carry no overtime split.
+  expect(within(week).queryByText("Regular")).not.toBeInTheDocument();
+  expect(week.querySelector('[data-series="overtime"]')).toBeNull();
+  expect(within(week).getByRole("img", { name: /^Paid hours by day: Mon 0\.0h, Tue 8\.0h, Wed 0\.0h/ })).toBeInTheDocument();
 });
 
-it("control: an admin viewer still sees the Labor Cost tile", async () => {
+it("control: an admin viewer still sees the labor cost", async () => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   stubFetch({ ...BASE_RESPONSE, viewerRole: "admin" });
   render(<DashboardTab showToast={() => {}} />);
 
-  await waitFor(() => expect(screen.getByText("Today's Labor")).toBeInTheDocument());
-  expect(screen.getByText("Labor Cost")).toBeInTheDocument();
+  expect(within(await region("Today")).getByText("Labor cost")).toBeInTheDocument();
 });
 
-it("control: an admin viewer sees the OT summary text", async () => {
+it("control: an admin viewer sees the overtime number, the chart key and the overtime split", async () => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   stubFetch({
     ...BASE_RESPONSE,
@@ -113,10 +131,12 @@ it("control: an admin viewer sees the OT summary text", async () => {
   });
   render(<DashboardTab showToast={() => {}} />);
 
-  await waitFor(() => expect(screen.getByText("Today's Labor")).toBeInTheDocument());
-  expect(screen.getByText(/OT:/)).toBeInTheDocument();
-  expect(screen.getByText("Reg")).toBeInTheDocument();
-  expect(screen.getByText("OT")).toBeInTheDocument();
+  const week = await region("This week");
+  expect(stat(week, "Overtime")).toBe("2.0h");
+  expect(within(week).getByText("Regular")).toBeInTheDocument();
+  expect(within(week).getByText("Overtime", { selector: "li" })).toBeInTheDocument();
+  expect(week.querySelector('[data-series="overtime"]')).not.toBeNull();
+  expect(within(week).getByRole("img", { name: /Tue 8\.0h \(2\.0h overtime\)/ })).toBeInTheDocument();
 });
 
 it("team overtime is each technician's own overtime, never one 40-hour line across the team", async () => {
@@ -137,9 +157,11 @@ it("team overtime is each technician's own overtime, never one 40-hour line acro
       ["2026-09-22", "2026-09-23", "2026-09-24"].map((date) => day(id, date, 600, 0))),
   });
   const { unmount } = render(<DashboardTab showToast={() => {}} />);
-  const summary = await screen.findByText(/Week total:/);
-  expect(summary).toHaveTextContent("Week total: 60.0h");
-  expect(summary).toHaveTextContent("OT: 0.0h");
+  const week = await region("This week");
+  expect(stat(week, "Hours")).toBe("60.0h");
+  expect(stat(week, "Overtime")).toBe("0.0h");
+  // One series: no chart key.
+  expect(within(week).queryByText("Regular")).not.toBeInTheDocument();
   unmount();
 
   // One technician at 45 h: the 5 h the server put on the last day is the OT.
@@ -153,20 +175,38 @@ it("team overtime is each technician's own overtime, never one 40-hour line acro
     ],
   });
   render(<DashboardTab showToast={() => {}} />);
-  expect(await screen.findByText(/Week total:/)).toHaveTextContent("OT: 5.0h");
+  expect(stat(await region("This week"), "Overtime")).toBe("5.0h");
 });
 
-it("control: an admin viewer still sees every tile (Revenue/Jobs Done/Utilization included)", async () => {
+it("control: an admin viewer still sees every number (revenue, jobs and utilization included)", async () => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   stubFetch({
     ...BASE_RESPONSE,
     viewerRole: "admin",
-    todaySummaries: [{ ...BASE_RESPONSE.todaySummaries[0], job_count: 3, revenue_generated: 450, utilization_pct: 62 }],
+    todaySummaries: [{ ...BASE_RESPONSE.todaySummaries[0], job_count: 3, revenue_generated: 450, total_job_minutes: 240, utilization_pct: 62 }],
   });
   render(<DashboardTab showToast={() => {}} />);
 
-  await waitFor(() => expect(screen.getByText("Today's Labor")).toBeInTheDocument());
-  expect(screen.getByText("Jobs Done")).toBeInTheDocument();
-  expect(screen.getByText("Utilization")).toBeInTheDocument();
-  expect(screen.getByText(/Utilization: \d+%/)).toBeInTheDocument();
+  const today = await region("Today");
+  expect(stat(today, "Jobs")).toBe("3");
+  expect(stat(today, "Revenue")).toMatch(/^\$450/);
+  // 240 job minutes in a 480-minute shift: below the 70% mark, in the warning colour.
+  expect(stat(today, "Utilization")).toBe("50.0%");
+  expect(within(today).getByText("50.0%")).toHaveClass("text-warn-fg");
+  const card = await region("Field Tech");
+  expect(stat(card, "Jobs")).toBe("3");
+  expect(stat(card, "Utilization")).toBe("62.0%");
+  expect(within(card).getByText("Off")).toBeInTheDocument();
+});
+
+it("says plainly when the dashboard could not load, with a Retry", async () => {
+  localStorage.setItem("waves_admin_token", "synthetic-token");
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500, headers: { "Content-Type": "application/json" } })));
+  const showToast = vi.fn();
+  render(<DashboardTab showToast={showToast} />);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Could not load the dashboard.");
+  expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  expect(showToast).toHaveBeenCalledWith("Failed to load dashboard");
 });

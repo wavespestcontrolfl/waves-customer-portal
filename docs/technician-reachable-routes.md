@@ -26,7 +26,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/auth/mfa/recovery-codes` | admin-auth |
 | POST | `/api/admin/auth/mfa/totp/confirm` | admin-auth |
 | POST | `/api/admin/auth/mfa/totp/setup` | admin-auth |
-| GET | `/api/admin/call-recordings/blocked` | admin-call-recordings |
 | POST | `/api/admin/call-recordings/calls/:id/commitments` | admin-call-recordings |
 | PATCH | `/api/admin/call-recordings/commitments/:id` | admin-call-recordings |
 | GET | `/api/admin/call-recordings/commitments/auto-closed` | admin-call-recordings |
@@ -470,13 +469,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/email/scheduled/:id/sent-check` | admin-email |
 | POST | `/api/admin/email/send` | admin-email |
 | GET | `/api/admin/email/stats` | admin-email |
-| POST | `/api/admin/email/sync` | admin-email |
 | GET | `/api/admin/email/thread/:threadId` | admin-email |
-| GET | `/api/admin/email/unsubscribe-log` | admin-email |
-| GET | `/api/admin/email/vendor-invoices` | admin-email |
-| GET | `/api/admin/email/vendors` | admin-email |
-| POST | `/api/admin/email/vendors` | admin-email |
-| DELETE | `/api/admin/email/vendors/:id` | admin-email |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/downtime` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/mileage` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/records` | admin-equipment-maintenance |
@@ -573,7 +566,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/review-requests` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/stats` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/tech-voice-drafts` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/sms-templates/preview` | admin-sms-templates |
 | PATCH | `/api/admin/turf-height/:id/resolve` | admin-turf-height |
 | GET | `/api/admin/turf-height/review` | admin-turf-height |
 | GET | `/api/ai/admin/stats` | ai-assistant |

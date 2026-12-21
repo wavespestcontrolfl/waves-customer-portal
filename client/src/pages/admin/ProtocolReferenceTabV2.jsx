@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useRef, useState } from "react";
 import { Button, Badge, Card, Input, ScanStrip, Select } from "../../components/ui";
 import { cn } from "../../components/ui/cn";
@@ -565,7 +566,7 @@ function LabelLinks({ product, className }) {
           href={labelLink.href}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-11 underline text-ink-primary hover:text-zinc-900"
+          className="inline-flex min-h-11 items-center text-14 underline text-ink-primary hover:text-zinc-900"
         >
           {labelLink.text} ↗
         </a>
@@ -575,7 +576,7 @@ function LabelLinks({ product, className }) {
           href={product.sdsUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-11 underline text-ink-primary hover:text-zinc-900"
+          className="inline-flex min-h-11 items-center text-14 underline text-ink-primary hover:text-zinc-900"
         >
           SDS ↗
         </a>
@@ -1282,7 +1283,7 @@ export default function ProtocolReferenceTabV2() {
         <div role="alert" className="text-14 text-alert-fg mb-3">
           Failed to load protocol catalog
         </div>
-        <Button variant="secondary" onClick={() => setCatalogReload(value => value + 1)}>
+        <Button onClick={() => setCatalogReload(value => value + 1)}>
           Retry
         </Button>
       </Card>
@@ -1336,7 +1337,6 @@ export default function ProtocolReferenceTabV2() {
             <span>Couldn't load that protocol: {trackError.message}</span>
             <Button
               size="sm"
-              variant="secondary"
               onClick={() => loadTrack(trackError.key)}
             >
               Retry
@@ -1444,7 +1444,7 @@ export default function ProtocolReferenceTabV2() {
             ) : (
               mixPlan && <>
                 <ProtocolTankSheet plan={mixPlan} safetyRules={safetyRules} />
-                <Button variant="secondary" onClick={() => setShowDetailedMix((value) => !value)}>
+                <Button variant="ghost" aria-expanded={showDetailedMix} className="w-full justify-center" onClick={() => setShowDetailedMix((value) => !value)}>
                   {showDetailedMix ? "Hide application details" : "Application details & conditional products"}
                 </Button>
                 {showDetailedMix && <ProtocolMixCard
@@ -1486,7 +1486,8 @@ export default function ProtocolReferenceTabV2() {
           )}
           <ProtocolTierLegend isLawnTrack={isLawnTrack} visits={trackData.visits} />
           <Button
-            variant="secondary"
+            variant="ghost"
+            aria-expanded={showFullCalendar}
             onClick={() => setShowFullCalendar((prev) => !prev)}
             className="w-full justify-center"
           >

@@ -219,7 +219,7 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-2 p-2 text-left u-focus-ring min-h-11 sm:min-h-0"
+        className="w-full flex items-center justify-between gap-2 p-2 text-left u-focus-ring min-h-11"
         aria-expanded={open}
       >
         <span className="text-14 text-ink-tertiary font-medium">Call intelligence</span>

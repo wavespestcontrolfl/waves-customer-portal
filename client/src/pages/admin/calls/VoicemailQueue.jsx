@@ -62,7 +62,7 @@ export default function VoicemailQueue({
   const done = voicemails.filter((c) => doneAt(c));
   const shown = showDone ? done : open;
   const doneControl = (c) => (
-    <Button size="sm" className="min-h-[44px] md:min-h-0" disabled={savingId === c.id}
+    <Button size="sm" className="min-h-[44px]" disabled={savingId === c.id}
       onClick={() => setDone(c, !doneAt(c), displayName(c))}>
       {savingId === c.id ? "Saving…" : doneAt(c) ? "Reopen" : "Mark done"}
     </Button>

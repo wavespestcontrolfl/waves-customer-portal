@@ -35,7 +35,7 @@ export default function ScheduleSendMenu({ disabled, onSchedule, label = "Schedu
   const min = open ? earliestPick() : "";
   return <div ref={wrapRef} className="relative">
     <Button variant="primary" disabled={disabled} aria-label={label} aria-haspopup="true" aria-expanded={open}
-      onClick={() => { setOpen((value) => !value); setPicking(false); setPick(""); }} className="px-2">
+      onClick={() => { setOpen((value) => !value); setPicking(false); setPick(""); }} className="min-w-11 px-2">
       <ChevronDown size={16} aria-hidden />
     </Button>
     {open && <div role="group" aria-label="Schedule send"

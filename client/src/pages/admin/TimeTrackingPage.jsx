@@ -105,10 +105,13 @@ const AVAILABILITY_WORDS = {
   scoreboard: "Checking scoreboard availability…",
 };
 
-const LEGACY_TABS = new Set(["dashboard", "approvals", "entries", "analytics", "team"]);
+const LEGACY_TABS = new Set(["analytics", "team"]);
 // The tabs drawn with the new admin parts, outside the legacy styles. Each takes what it needs of the same props.
 const MODERN_TABS = {
+  dashboard: DashboardTab,
   timesheet: TimesheetTab,
+  approvals: ApprovalsTab,
+  entries: EntriesTab,
   "protocol-audit": ProtocolAudit,
   "scoreboard-preview": ScoreboardPreview,
   payroll: PayrollSettings,
@@ -167,12 +170,9 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
   );
 }
 
-function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, weekStartParam, setTab, mobileActionTarget }) {
+function LegacyTabContent({ tab, showToast, staffProfile, payrollGateOpen, setTab, mobileActionTarget }) {
   return (
     <div className="staff-legacy">
-      {tab === "dashboard" && <DashboardTab showToast={showToast} />}
-      {tab === "approvals" && <ApprovalsTab showToast={showToast} weekStartParam={weekStartParam} />}
-      {tab === "entries" && <EntriesTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} mobileActionTarget={mobileActionTarget} />}
       {tab === "analytics" && <AnalyticsTab />}
       {tab === "team" && (
         <TeamTab
@@ -298,7 +298,6 @@ export default function TimeTrackingPage() {
           showToast={showToast}
           staffProfile={staffProfile}
           payrollGateOpen={payrollGateOpen}
-          weekStartParam={searchParams.get("weekStart")}
           setTab={setTab}
           mobileActionTarget={mobileActionSlot}
         />
@@ -312,7 +311,7 @@ export default function TimeTrackingPage() {
           mobileActionTarget={mobileActionSlot}
         />
       )}
-      {ModernTab && <ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} />}
+      {ModernTab && <ModernTab showToast={showToast} onOpenApprovals={(w) => setTab("approvals", w)} stubs={payStubs} weekStartParam={searchParams.get("weekStart")} mobileActionTarget={mobileActionSlot} />}
       {tab === null && <p role="status" style={{ color: D.muted }}>{AVAILABILITY_WORDS[rawTab] || "Checking availability…"}</p>}
       <StaffToast toast={toast} />
     </div>

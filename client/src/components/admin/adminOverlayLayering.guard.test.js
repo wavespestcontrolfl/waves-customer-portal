@@ -113,7 +113,8 @@ describe('Admin overlay layering and safe-area guard', () => {
 
   it('enforces safe-area insets on the fixed admin/field standalone overlays', () => {
     const mustCarrySafeTop = [
-      'pages/admin/staff/EntriesTab.jsx',
+      // The Staff Entries dialogs moved to the shared Dialog, which pads the insets for every dialog built on it.
+      'components/ui/Dialog.jsx',
       'components/ConsultationOutcomeSheet.jsx',
       'components/schedule/InPersonCardSheet.jsx',
       'components/tech/TechTreatmentZoneModal.jsx',

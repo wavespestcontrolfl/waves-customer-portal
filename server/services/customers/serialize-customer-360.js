@@ -56,7 +56,6 @@ function mapCustomerCoreFor360(c, { lastContactDate, lifetimeRevenue, etDateStri
     annualValue: parseFloat(c.monthly_rate || 0) * 12,
     totalServices: c.total_services,
     referralCode: c.referral_code, crmNotes: c.crm_notes,
-    satelliteUrl: c.satellite_url,
     hasLeftGoogleReview: !!c.has_left_google_review,
     reviewMarkedAt: c.review_marked_at,
     smsPrimaryForSharedPhone: !!c.sms_primary_for_shared_phone,

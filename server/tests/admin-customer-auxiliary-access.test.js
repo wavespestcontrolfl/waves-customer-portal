@@ -5,13 +5,6 @@ const jwt = require('jsonwebtoken');
 
 jest.mock('../config', () => ({ jwt: { secret: 'synthetic-customer-access-test' } }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/customer-intelligence/signal-detector', () => ({ detectAllSignals: jest.fn() }));
-jest.mock('../services/customer-intelligence/health-scorer', () => ({ enrichAllCustomers: jest.fn() }));
-jest.mock('../services/customer-intelligence/retention-engine', () => ({
-  getMetrics: jest.fn().mockResolvedValue({ retained: 0 }),
-}));
-jest.mock('../services/customer-health', () => ({ scoreAllCustomers: jest.fn() }));
-jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn() }));
 jest.mock('../services/irrigation-schedule-confirmation', () => ({
   COUNTY_CONFIRMED_FIELD: 'county', GRASS_CONFIRMED_FIELD: 'grass', confirmIrrigationFields: jest.fn(),
 }));
@@ -60,13 +53,8 @@ const db = require('../models/db');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { withTurfProfileFence } = require('../services/customer-pricing-ai');
 const { confirmIrrigationFields } = require('../services/irrigation-schedule-confirmation');
-const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
-const { detectAllSignals } = require('../services/customer-intelligence/signal-detector');
-const { scoreAllCustomers } = require('../services/customer-health');
-const { enrichAllCustomers } = require('../services/customer-intelligence/health-scorer');
 const app = express();
 app.use(express.json());
-app.use('/api/admin/customers/intelligence', require('../routes/admin-customer-intel'));
 app.use('/api/admin/customers', require('../routes/admin-customer-turf-profile'));
 app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
 let server; let origin;
@@ -86,9 +74,6 @@ beforeEach(() => {
     customers: [{ id: 'customer' }], scheduled_services: [],
     customer_turf_profiles: [{ customer_id: 'customer', grass_type: 'bahia' }],
     property_preferences: [{ customer_id: 'customer', irrigation_home_changed_at: null }],
-    customer_health_scores: [{ customer_id: 'customer', payment_score: 10 }],
-    retention_outreach: [{ id: 'outreach', customer_id: 'customer', status: 'pending_approval', message_content: 'Synthetic private draft' }],
-    upsell_opportunities: [{ id: 'upsell', customer_id: 'customer', status: 'identified' }],
   };
 });
 function assign(status = 'pending', days = 1, technicianId = 'technician') {
@@ -165,31 +150,4 @@ describe('PUT turf profile on an archived customer', () => {
     expect(db.rows.customer_turf_profiles[0].grass_type).toBe('bahia');
     expect(confirmIrrigationFields).not.toHaveBeenCalled();
   });
-});
-
-const intelligenceRoutes = [
-  ['GET', '/'], ['GET', '/customer/health'],
-  ['PUT', '/retention/outreach/approve'], ['PUT', '/retention/outreach/skip'],
-  ['PUT', '/retention/outreach/outcome'], ['PUT', '/upsells/upsell'],
-  ['GET', '/metrics/summary'], ['POST', '/scan'],
-];
-test.each(intelligenceRoutes)('intelligence %s %s rejects even an assigned technician before any CRM work', async (method, path) => {
-  assign();
-  expect((await request(method, '/intelligence' + path, 'technician', method === 'GET' ? undefined : { outcome: 'retained', status: 'accepted' })).status).toBe(403);
-  expect(db.mock.calls.map(([table]) => table)).toEqual(['technicians']);
-  for (const service of [sendCustomerMessage, detectAllSignals, scoreAllCustomers, enrichAllCustomers]) {
-    expect(service).not.toHaveBeenCalled();
-  }
-});
-test('intelligence rejects anonymous reads', async () => {
-  expect((await request('GET', '/intelligence/customer/health', null)).status).toBe(401);
-  expect(db).not.toHaveBeenCalled();
-});
-test('admin can still read health and record retention outcomes', async () => {
-  const health = await request('GET', '/intelligence/customer/health', 'admin');
-  expect(health.status).toBe(200);
-  expect(health.body.outreach[0].message_content).toBe('Synthetic private draft');
-  const result = await request('PUT', '/intelligence/retention/outreach/outcome', 'admin', { outcome: 'retained', revenueSaved: 500 });
-  expect(result.status).toBe(200);
-  expect(result.body.outreach).toMatchObject({ status: 'save_successful', revenue_saved: 500 });
 });

@@ -2,7 +2,7 @@
 // Mail templates: a reload after a save, a preview or a link must not replace what
 // staff typed. Synthetic templates only; every request is answered here.
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import EmailTemplatesPanelV2 from "./EmailTemplatesPanelV2";
 
@@ -120,4 +120,25 @@ it("shows the list items of a version that cannot be edited", async () => {
   versionStatus = "active";
   render(<EmailTemplatesPanelV2 />);
   expect(await screen.findByText(/First example point/)).toHaveTextContent("Second example point");
+});
+
+it("scrolls the view row back to Templates when an Issues link opens a template", async () => {
+  render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  const row = screen.getByRole("navigation", { name: "Email template views" });
+  // The views are plain section words, not yellow action buttons.
+  expect(row).toHaveClass("ui-workspace-subnav");
+  expect(within(row).getByRole("button", { name: "Issues" })).toHaveClass("ui-workspace-nav-action");
+  expect(within(row).getByRole("button", { name: "Issues" })).not.toHaveClass("ui-btn-primary");
+  fireEvent.click(within(row).getByRole("button", { name: "Issues" }));
+  expect(within(row).getByRole("button", { name: "Issues" })).toHaveAttribute("aria-current", "page");
+  // A phone-width row swiped to its far end: Templates sits left of the part in view.
+  Object.defineProperty(row, "scrollWidth", { configurable: true, value: 600 });
+  Object.defineProperty(row, "clientWidth", { configurable: true, value: 300 });
+  row.scrollLeft = 300;
+  row.getBoundingClientRect = () => ({ left: 0, right: 300 });
+  within(row).getByRole("button", { name: "Templates" }).getBoundingClientRect = () => ({ left: -300, right: -200 });
+  fireEvent.click(await screen.findByRole("button", { name: "tpl_m" }));
+  await waitFor(() => expect(within(row).getByRole("button", { name: "Templates" })).toHaveAttribute("aria-current", "page"));
+  expect(row.scrollLeft).toBe(0);
 });

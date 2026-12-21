@@ -68,6 +68,9 @@ function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory }) {
   );
 }
 
+// financial.activeTechs counts active staff who can be sent on visits (GATE_SECOND_TECH_LOWS).
+const LEADERBOARD_MIN_TECHS = 3;
+
 function serviceMixSub(mix) {
   if (!mix) return undefined;
   const suffix = mix.period?.label ? ` · ${mix.period.label}` : " this month";
@@ -99,7 +102,7 @@ export default function ProfitSection({
     <DashboardSection id="profit" title="Profit">
       <div className="mb-4 md:mb-5">
         <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
-          {kpis && <ProfitKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />}
+          <ProfitKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />
         </KpiStrip>
       </div>
 
@@ -143,8 +146,9 @@ export default function ProfitSection({
         </DashboardFeed>
       </FoldCard>
 
-      {/* An empty list = no completed visits yet, so no card. null = the read failed, and the card says so. */}
-      {kpis && kpis.leaderboard !== undefined && kpis.leaderboard?.length !== 0 && (
+      {/* Hidden until the 3rd technician is hired (owner 2026-12-21; the owner is tech 1). An empty list = no
+          completed visits yet, so no card. A missing or null list = the read failed, and the card says so. */}
+      {kpis?.financial?.activeTechs >= LEADERBOARD_MIN_TECHS && kpis.leaderboard?.length !== 0 && (
         <FoldCard title="Tech leaderboard" sub={kpis.periodLabel}>
           <DashboardFeed value={kpis.leaderboard} label="tech leaderboard" onRetry={onRetry}>
             <TechLeaderboardBars leaderboard={kpis.leaderboard} />

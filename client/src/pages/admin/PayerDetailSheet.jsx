@@ -30,6 +30,8 @@ import {
   Field,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import ActionSlider from "../../components/admin/ActionSlider";
 
 const money = (n) =>
   n == null ? "—" : `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -79,7 +81,10 @@ const STATUS_LABEL = {
 };
 
 const OUTSTANDING = new Set(["finalized", "sent", "viewed", "processing"]);
-const DUNNABLE = new Set(["sent", "viewed"]);
+// Reminder controls by statement status; true means a reminder can go out now.
+// A processing payment holds the chain and a failed one resumes it, so Pause
+// and Stop stay available then.
+const REMINDER_SEND = new Map([["sent", true], ["viewed", true], ["processing", false]]);
 
 const parseCurrencyInput = (value) => {
   const input = String(value ?? "").trim();
@@ -94,6 +99,65 @@ async function parseJsonResponse(res, fallbackError) {
   if (!res.ok) throw new Error(data?.error || fallbackError || `HTTP ${res.status}`);
   return data;
 }
+
+// Codes the send and reminder routes return, in plain words. A server message
+// that is already a sentence passes through unchanged.
+const ACTION_ERRORS = {
+  no_ap_email: "This payer has no AP email. Add one, then try again.",
+  suppressed: "Email to this AP address is blocked, so nothing was sent.",
+  blocked: "Email to this AP address is blocked, so nothing was sent.",
+  email_not_configured: "Email is not set up, so nothing was sent.",
+  email_unavailable: "Email is down right now, so nothing was sent. Try again later.",
+  statement_not_finalized: "Close this statement before you send it.",
+  statement_not_sendable: "This statement can no longer be sent.",
+  statement_not_found: "This statement is gone. Close and reopen the payer.",
+  not_dunnable: "Reminders only go out for sent statements.",
+  step_advanced: "A reminder just went out. Check the status before you send another.",
+  chain_exhausted: "No reminders are left to send.",
+  in_flight: "A reminder is already sending.",
+};
+
+function plainActionError(message) {
+  if (!message) return "That did not work. Try again.";
+  if (ACTION_ERRORS[message]) return ACTION_ERRORS[message];
+  return /^[a-z][a-z0-9_]*$/.test(message) ? "The email did not send. Try again." : message;
+}
+
+function successText(label, d) {
+  if (d?.alreadyPaid) return "This statement was already paid.";
+  const delivery = d?.delivery;
+  if (delivery?.skipped) return "This statement was already closed, so nothing was emailed.";
+  if (delivery?.pending) return "The email is already sending. Check this statement again in a minute.";
+  const to = delivery?.recipient?.email;
+  return to ? `${label} to ${to}.` : `${label}.`;
+}
+
+// Where a send goes: the AP email frozen on the statement when it was closed.
+// An open statement takes the payer's current email when it closes. The server
+// falls back to an active payer's current email when the frozen one is blank.
+function statementRecipient(statement, payer) {
+  if (statement.status === "open") return payer.ap_email || "";
+  let snapshot = statement.payer_snapshot;
+  if (typeof snapshot === "string") {
+    try { snapshot = JSON.parse(snapshot); } catch { snapshot = null; }
+  }
+  return snapshot?.ap_email || (payer.active === false ? "" : payer.ap_email || "");
+}
+
+const LATER_VISITS = "Later visits go on the next statement.";
+const RESEND = { button: "Resend", label: "Statement sent", path: "/send", body: {}, ask: (named, to) => `Email ${named} to ${to} again?` };
+// The one email action each status offers. A first delivery (finalized) sends
+// `force` so a blocked/suppressed attempt can be retried after AP fixes the
+// bounce — otherwise it dedupes against the terminal-blocked row forever.
+// `force` is safe here: it resolves to the stable base key when nothing's
+// blocked (still dedupes double-clicks) and only walks to a fresh retry key to
+// escape an actual block. A sent/viewed resend stays keyless (always re-sends).
+const EMAIL_ACTIONS = {
+  open: { button: "Close & send", label: "Statement closed and sent", path: "/close", body: { send: true }, ask: (named, to) => `Close ${named} and email it to ${to}? ${LATER_VISITS}` },
+  finalized: { button: "Send to AP", label: "Statement sent", path: "/send", body: { force: true }, ask: (named, to) => `Email ${named} to ${to}?` },
+  sent: RESEND,
+  viewed: RESEND,
+};
 
 const VALID_SEQUENCE_STATUSES = new Set(["active", "paused", "stopped", "completed"]);
 
@@ -193,7 +257,7 @@ export default function PayerDetailSheet({ payer, onClose, onChanged }) {
               <p className="text-ui-caption text-ink-secondary">{payer.company_name}</p>
             )}
             <p className="text-ui-caption text-ink-secondary mt-1">
-              {payer.ap_email || "no AP email"} · {termLabel(payer.payment_terms)}
+              {payer.ap_email || "No AP email"} · {termLabel(payer.payment_terms)}
             </p>
           </div>
           <Button variant="ghost" size="sm" disabled={pending} onClick={close} aria-label="Close">Close</Button>
@@ -222,7 +286,7 @@ export default function PayerDetailSheet({ payer, onClose, onChanged }) {
             {loading && <ActionFeedback>Loading…</ActionFeedback>}
             {!loading && !statementsError && statements.length === 0 ? (
               <p className="text-ui-body text-ink-secondary py-4">
-                No statements yet. NET-terms visits accrue here once payer statements are enabled.
+                No statements yet.
               </p>
             ) : (
               <div className="divide-y divide-zinc-100 border-hairline border-zinc-200 rounded-md">
@@ -230,7 +294,7 @@ export default function PayerDetailSheet({ payer, onClose, onChanged }) {
                   <StatementRow
                     key={s.id}
                     payerId={payer.id}
-                    statement={s}
+                    statement={s} recipient={statementRecipient(s, payer)}
                     expanded={openStmtId === s.id}
                     onToggle={() => { if (!pendingRef.current) setOpenStmtId(openStmtId === s.id ? null : s.id); }}
                     pending={pending}
@@ -257,7 +321,7 @@ function termLabel(v) {
   return { due_on_receipt: "Due on receipt", net15: "Net 15", net30: "Net 30", net60: "Net 60" }[v] || v || "—";
 }
 
-function StatementRow({ payerId, statement, expanded, onToggle, onChanged, pending, onPendingChange }) {
+function StatementRow({ payerId, statement, recipient, expanded, onToggle, onChanged, pending, onPendingChange }) {
   const detailsId = useId();
   const overdue =
     statement.overdue && OUTSTANDING.has(statement.status) && statement.status !== "paid";
@@ -269,9 +333,9 @@ function StatementRow({ payerId, statement, expanded, onToggle, onChanged, pendi
         disabled={pending}
         aria-expanded={expanded}
         aria-controls={expanded ? detailsId : undefined}
-        className="w-full h-auto whitespace-normal flex-wrap justify-between px-4 py-3 text-left"
+        className="w-full h-auto whitespace-normal items-start justify-between gap-3 px-4 py-3 text-left"
       >
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-zinc-900 text-ui-body">S-{statement.id}</span>
             <Badge tone={STATUS_TONE[statement.status] || "neutral"}>
@@ -294,14 +358,14 @@ function StatementRow({ payerId, statement, expanded, onToggle, onChanged, pendi
       </Button>
       {expanded && (
         <div id={detailsId}>
-          <StatementDetail payerId={payerId} statement={statement} onChanged={onChanged} onPendingChange={onPendingChange} />
+          <StatementDetail payerId={payerId} statement={statement} recipient={recipient} onChanged={onChanged} onPendingChange={onPendingChange} />
         </div>
       )}
     </div>
   );
 }
 
-function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
+function StatementDetail({ payerId, statement, recipient, onChanged, onPendingChange }) {
   const [lines, setLines] = useState(null);
   const [sequence, setSequence] = useState(null);
   const [sequenceLoaded, setSequenceLoaded] = useState(false);
@@ -314,6 +378,9 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
 
   const detailReqRef = useRef(0);
   const base = `/admin/payers/${encodeURIComponent(payerId)}/statements/${encodeURIComponent(statement.id)}`;
+  // A confirm answered after the statement changed status is dropped.
+  const { ask, dialog } = useAdminDialogs(`${statement.id}:${statement.status}`);
+  const named = `S-${statement.id} (${money(statement.total)})`;
 
   const loadDetail = useCallback(async () => {
     const reqId = ++detailReqRef.current;
@@ -355,6 +422,8 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
     };
   }, [loadDetail]);
 
+  const reloadAfterAction = async () => { await loadDetail(); if (onChanged) await onChanged(); };
+
   async function act(label, path, body) {
     if (busyRef.current) return false;
     busyRef.current = true;
@@ -365,25 +434,25 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
       const r = await adminFetch(path, { method: "POST", body: body || {} });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
-        setNotice({ tone: "err", text: d?.error || "Action failed." });
-        // Partial success: "Close & send" finalizes the statement, then 422s if the
-        // AP delivery is blocked — the response still carries the frozen statement.
-        // Refresh so the row reflects `finalized` (not stale `open`) and exposes the
-        // forced "Send to AP" retry path, instead of stranding the operator on a
-        // close button that can't escape the blocked first-delivery key.
-        if (d?.statement) {
-          await loadDetail();
-          if (onChanged) await onChanged();
-        }
+        // A refusal can still change state: "Close & send" closes before a blocked send
+        // 422s (refresh the sheet, so the row shows `finalized` with the forced "Send
+        // to AP" retry), and a failed reminder pauses the chain (reread this statement).
+        const reason = plainActionError(d?.error);
+        setNotice({ tone: "err", text: d?.statement ? `Statement closed, but not sent. ${reason}` : reason });
+        await (d?.statement ? reloadAfterAction() : loadDetail());
         return false;
-      } else {
-        setNotice({ tone: "ok", text: `${label} ✓` });
-        await loadDetail();
-        if (onChanged) await onChanged();
-        return true;
       }
+      // A settled payment can still carry a warning (review asks not recorded);
+      // the response is the last place it shows.
+      const text = successText(label, d);
+      setNotice(d?.warning ? { tone: "err", text: `${text} ${d.warning}` } : { tone: "ok", text });
+      await reloadAfterAction();
+      return true;
     } catch {
-      setNotice({ tone: "err", text: "Network error." });
+      // The request may have landed. Refresh, so a stale row does not invite a
+      // second send.
+      setNotice({ tone: "err", text: "No answer from the server. Check the statement before you try again." });
+      await reloadAfterAction();
       return false;
     } finally {
       busyRef.current = false;
@@ -392,14 +461,17 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
     }
   }
 
+  const confirmThen = async (message, confirmLabel, label, path, body) => {
+    if (!busyRef.current && await ask(message, { confirmLabel })) await act(label, path, body);
+  };
+
   const status = statement.status;
-  const canClose = status === "open";
-  const canSend = ["finalized", "sent", "viewed"].includes(status);
+  const emailAction = EMAIL_ACTIONS[status];
   const canReconcile = ["finalized", "sent", "viewed"].includes(status);
-  const showDunning = DUNNABLE.has(status) || (sequence && sequence.status);
 
   return (
     <div className="p-4 bg-zinc-50/60">
+      {dialog}
       {/* Visit lines */}
       {linesError ? <ActionFeedback error onRetry={loadDetail}>{linesError}</ActionFeedback> : lines === null ? (
         <p className="text-ui-caption text-ink-secondary py-2">Loading visits…</p>
@@ -420,44 +492,21 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
       )}
 
       {/* Actions */}
-      <div className="grid grid-cols-2 gap-2 mt-3 [&>*]:w-full [&>:only-child]:col-span-2">
-        {canClose && (
-          <>
-            <Button size="sm" loading={busy === "Closed & sent"} disabled={!!busy} onClick={() => act("Closed & sent", `${base}/close`, { send: true })}>
-              Close & send
-            </Button>
-            <Button size="sm" variant="primary" loading={busy === "Closed"} disabled={!!busy} onClick={() => act("Closed", `${base}/close`, {})}>
-              Close only
-            </Button>
-          </>
-        )}
-        {canSend && (
-          <Button
-            size="sm"
-            variant="primary"
-            loading={busy === "Sent"}
-            disabled={!!busy}
-            // A first delivery (finalized) sends `force` so a blocked/suppressed
-            // attempt can be retried after AP fixes the bounce — otherwise it
-            // dedupes against the terminal-blocked row forever. `force` is safe
-            // here: it resolves to the stable base key when nothing's blocked
-            // (still dedupes double-clicks) and only walks to a fresh retry key to
-            // escape an actual block. A sent/viewed resend stays keyless (always
-            // re-sends).
-            onClick={() => act("Sent", `${base}/send`, status === "finalized" ? { force: true } : {})}
-          >
-            {status === "finalized" ? "Send to AP" : "Resend"}
-          </Button>
-        )}
-        {canReconcile && (
-          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => setReconcileOpen((v) => !v)}>
-            Record offline payment
-          </Button>
-        )}
-        {status === "paid" && (
-          <span className="text-ui-caption text-ink-secondary">Settled {statement.paid_at ? `on ${dateInET(statement.paid_at)}` : ""}.</span>
-        )}
-      </div>
+      <ActionSlider
+        label="Statement actions"
+        className="mt-3 max-md:[&>*]:flex-1"
+        actions={[
+          emailAction && recipient && { key: "email", label: emailAction.button, size: "sm", loading: busy === emailAction.label, disabled: !!busy,
+            onClick: () => confirmThen(emailAction.ask(named, recipient), emailAction.button, emailAction.label, `${base}${emailAction.path}`, emailAction.body) },
+          status === "open" && { key: "close", label: "Close only", size: "sm", loading: busy === "Statement closed", disabled: !!busy,
+            onClick: () => confirmThen(`Close ${named} without sending it? ${LATER_VISITS}`, "Close only", "Statement closed", `${base}/close`, {}) },
+          canReconcile && { key: "pay", label: "Record offline payment", size: "sm", disabled: !!busy, onClick: () => setReconcileOpen((v) => !v) },
+        ]}
+      />
+      {status === "paid" && (
+        <p className="text-ui-caption text-ink-secondary mt-3">Settled {statement.paid_at ? `on ${dateInET(statement.paid_at)}` : ""}.</p>
+      )}
+      {emailAction && !recipient && <p className="text-ui-caption text-alert-fg mt-2">This payer has no AP email. Add one to email this statement.</p>}
 
       {reconcileOpen && canReconcile && (
         <ReconcileForm
@@ -472,9 +521,13 @@ function StatementDetail({ payerId, statement, onChanged, onPendingChange }) {
       )}
 
       {sequenceError && <ActionFeedback error onRetry={loadDetail} className="mt-3">{sequenceError}</ActionFeedback>}
-      {showDunning && (
+      {REMINDER_SEND.has(status) && (
         <DunningControls
           base={base}
+          canSend={REMINDER_SEND.get(status)}
+          named={named}
+          recipient={recipient}
+          ask={ask}
           sequence={sequence}
           statusLoading={!sequenceLoaded && !sequenceError}
           statusUnavailable={Boolean(sequenceError)}
@@ -527,49 +580,49 @@ function ReconcileForm({ total, busy, onCancel, onSubmit }) {
   );
 }
 
-function DunningControls({ base, sequence, statusLoading = false, statusUnavailable = false, busy, act }) {
+function reminderStatusText(sequence, statusLoading, statusUnavailable) {
+  if (statusLoading) return "loading…";
+  if (statusUnavailable) return "status unavailable";
+  const st = sequence?.status;
+  if (st === "active") return `active${sequence.next_step_label ? ` · next: ${sequence.next_step_label}` : ""}`;
+  if (st === "paused") return sequence.paused_reason ? `paused · ${plainActionError(sequence.paused_reason)}` : "paused";
+  if (st === "stopped") return sequence.stopped_reason ? `stopped · ${sequence.stopped_reason}` : "stopped";
+  return st === "completed" ? "complete" : "not started";
+}
+
+function DunningControls({ base, canSend, named, recipient, ask, sequence, statusLoading = false, statusUnavailable = false, busy, act }) {
   const statusPending = statusLoading || statusUnavailable;
   const st = statusPending ? null : (sequence?.status || null);
   const actionsDisabled = !!busy || statusLoading;
+  const ended = st === "stopped" || st === "completed";
+  async function sendNow() {
+    // The chain can be paused after this sheet loaded; a send turns it back on.
+    const resumes = st === "paused" ? " This turns reminders back on." : " If reminders are paused, this turns them back on.";
+    if (await ask(`Email the next reminder for ${named} to ${recipient} now?${resumes}`, { confirmLabel: "Send reminder" })) {
+      await act("Reminder sent", `${base}/followups/send-now`, {});
+    }
+  }
+  async function stop() {
+    const reason = await ask(`Stop reminders for ${named}? You cannot turn them back on here.`, { input: "Reason (optional)", optional: true, confirmLabel: "Stop reminders" });
+    if (reason !== null) await act("Reminders stopped", `${base}/followups/stop`, reason ? { reason } : {});
+  }
   return (
     <div className="mt-2 pt-2 border-t border-zinc-100">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-ui-caption text-ink-secondary">
-          Reminders:{" "}
-          {statusLoading
-            ? "loading…"
-            : statusUnavailable
-            ? "status unavailable"
-            : st === "paused"
-            ? "paused"
-            : st === "stopped"
-            ? "stopped"
-            : st === "completed"
-            ? "complete"
-            : st === "active"
-            ? `active${sequence?.next_step_label ? ` · next: ${sequence.next_step_label}` : ""}`
-            : "not started"}
+          Reminders: {reminderStatusText(sequence, statusLoading, statusUnavailable)}
         </span>
       </div>
-      <div className="u-scroll-strip flex min-w-0 gap-2 [&>*]:shrink-0">
-        <Button size="sm" variant="primary" loading={busy === "Reminder sent"} disabled={actionsDisabled} onClick={() => act("Reminder sent", `${base}/followups/send-now`, {})}>
-          Send reminder now
-        </Button>
-        {st === "paused" ? (
-          <Button size="sm" variant="primary" loading={busy === "Reminders resumed"} disabled={actionsDisabled} onClick={() => act("Reminders resumed", `${base}/followups/resume`, {})}>
-            Resume
-          </Button>
-        ) : st !== "stopped" && st !== "completed" ? (
-          <Button size="sm" variant="primary" loading={busy === "Reminders paused"} disabled={actionsDisabled} onClick={() => act("Reminders paused", `${base}/followups/pause`, {})}>
-            Pause
-          </Button>
-        ) : null}
-        {st !== "stopped" && (
-          <Button size="sm" variant="ghost" loading={busy === "Reminders stopped"} disabled={actionsDisabled} onClick={() => act("Reminders stopped", `${base}/followups/stop`, {})}>
-            Stop
-          </Button>
-        )}
-      </div>
+      <ActionSlider
+        label="Reminder actions"
+        actions={[
+          canSend && recipient && !ended && { key: "send", label: "Send reminder now", size: "sm", loading: busy === "Reminder sent", disabled: actionsDisabled, onClick: sendNow },
+          !ended && (st === "paused"
+            ? { key: "resume", label: "Resume", size: "sm", loading: busy === "Reminders resumed", disabled: actionsDisabled, onClick: () => act("Reminders resumed", `${base}/followups/resume`, {}) }
+            : { key: "pause", label: "Pause", size: "sm", loading: busy === "Reminders paused", disabled: actionsDisabled, onClick: () => act("Reminders paused", `${base}/followups/pause`, {}) }),
+          !ended && { key: "stop", label: "Stop", quiet: true, size: "sm", loading: busy === "Reminders stopped", disabled: actionsDisabled, onClick: stop },
+        ]}
+      />
     </div>
   );
 }
@@ -585,7 +638,7 @@ function ArSummary({ summary }) {
     ["1–15 days", buckets.b1_15],
     ["16–30 days", buckets.b16_30],
     ["31–45 days", buckets.b31_45],
-    ["45+ days", buckets.b45_plus],
+    ["46+ days", buckets.b45_plus],
   ];
   return (
     <div className="space-y-3">
