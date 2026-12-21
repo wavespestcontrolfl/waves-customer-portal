@@ -45,7 +45,7 @@ function WavesEscalationSection({ fieldLead, note, setNote, sending, status, onA
     <section className={SECTION_CLS} aria-label="Waves escalation">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="m-0 text-16 font-semibold text-zinc-900">Waves escalation</h2>
-        <span className="text-14 text-zinc-500">Work injury? Call 911 if emergency, else call office first</span>
+        <span className="text-14 text-zinc-500">Injury or spill? Call 911 or Poison Control if needed, then call Adam and tap Alert office</span>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         {hasAdamCell && <a href={fieldLead.fieldLeadTel} className={LINK}>Call {fieldLead.fieldLeadName} · {fieldLead.fieldLeadPhone}</a>}
@@ -114,7 +114,7 @@ function PlaybooksSection({ selectedId, setSelectedId }) {
     <section className={SECTION_CLS} aria-label="Emergency playbooks">
       <div>
         <h2 className="m-0 text-16 font-semibold text-zinc-900">Field emergency playbooks</h2>
-        <p className="m-0 text-14 text-zinc-500">Eye flush: truck eyewash bottles + fresh-water supply (never a mix tank)</p>
+        <p className="m-0 text-14 text-zinc-500">Eye flush: fresh-water tank or nearest hose spigot (never a mix tank)</p>
       </div>
       <Tabs variant="section" value={currentTile.id} onValueChange={setSelectedId}>
         <TabList scrollable aria-label="Emergency playbooks">

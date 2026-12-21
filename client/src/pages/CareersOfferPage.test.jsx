@@ -1294,7 +1294,9 @@ describe('CareersOfferPage — Vehicle Agreement preview and post-signing checkl
     expect(checklist).toHaveTextContent(/Do not email or text your Social Security number or bank account numbers/);
     expect(checklist).toHaveTextContent(/Choose which acceptable original document\(s\) you prefer to bring/);
     expect(checklist).toHaveTextContent(/direct deposit or paper check — your choice/);
-    expect(checklist).toHaveTextContent(/Sam will contact you/);
+    expect(checklist).toHaveTextContent(/Sam will collect your signed Job Application Part 2 and driving-record authorization, call two former employers and run the Florida criminal record check before your start date/);
+    expect(checklist).toHaveTextContent(/HazCom Program, and PPE Assessment/);
+    expect(checklist).toHaveTextContent(/Vehicle Agreement when Waves assigns you a truck/);
 
     const w4 = screen.getByRole('link', { name: /Download official IRS Form W-4/ });
     expect(w4).toHaveAttribute('href', 'https://www.irs.gov/pub/irs-pdf/fw4.pdf');

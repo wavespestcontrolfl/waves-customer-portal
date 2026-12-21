@@ -1798,9 +1798,22 @@ async function makeDueStaffRecords() {
 // of Form I-9 and when an item passes its due day, and closed when nothing is due. A row the owner marked done stays
 // done between those rings. No day is stored.
 const I9_BUSINESS_DAYS = 3;
+const FL_NEW_HIRE_CALENDAR_DAYS = 20;
 const FIRST_DAYS_ITEMS = [
   { key: 'driving_record', label: 'Driving record copy', inBell: 'the driving record copy' },
   { key: 'license', label: "Driver's license check", inBell: "the driver's license check" },
+  {
+    key: 'written_clearance',
+    label: 'Written clearance sent',
+    inBell: 'written clearance',
+    note: 'Send written clearance after driving record, background check, references, and insurer approval.',
+  },
+  {
+    key: 'insurance_confirmation',
+    label: 'Written insurance confirmation',
+    inBell: 'written insurance confirmation',
+    note: 'Confirm commercial auto policy coverage in writing before the technician drives a Waves vehicle.',
+  },
   { key: 'fdacs_id_card', label: 'FDACS pest control ID card', inBell: 'the FDACS ID card', note: 'Apply with FDACS; required on the technician before any solo pest work.' },
   // Owner 2026-11-24 *fix checklist*: no workers' comp policy for the first technician (workers-comp skip ruling),
   // so that item is gone; a mark stored under it stays in job_offers.checklist and no longer shows. Form W-4 (none on
@@ -1810,6 +1823,11 @@ const FIRST_DAYS_ITEMS = [
   { key: 'w4', label: 'Form W-4', inBell: 'Form W-4' },
   { key: 'pay_method', label: 'Pay method form (direct deposit or check)', inBell: 'the pay method form' },
   { key: 'simple_ira', label: 'SIMPLE IRA election form (2% plan)', inBell: 'the SIMPLE IRA election', note: 'Give Form 5 + Form 6; enter in Payroll (even at 0% deferral) so Waves pays 2%.' },
+  { key: 'emergency_contact', label: 'Emergency contact', inBell: 'the emergency contact', note: 'Record the emergency contact name and phone number.' },
+  { key: 'min_paid_hours', label: 'Set minimum paid hours a week: 40', inBell: 'the 40-hour minimum setting', note: 'Set minimum paid hours to 40 on the staff record.' },
+  { key: 'pto_hours', label: 'Set time off: 80 hours a year', inBell: 'the 80-hour time-off bank', note: 'Set annual paid time off to 80 hours on the staff record.' },
+  { key: 'work_days', label: 'Set work days: Monday to Thursday', inBell: 'the Mon-Thu work days', note: 'Set scheduled work days to Monday to Thursday on the staff record.' },
+  { key: 'date_of_birth', label: 'Enter date of birth', inBell: 'the date of birth', note: 'Enter birth date on the staff record so the paid birthday day off is blocked.' },
   // Owner 2026-12-14: paid Day-1 live truck walk + HazCom/PPE/5-day FDACS sign-off (rings starting Day 1, never unpaid before hire).
   {
     key: 'osha_safety_training',
@@ -1820,6 +1838,22 @@ const FIRST_DAYS_ITEMS = [
     dueDaysAfterStart: 0,
   },
   { key: 'i9', label: 'Form I-9', inBell: 'Form I-9', afterStart: true, dueDaysAfterStart: I9_BUSINESS_DAYS },
+  {
+    key: 'e_verify',
+    label: 'E-Verify case (3 business days)',
+    inBell: 'the E-Verify case',
+    note: 'Create the E-Verify case within 3 business days of the start date, after Form I-9 is completed.',
+    afterStart: true,
+    dueDaysAfterStart: I9_BUSINESS_DAYS,
+  },
+  {
+    key: 'fl_new_hire_report',
+    label: 'Florida new-hire report (20 days)',
+    inBell: 'the Florida new-hire report',
+    note: 'File the Florida new-hire report within 20 calendar days of the start date.',
+    afterStart: true,
+    dueCalendarDaysAfterStart: FL_NEW_HIRE_CALENDAR_DAYS,
+  },
 ];
 // The hire's login (owner 2026-11-22 "press"): a person turns it on with the Team tab's Hired button, on a row with a
 // linked Waves Google address, and no job does it. This item is the reminder: first in the list, due before the first
@@ -1842,6 +1876,10 @@ const checklistBellKey = (applicationId) => bellKey('checklist', applicationId);
 // Monday to Friday, by the shared rule (datetime-et addETBusinessDays); a holiday counts, so the day is never later
 // than the rule's.
 const addBusinessDays = (ymd, days) => etDateString(addETBusinessDays(parseETDateTime(`${ymd}T12:00:00`), days));
+const addCalendarDays = (ymd, days) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+};
 // The newest signature first, as signedOffersOf reads them.
 const newestSignedFirst = (rows) => rows.filter((row) => row.status === 'accepted')
   .sort((a, b) => (new Date(b.signed_at) - new Date(a.signed_at)) || (a.id < b.id ? 1 : -1));
@@ -1865,13 +1903,24 @@ function firstDaysItems(signed, marks, firstDay) {
   const dayAfterSignature = addStaffWorkDays(instantToEtDay(signed[signed.length - 1].signed_at), 1);
   return firstDaysList().map((item) => {
     const mark = marks[item.key];
-    const daysAfterStart = item.afterStart ? (item.dueDaysAfterStart ?? I9_BUSINESS_DAYS) : null;
-    const dueOn = item.afterStart && daysAfterStart > 0 ? addBusinessDays(firstDay, daysAfterStart) : firstDay;
+    const calendarDaysAfterStart = item.afterStart && item.dueCalendarDaysAfterStart != null
+      ? item.dueCalendarDaysAfterStart
+      : null;
+    const daysAfterStart = item.afterStart && calendarDaysAfterStart == null
+      ? (item.dueDaysAfterStart ?? I9_BUSINESS_DAYS)
+      : null;
+    let dueOn = firstDay;
     let due = `Due before the first day, ${fmtDay(firstDay, { year: true })}`;
     if (item.afterStart) {
-      due = daysAfterStart > 0
-        ? `Due ${fmtDay(dueOn, { year: true })}, ${daysAfterStart} business days after the first day`
-        : `Due on the first day, ${fmtDay(firstDay, { year: true })}`;
+      if (calendarDaysAfterStart != null && calendarDaysAfterStart > 0) {
+        dueOn = addCalendarDays(firstDay, calendarDaysAfterStart);
+        due = `Due ${fmtDay(dueOn, { year: true })}, ${calendarDaysAfterStart} days after the first day`;
+      } else if (daysAfterStart > 0) {
+        dueOn = addBusinessDays(firstDay, daysAfterStart);
+        due = `Due ${fmtDay(dueOn, { year: true })}, ${daysAfterStart} business days after the first day`;
+      } else {
+        due = `Due on the first day, ${fmtDay(firstDay, { year: true })}`;
+      }
     }
     return {
       key: item.key,
