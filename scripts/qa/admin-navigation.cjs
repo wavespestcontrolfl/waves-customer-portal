@@ -101,17 +101,17 @@ async function main() {
       && await nav.getByRole('button', { name: 'Sales', exact: true }).count() === 0);
 
     const fieldBtn = manage.getByRole('button', { name: 'Field', exact: true });
-    const stateForms = manage.getByRole('link', { name: 'State Forms', exact: true });
+    const formsLink = manage.getByRole('link', { name: 'Forms', exact: true });
     const inventory = manage.getByRole('link', { name: 'Inventory', exact: true });
     await fieldBtn.click();
-    await stateForms.waitFor();
+    await formsLink.waitFor();
     await inventory.waitFor();
-    check('Field opens State Forms and Inventory without navigating',
+    check('Field opens Forms and Inventory without navigating',
       new URL(desktop.url()).pathname === '/admin/customers'
-      && await stateForms.getAttribute('href') === '/admin/projects'
+      && await formsLink.getAttribute('href') === '/admin/projects'
       && await inventory.getAttribute('href') === '/admin/inventory');
     await desktop.reload();
-    await stateForms.waitFor();
+    await formsLink.waitFor();
     await inventory.waitFor();
     check('Expansion survives reload', await fieldBtn.getAttribute('aria-expanded') === 'true');
     await fieldBtn.click();
@@ -169,8 +169,10 @@ async function main() {
     await finder.getByText('0 of 3 pinned', { exact: true }).waitFor();
     check('Search scopes switch cleanly', await scopes.getByRole('button', { name: 'People & pages', exact: true }).getAttribute('aria-pressed') === 'true');
 
-    await search.fill('Reports');
-    check('Reports finds State Forms', await pagesList.getByRole('link', { name: /State Forms/ }).getAttribute('href') === '/admin/projects');
+    for (const alias of ['Reports', 'State Forms']) {
+      await search.fill(alias);
+      check(`${alias} finds Forms`, await pagesList.getByRole('link', { name: /^Forms\b/ }).getAttribute('href') === '/admin/projects');
+    }
     await search.fill('Recovery');
     check('Old page names retain their canonical routes', await pagesList.getByRole('link', { name: /Recovery/ }).getAttribute('href') === '/admin/billing-recovery');
     await search.fill('Accounting');
@@ -268,9 +270,9 @@ async function main() {
       && await mobileMain.getByRole('link', { name: /^(Schedule|Messages|Quotes|Customers)$/ }).count() === 0);
     await workspaces.getByRole('button', { name: 'Field', exact: true }).click();
     await workspaces.getByRole('link', { name: 'Today', exact: true }).waitFor();
-    check('Phone Menu Field section lists Today and State Forms',
+    check('Phone Menu Field section lists Today and Forms',
       await workspaces.getByRole('link', { name: 'Today', exact: true }).getAttribute('href') === '/admin/today'
-      && await workspaces.getByRole('link', { name: 'State Forms', exact: true }).getAttribute('href') === '/admin/projects');
+      && await workspaces.getByRole('link', { name: 'Forms', exact: true }).getAttribute('href') === '/admin/projects');
     await shot(mobile, 'mobile-directory-390');
     check('Phone has no menu button, no side menu, and no horizontal overflow',
       await mobile.getByRole('button', { name: 'Open menu' }).count() === 0
