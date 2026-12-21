@@ -135,8 +135,14 @@ postgres('Inventory products (live Postgres)', () => {
 
   describe('manual vendor price edits', () => {
     const original = process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
-    beforeEach(() => { process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS = 'true'; });
+    const originalShipping = process.env.PRICE_SCAN_DEFAULT_SHIPPING_USD;
+    beforeEach(() => {
+      process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS = 'true';
+      process.env.PRICE_SCAN_DEFAULT_SHIPPING_USD = '15';
+    });
     afterEach(() => {
+      if (originalShipping === undefined) delete process.env.PRICE_SCAN_DEFAULT_SHIPPING_USD;
+      else process.env.PRICE_SCAN_DEFAULT_SHIPPING_USD = originalShipping;
       if (original === undefined) delete process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
       else process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS = original;
     });
@@ -238,35 +244,74 @@ postgres('Inventory products (live Postgres)', () => {
       expect(await trx('price_history').where({ product_id: product.id })).toHaveLength(0);
     });
 
-    test('saving the same zero tax twice leaves the same vendor ahead', async () => {
+    test.each([
+      ['a changed vendor item', {}, { vendorSku: 'B' }],
+      ['an unpriced placeholder', { price: null, price_amount: null }, {}],
+      ['a changed listing without an item number', { vendor_sku: null, vendor_product_url: 'https://example.com/old' }, { url: 'https://example.com/new' }],
+    ])('%s cannot supply a missing pack or delivery charges', async (_label, before, fields) => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addPrice(product, {}, { ...saved, ...before });
+      const res = await call('put', '/:productId/pricing', {
+        params: { productId: product.id },
+        body: { vendorId: price.vendor_id, price: 100, ...fields },
+      });
+      expect(res.statusCode).toBe(200);
+      const row = await trx('vendor_pricing').where({ id: price.id }).first();
+      expect(row).toMatchObject({
+        quantity: null, price_per_oz: null, landed_unit_price: null, shipping_cost: null, tax_rate: null,
+      });
+      const snapshot = await trx('price_snapshots').where({ id: row.latest_snapshot_id }).first();
+      expect(snapshot).toMatchObject({ quantity: null, normalized_unit_price: null, landed_unit_price: null });
+      if (fields.vendorSku) expect(row.vendor_sku).toBe(fields.vendorSku);
+      const next = await reprice(product, price.vendor_id);
+      expect(next).toMatchObject({ quantity: null, price_per_oz: null });
+    });
+
+    test('the same listing without an item number keeps its pack and delivery charges', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const url = 'https://example.com/item';
+      const price = await addPrice(product, {}, { ...saved, vendor_sku: null, vendor_product_url: url });
+      const row = await reprice(product, price.vendor_id, { url });
+      expect(row).toMatchObject({ quantity: '32 oz', shipping_cost: '10.00', tax_rate: '0.0500', landed_cost: '115.50' });
+    });
+
+    test('saving zero tax without shipping still uses estimated shipping on both saves', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       await addPrice(product, {}, { price: 110, quantity: '32 oz', shipping_cost: 0, approval_status: 'approved' });
       const [vendor] = await trx('vendors').insert({ name: 'Other Synthetic Supply' }).returning('*');
       const fields = { quantity: '32 oz', taxRate: 0 };
       const first = await reprice(product, vendor.id, fields);
       const again = await reprice(product, vendor.id, fields);
-      expect(again.is_best_price).toBe(first.is_best_price);
+      // $100 plus the $15 vendor estimate loses to $110 delivered.
+      expect(first.is_best_price).toBe(false);
+      expect(again.is_best_price).toBe(false);
       for (const offer of [first, again]) {
         expect(offer).toMatchObject({ tax_rate: '0.0000', shipping_cost: null, landed_cost: '100.00' });
       }
     });
 
-    test('a changed vendor item without a quantity clears the previous pack everywhere', async () => {
-      const product = await addProduct({ unit_size_oz: 32 });
-      const price = await addPrice(product, {}, saved);
-      const res = await call('put', '/:productId/pricing', {
-        params: { productId: product.id },
-        body: { vendorId: price.vendor_id, price: 100, vendorSku: 'B' },
-      });
-      expect(res.statusCode).toBe(200);
-      const row = await trx('vendor_pricing').where({ id: price.id }).first();
-      expect(row).toMatchObject({
-        vendor_sku: 'B', quantity: null, price_per_oz: null, landed_unit_price: null, shipping_cost: null, tax_rate: null,
-      });
-      const snapshot = await trx('price_snapshots').where({ id: row.latest_snapshot_id }).first();
-      expect(snapshot).toMatchObject({ quantity: null, normalized_unit_price: null, landed_unit_price: null });
-      const next = await reprice(product, price.vendor_id);
-      expect(next).toMatchObject({ quantity: null, price_per_oz: null });
+    test('switch off keeps the current vendor for zero tax and unknown shipping', () => {
+      delete process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
+      const offers = [
+        { id: 'manual', vendor_name: 'Synthetic Supply', source_type: 'manual', price: 100, quantity: '32 oz', tax_rate: '0.0000' },
+        { id: 'delivered', price: 110, quantity: '32 oz', shipping_cost: 0 },
+      ];
+      const best = router.scoreVendorRows(offers, { unit_size_oz: 32 }).pool[0];
+      expect(best.row.id).toBe('manual');
+      expect(best.shipping).toBeNull();
+    });
+
+    test.each([
+      { source_type: 'hermes_price_report' },
+      { shipping_cost: '0.00' },
+      { tax_rate: '0.0500' },
+      { landed_cost: '112.00' },
+      { landed_unit_price: '3.5000', normalized_unit_price: '3.1250' },
+    ])('the zero-tax exception leaves other quotes alone (%j)', (extra) => {
+      const offer = {
+        vendor_name: 'Synthetic Supply', source_type: 'manual', price: 100, quantity: '32 oz', tax_rate: '0.0000', ...extra,
+      };
+      expect(router.scoreVendorRows([offer], { unit_size_oz: 32 }).pool[0].shipping).toBeNull();
     });
 
     test('a supplied pack size replaces the old one and the totals use the stated costs only once', async () => {

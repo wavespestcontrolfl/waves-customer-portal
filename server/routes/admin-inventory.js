@@ -2302,6 +2302,15 @@ router.post('/price-sync/review-queue/:id/reject', async (req, res, next) => {
 // =========================================================================
 // PUT /:productId/pricing — add/update a vendor price (manual entry)
 // =========================================================================
+// A replacement listing is not a reprice, even for a vendor with no SKU.
+function matchingManualOffer(existing, sku, url) {
+  if (!existing || !(Number(existing.price_amount ?? existing.price) > 0)) return null;
+  if (sku) return sku === existing.vendor_sku ? existing : null;
+  const listing = cleanString(url);
+  if (listing && listing !== cleanString(existing.vendor_product_url)) return null;
+  return existing;
+}
+
 // Resolve omissions from the locked offer only. A shipping estimate or old
 // delivered total is not a stated charge. Explicit null/blank still clears it.
 function manualPriceCosts(body, previous, preserveZeroTax) {
@@ -2403,13 +2412,10 @@ router.put('/:productId/pricing', async (req, res, next) => {
       const existing = await trx('vendor_pricing')
         .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
       const manualCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
-      const saved = existing || {};
-      const changedItem = manualCosts && existing && skuColumn.vendor_sku && skuColumn.vendor_sku !== saved.vendor_sku;
-      const keepCosts = manualCosts && !changedItem && Number(saved.price_amount ?? saved.price) > 0;
-      // A stated zero tax must rank the same on the first and subsequent saves.
-      const fields = manualPriceCosts(req.body, keepCosts ? existing : null, manualCosts);
-      // Knex omits undefined on UPDATE. A new item must never inherit the old pack.
-      if (changedItem && fields.quantity === undefined) fields.quantity = null;
+      const previous = manualCosts ? matchingManualOffer(existing, skuColumn.vendor_sku, url) : null;
+      const fields = manualPriceCosts(req.body, previous, manualCosts);
+      // Knex skips undefined. Do not retain an unpriced placeholder or replaced item's pack.
+      if (manualCosts && fields.quantity === undefined) fields.quantity = null;
       const priceColumns = {
         ...skuColumn,
         ...offer,
@@ -3424,9 +3430,18 @@ function cogsResetFor(product, unitSizeOz) {
 // (unit_normalized), so it is compared as stored, with one stored step of
 // slack for a writer that rounded the half the other way.
 const SELF_WRITTEN_SOURCES = new Set(['manual', 'manual_seed']);
-const OTHER_DELIVERY_COLUMNS = ['shipping_cost', 'hazmat_fee_estimate', 'rebate_estimate', 'tax_rate'];
+const OTHER_DELIVERY_COLUMNS = ['shipping_cost', 'hazmat_fee_estimate', 'rebate_estimate'];
 const STORED_UNIT_STEP = 0.0001;
+// Tax exemption alone says nothing about shipping. Preserve all other checks,
+// including stated free shipping and a landed quote different from the sticker.
+function manualZeroTax(row) {
+  if (row.source_type !== 'manual' || numberOrNull(row.tax_rate) !== 0 || row.shipping_estimate != null) return false;
+  const sticker = numberOrNull(row.price_amount) ?? numberOrNull(row.price);
+  if (row.landed_cost != null && numberOrNull(row.landed_cost) !== sticker) return false;
+  return gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
+}
 function deliveryShape(row) {
+  if (row.tax_rate != null && !manualZeroTax(row)) return 'stated';
   if (OTHER_DELIVERY_COLUMNS.some((column) => row[column] != null)) return 'stated';
   if (row.shipping_estimate != null) {
     const estimate = numberOrNull(row.shipping_estimate);
