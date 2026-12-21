@@ -295,11 +295,28 @@ function correctionValueKind(tokens, idx, dir) {
 const TENS_WORD_SET = new Set(['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']);
 const ONES_WORD_SET = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']);
 const MAGNITUDE_WORD_SET = new Set(['hundred', 'thousand', 'million', 'billion']);
+const FRACTION_DENOM_SET = new Set(['half', 'halves', 'third', 'thirds', 'quarter', 'quarters', 'fourth', 'fourths']);
 const SMALL_NUM_WORD_RE = /^(?:\d{1,3}|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)$/;
-const CORRECTION_NUM_WORD_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|quarter)$/;
+const CORRECTION_NUM_WORD_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|halves|third|thirds|quarter|quarters|fourth|fourths)$/;
 
 const isMagnitudePair = (prev, curr) => (MAGNITUDE_WORD_SET.has(curr) && (SMALL_NUM_WORD_RE.test(prev) || MAGNITUDE_WORD_SET.has(prev)))
   || (MAGNITUDE_WORD_SET.has(prev) && SMALL_NUM_WORD_RE.test(curr));
+
+function rewindFractionStep(tokens, start, canStep) {
+  const prev = tokens[start - 1];
+  if (!FRACTION_DENOM_SET.has(tokens[start])) return 0;
+  if (ONES_WORD_SET.has(prev)) return 1;
+  return (prev === 'a' && canStep(start - 2) && tokens[start - 2] === 'and' && SMALL_NUM_WORD_RE.test(tokens[start - 3])) ? 3 : 0;
+}
+
+function rewindDecimalStep(tokens, start, canStep) {
+  if (tokens[start - 1] !== 'point' || !SMALL_NUM_WORD_RE.test(tokens[start])) return 0;
+  if (!canStep(start - 1)) return 1;
+  const beforePoint = tokens[start - 2];
+  if (beforePoint === 'one' && canStep(start - 2) && tokens[start - 3] === 'at') return 0;
+  if (SMALL_NUM_WORD_RE.test(beforePoint)) return 2;
+  return BARE_DECIMAL_LEAD_IN_RE.test(beforePoint) ? 1 : 0;
+}
 
 function rewindNumberStart(tokens, endIdx, sentenceBreakBefore, commaAfter) {
   const canStep = (idx) => idx > 0 && !sentenceBreakBefore.has(idx) && !commaAfter.has(idx - 1);
@@ -309,7 +326,8 @@ function rewindNumberStart(tokens, endIdx, sentenceBreakBefore, commaAfter) {
     const curr = tokens[start];
     if ((TENS_WORD_SET.has(prev) && ONES_WORD_SET.has(curr)) || isMagnitudePair(prev, curr)) { start -= 1; continue; }
     if (prev === 'and' && canStep(start - 1) && MAGNITUDE_WORD_SET.has(tokens[start - 2]) && SMALL_NUM_WORD_RE.test(curr)) { start -= 2; continue; }
-    if (prev === 'point' && SMALL_NUM_WORD_RE.test(curr)) { start -= (canStep(start - 1) && SMALL_NUM_WORD_RE.test(tokens[start - 2])) ? 2 : 1; continue; }
+    const special = rewindFractionStep(tokens, start, canStep) || rewindDecimalStep(tokens, start, canStep);
+    if (special) { start -= special; continue; }
     break;
   }
   return start;

@@ -34,7 +34,8 @@ const NUM_TOK_PAT = `(?:\\d{1,2}|${NUM_WORD_PAT})`;
 const LARGE_PREFIX_RE = /\b(?:hundred|thousand|million|billion)(?:[ \t]+and)?(?:[ \t]+(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[ \t-](?:one|two|three|four|five|six|seven|eight|nine))?|[ \t]+(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen))?(?:[ \t]+point(?:[ \t]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3})?[ \t-]*$/i;
 const TENS_LEAD_RE = /\b(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)[ \t-]*$/i;
 const RANGE_LEAD_RE = new RegExp(`(?:\\b${NUM_TOK_PAT})[ \\t]+(?:to|or)[ \\t]+$`, 'i');
-const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|i-|ph|\b(?:apt\.?|unit|suite|ste\.?|lot|box|station|step|reply|card|code|pin|lockbox|keypad|gate|door)(?:[ \t]*(?::|#|\b(?:is|was|are|now|currently|still|just|set|changed|updated|to|number|num|no\.?)\b))*)[ \t]*$/i;
+const SHARED_MAG_LEAD_RE = new RegExp(`(?:\\b${NUM_TOK_PAT})[ \\t]+(?:to|or|and)[ \\t]+$`, 'i');
+const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|i-|ph|\b(?:apt\.?|unit|suite|ste\.?|lot|box|station|step|reply|card|code|pin|lockbox|keypad|gate|door)(?:[ \t]*(?::|#|\b(?:is|was|are|now|currently|still|just|set|changed|updated|to|number|num|no\.?)\b))*)[ \t]*$|\b(?:gate|door|garage|lockbox|keypad|access|security|alarm)[ \t]+(?:code|pin)\b[^.!?,;\n\d]{0,28}$|\b(?:lockbox|keypad|pin|code)\b[^.!?,;\n\d]{0,24}$/i;
 const NON_SENTENCE_ABBREV_RE = /\b(?:approx|a\.m|p\.m|no|sq|ft|st|ave|dr|rd|blvd|ln|ct|mr|mrs|ms|vs|etc)\.[ \t]*$/i;
 const SPOKEN_HOUR_LEAD_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[ \t]*$/i;
 const MONTH_LEAD_RE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sept?\.?|Oct\.?|Nov\.?|Dec\.?)[ \t]*$/i;
@@ -143,7 +144,7 @@ function formatUnitQuantities(text, { sms = false } = {}) {
 
 function isLargeMeasBlocked(before, after, unit) {
   return LARGE_PREFIX_RE.test(before) || TENS_LEAD_RE.test(before) || PCT_POINT_LEAD_RE.test(before)
-    || RANGE_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /[-/][ \t]*$/.test(before) || isAddressOrFort(unit, after);
+    || SHARED_MAG_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /[-/][ \t]*$/.test(before) || isAddressOrFort(unit, after);
 }
 
 function formatSpokenLargeMeasurements(text, { sms = false } = {}) {

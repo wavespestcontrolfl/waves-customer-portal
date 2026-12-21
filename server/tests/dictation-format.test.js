@@ -134,6 +134,11 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Booked for June 4 and 5, no wait 6.', 'Booked for June 4 and 6.')).toBe(true);
     expect(validateProtectedFacts('Use point twenty-five percent, no wait one percent around the garage.', 'Use point one percent around the garage.')).toBe(false);
     expect(validateProtectedFacts('Use point twenty-five percent, no wait one percent around the garage.', 'Use one percent around the garage.')).toBe(true);
+    expect(validateProtectedFacts('At one point 5 gallons, no wait 3 gallons were left.', 'At one point 3 gallons were left.')).toBe(true);
+    expect(validateProtectedFacts('At one point 5 gallons, no wait 3 gallons were left.', 'At 3 gallons were left.')).toBe(false);
+    expect(validateProtectedFacts('We used one-half gallon, no wait 2 gallons around the garden.', 'We used 2 gallons around the garden.')).toBe(true);
+    expect(validateProtectedFacts('We used one-half gallon, no wait 2 gallons around the garden.', 'We used one 2 gallons around the garden.')).toBe(false);
+    expect(validateProtectedFacts('We used two and a half gallons, no wait 3 gallons.', 'We used 3 gallons.')).toBe(true);
     expect(validateProtectedFacts('Booked your June 4 visit.', 'Booked your June four visit.')).toBe(false);
     expect(validateProtectedFacts('Booked your Dec 4 visit.', 'Booked your Dec four visit.')).toBe(false);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
@@ -236,6 +241,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
       'One hundred and twenty-five thousand square feet.',
       'Gate code is 12-34 treatment complete.',
       'Gate code is now 12-34 treatment complete.',
+      'The gate code will be 12-34 treatment complete.',
+      'Between two and three thousand square feet.',
       'Book for June second week if possible.',
       'June first thing in the morning works.',
       'Pin: 12-34 visits logged.',
