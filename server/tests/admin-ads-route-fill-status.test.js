@@ -45,11 +45,21 @@ const { buildRouteFillStatus } = jest.requireActual('../services/ads/route-fill-
 
 const NOW = new Date('2026-12-20T23:30:00.000Z'); // 6:30 PM ET
 
+const JOB_HEALTH_COLUMNS = new Set([
+  'job_name', 'last_started_at', 'last_finished_at', 'last_success_at',
+  'last_status', 'last_error', 'last_duration_ms', 'consecutive_failures',
+  'created_at', 'updated_at',
+]);
+
 function makeFakeConn({ settings = {}, jobHealth = null, campaigns = [], budgetLog = [] } = {}) {
   const writeAttempted = jest.fn();
+  const whereCalls = [];
   const conn = jest.fn((table) => {
     const chain = {
-      where: jest.fn(() => chain),
+      where: jest.fn((...args) => {
+        whereCalls.push({ table, args });
+        return chain;
+      }),
       whereIn: jest.fn(() => chain),
       join: jest.fn(() => chain),
       orderBy: jest.fn(() => chain),
@@ -57,7 +67,14 @@ function makeFakeConn({ settings = {}, jobHealth = null, campaigns = [], budgetL
       insert: (...args) => { writeAttempted('insert', table, args); throw new Error('read-only route must never insert'); },
       update: (...args) => { writeAttempted('update', table, args); throw new Error('read-only route must never update'); },
       del: (...args) => { writeAttempted('del', table, args); throw new Error('read-only route must never delete'); },
-      select: jest.fn(() => chain),
+      select: jest.fn((...cols) => {
+        if (table === 'job_health') {
+          for (const col of cols) {
+            if (!JOB_HEALTH_COLUMNS.has(col)) throw new Error(`column job_health.${col} does not exist`);
+          }
+        }
+        return chain;
+      }),
       first: jest.fn(async () => {
         if (table === 'job_health') return jobHealth;
         return null;
@@ -70,13 +87,18 @@ function makeFakeConn({ settings = {}, jobHealth = null, campaigns = [], budgetL
           return Promise.resolve(rows).then(resolve, reject);
         }
         if (table === 'ad_campaigns') return Promise.resolve(campaigns).then(resolve, reject);
-        if (table === 'ad_budget_log as l') return Promise.resolve(budgetLog).then(resolve, reject);
+        if (table === 'ad_budget_log as l') {
+          const onlyGoogle = whereCalls.some((w) => w.table === 'ad_budget_log as l' && w.args[0] === 'l.google_ads_updated' && w.args[1] === true);
+          const filtered = onlyGoogle ? budgetLog.filter((r) => r.google_ads_updated === true) : budgetLog;
+          return Promise.resolve(filtered).then(resolve, reject);
+        }
         return Promise.resolve([]).then(resolve, reject);
       },
     };
     return chain;
   });
   conn.writeAttempted = writeAttempted;
+  conn.whereCalls = whereCalls;
   return conn;
 }
 
@@ -221,29 +243,31 @@ describe('buildRouteFillStatus (read-only snapshot states)', () => {
           { at: '2026-12-20T23:00:00.000Z', tick: '2026-12-20T18', mode: 'shadow', campaigns: [{ campaign_id: 'c-pest', line: 'pest', budget_mode: 'stop', open_stops: 3, staffed_capacity: 102, targets: { ok: true } }] },
         ],
       },
-      jobHealth: { job_name: 'ads-route-fill', last_status: 'success', last_run_at: '2026-12-20T23:00:03Z', last_success_at: '2026-12-20T23:00:03Z', consecutive_failures: 0 },
+      jobHealth: { job_name: 'ads-route-fill', last_status: 'success', last_started_at: '2026-12-20T23:00:00Z', last_finished_at: '2026-12-20T23:00:03Z', last_success_at: '2026-12-20T23:00:03Z', consecutive_failures: 0 },
       campaigns: [LAWN_CAMPAIGN, PEST_CAMPAIGN],
       budgetLog: [
         { campaign_id: 'c-gbp', campaign_name: 'GBP Search', previous_mode: 'stop', new_mode: 'base', previous_budget: '0.05', new_budget: '5.00', reason: 'Open stops above threshold', trigger: 'auto', google_ads_updated: true, created_at: '2026-11-21T05:00:06.000Z' },
+        { campaign_id: 'c-gbp', campaign_name: 'GBP Search', previous_mode: 'base', new_mode: 'stop', previous_budget: '5.00', new_budget: '0.05', reason: 'Portal-only', trigger: 'manual', google_ads_updated: false, created_at: '2026-11-22T05:00:06.000Z' },
       ],
     });
 
     const res = await buildRouteFillStatus({ now: NOW, conn });
     expect(res.status).toBe('watch_only');
     expect(res.gates).toMatchObject({ routeFillLive: false, budgetLivePush: true, effectiveMode: 'shadow', lastRunMode: 'shadow', mismatch: false });
-    expect(res.health).toMatchObject({ isStale: false, ageMinutes: 30, consecutiveFailures: 0 });
+    expect(res.health).toMatchObject({ isStale: false, ageMinutes: 30, consecutiveFailures: 0, lastRunAt: '2026-12-20T23:00:00.000Z', lastFinishedAt: '2026-12-20T23:00:03.000Z' });
     expect(res.capacityPool).toMatchObject({ sharedPool: true, openStops: 38, staffedCapacity: 102, bookedStops: 64, sundayOpen: 14 });
     expect(res.portfolio).toMatchObject({ status: 'ok', monthSpend: 69.48, capDollars: 4500, isFloor: false });
+    expect(res.portfolio.scopeNote).toContain('Watch-only mode does not auto-pause');
     expect(res.campaigns.map((c) => c.line)).toEqual(['pest', 'lawn']);
     expect(res.campaigns[0]).toMatchObject({
       pausedInGoogle: true,
       maxClickDollars: 15,
       cpaCeilingDollars: 400,
-      config: { ok: true, searchVerified: true, currentZips: 32 },
+      config: { ok: true, verified: true, stopEligible: true, searchVerified: true, currentZips: 32 },
       cpaGuard: { status: 'no_recorded_warning', ceilingDollars: 400 },
     });
     expect(res.campaigns[1].maxClickDollars).toBe(10);
-    expect(res.watchOnlySummary).toMatchObject({ totalChecks: 2, wouldChangeCount: 1 });
+    expect(res.watchOnlySummary).toMatchObject({ totalChecks: 2, wouldChangeCount: 1, truncated: false });
     expect(res.recentBudgetChanges).toHaveLength(1);
     expect(res.recentBudgetChanges[0].googleAdsUpdated).toBe(true);
   });
@@ -338,7 +362,42 @@ describe('buildRouteFillStatus (read-only snapshot states)', () => {
 
     const res = await buildRouteFillStatus({ now: NOW, conn });
     expect(res.portfolio).toMatchObject({ status: 'tripped', tripped: true, latched: true, latchTrippedAt: '2026-12-18T12:00:00.000Z' });
-    expect(res.campaigns[0].cpaGuard).toMatchObject({ status: 'no_recorded_warning', latched: false, resetAt: '2026-12-15' });
+    expect(res.campaigns[0].cpaGuard).toMatchObject({ status: 'no_recorded_warning', latched: false, spend: null, resetAt: '2026-12-15' });
+  });
+
+  test('counts shadow state transitions without double-counting repeated stops, flags stop-shortcut ZIPs as unverified, and surfaces failed runs', async () => {
+    const repeatedStops = Array.from({ length: 4 }, (_, i) => ({
+      at: `2026-12-20T${String(15 + i * 2).padStart(2, '0')}:00:00.000Z`,
+      tick: `2026-12-20T${10 + i * 2}`,
+      mode: 'shadow',
+      campaigns: [{ campaign_id: 'c-pest', line: 'pest', budget_mode: 'stop', cpa_guard: { tripped: true } }],
+    }));
+    const lastRun = makeCleanLastRun({
+      error: 'capacity read timeout',
+      campaigns: [{
+        campaign_id: 'c-pest', line: 'pest', status: 'paused',
+        open_stops: 2, staffed_capacity: 102, booked_stops: 100, sunday_open: 0, capacity_status: 'ok',
+        action: 'stop', budget_mode: 'stop', reason: 'Low open stops',
+        // Stop shortcut omits add/remove and skips 32-ZIP check.
+        targets: { ok: true, searchVerified: true, current: 0 },
+      }],
+    });
+    const conn = makeFakeConn({
+      settings: {
+        'ads.route_fill.last': lastRun,
+        'ads.route_fill.history': [
+          { at: '2026-12-20T13:00:00.000Z', tick: '2026-12-20T08', mode: 'shadow', campaigns: [{ campaign_id: 'c-pest', line: 'pest', budget_mode: 'base' }] },
+          ...repeatedStops,
+        ],
+      },
+      jobHealth: { job_name: 'ads-route-fill', last_status: 'failed', last_started_at: '2026-12-20T23:00:00Z', last_finished_at: '2026-12-20T23:00:02Z', last_error: 'capacity read timeout', consecutive_failures: 1 },
+      campaigns: [PEST_CAMPAIGN],
+    });
+
+    const res = await buildRouteFillStatus({ now: NOW, conn });
+    expect(res.status).toBe('failed');
+    expect(res.watchOnlySummary).toMatchObject({ totalChecks: 5, wouldChangeCount: 1 });
+    expect(res.campaigns[0].config).toMatchObject({ ok: false, verified: false, stopEligible: true, searchVerified: true, currentZips: 0 });
   });
 
   test('treats prior-month portfolio snapshot as unavailable instead of carrying last month spend into a new month', async () => {

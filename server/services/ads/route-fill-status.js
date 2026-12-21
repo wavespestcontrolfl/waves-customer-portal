@@ -10,17 +10,10 @@ const { etDateString } = require('../../utils/datetime-et');
 const { validDateOnly } = require('../../utils/date-only');
 const ctrl = require('./route-fill-controller');
 const {
-  CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS,
-  CPA_GUARD_ZERO_WIN_WARN_DOLLARS,
-  CPA_GUARD_MIN_SPEND_DOLLARS,
-  CPA_GUARD_MAX_COST_PER_WON_DOLLAR,
-  CPA_LATCH_KEY,
+  CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS, CPA_GUARD_ZERO_WIN_WARN_DOLLARS,
+  CPA_GUARD_MIN_SPEND_DOLLARS, CPA_GUARD_MAX_COST_PER_WON_DOLLAR, CPA_LATCH_KEY,
 } = require('./route-fill-cpa');
-const {
-  MONTHLY_PORTFOLIO_CAP_DOLLARS,
-  MONTHLY_PORTFOLIO_WARN_RATIO,
-  CAP_LATCH_KEY,
-} = require('./portfolio-spend-watch');
+const { MONTHLY_PORTFOLIO_CAP_DOLLARS, MONTHLY_PORTFOLIO_WARN_RATIO, CAP_LATCH_KEY } = require('./portfolio-spend-watch');
 
 const LAST_KEY = 'ads.route_fill.last';
 const HISTORY_KEY = 'ads.route_fill.history';
@@ -31,43 +24,36 @@ const JOB_NAME = 'ads-route-fill';
 // Cron runs every 2 hours; >150 min flags a missed tick without false-alarming between normal runs.
 const STALE_AFTER_MS = 150 * 60 * 1000;
 const SHADOW_WINDOW_DAYS = 14;
+const HISTORY_RETENTION_LIMIT = 120;
 const RECENT_BUDGET_LOG_LIMIT = 15;
-const PORTFOLIO_SCOPE_NOTE = 'Tracks Google Ads, LSA, and Meta together. At cap it auto-pauses eligible Route Fill campaigns only; other Search ads, LSA, and Meta continue separately.';
+const PORTFOLIO_SCOPE_NOTE_LIVE = 'Tracks Google Ads, LSA, and Meta together. At cap it auto-pauses eligible Route Fill campaigns only; other Search ads, LSA, and Meta continue separately.';
+const PORTFOLIO_SCOPE_NOTE_WATCH = 'Tracks Google Ads, LSA, and Meta together. Watch-only mode does not auto-pause campaigns; review and pause manually if reached. Other Search ads, LSA, and Meta continue separately.';
+const PORTFOLIO_SCOPE_NOTE = PORTFOLIO_SCOPE_NOTE_LIVE;
+
+function scopeNoteForMode(effectiveMode) {
+  return effectiveMode === 'live' ? PORTFOLIO_SCOPE_NOTE_LIVE : PORTFOLIO_SCOPE_NOTE_WATCH;
+}
 
 function parseJsonObject(v) {
   if (v && typeof v === 'object' && !Array.isArray(v)) return v;
   if (typeof v !== 'string') return null;
-  try {
-    const o = JSON.parse(v);
-    return o && typeof o === 'object' && !Array.isArray(o) ? o : null;
-  } catch {
-    return null;
-  }
+  try { const o = JSON.parse(v); return o && typeof o === 'object' && !Array.isArray(o) ? o : null; } catch { return null; }
 }
-
 function parseJsonArray(v) {
   if (Array.isArray(v)) return v;
   if (typeof v !== 'string') return [];
-  try {
-    const a = JSON.parse(v);
-    return Array.isArray(a) ? a : [];
-  } catch {
-    return [];
-  }
+  try { const a = JSON.parse(v); return Array.isArray(a) ? a : []; } catch { return []; }
 }
-
 function toNum(v) {
   if (v == null || v === '') return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
 }
-
 function isoOrNull(ts) {
   if (!ts) return null;
   const ms = ts instanceof Date ? ts.getTime() : Date.parse(ts);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
-
 function routeLineOf(campaign) {
   const line = parseJsonObject(campaign?.metadata)?.route_line;
   return ROUTE_LINES.includes(line) ? line : null;
@@ -95,7 +81,8 @@ function buildHealth(jobRow, lastRun, nowMs) {
   const hasValidAt = Number.isFinite(lastAtMs);
   return {
     lastStatus: jobRow?.last_status || null,
-    lastRunAt: isoOrNull(jobRow?.last_run_at),
+    lastRunAt: isoOrNull(jobRow?.last_started_at),
+    lastFinishedAt: isoOrNull(jobRow?.last_finished_at),
     lastSuccessAt: isoOrNull(jobRow?.last_success_at),
     lastError: jobRow?.last_error || null,
     consecutiveFailures: Number(jobRow?.consecutive_failures || 0),
@@ -109,29 +96,18 @@ function resolveTopStatus(lastRun, health, gates) {
   if (!lastRun) return 'never_ran';
   if (health.isStale) return 'stale';
   if (gates.mismatch) return 'mode_mismatch';
+  if (health.lastStatus === 'failed' || lastRun.error) return 'failed';
   return gates.effectiveMode === 'live' ? 'live' : 'watch_only';
 }
 
-function buildUnavailablePortfolio({ currentMonthKey, capDollars, warnDollars, capLatch, latchMatches, error }) {
+function buildUnavailablePortfolio({ currentMonthKey, capDollars, warnDollars, capLatch, latchMatches, error, scopeNote }) {
   return {
-    status: latchMatches ? 'tripped' : 'unavailable',
-    monthKey: currentMonthKey,
-    monthSpend: latchMatches ? toNum(capLatch.monthSpend) : null,
-    capDollars,
-    warnDollars,
-    pctOfCap: null,
+    status: latchMatches ? 'tripped' : 'unavailable', monthKey: currentMonthKey,
+    monthSpend: latchMatches ? toNum(capLatch.monthSpend) : null, capDollars, warnDollars, pctOfCap: null,
     byPlatform: { google_ads: null, google_lsa: null, facebook: null },
-    tripped: latchMatches,
-    latched: latchMatches,
-    latchTrippedAt: latchMatches ? (capLatch.trippedAt || null) : null,
-    warning80: latchMatches,
-    syncIncomplete: true,
-    isFloor: false,
-    staleJobs: [],
-    alertableStaleJobs: [],
-    awaitingTodaySync: [],
-    error: error || null,
-    scopeNote: PORTFOLIO_SCOPE_NOTE,
+    tripped: latchMatches, latched: latchMatches, latchTrippedAt: latchMatches ? (capLatch.trippedAt || null) : null,
+    warning80: latchMatches, syncIncomplete: true, isFloor: false,
+    staleJobs: [], alertableStaleJobs: [], awaitingTodaySync: [], error: error || null, scopeNote,
   };
 }
 
@@ -145,14 +121,10 @@ function resolvePortfolioStatus({ tripped, alertableStaleJobs, warning80, awaiti
 
 function normalizePlatformSpend(rawByPlatform) {
   const p = parseJsonObject(rawByPlatform) || {};
-  return {
-    google_ads: toNum(p.google_ads) ?? 0,
-    google_lsa: toNum(p.google_lsa) ?? 0,
-    facebook: toNum(p.facebook) ?? 0,
-  };
+  return { google_ads: toNum(p.google_ads) ?? 0, google_lsa: toNum(p.google_lsa) ?? 0, facebook: toNum(p.facebook) ?? 0 };
 }
 
-function buildLivePortfolio(raw, { currentMonthKey, capDollars, warnDollars, capLatch, latchMatches }) {
+function buildLivePortfolio(raw, { currentMonthKey, capDollars, warnDollars, capLatch, latchMatches, scopeNote }) {
   const monthSpend = toNum(raw.monthSpend) ?? 0;
   const staleJobs = Array.isArray(raw.staleJobs) ? raw.staleJobs : [];
   const alertableStaleJobs = Array.isArray(raw.alertableStaleJobs) ? raw.alertableStaleJobs : [];
@@ -178,7 +150,7 @@ function buildLivePortfolio(raw, { currentMonthKey, capDollars, warnDollars, cap
     alertableStaleJobs,
     awaitingTodaySync,
     error: null,
-    scopeNote: PORTFOLIO_SCOPE_NOTE,
+    scopeNote,
   };
 }
 
@@ -186,18 +158,19 @@ function matchesMonthLatch(capLatch, monthKey, capDollars) {
   return Boolean(capLatch && capLatch.monthKey === monthKey && Number(capLatch.capDollars) >= capDollars);
 }
 
-function buildPortfolio(lastRun, capLatch, todayEt) {
+function buildPortfolio(lastRun, capLatch, todayEt, effectiveMode) {
   const raw = parseJsonObject(lastRun?.portfolio);
   const currentMonthKey = todayEt.slice(0, 7);
   const capDollars = toNum(raw?.capDollars) || MONTHLY_PORTFOLIO_CAP_DOLLARS;
   const warnDollars = toNum(raw?.warnDollars) || Math.round(capDollars * MONTHLY_PORTFOLIO_WARN_RATIO);
   const latchMatches = matchesMonthLatch(capLatch, currentMonthKey, capDollars);
+  const scopeNote = scopeNoteForMode(effectiveMode);
   const priorMonth = Boolean(raw?.monthKey && raw.monthKey !== currentMonthKey);
   if (!raw || raw.error || priorMonth) {
     const error = raw?.error || (priorMonth ? `Last spend snapshot is from ${raw.monthKey}` : null);
-    return buildUnavailablePortfolio({ currentMonthKey, capDollars, warnDollars, capLatch, latchMatches, error });
+    return buildUnavailablePortfolio({ currentMonthKey, capDollars, warnDollars, capLatch, latchMatches, error, scopeNote });
   }
-  return buildLivePortfolio(raw, { currentMonthKey, capDollars, warnDollars, capLatch, latchMatches });
+  return buildLivePortfolio(raw, { currentMonthKey, capDollars, warnDollars, capLatch, latchMatches, scopeNote });
 }
 
 function clearAnchor(base) {
@@ -270,6 +243,10 @@ function isCpaLatchActive(latchEntry, resetAt) {
   return Boolean(latchEntry && (latchEntry.resetAt || null) === (resetAt || null));
 }
 
+function resolveCpaSpend(cpa, latchEntry, latchActive) {
+  return toNum(cpa?.spend ?? (latchActive ? latchEntry?.spend : null));
+}
+
 function buildCpaGuardView(campaign, runEntry, cpaLatchMap, todayEt) {
   const resetAt = resolveValidResetAt(campaign.metadata, todayEt);
   const latchEntry = parseJsonObject(cpaLatchMap?.[String(campaign.id)]);
@@ -278,7 +255,7 @@ function buildCpaGuardView(campaign, runEntry, cpaLatchMap, todayEt) {
   return {
     ...CPA_THRESHOLDS,
     status: resolveCpaStatus(cpa, latchActive, Boolean(runEntry)),
-    spend: toNum(cpa?.spend ?? latchEntry?.spend),
+    spend: resolveCpaSpend(cpa, latchEntry, latchActive),
     qualifiedLeads: cpa?.qualifiedLeads ?? null,
     wonCustomers: cpa?.wonCustomers ?? null,
     costPerWon: toNum(cpa?.costPerWon),
@@ -289,19 +266,29 @@ function buildCpaGuardView(campaign, runEntry, cpaLatchMap, todayEt) {
   };
 }
 
+function hasVerifiedZipTargets(t) {
+  return typeof t.add === 'number'
+    && typeof t.remove === 'number'
+    && toNum(t.current) === ctrl.EXPECTED_CORE_ZIP_COUNT;
+}
+
 function buildConfigView(runEntry) {
   const t = parseJsonObject(runEntry?.targets);
   if (!t) {
     return {
-      ok: false, verified: false, searchVerified: false, nonSearch: false,
+      ok: false, verified: false, stopEligible: false, searchVerified: false, nonSearch: false,
       currentZips: null, expectedZips: ctrl.EXPECTED_CORE_ZIP_COUNT,
       addZips: 0, removeZips: 0, unmappedZips: [], error: null,
     };
   }
   const searchVerified = Boolean(t.searchVerified);
+  const stopEligible = Boolean(t.ok === true && searchVerified && !t.nonSearch);
+  const zipsVerified = hasVerifiedZipTargets(t);
+  const isStopShortcut = t.ok === true && !t.error && !t.nonSearch && !zipsVerified;
   return {
-    ok: t.ok === true && searchVerified && !t.nonSearch,
-    verified: true,
+    ok: stopEligible && zipsVerified,
+    verified: !isStopShortcut,
+    stopEligible,
     searchVerified,
     nonSearch: Boolean(t.nonSearch),
     currentZips: toNum(t.current),
@@ -392,15 +379,25 @@ function buildCapacityPool(campaigns) {
   };
 }
 
-function didShadowRunChange(run, prevModes) {
+function shadowCampaignSignature(c) {
+  const cpa = c.cpa_guard?.tripped ? 1 : 0;
+  const cap = c.monthly_cap_guard?.tripped ? 1 : 0;
+  return `${c.budget_mode || ''}|${cpa}|${cap}`;
+}
+
+function isStopSignature(c) {
+  return c.budget_mode === 'stop' || Boolean(c.cpa_guard?.tripped) || Boolean(c.monthly_cap_guard?.tripped);
+}
+
+function didShadowRunChange(run, prevSignatures) {
   let changed = false;
   for (const c of run.campaigns || []) {
     const cid = String(c.campaign_id || c.line || '');
-    const prev = prevModes.get(cid);
-    const guardStop = c.budget_mode === 'stop' || Boolean(c.cpa_guard?.tripped) || Boolean(c.monthly_cap_guard?.tripped);
-    const modeShift = Boolean(prev && c.budget_mode && prev !== c.budget_mode);
-    if (guardStop || modeShift) changed = true;
-    if (c.budget_mode) prevModes.set(cid, c.budget_mode);
+    const sig = shadowCampaignSignature(c);
+    const prev = prevSignatures.get(cid);
+    const transitioned = prev === undefined ? isStopSignature(c) : prev !== sig;
+    if (transitioned) changed = true;
+    prevSignatures.set(cid, sig);
   }
   return changed;
 }
@@ -421,20 +418,27 @@ function formatRecentShadowRun(r) {
 }
 
 function buildWatchOnlySummary(historyRows, nowMs) {
+  const retainedRuns = (historyRows || []).length;
   const cutoffMs = nowMs - SHADOW_WINDOW_DAYS * 24 * 60 * 60 * 1000;
   const shadowRuns = (historyRows || []).filter((entry) => {
     const ms = entry?.mode === 'shadow' && entry.at ? Date.parse(entry.at) : NaN;
     return Number.isFinite(ms) && ms >= cutoffMs;
   });
-  const prevModes = new Map();
+  const prevSignatures = new Map();
   let wouldChangeCount = 0;
   for (const run of shadowRuns) {
-    if (didShadowRunChange(run, prevModes)) wouldChangeCount += 1;
+    if (didShadowRunChange(run, prevSignatures)) wouldChangeCount += 1;
   }
+  const truncated = retainedRuns >= HISTORY_RETENTION_LIMIT;
   return {
     windowDays: SHADOW_WINDOW_DAYS,
     totalChecks: shadowRuns.length,
     wouldChangeCount,
+    retainedRuns,
+    maxRetainedRuns: HISTORY_RETENTION_LIMIT,
+    truncated,
+    oldestAt: shadowRuns[0]?.at || null,
+    coverageLabel: truncated ? `Recent watch-only (last ${HISTORY_RETENTION_LIMIT} runs)` : `Watch-only (${SHADOW_WINDOW_DAYS}d)`,
     recentRuns: shadowRuns.slice(-10).reverse().map(formatRecentShadowRun),
   };
 }
@@ -471,7 +475,7 @@ async function loadRouteFillData(conn) {
     conn('system_settings').whereIn('key', SETTING_KEYS).select('key', 'value'),
     conn('job_health')
       .where({ job_name: JOB_NAME })
-      .select('job_name', 'last_status', 'last_run_at', 'last_success_at', 'last_error', 'consecutive_failures')
+      .select('job_name', 'last_status', 'last_started_at', 'last_finished_at', 'last_success_at', 'last_error', 'consecutive_failures')
       .first(),
     conn('ad_campaigns')
       .where('platform', 'google_ads')
@@ -480,6 +484,7 @@ async function loadRouteFillData(conn) {
     conn('ad_budget_log as l')
       .join('ad_campaigns as c', 'c.id', 'l.campaign_id')
       .where('c.platform', 'google_ads')
+      .where('l.google_ads_updated', true)
       .orderBy('l.created_at', 'desc')
       .limit(RECENT_BUDGET_LOG_LIMIT)
       .select(
@@ -523,28 +528,18 @@ async function buildRouteFillStatus({ now = new Date(), conn = db } = {}) {
     health,
     window: buildWindow(lastRun),
     capacityPool: buildCapacityPool(campaigns),
-    portfolio: buildPortfolio(lastRun, capLatch, todayEt),
+    portfolio: buildPortfolio(lastRun, capLatch, todayEt, gates.effectiveMode),
     campaigns,
     watchOnlySummary: buildWatchOnlySummary(historyRows, nowMs),
     recentBudgetChanges: formatBudgetChanges(budgetLogRows),
     thresholds: {
-      stopOpenStops: ctrl.STOP_OPEN_STOPS_THRESHOLD,
-      runOpenStops: ctrl.RUN_OPEN_STOPS_THRESHOLD,
-      cpaZeroLeadStopDollars: CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS,
-      cpaEarlyWarnDollars: CPA_GUARD_ZERO_WIN_WARN_DOLLARS,
-      cpaMinSpendDollars: CPA_GUARD_MIN_SPEND_DOLLARS,
-      cpaMaxCostPerWonDollars: CPA_GUARD_MAX_COST_PER_WON_DOLLAR,
-      monthlyCapDollars: MONTHLY_PORTFOLIO_CAP_DOLLARS,
-      monthlyWarnDollars: Math.round(MONTHLY_PORTFOLIO_CAP_DOLLARS * MONTHLY_PORTFOLIO_WARN_RATIO),
-      expectedCoreZips: ctrl.EXPECTED_CORE_ZIP_COUNT,
-      cpcCapsByLine: ctrl.CPC_CAPS_BY_LINE,
+      stopOpenStops: ctrl.STOP_OPEN_STOPS_THRESHOLD, runOpenStops: ctrl.RUN_OPEN_STOPS_THRESHOLD,
+      cpaZeroLeadStopDollars: CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS, cpaEarlyWarnDollars: CPA_GUARD_ZERO_WIN_WARN_DOLLARS,
+      cpaMinSpendDollars: CPA_GUARD_MIN_SPEND_DOLLARS, cpaMaxCostPerWonDollars: CPA_GUARD_MAX_COST_PER_WON_DOLLAR,
+      monthlyCapDollars: MONTHLY_PORTFOLIO_CAP_DOLLARS, monthlyWarnDollars: Math.round(MONTHLY_PORTFOLIO_CAP_DOLLARS * MONTHLY_PORTFOLIO_WARN_RATIO),
+      expectedCoreZips: ctrl.EXPECTED_CORE_ZIP_COUNT, cpcCapsByLine: ctrl.CPC_CAPS_BY_LINE,
     },
   };
 }
 
-module.exports = {
-  STALE_AFTER_MS,
-  SHADOW_WINDOW_DAYS,
-  PORTFOLIO_SCOPE_NOTE,
-  buildRouteFillStatus,
-};
+module.exports = { STALE_AFTER_MS, SHADOW_WINDOW_DAYS, PORTFOLIO_SCOPE_NOTE, buildRouteFillStatus };
