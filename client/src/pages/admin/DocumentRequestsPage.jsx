@@ -141,7 +141,7 @@ function RequestRowActions({ request, acting, thirdPartyEnabled, onDelivery, onR
   const isNonCustomer = isThirdParty || isLegacyUnverified;
   const allowDelivery = !isNonCustomer || (isThirdParty && thirdPartyEnabled);
   return (
-    <div className="u-mobile-slider flex md:flex-wrap gap-1.5">
+    <div className="u-mobile-slider u-action-row flex md:flex-wrap gap-1.5">
       {canAct(request) && (
         <>
           {allowDelivery && (

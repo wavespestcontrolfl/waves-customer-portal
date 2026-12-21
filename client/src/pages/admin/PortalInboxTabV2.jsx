@@ -314,7 +314,7 @@ function InboxRow({ item, busy, error, replies, answerByText, onHandled, onReply
         <span className="text-14 text-ink-tertiary">{formatWhen(item.createdAt)}</span>
       </div>
       <Details item={item} />
-      <div className="u-mobile-slider mt-3 flex gap-2 md:flex-wrap">
+      <div className="u-mobile-slider u-action-row mt-3 flex gap-2 md:flex-wrap">
         {canPortalReply && !replying && (
           <Button type="button" density="comfortable" variant="primary" onClick={() => setReplying(true)}>
             Reply in portal

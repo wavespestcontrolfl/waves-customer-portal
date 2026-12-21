@@ -195,7 +195,7 @@ export default function CustomerGeocodeReviewForm({
           <div className="mt-2"><Button variant="primary" className="w-full sm:w-auto" onClick={onAcknowledgeConflict}>I reviewed the latest record</Button></div>
         </div>
       )}
-      <div className="flex flex-wrap gap-2 u-mobile-slider">
+      <div className="flex gap-2 u-mobile-slider u-action-row">
         <Button className="shrink-0" onClick={verify} disabled={!canVerify} loading={saving}>Verify pin</Button>
         <Button
           className="shrink-0"
