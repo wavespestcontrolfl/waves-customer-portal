@@ -543,4 +543,39 @@ describe('PDF and customer document synthesis for website lead quarterly quotes'
       }),
     ]);
   });
+
+  test('explicit 12-visit monthly pest cadence takes precedence over placeholder quarterly fallback snapshot key in legacy mode', () => {
+    const monthlyPrepayRow = {
+      ...leadQuarterlyPestEstimate({
+        lineItem: {
+          perApp: 100,
+          visitsPerYear: 12,
+          annual: 1200,
+          monthly: 100,
+          frequency: 'monthly',
+        },
+        estimateData: {
+          services: { pest: { frequency: 'monthly' } },
+          monthly: 100,
+          annual: 1200,
+          sendSnapshot: {
+            pricingBundle: {
+              fallback: 'no_engine_inputs',
+              frequencies: [{ key: 'quarterly', label: 'Quarterly', monthly: 100, annual: 1200, perVisit: null }],
+            },
+          },
+        },
+      }),
+      monthly_total: 100,
+      annual_total: 1200,
+    };
+    const proposal = normalizeProposal(monthlyPrepayRow);
+    expect(proposal.buildings[0].lineItems).toEqual([
+      expect.objectContaining({
+        description: 'Recurring service plan',
+        unitPrice: 100,
+        frequency: 'monthly',
+      }),
+    ]);
+  });
 });

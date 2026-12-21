@@ -525,12 +525,22 @@ function isQuarterlyFallbackSnapshot(snap) {
   return Array.isArray(snap.frequencies) && snap.frequencies[0]?.key === 'quarterly';
 }
 
+function lineIsExplicitMonthlyCadence(line) {
+  if (!line || !(Number(line.annual) > 0 || Number(line.monthly) > 0)) return false;
+  const visits = Number(line.visitsPerYear ?? line.visits ?? line.appsPerYear);
+  if (Number.isFinite(visits) && visits === 12) return true;
+  const freq = String(line.frequency ?? line.cadence ?? '').trim().toLowerCase();
+  return freq === 'monthly' || freq === '12';
+}
+
 function hasNonMonthlyRecurringCadence(estimateData) {
   if (!estimateData || typeof estimateData !== 'object') return false;
   const lines = Array.isArray(estimateData.engineResult?.lineItems) ? estimateData.engineResult.lineItems : [];
   if (lines.some(lineHasNonMonthlyCadence)) return true;
   const pestFreq = String(estimateData.services?.pest?.frequency || '').trim().toLowerCase();
-  return (Boolean(pestFreq) && pestFreq !== 'monthly') || isQuarterlyFallbackSnapshot(estimateData.sendSnapshot?.pricingBundle);
+  if (Boolean(pestFreq) && pestFreq !== 'monthly') return true;
+  if (lines.some(lineIsExplicitMonthlyCadence) || pestFreq === 'monthly') return false;
+  return isQuarterlyFallbackSnapshot(estimateData.sendSnapshot?.pricingBundle);
 }
 
 function preservesMonthlyMembershipLine(estimateData, recurringMode) {

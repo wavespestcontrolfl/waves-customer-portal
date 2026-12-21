@@ -31994,6 +31994,14 @@ const estimatePdfLimiter = rateLimit({
   message: { error: 'Too many download requests. Please try again shortly.' },
 });
 
+async function publicPdfBillingWithMode(documentEstimate, documentBilling) {
+  const { proposalRecurringMode } = require('../services/estimate-proposal-billing');
+  const recurringMode = typeof proposalRecurringMode === 'function'
+    ? await proposalRecurringMode(documentEstimate, documentBilling)
+    : undefined;
+  return recurringMode ? { ...documentBilling, recurringMode } : documentBilling;
+}
+
 router.get('/:token/pdf', estimatePdfLimiter, async (req, res, next) => {
   try {
     res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -32070,7 +32078,7 @@ router.get('/:token/pdf', estimatePdfLimiter, async (req, res, next) => {
     // Lazy require: pdfkit only loads when a PDF is actually requested.
     const { generateEstimateProposalPDF } = require('../services/pdf/estimate-pdf');
     generateEstimateProposalPDF(documentEstimate, res, {
-      ...documentBilling,
+      ...(await publicPdfBillingWithMode(documentEstimate, documentBilling)),
       ...(withholdRateReviewTerms ? { withholdRateReviewTerms: true } : {}),
       // The recorded acceptance rides the fallback too (pre-push Codex P1):
       // a downloaded accepted document must never omit its record.
