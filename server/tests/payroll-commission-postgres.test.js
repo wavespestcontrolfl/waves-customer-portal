@@ -444,6 +444,30 @@ postgres('payroll commission ledger', () => {
         const proofAfterRefund = await readFridayPayProof(trx, tech, '2027-08-15', 'off_duty');
         expect(proofAfterRefund.ownSoldPlanLines.some((l) => l.status === 'refunded' && l.commissionCents === 0)).toBe(true);
 
+        // Automatic estimate_deposits reversal (no payments row!) persists into milestone_auto_refund_cents
+        const depEst = await estimate(cust, tech, {
+          accepted_at: '2027-02-06T15:00:00Z', sold_by_set_at: '2027-02-05T10:00:00Z', sold_by_set_by: ADMIN_ID,
+        });
+        await verifyCommissionPlan(trx, {
+          ...terms, estimateId: depEst, firstYearValueCents: 55800,
+          firstCompletedOn: '2027-02-10', secondPaidOn: '2027-07-30',
+        });
+        const depInv = await mintedInvoice(cust, depEst, {
+          subtotal: '558.00', total: '558.00', status: 'paid', created_at: '2027-02-10T15:00:00Z',
+          line_items: JSON.stringify([
+            { description: 'Pest plan', amount: 558 },
+            { description: 'Deposit credit', category: 'deposit_credit', amount: -200, estimate_id: depEst },
+          ]),
+        });
+        await trx('estimate_deposits').insert({
+          estimate_id: depEst, customer_id: cust, stripe_payment_intent_id: 'pi_milestone_dep_1',
+          status: 'refunded', amount: '200.00', credited_amount: '200.00',
+          refunded_amount: '200.00', credited_invoice_id: depInv, received_at: '2027-02-06T16:00:00Z',
+        });
+        await syncCommissionLines(trx, { weekEnd: '2027-08-08' });
+        const depRow = await trx('commission_plan_events').where({ estimate_id: depEst }).first();
+        expect(Number(depRow.milestone_auto_refund_cents)).toBe(20000);
+
         // 3) 2027 unverified fallback (no pilot setting): holds recurring AND NULL-mode estimates, pays 5% (500 bps) ONLY on explicit one_time!
         await trx('system_settings').where({ key: 'tech_rewards.sales_pilot' }).del();
         const unverifiedRecurring = await estimate(cust, tech, { accepted_at: '2027-07-15T15:00:00Z', accepted_service_mode: 'recurring' });

@@ -1090,18 +1090,35 @@ async function audit(trx, actorId, weekEnd, metadata) {
   });
 }
 
+async function attributedDepositRefundCents(trx, invoices, sale, to) {
+  const applications = [...invoices.values()].filter((inv) => !VOIDED_INVOICE.includes(inv.status))
+    .flatMap((invoice) => [...depositApplications(invoice)].map(([estimateId, cents]) => ({ estimateId, invoice, cents })));
+  if (!applications.length) return 0n;
+  const ledgers = await depositLedgers(trx, applications.map((a) => a.estimateId));
+  let total = 0n;
+  for (const { estimateId, invoice, cents } of applications) {
+    const paid = applicationPayment(estimateId, invoice, cents, ledgers.get(estimateId), sale, null);
+    if (paid.deposit_unbacked || paid.payment_on > to) continue;
+    const ref = refundedNow(paid);
+    const denom = (invoice.preTax + invoice.tax) * invoice.share.all;
+    if (ref > 0n && denom > 0n) total += roundDiv(ref * invoice.preTax * invoice.share.own, denom);
+  }
+  return total;
+}
+
 async function attributedRefundCentsForEstimate(trx, ev, weekEnd) {
   const sale = { estimate_id: ev.estimate_id, customer_id: ev.customer_id, accepted_on: ev.accepted_on, window_end: ev.window_end };
   const lineage = await lineageOf(trx, sale);
   const invoices = await estimateInvoices(trx, sale, lineage);
   if (!invoices.size) return 0;
+  const to = sale.window_end < weekEnd ? sale.window_end : weekEnd;
+  let total = await attributedDepositRefundCents(trx, invoices, sale, to);
   const statementIds = [...new Set([...invoices.values()].map((i) => i.payer_statement_id).filter(Boolean).map(String))];
   const payments = await loadNewPayments(trx, { customerIds: lineage.customerIds, statementIds }, sale, weekEnd, []);
-  if (!payments.length) return 0;
+  if (!payments.length) return Number(total);
   const customerInvoices = await trx('invoices').whereIn('customer_id', lineage.customerIds)
     .select('id', 'customer_id', 'invoice_number', 'stripe_payment_intent_id');
   const totals = await statementTotals(trx, statementIds);
-  let total = 0n;
   for (const p of payments) {
     const ref = refundedNow(p);
     if (ref <= 0n) continue;
