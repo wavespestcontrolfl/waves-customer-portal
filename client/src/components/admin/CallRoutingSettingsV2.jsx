@@ -9,7 +9,7 @@
 // read-only here — these toggles only tune behavior WHEN the gate is on.
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect } from "react";
-import { Badge, Button, Card, CardBody, Input, Switch, cn } from "../../components/ui";
+import { Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
 import StaffCallRingCard from "./StaffCallRingCard";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -201,18 +201,15 @@ export default function CallRoutingSettingsV2() {
                   onChange={(e) => setSched("endHourET", Number(e.target.value))} className="w-16" />
                 <span className="text-12 text-ink-tertiary">ET (overnight wrap supported, e.g. 18 → 8)</span>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-12 text-ink-tertiary mr-1">Days{ (sched.openDays || []).length === 0 ? " (all)" : "" }:</span>
+              <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+                <span className="col-span-full text-12 text-ink-tertiary mr-1">Days{ (sched.openDays || []).length === 0 ? " (all)" : "" }:</span>
                 {DAYS.map((d) => {
                   const on = (sched.openDays || []).includes(d.i);
                   return (
-                    <button key={d.i} type="button" onClick={() => toggleDay(d.i)}
-                      className={cn(
-                        "px-2 py-1 rounded-md text-12 border-hairline min-w-[34px]",
-                        on ? "bg-zinc-900 text-white" : "bg-white text-ink-secondary",
-                      )}>
+                    <Button key={d.i} aria-pressed={on} onClick={() => toggleDay(d.i)}
+                      className="min-h-11 min-w-11 px-2">
                       {d.label}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
