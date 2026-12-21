@@ -28,6 +28,7 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('123 Example Loop Apt #4B, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
       expect(redact('123 Example  Street, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
       expect(redact('123 Oak Ridge West Blvd Unit 4B, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
+      expect(redact('123 Oak Ridge Village Blvd Unit 2, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
       expect(redact('123 Dr. Martin Luther King Jr. Blvd, Sarasota, FL 34234')).toBe('[address], Sarasota, FL 34234');
       expect(redact('123 45 St W, Bradenton, FL 34209')).toBe('[address], Bradenton, FL 34209');
       expect(redact('123 NW 42 Street, Sarasota, FL 34234')).toBe('[address], Sarasota, FL 34234');
@@ -54,11 +55,14 @@ describe('Wave 2 admin alert guards', () => {
     test('leaves ordinary prose, area measurements, clock times, lowercase via phrases, and post-street instructions untouched', () => {
       expect(redact('Lawn is 1000 sq ft and sent 2 via email')).toBe('Lawn is 1000 sq ft and sent 2 via email');
       expect(redact('Call 941-555-0199 Via Text')).toBe('Call ***0199 Via Text');
+      expect(redact('Call 941-555-0199. 1234 Example St')).toBe('Call ***0199. [address]');
       expect(redact('Call 941-555-0199 at 123 Example Loop')).toBe('Call ***0199 at [address]');
       expect(redact('Monday at 8:00 AM at 421 Spring Loop')).toBe('Monday at 8:00 AM at [address]');
       expect(redact('2 dogs outside at 123 Example Loop')).toBe('2 dogs outside at [address]');
       expect(redact('2 dogs please do not spray at 123 Example Loop')).toBe('2 dogs please do not spray at [address]');
       expect(redact('123 Main St do not place bait')).toBe('[address] do not place bait');
+      expect(redact('123 Main St Do Not Place Bait')).toBe('[address] Do Not Place Bait');
+      expect(redact('123 Via Roma do not place bait')).toBe('[address] do not place bait');
       expect(redact('421 Spring Ave fleas in yard')).toBe('[address] fleas in yard');
       expect(redact('421 Spring Ave flooding near gate')).toBe('[address] flooding near gate');
       expect(redact('421 Spring Ave, FL 34240')).toBe('[address], FL 34240');

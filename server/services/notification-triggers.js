@@ -61,20 +61,22 @@ const UNIT_TAIL_PART = '(?:(?:,\\s*|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMEN
 // cannot bridge into the street match.
 const STREET_SUFFIXES = 'Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr';
 const DIR_TOKEN = '(?:North|South|East|West|N|S|E|W|NE|NW|SE|SW)';
-// Numbered streets ("123 45 St W", "123 NW 42 Street") allow digits only in the
-// first street token (optionally preceded by a directional/route prefix), while
-// subsequent words must be alpha so prose ("2 dogs outside at 123 Example Loop")
-// cannot bridge into a later house number. Lazy matching stops at the first
-// suffix so instructions ("123 Main St do not place bait") survive, with a
-// bounded compound-suffix extension for "123 Oak Ridge West Blvd".
-const STREET_ADDRESS_RE = new RegExp(`\\b(?<![*\\d])(?<!\\d[:.-])\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+[A-Za-z'.-]+){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:(?:\\s+${DIR_TOKEN})?\\s+(?:${STREET_SUFFIXES})\\b)?(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
-// Prefix streets take one name token (plus optional Spanish connector) so
-// trailing customer instructions ("123 Via Roma Cancel Visit, thanks" /
-// "123 Via Roma Do Not Spray") always survive intact. Unambiguous Spanish
-// prefixes match case-insensitively; Via/VIA stays capitalized so ordinary
-// prose ("sent 2 via email") is never touched.
-const SPANISH_PREFIX_STREET_RE = new RegExp(`\\b(?<![*\\d])(?<!\\d[:.-])\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|Calle|Camino|Paseo)\\s+(?:(?:de|del|la|las|los)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'gi');
-const VIA_PREFIX_STREET_RE = new RegExp(`\\b(?<![*\\d])(?<!\\d[:.-])\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Via|VIA)\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'g');
+const HOUSE_NUM_BOUNDARY = '\\b(?<![*\\d])(?<!\\d[:.-])(?<!\\b\\d{3}\\s\\d{3}\\s)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))';
+const COMPOUND_EXT_TOKEN = `(?:${DIR_TOKEN}|(?!(?:Do|Not|No|Please|Cancel|Call|Text|Email|Leave|Keep|Use|Stop|Skip)\\b)[A-Z][A-Za-z'.-]+)`;
+// Case-sensitive compound street matcher (runs after prefix streets, before the
+// lazy case-insensitive fallback) captures multi-suffix names like
+// "123 Oak Ridge Village Blvd Unit 2" while rejecting lowercase or prohibition
+// instructions ("123 Main St do not place bait", "123 Main St Do Not Place Bait").
+const COMPOUND_STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+[A-Za-z'.-]+){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${COMPOUND_EXT_TOKEN}){0,2}\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'g');
+// Lazy fallback catches ordinary and lowercase street addresses while keeping
+// digits restricted to the first token (or directional/route prefix) so prose
+// ("2 dogs outside at 123 Example Loop") cannot bridge into a later address.
+const STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+[A-Za-z'.-]+){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
+// Prefix streets take one name token (plus optional Spanish connector) and run
+// BEFORE generic suffix matching so "123 Via Roma do not place bait" and
+// "123 Via Roma Cancel Visit, thanks" preserve every trailing instruction.
+const SPANISH_PREFIX_STREET_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:Avenida|Calle|Camino|Paseo)\\s+(?:(?:de|del|la|las|los)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'gi');
+const VIA_PREFIX_STREET_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:Via|VIA)\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'g');
 const UNIT_SHAPED_CITY_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|fl|floor|rm|room)\b|\b(?:gate|code|access|pin|key|lockbox)\b/i;
 // Explicit state check applies ONLY to the trailing locality segment after a
 // comma (case-sensitive 2-letter US code or Florida) so street suffixes like
@@ -110,11 +112,12 @@ function redactSensitiveText(value) {
   if (value === null || value === undefined) return value;
   return String(value)
     .replace(EMAIL_RE, (match) => maskEmail(match))
-    .replace(URL_ENCODED_PHONE_RE, (match, digits) => maskPhone(digits))
-    .replace(PHONE_CANDIDATE_RE, redactPhoneCandidate)
-    .replace(STREET_ADDRESS_RE, '[address]')
     .replace(SPANISH_PREFIX_STREET_RE, '[address]')
-    .replace(VIA_PREFIX_STREET_RE, '[address]');
+    .replace(VIA_PREFIX_STREET_RE, '[address]')
+    .replace(COMPOUND_STREET_ADDRESS_RE, '[address]')
+    .replace(STREET_ADDRESS_RE, '[address]')
+    .replace(URL_ENCODED_PHONE_RE, (match, digits) => maskPhone(digits))
+    .replace(PHONE_CANDIDATE_RE, redactPhoneCandidate);
 }
 
 function cleanRedactedCity(raw) {
