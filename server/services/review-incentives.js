@@ -1469,6 +1469,9 @@ async function reconcileExistingPayoutInTrx(trx, existingPayout, {
       .del();
     return { created: false, skipped: true, reason: 'payout_policy_ineligible', payoutRemoved: true };
   }
+  // The caller already locked this payout. Read only the existing audit data.
+  const { attribution_snapshot: priorSnapshot } = await trx('review_incentive_payouts')
+    .where({ id: existingPayout.id }).first('attribution_snapshot');
   const recordId = serviceRecordId || null;
   const changed = existingPayout.technician_id !== technicianId
     || existingPayout.customer_id !== customerId
@@ -1491,7 +1494,7 @@ async function reconcileExistingPayoutInTrx(trx, existingPayout, {
       // A payout keeps its original creation date. Keep the credit time
       // across repeated confirmations and later payment updates.
       technicianAssignedAtMs: existingPayout.technician_id !== technicianId
-        ? Date.now() : existingPayout.attribution_snapshot?.technicianAssignedAtMs,
+        ? Date.now() : priorSnapshot?.technicianAssignedAtMs,
     }),
     updated_at: new Date(),
   };
@@ -1704,7 +1707,7 @@ async function manualAttributeGoogleReview(attrs = {}, options = {}) {
     const existingPayout = await trx('review_incentive_payouts')
       .where({ google_review_id: review.id })
       .forUpdate()
-      .first('id', 'status', 'technician_id', 'customer_id', 'service_record_id', 'attribution_snapshot');
+      .first('id', 'status', 'technician_id', 'customer_id', 'service_record_id');
     if (existingPayout?.status === 'paid') {
       throw operationalError('A paid bonus already binds this review — payroll is closed, so the attribution cannot move', 409, 'payout_already_paid');
     }
