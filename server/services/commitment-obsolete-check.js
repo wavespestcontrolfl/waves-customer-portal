@@ -3,19 +3,17 @@
 // Detects provably obsolete SMS/email call_commitments so the refresh loops
 // auto-dismiss them cleanly (closing their open bell) instead of re-ringing
 // indefinitely on:
-//   1. Bare single-word/courtesy acknowledgments ("Yes", "Ok", "Sounds good")
-//      where the ENTIRE inbound source (subject + body) is an acknowledgment
-//      (never staff promises or outbound messages).
-//   2. Inbound visit-scheduling requests for an inactive/cancelled customer
-//      with post-commitment churn DATE or visit cancelled_at proof and zero
-//      active/rescheduled upcoming visits.
-//   3. Whole-reply estimate declines (classified by estimate-reply-decline.js
-//      on the full inbound subject + body) where EVERY unarchived estimate is
-//      terminal, a matching estimate was declined_at/archived_at on or after
-//      the message, and the customer has no active/rescheduled recurring visits.
+//   1. Inbound visit-scheduling requests for a currently inactive customer
+//      with a strict post-commitment churn DATE and zero upcoming active or
+//      pending-rescheduled visits.
+//   2. Whole-reply competitor switches or explicit estimate/quote declines
+//      (never bare affirmations like "Yes"/"Ok", preserving alert-clear-agent's
+//      bare-yes safeguard) where property scope is unambiguous across full
+//      property history, EVERY owned unarchived estimate is terminal, a
+//      delivered estimate (handedOffWithin) was explicitly declined on or after
+//      the reply, and the customer has no active or rescheduled recurring visits.
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString, validDateOnly } = require('../utils/date-only');
-const { isBareAcknowledgment } = require('./sms-operational-extractor');
 const { classifyEstimateReplyDecline } = require('./estimate-reply-decline');
 const { whereEstimateCustomerOwnership, handedOffWithin } = require('./call-commitments');
 
@@ -30,23 +28,15 @@ const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'completed', 'no_show'
 const TERMINAL_ESTIMATE_STATUSES = ['declined', 'expired', 'accepted', 'cancelled', 'canceled', 'superseded', 'void'];
 const DECLINE_ELIGIBLE_KINDS = new Set(['other', 'send_estimate']);
 const EXPLICIT_ESTIMATE_WORD_RE = /\b(?:estimate|quote|proposal)\b/i;
+// Block service/money asks, Twilio opt-out keywords, follow-up requests,
+// question marks, and any quote/footer divider that estimate-reply-decline's
+// extractSenderProse would truncate (so mixed SMS/email text is never dropped).
 const DECLINE_BLOCK_PATTERNS = [
-  /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|visit|visits|spray|treatment)\b/i,
-  /\b(?:stop|stopall|unsubscribe|opt[\s-]?out|cancel|end|quit|revoke|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate)|call me|text me|email me|reschedule|schedule)\b/i,
-  /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ wrote:|Sent from my)/im,
+  /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|receipt|visit|visits|spray|treatment)\b/i,
+  /\b(?:stop|stopall|unsubscribe|opt[\s-]?out|cancel|end|quit|revoke|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate|receipt)|call me|text me|email me|reschedule|schedule)\b/i,
+  /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ (?:wrote|escribió):|From:\s|-----Original Message-----|Begin forwarded message|Sent from (?:my|an|the)\b)/im,
   /\?/,
 ];
-
-function parseEvidenceQuotes(evidence) {
-  let list = evidence;
-  if (typeof list === 'string') {
-    try { list = JSON.parse(list); } catch { list = []; }
-  }
-  if (!Array.isArray(list)) return [];
-  return list
-    .map((item) => (typeof item?.quote === 'string' ? item.quote.trim() : ''))
-    .filter(Boolean);
-}
 
 function sourceDateOf(row) {
   const raw = row?.sms_context?.source_at || row?.created_at || null;
@@ -62,15 +52,6 @@ function isInboundRequestRow(row, direction) {
 
 function combinedSourceText({ sourceText = null, ownSubject = null } = {}) {
   return [String(ownSubject || '').trim(), String(sourceText || '').trim()].filter(Boolean).join('\n');
-}
-
-function isBareAckCommitment(row, { sourceText = null, ownSubject = null, direction = 'inbound' } = {}) {
-  if (!isInboundRequestRow(row, direction) || row.kind !== 'other') return false;
-  const fullText = combinedSourceText({ sourceText, ownSubject });
-  if (!fullText || !isBareAcknowledgment(fullText)) return false;
-  if (!isBareAcknowledgment(row.description)) return false;
-  const quotes = parseEvidenceQuotes(row.evidence);
-  return quotes.length === 0 || quotes.every((q) => isBareAcknowledgment(q));
 }
 
 function matchesWholeReplyEstimateDecline(row, opts = {}) {
@@ -111,22 +92,26 @@ function hasPostCommitmentChurn(customer, sourceDate) {
   return validDateOnly(churnDay) && churnDay > etDateString(sourceDate);
 }
 
-async function hasAmbiguousMultiPropertyScope(conn, customerId, row) {
+// Resolve an unambiguous property scope across ALL customer_properties (active
+// and deactivated) so an unscoped decline can never match an estimate belonging
+// to a different or previously deactivated property.
+async function resolveUnambiguousPropertyScope(conn, customerId, row) {
   const ctx = row?.sms_context || {};
-  if (ctx.property_ambiguous === true) return true;
-  if (ctx.property_id) return false;
-  if (Number(ctx.properties_at_intake) > 1) return true;
+  if (ctx.property_ambiguous === true) return { ambiguous: true };
+  if (ctx.property_id) return { ambiguous: false, propertyId: ctx.property_id, strict: true };
+  if (Number(ctx.properties_at_intake) > 1) return { ambiguous: true };
   const props = await conn('customer_properties')
-    .where({ customer_id: customerId, active: true })
+    .where({ customer_id: customerId })
     .limit(2)
     .select('id');
-  return Array.isArray(props) && props.length > 1;
+  if (!Array.isArray(props) || props.length > 1) return { ambiguous: true };
+  return { ambiguous: false, propertyId: props[0]?.id || null, strict: false };
 }
 
 async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, row) {
   if (!sourceDate) return false;
-  if (await hasAmbiguousMultiPropertyScope(conn, customerId, row)) return false;
-  const propertyId = row?.sms_context?.property_id || null;
+  const scope = await resolveUnambiguousPropertyScope(conn, customerId, row);
+  if (scope.ambiguous) return false;
   // Fail closed across all estimates owned directly or through a live lead:
   // any unarchived non-terminal proposal blocks dismissal.
   const openEstimate = await whereEstimateCustomerOwnership(conn('estimates'), customerId)
@@ -136,12 +121,16 @@ async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, ro
   if (openEstimate) return false;
 
   // Require an estimate owned by this customer with a real delivery handoff on
-  // or before the reply (not bare sent_at) that was explicitly marked declined
-  // on or after the reply.
+  // or before the reply (not bare sent_at) that matches the resolved property
+  // scope and was explicitly marked declined on or after the reply.
   const settledQ = handedOffWithin(
     whereEstimateCustomerOwnership(conn('estimates'), customerId)
       .where({ status: 'declined' })
-      .modify((q) => { if (propertyId) q.where({ property_id: propertyId }); })
+      .modify((q) => {
+        if (scope.strict) q.where({ property_id: scope.propertyId });
+        else if (scope.propertyId) q.where((pq) => pq.where({ property_id: scope.propertyId }).orWhereNull('property_id'));
+        else q.whereNull('property_id');
+      })
       .where('declined_at', '>=', sourceDate),
     new Date(0),
     sourceDate,
@@ -200,13 +189,6 @@ async function evaluateObsoleteCommitment(conn, {
   row, customer = null, customerId = null, sourceText = null, ownSubject = null, channel = 'email', direction = 'inbound', now = new Date(),
 } = {}) {
   if (!isOpenUnreviewedWaves(row) || !isInboundRequestRow(row, direction)) return null;
-  if (isBareAckCommitment(row, { sourceText, ownSubject, direction })) {
-    return {
-      kind: 'obsolete_bare_ack',
-      basis: 'bare_acknowledgment',
-      resolution: 'Dismissed bare acknowledgment (no action owed)',
-    };
-  }
   const cid = resolveCommitmentCustomerId(row, customer, customerId);
   if (!cid || typeof conn !== 'function') return null;
   const today = etDateString(now);
@@ -228,7 +210,6 @@ module.exports = {
   INACTIVE_OBSOLETE_KINDS,
   TERMINAL_VISIT_STATUSES,
   TERMINAL_ESTIMATE_STATUSES,
-  isBareAckCommitment,
   matchesWholeReplyEstimateDecline,
   evaluateObsoleteCommitment,
   buildObsoleteFulfillment,
