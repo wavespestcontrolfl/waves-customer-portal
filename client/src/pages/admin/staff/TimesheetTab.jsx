@@ -1,10 +1,10 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
-import { formatETDateOnly, formatETTime } from "../../../lib/timezone";
+import { formatETTime } from "../../../lib/timezone";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
-import { API_BASE, DAYS, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf } from "./staffShared";
+import { API_BASE, DAYS, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesOf, sentenceCase, unpaidMinutesOf, weekWords } from "./staffShared";
 
 // =============================================================================
 // TIMESHEET TAB
@@ -12,8 +12,6 @@ import { API_BASE, DAYS, STATUS_TONE, adminFetch, dayWords, fmtHrs, paidMinutesO
 const AUTO_CLOCK_IN_SOURCES = new Set(["truck_gps", "geofence_auto"]);
 // Hours of a day: dark once approved or exported, amber while they wait, red when refused or disputed.
 const HOURS_CLASS = { approved: "text-zinc-900", exported: "text-zinc-900", pending: "text-warn-fg", edited: "text-warn-fg" };
-const weekWords = (start, end) =>
-  `${formatETDateOnly(start, { month: "short", day: "numeric" })} to ${formatETDateOnly(end, { month: "short", day: "numeric", year: "numeric" })}`;
 
 export function TimesheetTab({ showToast, onOpenApprovals }) {
   const [weekStart, setWeekStart] = useState(() => getMonday(new Date()));
@@ -149,7 +147,7 @@ export function TimesheetTab({ showToast, onOpenApprovals }) {
 
   if (loading) return <p role="status" className="m-0 py-10 text-center text-ink-secondary">Loading…</p>;
 
-  const week = weekWords(weekStart, weekEnd);
+  const week = weekWords(weekStart);
   return (
     <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <div className="grid gap-3 sm:flex sm:items-center sm:justify-between">

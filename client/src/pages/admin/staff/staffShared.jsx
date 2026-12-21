@@ -1,4 +1,5 @@
 import { formatETDateOnly } from "../../../lib/timezone";
+import { addStaffCalendarDays } from "../../../lib/staffTimeDate";
 
 export const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // STATUS_COLORS / TYPE_COLORS / DOC_CAT_COLORS pulled out of palette into
@@ -170,6 +171,9 @@ export const sentenceCase = (value) => {
 };
 // A work date in plain words: "Mon, Dec 14".
 export const dayWords = (value) => formatETDateOnly(ymdOnly(value), { weekday: "short", month: "short", day: "numeric" });
+// A Monday's week in plain words: "Dec 14 to Dec 20, 2026".
+export const weekWords = (monday) =>
+  `${formatETDateOnly(monday, { month: "short", day: "numeric" })} to ${formatETDateOnly(addStaffCalendarDays(monday, 6), { month: "short", day: "numeric", year: "numeric" })}`;
 
 export const STATUS_COLORS = {
   active: "var(--staff-green, #15803D)", // green-700

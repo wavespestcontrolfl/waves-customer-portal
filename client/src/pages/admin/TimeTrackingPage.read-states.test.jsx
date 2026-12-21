@@ -172,13 +172,13 @@ describe("approvals week switch", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining("Load failed")));
-    expect(screen.getByText("Week of 2026-10-26")).toBeInTheDocument();
+    expect(screen.getByText("Oct 26 to Nov 1, 2026")).toBeInTheDocument();
     expect(screen.queryByText("Previous week technician")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Select all pending" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /selected/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/No timesheets for week of/)).not.toBeInTheDocument();
-    expect(screen.getByText("Could not load timesheets for week of 2026-10-26.")).toBeInTheDocument();
+    expect(screen.queryByText(/No timesheets for/)).not.toBeInTheDocument();
+    expect(screen.getByText("Could not load timesheets for Oct 26 to Nov 1, 2026.")).toBeInTheDocument();
 
     failNextWeek = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -206,7 +206,7 @@ describe("approvals week switch", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Details" }));
     expect(screen.getByText("Loading detail…")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));
-    await waitFor(() => expect(screen.getByText("Week of 2026-10-26")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Oct 26 to Nov 1, 2026")).toBeInTheDocument());
     expect(await screen.findByRole("button", { name: "Details" })).toBeInTheDocument();
 
     await act(async () => {
@@ -291,7 +291,7 @@ describe("approvals week switch", () => {
     const asked = stubPending();
     openLink("&weekStart=2026-10-05");
 
-    expect(await screen.findByText("Week of 2026-10-05")).toBeInTheDocument();
+    expect(await screen.findByText("Oct 5 to Oct 11, 2026")).toBeInTheDocument();
     expect(await screen.findByText("Field Tech")).toBeInTheDocument();
     expect(asked).toEqual(["2026-10-05"]);
   });
@@ -304,7 +304,7 @@ describe("approvals week switch", () => {
       const asked = stubPending();
       openLink(`&weekStart=${value}`);
 
-      expect(await screen.findByText("Week of 2026-10-19")).toBeInTheDocument();
+      expect(await screen.findByText("Oct 19 to Oct 25, 2026")).toBeInTheDocument();
       expect(asked).toEqual(["2026-10-19"]);
     },
   );
@@ -314,10 +314,10 @@ describe("approvals week switch", () => {
     vi.setSystemTime(new Date("2026-10-28T15:00:00Z"));
     const asked = stubPending();
     const { rerender } = render(<ApprovalsTab showToast={() => {}} weekStartParam={null} />);
-    expect(await screen.findByText("Week of 2026-10-19")).toBeInTheDocument();
+    expect(await screen.findByText("Oct 19 to Oct 25, 2026")).toBeInTheDocument();
 
     rerender(<ApprovalsTab showToast={() => {}} weekStartParam="2026-10-05" />);
-    expect(await screen.findByText("Week of 2026-10-05")).toBeInTheDocument();
+    expect(await screen.findByText("Oct 5 to Oct 11, 2026")).toBeInTheDocument();
     await waitFor(() => expect(asked).toContain("2026-10-05"));
   });
 });
