@@ -105,7 +105,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
   const [reload, setReload] = useState(0);
   const [profileReload, setProfileReload] = useState(0);
   const [startersReload, setStartersReload] = useState(0);
-  const appearance = manage ? officeStyle : fieldStyle;
+  const [appearance, searchDensity] = manage ? [officeStyle, 'comfortable'] : [fieldStyle, 'touch'];
   const canManage = manage && profile?.can_manage;
 
   useEffect(() => {
@@ -165,7 +165,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
         {errors.detail || errors.profile ? null : !detail || !profile ? <p {...appearance('tf-muted')}>Loading document…</p> : <DocumentReader key={detail.version.id} detail={detail} people={profile.people} selfId={profile.self_id} manage={canManage} onVersion={id => select(selected, id)} onEdit={editCurrent} onSaved={saved} />}
       </> : <>
         <OnboardingStatus enabled={canManage} key={reload} />
-        <DocumentFilters appearance={appearance} density={manage ? 'comfortable' : 'touch'} search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
+        <DocumentFilters appearance={appearance} density={searchDensity} search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
         {!errors.list && <DocumentList items={items} kind={kind} canManage={canManage} appearance={appearance} select={select} />}
       </>}
     </>}
