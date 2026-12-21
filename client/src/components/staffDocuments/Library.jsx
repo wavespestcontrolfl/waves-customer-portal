@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { Search } from 'lucide-react';
+import { SearchInput } from '../ui/SearchInput';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DocumentEditor from './DocumentEditor';
@@ -18,19 +18,18 @@ const compactFieldStyle = { display: 'grid', gap: 4, fontSize: 14, minWidth: 0 }
 const officeStyle = (_, style) => ({ style });
 const fieldStyle = className => ({ className });
 
-function DocumentFilters({ appearance, search, onSearch, kind, onKind, at, onAt, canManage }) {
+function DocumentFilters({ appearance, density, search, onSearch, kind, onKind, at, onAt, canManage }) {
   const [showHistory, setShowHistory] = useState(false);
   return (
     <div {...appearance('tf-card tf-card-main', { ...compactBox, display: 'grid', gap: 10 })}>
       <div {...appearance('tf-docs-filter-grid', { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 })}>
-        <span className="relative block min-w-0 self-end">
-          <Search aria-hidden size={18} strokeWidth={1.8} style={{ color: 'var(--tf-muted, var(--text-secondary))' }} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="search" aria-label="Search documents" enterKeyHint="search"
-            {...appearance('tf-input !pl-10', { ...inputStyle, paddingLeft: 40 })}
-            value={search} onChange={e => onSearch(e.target.value)}
-          />
-        </span>
+        <SearchInput
+          aria-label="Search documents"
+          className="self-end"
+          density={density}
+          value={search}
+          onChange={e => onSearch(e.target.value)}
+        />
         <label style={compactFieldStyle}>
           <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Document type</span>
           <select {...appearance('tf-input', inputStyle)} value={kind} onChange={e => onKind(e.target.value)}>
@@ -166,7 +165,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
         {errors.detail || errors.profile ? null : !detail || !profile ? <p {...appearance('tf-muted')}>Loading document…</p> : <DocumentReader key={detail.version.id} detail={detail} people={profile.people} selfId={profile.self_id} manage={canManage} onVersion={id => select(selected, id)} onEdit={editCurrent} onSaved={saved} />}
       </> : <>
         <OnboardingStatus enabled={canManage} key={reload} />
-        <DocumentFilters appearance={appearance} search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
+        <DocumentFilters appearance={appearance} density={manage ? 'comfortable' : 'touch'} search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
         {!errors.list && <DocumentList items={items} kind={kind} canManage={canManage} appearance={appearance} select={select} />}
       </>}
     </>}

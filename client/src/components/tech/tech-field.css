@@ -298,7 +298,7 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-stack { display: flex; flex-direction: column; gap: 12px; }
 .tf-calc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin-top: 8px; }
 .tf-calc-grid label, .tf-field-label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--tf-muted); }
-.tf-input { width: 100%; box-sizing: border-box; min-height: 48px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 10px; font: inherit; font-size: 16px; background: var(--tf-surface); color: var(--tf-body); }
+.tf-input, .tf-docs-filter-grid .ui-input { width: 100%; box-sizing: border-box; min-height: 48px; padding: 8px 10px; border: 1px solid var(--tf-line-strong); border-radius: 10px; font: inherit; font-size: 16px; background: var(--tf-surface); color: var(--tf-body); }
 .tf-sds-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .tf-sds-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding-top: 8px; border-top: 1px solid var(--tf-line); }
 
