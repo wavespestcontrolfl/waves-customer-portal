@@ -36,7 +36,7 @@ async function ready(conn, id, now) {
   if (busy) return null;
   const stop = await conn('scheduled_services').where({ technician_id: id })
     .where((q) => q.where('status', 'on_site').orWhereIn('track_state', ['en_route', 'on_property']))
-    .whereNotIn('status', ['completed', 'cancelled', 'rescheduled']).first('id');
+    .whereNotIn('status', ['completed', 'cancelled', 'skipped', 'no_show']).first('id');
   if (stop) return null;
   const prefs = await conn('notification_preferences').where({ admin_user_id: id, trigger_key: 'tech_wins' }).first();
   return { ...state, ...prefs };

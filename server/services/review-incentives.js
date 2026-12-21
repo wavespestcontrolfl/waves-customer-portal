@@ -1487,6 +1487,10 @@ async function reconcileExistingPayoutInTrx(trx, existingPayout, {
       starRating: review.star_rating || null,
       googleReviewId: review.google_review_id || null,
       reattributedFrom: existingPayout.technician_id || null,
+      // A payout keeps its original creation date. Keep the credit time
+      // across repeated confirmations and later payment updates.
+      technicianAssignedAtMs: existingPayout.technician_id !== technicianId
+        ? Date.now() : existingPayout.attribution_snapshot?.technicianAssignedAtMs,
     }),
     updated_at: new Date(),
   };
@@ -1699,7 +1703,7 @@ async function manualAttributeGoogleReview(attrs = {}, options = {}) {
     const existingPayout = await trx('review_incentive_payouts')
       .where({ google_review_id: review.id })
       .forUpdate()
-      .first('id', 'status', 'technician_id', 'customer_id', 'service_record_id');
+      .first('id', 'status', 'technician_id', 'customer_id', 'service_record_id', 'attribution_snapshot');
     if (existingPayout?.status === 'paid') {
       throw operationalError('A paid bonus already binds this review — payroll is closed, so the attribution cannot move', 409, 'payout_already_paid');
     }

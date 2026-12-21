@@ -66,6 +66,18 @@ describe('TechNoticeFeed placement', () => {
     expect(screen.queryByTestId('visit-notice-more')).toBeNull();
   });
 
+  it('defers milestones while Today shows inline schedule changes and keeps customer messages', async () => {
+    const win = n('w', 'tech_win', { headline: 'Estimate accepted' });
+    stubFeed([win, FEED[0], FEED[3]]);
+    const page = mount({ inlineScheduleChanges: true });
+    expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
+    expect(screen.queryByText('Estimate accepted')).toBeNull();
+    page.unmount();
+    stubFeed([win]);
+    mount({ inlineScheduleChanges: true });
+    expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
+  });
+
   it('holds scoreboard navigation while a customer reply is sending', async () => {
     stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true })]);
     mount({ placement: 'page', navigationBusy: true });

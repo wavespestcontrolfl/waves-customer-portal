@@ -109,6 +109,12 @@ const timedNoticeKey = (n) => {
   return cats ? `${base}:${cats}` : base;
 };
 const WIN_TYPES = new Set(['tech_win', 'scoreboard_win']);
+// Today shows schedule changes below this feed. Let those clear before
+// displaying milestones, while keeping texts and safety notices visible.
+function noticesForPlacement(active, inline) {
+  if (!inline || !active.some((n) => VISIT_TYPES.has(n.type))) return active;
+  return active.filter((n) => !VISIT_TYPES.has(n.type) && !WIN_TYPES.has(n.type));
+}
 const newestFirst = (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0);
 // Arrival checks lead. A milestone never displaces a route or customer notice.
 const noticeRank = (n) => {
@@ -259,9 +265,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     const stormByJob = new Map();
     const otherCards = [];
     const visitCards = [];
-    for (const n of active) {
-      // Shown in the page instead (TechScheduleChanges), not floated here.
-      if (inlineScheduleChanges && VISIT_TYPES.has(n.type)) continue;
+    for (const n of noticesForPlacement(active, inlineScheduleChanges)) {
       if (KEPT_TYPES.has(n.type)) { visitCards.push(n); continue; }
       if (!TIMED_RENDERED_TYPES.has(n.type)) { otherCards.push(n); continue; }
       const jobKey = timedNoticeKey(n);

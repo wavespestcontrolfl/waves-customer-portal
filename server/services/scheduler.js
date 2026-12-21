@@ -1132,11 +1132,6 @@ async function runAppointmentRemindersAndCatcherTick() {
 
 async function runThreeMinuteInboxAndRescueTick() {
   try {
-    await require('./tech-win-alerts').dispatchTechWins();
-  } catch (err) {
-    logger.error(`[tech-wins] check failed (${err.code || err.name || 'error'})`);
-  }
-  try {
     await runExclusive('messenger-inbox', async () => {
       await require('./messenger-inbox').pollMessenger();
     });
@@ -1151,6 +1146,12 @@ async function runThreeMinuteInboxAndRescueTick() {
     }
   } catch (err) {
     logger.error(`[call-booking-rescue] tick failed (${err?.code || err?.name || 'error'})`);
+  }
+  // Deliver non-urgent milestones only after inbox polling and booking rescue.
+  try {
+    await require('./tech-win-alerts').dispatchTechWins();
+  } catch (err) {
+    logger.error(`[tech-wins] check failed (${err.code || err.name || 'error'})`);
   }
 }
 

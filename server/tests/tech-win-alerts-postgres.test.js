@@ -51,7 +51,7 @@ const log = require('../services/logger');
       create temp table estimates(id uuid, source text, customer_id uuid, sold_by_technician_id uuid, sold_by_set_at timestamptz, status text, accepted_at timestamptz, archived_at timestamptz);
       create temp table commission_plan_events(accepted_on date, estimate_id uuid, technician_id uuid, customer_id uuid, quality_floor_applied boolean, is_recurring boolean, cancelled_on date, service_category text, locked_rate_bps int, ladder_tier text, created_at timestamptz);
       create temp table system_settings(key text, value jsonb);
-      create temp table review_incentive_payouts(id uuid default gen_random_uuid(), technician_id uuid, customer_id uuid, google_review_id uuid, source text, amount_cents int, status text, earned_at timestamptz, created_at timestamptz);
+      create temp table review_incentive_payouts(id uuid default gen_random_uuid(), attribution_snapshot jsonb, technician_id uuid, customer_id uuid, google_review_id uuid, source text, amount_cents int, status text, earned_at timestamptz, created_at timestamptz);
       create temp table google_reviews(id uuid, customer_id uuid, missing_since timestamptz, link_source text, star_rating int);
       create temp table payroll_pay_lines(technician_id uuid, source_type text, kind text, check_id uuid, amount_cents int, status text);
       create temp table payroll_checks(id uuid, run_id uuid, technician_id uuid, commission_cents int, status text, pay_date date);
@@ -104,6 +104,38 @@ const log = require('../services/logger');
     await conn('google_reviews').update({ link_source: 'manual' });
     await conn('review_incentive_payouts').update({ status: 'voided' });
     expect(await sources()).toEqual([]);
+  });
+
+  test('a reassigned old review follows its new owner once, independent of payout date', async () => {
+    const review = randomUUID();
+    await conn('google_reviews').insert({ id: review, customer_id: customer, link_source: 'manual', star_rating: 5 });
+    await conn('review_incentive_payouts').insert({ technician_id: other, customer_id: customer,
+      google_review_id: review, source: 'google_review', status: 'earned', amount_cents: 1500, created_at: old, earned_at: old });
+    await sweep();
+    expect(await cards()).toHaveLength(0);
+    await conn('review_incentive_payouts').update({ technician_id: id, attribution_snapshot: { technicianAssignedAtMs: now.getTime() } });
+    await sweep();
+    expect(await cards()).toHaveLength(1);
+    await conn('review_incentive_payouts').update({ status: 'paid' });
+    await sweep();
+    expect(push.sendToAdminUser).toHaveBeenCalledTimes(1);
+    await conn('review_incentive_payouts').update({ technician_id: other });
+    expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
+  });
+
+  test('a live rescheduled visit holds wins until tracking ends, stale terminal visits do not', async () => {
+    await addSale();
+    await conn('scheduled_services').insert({ technician_id: id, status: 'rescheduled', track_state: 'en_route' });
+    await sweep();
+    expect(await cards()).toHaveLength(0);
+    await conn('scheduled_services').update({ track_state: 'on_property' });
+    await sweep();
+    expect(await cards()).toHaveLength(0);
+    await conn('scheduled_services').update({ status: 'skipped' });
+    await sweep();
+    expect(await cards()).toHaveLength(1);
+    await conn('scheduled_services').update({ status: 'no_show' });
+    expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff()).toBe(true);
   });
 
   test('review policy enforces the rating and full monthly cap beyond the alert window', async () => {

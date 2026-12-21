@@ -18,6 +18,9 @@ async function creditedReviews(conn, id, since, now) {
   // Only an actual credit, still matched to the same review and customer.
   // One stable key per review even if an office correction replaces a payout.
   const policy = await getPolicyStrict(conn);
+  const creditedAt = conn.raw(`case when p.attribution_snapshot->>'technicianAssignedAtMs' ~ '^[0-9]{13}$'
+    then to_timestamp((p.attribution_snapshot->>'technicianAssignedAtMs')::bigint / 1000.0)
+    else p.created_at end`);
   const payouts = conn('review_incentive_payouts as p')
     .join('google_reviews as g', 'g.id', 'p.google_review_id')
     .where({ 'p.technician_id': id, 'p.source': 'google_review' })
@@ -25,8 +28,8 @@ async function creditedReviews(conn, id, since, now) {
     .where((q) => q.whereNull('g.link_source').orWhereNotIn('g.link_source', ['click_auto', 'manual_no_visit']))
     .whereBetween('g.star_rating', [policy.minRating, 5]).whereIn('p.status', ['earned', 'paid'])
     .where('p.amount_cents', '>', 0).where('p.earned_at', '<=', now)
-    .whereBetween('p.created_at', [since, now])
-    .select('p.status', 'g.id as sourceId', 'p.created_at as at');
+    .whereBetween(creditedAt, [since, now])
+    .select('p.status', 'g.id as sourceId', { at: creditedAt });
   if (!policy.monthlyCapCount) return payouts;
   const rows = await withMonthRank(conn, payouts, { minRating: policy.minRating });
   return rows.filter((row) => row.month_rank && !isOverMonthlyCap(row, policy.monthlyCapCount))
