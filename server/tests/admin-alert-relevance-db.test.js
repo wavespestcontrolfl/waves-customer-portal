@@ -589,6 +589,10 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       const aiAfter = await voicemail('+15555558096');
       const aiBefore = await voicemail('+15555558097');
       const untouched = await voicemail('+15555558098');
+      // The AI could not finish and filed the office a callback for this very call (relay-conversation.js
+      // _fileFailureCallback): the call ends answered_by ai_agent and must not answer its own bell.
+      const failed = await voicemail('+15555558099');
+      await db('call_log').where({ id: failed.call.id }).update({ status: 'completed', answered_by: 'ai_agent', duration_seconds: 60, voicemail_callback_alerted_at: mins(t0, 1) });
       await db('call_log').where({ id: marked.call.id }).update({ voicemail_done_at: mins(t0, 20) });
       await aiCall(aiAfter, mins(t0, 30));
       await aiCall(aiBefore, mins(t0, -30));
@@ -599,6 +603,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await reason(aiAfter)).toEqual(['relevance', 'The AI answered their call']);
       expect(await reason(aiBefore)).toBeNull();
       expect(await reason(untouched)).toBeNull();
+      expect(await reason(failed)).toBeNull();
 
       // Reopen in the Voicemail tab clears the mark and, as in the tab, only contact after the reopen counts again:
       // the earlier AI call no longer closes its bell either. Both come back.

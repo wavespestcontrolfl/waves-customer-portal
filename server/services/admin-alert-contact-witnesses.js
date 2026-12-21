@@ -305,8 +305,10 @@ async function personWitnesses(conn, { customerIds, peers, since, withAi }) {
   // answers the callback bell its own hold raised (call-hold-voicemail:<CallSid>, rung at the voicemail).
   const inRows = await callQuery('inbound', 'cl.from_phone', `COALESCE(${HOLD_VOICEMAIL_AT_SQL}, ${endedAt})`)
     .where('cl.answered_by', 'human');
-  // A call in the AI answered (owner 2026-12-21): voicemail bells only (withAi), never another kind's witness.
-  const aiInRows = withAi ? await callQuery('inbound', 'cl.from_phone').where('cl.answered_by', 'ai_agent') : [];
+  // A call in the AI answered (owner 2026-12-21): voicemail bells only (withAi), never another kind's witness, and
+  // never a call that asked for a callback itself (the AI's provider-failure callback for that very call).
+  const aiInRows = withAi ? await callQuery('inbound', 'cl.from_phone').where('cl.answered_by', 'ai_agent')
+    .whereNull('cl.voicemail_callback_alerted_at') : [];
   return { textRows, backRows, inRows, aiInRows };
 }
 
