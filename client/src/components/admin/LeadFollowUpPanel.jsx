@@ -130,7 +130,8 @@ export default function LeadFollowUpPanel({ onMessageLead, openEstimateSend, nav
     <ul className="m-0 grid list-none gap-2 p-0">
       {items.map((item) => (
         <FollowUpRow
-          key={rowKey(item)}
+          // A lead can have two open hot clicks: each row keeps its own key, and Dismiss clears the lead's rows.
+          key={item.hotClickId || rowKey(item)}
           item={item}
           pointed={item.leadId === pointedLeadId}
           problem={problem?.key === rowKey(item) && problem.text}

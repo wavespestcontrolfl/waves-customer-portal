@@ -115,6 +115,19 @@ it("removes a dismissed row at once and keeps the ticked Win-Back rows", async (
   expect(screen.getByLabelText("Select Jamie Quiet")).toBeChecked();
 });
 
+it("removes every open click of a dismissed lead and keeps the next lead's row", async () => {
+  // Codex #10015: a lead can have two open hot clicks; each row needs its own key.
+  const [click] = QUEUE.hotClicks;
+  queue = {
+    ...QUEUE,
+    hotClicks: [click, { ...click, hotClickId: "hc-2" }, { ...click, hotClickId: "hc-3", leadId: ID_CALLER, name: "Alex Caller" }],
+  };
+  await openPanel();
+  fireEvent.click(screen.getAllByRole("button", { name: "Dismiss Pat Clicker" })[0]);
+  await waitFor(() => expect(screen.queryAllByTestId(`hot-click-row-${ID_HOT}`)).toHaveLength(0));
+  expect(screen.getAllByTestId(`hot-click-row-${ID_CALLER}`)).toHaveLength(1);
+});
+
 it("says in the row why it was not dismissed and keeps it", async () => {
   replies["/dismiss"] = () => reply({ error: "Lead is busy" }, 409);
   await openPanel();
