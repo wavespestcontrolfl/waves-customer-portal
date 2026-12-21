@@ -4,6 +4,7 @@
 // technicians so a tank sheet can show them, writes are admin-only (routes/admin-product-mix-rules.js).
 const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
+const { recordChanged } = require('../utils/record-version');
 
 const VERDICTS = ['ok', 'caution', 'never'];
 const REASON_MAX = 200;
@@ -294,10 +295,9 @@ async function createRule(trx, fields, actorId) {
   return row;
 }
 
-const STALE = 'This rule changed. Reload it.';
-
 // `version` is the rule's version as the screen loaded it (migration 20261127170000; every write adds 1). An edit or a
-// remove from an older screen is a 409, so a stale form never overwrites a newer verdict or removes a re-pointed rule.
+// remove from an older screen is a 409 record_changed, so a stale form never overwrites a newer verdict or removes a
+// re-pointed rule, and the screen can offer the latest copy.
 function loadedVersion(version) {
   const n = Number(version);
   if (version == null || version === '' || !Number.isInteger(n) || n < 1) throw httpError(400, 'Reload the rule before saving it.');
@@ -309,7 +309,7 @@ async function lockCurrent(trx, id, version) {
   const expected = loadedVersion(version);
   const target = await trx('product_mix_rules').where({ id }).forUpdate().first();
   if (!target) throw httpError(404, 'Rule not found');
-  if (Number(target.version) !== expected) throw httpError(409, STALE);
+  if (Number(target.version) !== expected) throw recordChanged('rule');
   return target;
 }
 
