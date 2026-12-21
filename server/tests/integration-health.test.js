@@ -1,7 +1,15 @@
+const DEFAULT_GBP_PERF_ROWS = [
+  { location_id: 'bradenton', count: '10' },
+  { location_id: 'parrish', count: '10' },
+  { location_id: 'sarasota', count: '10' },
+  { location_id: 'venice', count: '10' },
+];
+
 const mockDbState = {
   jobRows: [],
   gscCount: 0,
   gscLastDate: null,
+  gbpPerfRows: DEFAULT_GBP_PERF_ROWS,
   gmailRow: null,
 };
 
@@ -19,6 +27,15 @@ jest.mock('../models/db', () => jest.fn((table) => {
     return {
       count: jest.fn(async () => [{ count: String(mockDbState.gscCount) }]),
       max: jest.fn(() => ({ first: jest.fn(async () => ({ max: mockDbState.gscLastDate })) })),
+    };
+  }
+  if (table === 'gbp_performance_daily') {
+    return {
+      select: jest.fn(() => ({
+        count: jest.fn(() => ({
+          groupBy: jest.fn(async () => mockDbState.gbpPerfRows),
+        })),
+      })),
     };
   }
   if (table === 'email_sync_state') {
@@ -50,6 +67,7 @@ describe('integration health', () => {
     mockDbState.jobRows = [];
     mockDbState.gscCount = 0;
     mockDbState.gscLastDate = null;
+    mockDbState.gbpPerfRows = DEFAULT_GBP_PERF_ROWS;
     mockDbState.gmailRow = null;
     mockPlaidStatus.configured = false;
     mockPlaidStatus.tokenKey = false;
@@ -222,5 +240,38 @@ describe('integration health', () => {
 
     expect(metaAds.health.status).toBe('error');
     expect(metaAds.health.reason).toContain('Rate limit reached');
+  });
+
+  test('SendGrid degrades when SENDGRID_WEBHOOK_PUBLIC_KEY is missing and GBP degrades when a connected office has 0 performance rows', async () => {
+    process.env.SENDGRID_API_KEY = 'set';
+    process.env.SENDGRID_FROM_EMAIL = 'contact@wavespestcontrol.com';
+    for (const loc of ['LWR', 'PARRISH', 'SARASOTA', 'VENICE']) {
+      process.env[`GBP_CLIENT_ID_${loc}`] = 'cid';
+      process.env[`GBP_CLIENT_SECRET_${loc}`] = 'sec';
+    }
+    mockDbState.gbpPerfRows = [
+      { location_id: 'bradenton', count: '12' },
+      { location_id: 'sarasota', count: '8' },
+      { location_id: 'venice', count: '5' },
+    ];
+    tokenHealth.getAll.mockResolvedValue([
+      { platform: 'sendgrid', status: 'healthy', last_verified_at: '2026-12-21T12:00:00.000Z' },
+      { platform: 'gbp_lwr', status: 'healthy', last_verified_at: '2026-12-21T12:00:00.000Z' },
+      { platform: 'gbp_parrish', status: 'healthy', last_verified_at: '2026-12-21T12:00:00.000Z' },
+      { platform: 'gbp_sarasota', status: 'healthy', last_verified_at: '2026-12-21T12:00:00.000Z' },
+      { platform: 'gbp_venice', status: 'healthy', last_verified_at: '2026-12-21T12:00:00.000Z' },
+    ]);
+
+    const result = await getIntegrationHealth();
+    const sendgrid = result.integrations.find((i) => i.id === 'sendgrid');
+    const gbp = result.integrations.find((i) => i.id === 'google_business_profile');
+
+    expect(sendgrid.health.status).toBe('degraded');
+    expect(sendgrid.health.reason).toContain('SENDGRID_WEBHOOK_PUBLIC_KEY');
+    expect(gbp.health.status).toBe('degraded');
+    expect(gbp.health.children.find((c) => c.id === 'gbp_parrish')).toMatchObject({
+      status: 'degraded',
+      reason: 'No GBP performance rows synced yet.',
+    });
   });
 });

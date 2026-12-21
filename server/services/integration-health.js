@@ -212,6 +212,7 @@ const AD_SYNC_JOB_NAMES = [
   'meta-ads-performance',
 ];
 const META_ADS_SYNC_JOBS = ['meta-ads-campaigns', 'meta-ads-performance'];
+const GBP_CHILD_LOCATION_ID = { gbp_lwr: 'bradenton', gbp_parrish: 'parrish', gbp_sarasota: 'sarasota', gbp_venice: 'venice' };
 
 async function readAuxHealthSnapshots() {
   const readSafe = async (label, fn, fallback) => {
@@ -220,7 +221,7 @@ async function readAuxHealthSnapshots() {
       return { __error: safeReason(err.message) || `${label} unavailable`, ...fallback };
     }
   };
-  const [adJobs, plaidStatus, gscSummary, gmailState] = await Promise.all([
+  const [adJobs, plaidStatus, gscSummary, gbpPerf, gmailState] = await Promise.all([
     readSafe('job_health', async () => {
       const rows = await db('job_health').whereIn('job_name', AD_SYNC_JOB_NAMES);
       return { byJob: new Map((rows || []).map((r) => [r.job_name, r])) };
@@ -231,6 +232,10 @@ async function readAuxHealthSnapshots() {
       const latest = await db('gsc_performance_daily').max('date as max').first();
       return { count: parseInt(count || 0, 10), lastDate: latest?.max || null };
     }, { count: 0, lastDate: null }),
+    readSafe('gbp_perf', async () => {
+      const rows = await db('gbp_performance_daily').select('location_id').count('* as count').groupBy('location_id');
+      return { byLocation: new Map((rows || []).map((r) => [String(r.location_id).toLowerCase(), parseInt(r.count || 0, 10)])) };
+    }, { byLocation: new Map() }),
     readSafe('gmail', async () => {
       const row = await db('email_sync_state').first('refresh_token', 'last_sync_at', 'errors');
       return {
@@ -240,7 +245,7 @@ async function readAuxHealthSnapshots() {
       };
     }, { hasRefreshToken: false, lastSyncAt: null, errors: null }),
   ]);
-  return { adJobs, plaidStatus, gscSummary, gmailState };
+  return { adJobs, plaidStatus, gscSummary, gbpPerf, gmailState };
 }
 
 function evaluateAdSyncRow(row, syncOnly) {
@@ -411,9 +416,27 @@ function overlayMetaAdsSync(single, aux) {
   };
 }
 
+function overlayGbpPerformance(grouped, aux) {
+  const byLoc = !aux.gbpPerf?.__error && aux.gbpPerf?.byLocation;
+  if (!byLoc) return grouped;
+  let missing = false;
+  const children = grouped.children.map((c) => {
+    const loc = GBP_CHILD_LOCATION_ID[c.id];
+    if (c.status !== 'connected' || !loc || (byLoc.get(loc) || 0) > 0) return c;
+    missing = true;
+    return { ...c, status: 'degraded', statusLabel: statusLabel('degraded'), reason: 'No GBP performance rows synced yet.' };
+  });
+  if (!missing) return grouped;
+  const connectedChecks = children.filter((c) => c.status === 'connected').length;
+  return { ...grouped, status: 'degraded', label: `${statusLabel('degraded')} · ${connectedChecks}/${grouped.totalChecks}`, reason: 'Connected GBP office has 0 performance rows synced yet.', connectedChecks, children };
+}
+
 function composeIntegrationHealth(integration, credByPlatform, present, aux) {
   const type = integration.health?.type;
-  if (type === 'grouped') return composeGrouped(integration, credByPlatform, present);
+  if (type === 'grouped') {
+    const grouped = composeGrouped(integration, credByPlatform, present);
+    return integration.id === 'google_business_profile' ? overlayGbpPerformance(grouped, aux) : grouped;
+  }
   if (type === 'ad-sync') return composeAdSync(integration, aux, present);
   if (type === 'plaid') return composePlaid(integration, aux, present);
   if (type === 'youtube') return composeYouTube(integration, present);

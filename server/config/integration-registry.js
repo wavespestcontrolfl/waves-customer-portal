@@ -24,10 +24,10 @@ const ADMIN_INTEGRATIONS = [
     description: 'Newsletter + transactional email (primary)',
     env: {
       required: ['SENDGRID_API_KEY'],
-      supporting: ['SENDGRID_FROM_EMAIL', 'SENDGRID_ASM_GROUP_NEWSLETTER', 'SENDGRID_ASM_GROUP_SERVICE'],
+      supporting: ['SENDGRID_FROM_EMAIL', 'SENDGRID_WEBHOOK_PUBLIC_KEY', 'SENDGRID_ASM_GROUP_NEWSLETTER', 'SENDGRID_ASM_GROUP_SERVICE'],
     },
     readiness: {
-      degradeWhenMissing: ['SENDGRID_FROM_EMAIL'],
+      degradeWhenMissing: ['SENDGRID_FROM_EMAIL', 'SENDGRID_WEBHOOK_PUBLIC_KEY'],
     },
     health: { type: 'token-health', key: 'sendgrid', primaryEnvKey: 'SENDGRID_API_KEY' },
     gates: [],
