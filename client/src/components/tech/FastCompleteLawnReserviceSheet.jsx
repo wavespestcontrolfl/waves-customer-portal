@@ -37,7 +37,7 @@
 // then needs the full form).
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
-import CustomerMessages, { customerMessagesFromContext } from './CustomerMessages';
+import { customerMessagesFromContext } from './CustomerMessages';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -65,7 +65,7 @@ import {
 } from './FastCompleteVoiceFill';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import {
-  LastTechHandoffStrip, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
+  HandoffAndMessages, StagedSheetBody, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
 } from './FastCompleteSpeedParts';
 import { Button, ActionFeedback, Input, Select } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -603,7 +603,6 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
     isMobile,
     onFullForm,
     onPick: products.addProduct,
-    inline: true,
   });
 
   const previewGuard = usePreviewGuardCheck(ctx, locked);
@@ -647,8 +646,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <LastTechHandoffStrip enabled={ctx.fastCompletePhase1 === true} handoff={ctx.lastTechHandoff} />
-          <CustomerMessages enabled={ctx.fastCompletePhase1 === true} found={ctx.customerMessages} hideReported={asks.shows} />
+          <HandoffAndMessages enabled={ctx.fastCompletePhase1 === true} ctx={ctx} hideReported={asks.shows} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           {/* The "They told us" block, when it shows items, already leads with the booking words. */}
           {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}

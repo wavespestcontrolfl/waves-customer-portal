@@ -1032,7 +1032,6 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
     isMobile,
     onFullForm,
     onPick: (product) => addProduct(product, form.method),
-    inline: true,
   });
 
   const { reason: sheetReason, stockRow, stockNotices } = missingRequirement(form, rows, ctx.rating.allowed, busy, voice.checks.length, { confirms: voice.confirms.length, officeNoteTooLong: voice.officeNoteTooLong }, ctx.stockAdvisory, ctx.noCard === true);
@@ -1103,8 +1102,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             locked={formLocked}
             onToggleEdit={() => setEditAmounts((on) => !on)}
             other={picker.button}
-            popover={picker.popover}
-            search={picker.inlineSearch}
+            popover={picker.popover} search={picker.inlineSearch}
             taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
             quickAmounts={ctx.fastCompletePhase1 === true}
             dosageCtx={dosageCtxFor(ctx)}
@@ -2679,7 +2677,7 @@ function VisitStepProducts({
           heardLines={<ProductHeardLines voice={productVoice} rows={products.rows} />}
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
-          other={picker.button} popover={picker.popover} search={picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
+          other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
           taurusNote={taurusNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
@@ -2731,7 +2729,6 @@ function VisitStep({
   diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
-  const classic = keepsClassicCompleteSheet(service);
   const onSiteSince = onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt);
   const photoPrompt = useMemo(() => resolveVisitPhotoPrompt(service, ctx, form), [service, ctx, form]);
   const [editAmounts, setEditAmounts] = useState(() => Boolean(ctx.protocolSeeded));
@@ -2775,7 +2772,6 @@ function VisitStep({
     onFullForm,
     // The tiles open on the added product, so its amount is the next thing to enter.
     onPick: (product) => { onAddProduct(product, sprayMethod); setProductsOpen(true); },
-    inline: !classic,
   });
   return (
     <div className="tech-visit-form-area">
@@ -2785,7 +2781,7 @@ function VisitStep({
         </ClockHeader>
         <OvernightTimerChips since={onSiteSince} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={classic} />
+          <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={keepsClassicCompleteSheet(service)} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           <VisitPromisesSlot show={phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
@@ -2813,7 +2809,7 @@ function VisitStep({
             hidden={diagUi.active} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
             editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices} classic={classic}
+            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices} classic={keepsClassicCompleteSheet(service)}
           />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
@@ -2928,12 +2924,10 @@ function ProductsSection({
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Products used</h3>
         {/* The report flow folds the products back into one line. */}
-        {onCollapse ? (
-          <span className="tech-visit-head-actions">
-            {editAmountsButton}
-            <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>
-          </span>
-        ) : editAmountsButton}
+        <span className="tech-visit-head-actions">
+          {editAmountsButton}
+          {onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
+        </span>
       </div>
       {search}
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />

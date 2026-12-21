@@ -268,9 +268,7 @@ import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { NEXT_VISIT_NOTE_MAX, nextVisitNoteFields } from "../../lib/completion-next-visit-note";
 import { derivePanelSkipCardState, normalizeSkipCardCharge } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
-import CompleteServiceContactBlock from "../../components/tech/CompleteServiceContactBlock";
-import CustomerMessages, { useCustomerMessages } from "../../components/tech/CustomerMessages";
-import { keepsClassicCompleteSheet } from "../../lib/classic-complete-sheet";
+import { AppliedProductName, FullFormContact } from "../../components/tech/FullFormVisitParts";
 import { rankTechTips, techTipSubtext, techTipSentLabel, pickableTipIds, rotatedTipGroups, techTipYardLine, techTipSourceLabels } from "../../lib/tech-tips";
 import { LAWN_TARGET_SUGGESTIONS, NUTRITION_TARGET_SUGGESTIONS, productControlsTargets, productTargetsNutrition } from "../../lib/lawn-targets";
 import { directionsHref } from "../../lib/directionsHref";
@@ -12446,14 +12444,7 @@ export function CompletionPanel({
   const [profile, setProfile] = useState({});
   const contact = profile.id === cid ? profile.contact : null;
   const customerEmail = contact?.email;
-  const classicLayout = keepsClassicCompleteSheet(service);
-  const customerMessages = useCustomerMessages({ serviceId: service?.id, request: adminFetch, enabled: isAdminV2 && !classicLayout });
-  const adminContact = isAdminV2 && (
-    <>
-      <CompleteServiceContactBlock service={service} contact={contact} />
-      <CustomerMessages found={customerMessages} />
-    </>
-  );
+  const adminContact = isAdminV2 && <FullFormContact service={service} contact={contact} request={adminFetch} />;
   const [customerDefaultPayerId, setCustomerDefaultPayerId] = useState(null);
   useEffect(() => {
     let live = true;
@@ -21487,18 +21478,7 @@ export function CompletionPanel({
                       }}
                     >
                       {" "}
-                      <span
-                        style={{
-                          fontFamily: font,
-                          fontSize: classicLayout ? 15 : 16,
-                          fontWeight: classicLayout ? 500 : 600,
-                          color: M.ink,
-                          flex: classicLayout ? 1 : "1 1 100%",
-                          minWidth: 120,
-                        }}
-                      >
-                        {sp.displayName || sp.name}
-                      </span>{" "}
+                      <AppliedProductName service={service} product={sp} style={{ fontFamily: font, fontSize: 15, color: M.ink }} />{" "}
                       <span style={{ fontSize: 14, fontWeight: 500, color: M.ink3 }}>
                         {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                       </span>{" "}
@@ -23933,17 +23913,7 @@ export function CompletionPanel({
                   }}
                 >
                   {" "}
-                  <span
-                    style={{
-                      fontSize: classicLayout ? 13 : 16,
-                      fontWeight: classicLayout ? 500 : 600,
-                      color: D.text,
-                      flex: classicLayout ? 1 : "1 1 100%",
-                      minWidth: 120,
-                    }}
-                  >
-                    {sp.displayName || sp.name}
-                  </span>{" "}
+                  <AppliedProductName service={service} product={sp} style={{ fontSize: 13, color: D.text }} />{" "}
                   <span style={{ fontSize: 12, fontWeight: 500, color: D.muted }}>
                     {isPerBasisUnit(sp.rateUnit) ? "Rate" : sp.areaUnit === "sqft" ? "Rate /1k sq ft" : "Rate"}
                   </span>{" "}

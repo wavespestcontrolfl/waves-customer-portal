@@ -2,7 +2,7 @@
 import React from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import CustomerMessages, { customerMessagesFromContext, useCustomerMessages } from './CustomerMessages';
+import CustomerMessages, { VisitCustomerMessages, customerMessagesFromContext } from './CustomerMessages';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 
 afterEach(cleanup);
@@ -47,7 +47,7 @@ describe('CustomerMessages', () => {
   test('the hook reads the visit once, drops a late answer for an earlier visit, and a failed read shows nothing', async () => {
     const waiting = {};
     const request = vi.fn((path) => new Promise((resolve, reject) => { waiting[path.split('/')[3]] = { resolve, reject }; }));
-    const Sheet = ({ id, enabled }) => <CustomerMessages found={useCustomerMessages({ serviceId: id, request, enabled })} />;
+    const Sheet = ({ id, enabled }) => <VisitCustomerMessages serviceId={id} request={request} enabled={enabled} />;
     const { rerender } = render(<Sheet id="v0" enabled={false} />);
     expect(request).not.toHaveBeenCalled();
     rerender(<Sheet id="v1" />);

@@ -111,7 +111,7 @@ import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, onSiteSinceOf, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import useTipBlogPairing from './useTipBlogPairing';
 import useLawnFastDraft, { applyLawnProductDraft, readLawnFastDraft, serializeLawnProductEdits, useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { LawnWrapUpFooter, TreatmentZoneMapSection, treatKnownArea, useFlushClearsBeforeSubmit } from './LawnFastCloseoutParts';
@@ -153,7 +153,7 @@ import CallBridgeLink from '../admin/CallBridgeLink';
 import { useCanAccessCalls } from '../../hooks/useStaffCallAccess';
 import { directionsHref } from '../../lib/directionsHref';
 import { useAdminPortalShellClass } from './fieldPortal';
-import CustomerMessages, { customerMessagesFromContext } from './CustomerMessages';
+import { customerMessagesFromContext } from './CustomerMessages';
 import CompleteServiceContactBlock, { visitCustomerId } from './CompleteServiceContactBlock';
 import { Button, ActionFeedback, Input } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -2236,8 +2236,6 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
     // plan unavailable) "+ Other product" hands the visit to the full form.
     onFullForm,
     onPick: products.addProduct,
-    // With a catalog the search sits in the Products section: no sheet to open.
-    inline: true,
   });
   const treatArea = useCallback(
     (area) => treatKnownArea(area, { weedMix, areas, addOns: sheetCtx.addOns, catalog, chinchDecision, rows, setWeedPlaces, addProduct: products.addProduct, updateRow: products.updateRow, onChinchTap: sheetCtx.lawnReportTies ? onChinchTap : null, openPicker: picker.button.onClick, splitAddOns, weedPlaceChoices, chinchPlaceChoices, catalogProductFor }),
@@ -2294,8 +2292,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
         <DraftStatusNote restored={Boolean(initialDraft)} saved={draft.hasDraft} />
         <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
-          <CustomerMessages enabled={phase1} found={ctx.customerMessages} />
+          <HandoffAndMessages enabled={phase1} ctx={ctx} />
           <HotspotMemoryStrip enabled={phase1 && !(areas?.known?.length > 0)} hotspots={ctx.hotspotMemory} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           {noteBlock}

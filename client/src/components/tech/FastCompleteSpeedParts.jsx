@@ -338,6 +338,16 @@ export function RecentCustomerCommsStrip({ items, enabled = true }) {
   );
 }
 
+// The top of a sheet: the last tech's note, then what the customer reported and wrote.
+export function HandoffAndMessages({ enabled, ctx, hideReported }) {
+  return (
+    <>
+      <LastTechHandoffStrip enabled={enabled} handoff={ctx?.lastTechHandoff} />
+      <CustomerMessages enabled={enabled} found={ctx?.customerMessages} hideReported={hideReported} />
+    </>
+  );
+}
+
 // `classic`: a termite pretreatment keeps the earlier one-line strip (lib/classic-complete-sheet.js).
 export function VisitContextStrips({ enabled, ctx, suppressCustomerRequest = false, classic = false }) {
   return (

@@ -17,7 +17,7 @@ export function customerMessagesFromContext(data) {
 }
 
 // For a sheet with no context of its own (the assessment sheet, the full form). A failed read shows nothing.
-export function useCustomerMessages({ serviceId, request, enabled = true }) {
+function useCustomerMessages({ serviceId, request, enabled = true }) {
   const [found, setFound] = useState(null);
   useEffect(() => {
     let live = true;
@@ -88,4 +88,8 @@ export default function CustomerMessages({ found, enabled = true, hideReported =
       )}
     </div>
   );
+}
+
+export function VisitCustomerMessages({ serviceId, request, enabled }) {
+  return <CustomerMessages found={useCustomerMessages({ serviceId, request, enabled })} />;
 }
