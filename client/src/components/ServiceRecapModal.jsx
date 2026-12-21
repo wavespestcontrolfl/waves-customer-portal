@@ -104,15 +104,12 @@ function taurusWarningRows(product, rateRow, ledgerRows) {
   }));
 }
 
+const CLOSE_WARNING = "This device couldn't save your latest changes. Closing the recap will lose them.";
+const CLOSE_CHOICES = { cancelLabel: "Keep editing", confirmLabel: "Close anyway" };
+
 export default function ServiceRecapModal({ service, request, onClose, onCompleted }) {
   const fieldPortalClass = useFieldPortalClass();
   const isMobile = useIsMobile();
-  // Escape must take the same guarded path as the Close button: no close
-  // while a submission is pending, and a confirm before losing edits that
-  // device storage could not save. The guarded close is defined below,
-  // after the draft hook, so the key handler reaches it through a ref.
-  const closeRef = useRef(null);
-  const dialogRef = useModalFocus(true, () => closeRef.current?.());
   useLockBodyScroll(true);
   const titleId = useId();
   const serviceId = service?.id;
@@ -331,10 +328,13 @@ export default function ServiceRecapModal({ service, request, onClose, onComplet
     setRestoredNames(form.restoredNames);
     draft.restored();
   };
-  const close = () => {
-    if (!submitInFlight.current && draft.canClose()) onClose?.();
+  // Escape and every visible exit share the same draft and submission checks.
+  const close = async () => {
+    if (submitInFlight.current) return;
+    if (draft.storageError && !(await ask(CLOSE_WARNING, CLOSE_CHOICES))) return;
+    if (!submitInFlight.current) onClose?.();
   };
-  closeRef.current = close;
+  const dialogRef = useModalFocus(true, close);
 
   const toggleProduct = useCallback((id) => {
     setSelected((prev) => {
