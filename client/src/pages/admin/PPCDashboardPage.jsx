@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useState, useEffect, useMemo } from "react";
 import { Badge, Button, buttonStyles, Card as UiCard, UiSurface } from "../../components/ui";
+import AdsFunnelAttributionCard from "../../components/admin/AdsFunnelAttributionCard";
 import AdsHealthCard from "../../components/admin/AdsHealthCard";
 import AdsResultsCard from "../../components/admin/AdsResultsCard";
 import { formatETDateTime } from "../../lib/timezone";
@@ -334,6 +335,7 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
       <CampaignsCard campaigns={campaigns} />
       <PlatformSplit campaigns={campaigns} lsaSummary={lsaSummary} />
       <AdsHealthCard />
+      <AdsFunnelAttributionCard />
       <CallMatchingRow onOpenCallBridge={onOpenCallBridge} />
     </UiSurface>
   );

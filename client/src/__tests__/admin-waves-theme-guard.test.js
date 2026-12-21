@@ -26,6 +26,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/admin/AdminPageFinder.jsx',
   'components/admin/AdminSectionNav.jsx',
   'components/admin/AdminWorkspaceNavigation.jsx',
+  'components/admin/AdsFunnelAttributionCard.jsx',
   'components/admin/CommunityGatesPanel.jsx',
   'components/admin/LeadFollowUpPanel.jsx',
   'components/admin/PhoneInboxControls.jsx',
