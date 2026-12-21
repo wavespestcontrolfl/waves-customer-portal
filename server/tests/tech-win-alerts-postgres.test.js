@@ -138,6 +138,22 @@ const log = require('../services/logger');
     expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff()).toBe(true);
   });
 
+  test('a malformed review policy suppresses only review wins, including at the provider check', async () => {
+    const review = randomUUID();
+    await conn('google_reviews').insert({ id: review, customer_id: customer, link_source: 'manual', star_rating: 5 });
+    await conn('review_incentive_payouts').insert({ technician_id: id, customer_id: customer,
+      google_review_id: review, source: 'google_review', status: 'earned', amount_cents: 1500, created_at: now, earned_at: now });
+    await addSale();
+    await conn('system_settings').insert({ key: 'review_incentives.policy', value: { minRating: 8 } });
+    expect((await sources()).map((e) => e.kind)).toEqual(['estimate']);
+    await sweep();
+    expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff()).toBe(true);
+    expect(await filterWinCards(conn, id, await cards(), now)).toHaveLength(1);
+    await conn('system_settings').update({ value: { minRating: 5 } });
+    await sweep();
+    expect(await cards()).toHaveLength(2);
+  });
+
   test('review policy enforces the rating and full monthly cap beyond the alert window', async () => {
     await conn('system_settings').insert({ key: 'review_incentives.policy', value: { monthlyCapCount: 1, minRating: 5 } });
     const reviewId = randomUUID();
@@ -165,6 +181,11 @@ const log = require('../services/logger');
     expect(await sources()).toEqual([]);
     await conn('scheduled_services').insert({ source_estimate_id: sale, created_at: now, status: 'scheduled' });
     expect((await sources()).map((e) => e.kind)).toEqual(['tier']);
+    await conn('estimates').update({ status: 'draft', archived_at: now });
+    expect((await sources()).map((e) => e.kind)).toEqual(['tier']);
+    await conn('estimates').update({ source: 'office' });
+    expect(await sources()).toEqual([]);
+    await conn('estimates').update({ source: 'quote_wizard' });
     await conn('scheduled_services').update({ status: 'scheduled' });
     expect(await sources()).toEqual([]);
     await conn('scheduled_services').update({ status: 'cancelled' });

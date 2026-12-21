@@ -17,7 +17,11 @@ function accepted(conn, id) {
 async function creditedReviews(conn, id, since, now) {
   // Only an actual credit, still matched to the same review and customer.
   // One stable key per review even if an office correction replaces a payout.
-  const policy = await getPolicyStrict(conn);
+  const policy = await getPolicyStrict(conn).catch((err) => {
+    if (err.code !== 'review_policy_malformed') throw err;
+    return null;
+  });
+  if (!policy) return [];
   const creditedAt = conn.raw(`case when p.attribution_snapshot->>'technicianAssignedAtMs' ~ '^[0-9]{13}$'
     then to_timestamp((p.attribution_snapshot->>'technicianAssignedAtMs')::bigint / 1000.0)
     else p.created_at end`);
@@ -41,7 +45,11 @@ async function higherTiers(conn, id, since, now) {
   // previewed rate, a flat sale and a repeat at the same tier do not count.
   // Match verified-commission-plan's sale boundary, including self-booked quotes.
   const sales = conn('estimates as e').where('e.sold_by_technician_id', id)
-    .whereNull('e.archived_at').whereNotNull('e.customer_id')
+    // Booking retires a successful wizard draft. Only the first valid
+    // booking below can supply the sale date for that archived draft.
+    .where((q) => q.whereNull('e.archived_at')
+      .orWhere({ 'e.source': 'quote_wizard', 'e.status': 'draft', 'e.accepted_at': null }))
+    .whereNotNull('e.customer_id')
     .select('e.id', 'e.customer_id', 'e.sold_by_set_at',
       conn.raw(`coalesce(e.accepted_at, case when e.source = 'quote_wizard' then
         (select min(ss.created_at) from scheduled_services ss
