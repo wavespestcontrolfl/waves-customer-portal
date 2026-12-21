@@ -1127,7 +1127,7 @@ async function lockLiveCommitment(trx, row, message) {
 
 async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
   const precheck = await evaluateObsoleteCommitment(conn, {
-    row, customerId: message.customer_id, sourceText: message.message_body, channel: 'sms', direction: message.direction, now,
+    row, customerId: message.customer_id, direction: message.direction, now,
   });
   if (!precheck) return false;
   let dismissed = false;
@@ -1135,13 +1135,26 @@ async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
     const locked = await lockLiveCommitment(trx, row, message);
     if (!locked) return;
     const confirmed = await evaluateObsoleteCommitment(trx, {
-      row: locked.live, customer: locked.customer, sourceText: locked.source.message_body, channel: 'sms', direction: locked.source.direction, now,
+      row: locked.live, customer: locked.customer, direction: locked.source.direction, now,
     });
     if (!confirmed) return;
+    // Adopt any alert still keyed on a former owner (after a merge/undo) while
+    // the commitment is still status='open', because foldCustomerAlerts only
+    // folds rows with open promises.
+    await lockCustomerAlert(trx, locked.source.customer_id);
+    await foldCustomerAlerts(trx, { customerId: locked.source.customer_id, ids: [row.id] });
+    if (locked.live.sms_context?.customer_id !== locked.source.customer_id) {
+      await trx('notifications').where({ recipient_type: 'admin' })
+        .whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[row.id], [row.id]]).update({
+          link: customerCommsLink(locked.source.customer_id),
+          metadata: trx.raw("jsonb_set(metadata, '{customerId}', to_jsonb(?::text), true)", [locked.source.customer_id]),
+        });
+    }
     const proof = buildObsoleteFulfillment(confirmed, now);
     await trx('call_commitments').where({ id: row.id }).update({
       status: 'dismissed',
       fulfilled_at: null,
+      sms_context: { ...locked.live.sms_context, customer_id: locked.source.customer_id },
       fulfillment: trx.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify(proof)]),
       updated_at: now,
     });

@@ -611,48 +611,30 @@ function emailDirection(email) {
 
 async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {
   const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
-  const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'subject', 'body_text', 'body_html', 'label_ids');
+  const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids');
   const live = source && await trx('call_commitments').where({ id: row.id }).forUpdate().first();
   const sameCustomer = !!live && (source.customer_id || live.email_customer_id) === expectedCustomerId;
   return sameCustomer && enabled() && live.status === 'open' && live.human_state == null ? { live, source, customer } : null;
 }
 
 async function dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now }) {
-  const ownEmail = await withOwnSubject(conn, email);
-  const rawBody = emailPlainText(email);
   const precheck = await evaluateObsoleteCommitment(conn, {
-    row,
-    customer,
-    customerId,
-    sourceText: stripQuotedAndSignature(rawBody),
-    rawSourceText: rawBody,
-    ownSubject: subjectOf(ownEmail),
-    channel: 'email',
-    direction: emailDirection(email),
-    now,
+    row, customer, customerId, direction: emailDirection(email), now,
   });
   if (!precheck) return false;
   let dismissed = false;
   await conn.transaction(async (trx) => {
     const lockedPair = await lockLiveEmailCommitment(trx, row, customerId);
     if (!lockedPair) return;
-    const lockedOwn = await withOwnSubject(trx, lockedPair.source);
-    const lockedRawBody = emailPlainText(lockedPair.source);
     const confirmed = await evaluateObsoleteCommitment(trx, {
-      row: lockedPair.live,
-      customer: lockedPair.customer,
-      sourceText: stripQuotedAndSignature(lockedRawBody),
-      rawSourceText: lockedRawBody,
-      ownSubject: subjectOf(lockedOwn),
-      channel: 'email',
-      direction: emailDirection(lockedPair.source),
-      now,
+      row: lockedPair.live, customer: lockedPair.customer, direction: emailDirection(lockedPair.source), now,
     });
     if (!confirmed) return;
     const proof = buildObsoleteFulfillment(confirmed, now);
     await trx('call_commitments').where({ id: row.id }).update({
       status: 'dismissed',
       fulfilled_at: null,
+      sms_context: { ...lockedPair.live.sms_context, customer_id: customerId },
       fulfillment: trx.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify(proof)]),
       updated_at: now,
     });
@@ -672,7 +654,7 @@ async function dismissObsoleteEmailCommitment(conn, { row, email, customer, cust
 // One open row: verify (deadline passed, or an admissible witness already
 // exists), then close or bell — no SMS-style event-page/watermark scan.
 async function refreshEmailCommitment(conn, row, now, verify) {
-  const email = await conn('emails').where({ id: row.email_id }).first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'subject', 'body_text', 'body_html', 'label_ids');
+  const email = await conn('emails').where({ id: row.email_id }).first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids');
   if (!email) return { outcome: 'ineligible' };
   // Resolve the customer FRESH, never trusting the join alone (coordinator
   // correction #1, 2026-09-29 — the bug this fixes): an ASK row's
