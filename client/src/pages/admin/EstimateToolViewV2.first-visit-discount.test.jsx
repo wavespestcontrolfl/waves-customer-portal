@@ -101,7 +101,8 @@ describe("EstimateToolViewV2 First-Visit-Only Discount", () => {
 
     // Missing internal reason blocks Generate cleanly.
     fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
-    expect(window.alert).toHaveBeenCalledWith(expect.stringMatching(/internal reason/i));
+    expect(await screen.findByRole("dialog", { name: "Confirmation" })).toHaveTextContent(/internal reason/i);
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
 
     // Enter reason, generate, verify preview & payload.
     const reasonInput = screen.getByPlaceholderText(/Why is this first-visit discount granted/i);
