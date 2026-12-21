@@ -54,7 +54,7 @@ describe("add missed shift", () => {
     const save = screen.getByRole("button", { name: "Add shift" });
     expect(save).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Never tapped" } });
-    fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "Tech worked, no clock-in" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /^Reason/ }), { target: { value: "Tech worked, no clock-in" } });
     expect(save).toBeEnabled();
     const loadsBefore = calls.filter(([u]) => u.includes("/entries?")).length;
     fireEvent.click(save);
@@ -79,7 +79,7 @@ describe("add missed shift", () => {
     const showToast = vi.fn();
     render(<EntriesTab showToast={showToast} />);
     await fillForm();
-    fireEvent.change(screen.getByLabelText("Reason (required)"), { target: { value: "Late entry" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /^Reason/ }), { target: { value: "Late entry" } });
     fireEvent.click(screen.getByRole("button", { name: "Add shift" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("overlaps a shift already on this technician");
