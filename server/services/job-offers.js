@@ -1876,10 +1876,6 @@ const checklistBellKey = (applicationId) => bellKey('checklist', applicationId);
 // Monday to Friday, by the shared rule (datetime-et addETBusinessDays); a holiday counts, so the day is never later
 // than the rule's.
 const addBusinessDays = (ymd, days) => etDateString(addETBusinessDays(parseETDateTime(`${ymd}T12:00:00`), days));
-const addCalendarDays = (ymd, days) => {
-  const [y, m, d] = ymd.split('-').map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-};
 // The newest signature first, as signedOffersOf reads them.
 const newestSignedFirst = (rows) => rows.filter((row) => row.status === 'accepted')
   .sort((a, b) => (new Date(b.signed_at) - new Date(a.signed_at)) || (a.id < b.id ? 1 : -1));
@@ -1913,7 +1909,7 @@ function firstDaysItems(signed, marks, firstDay) {
     let due = `Due before the first day, ${fmtDay(firstDay, { year: true })}`;
     if (item.afterStart) {
       if (calendarDaysAfterStart != null && calendarDaysAfterStart > 0) {
-        dueOn = addCalendarDays(firstDay, calendarDaysAfterStart);
+        dueOn = addStaffWorkDays(firstDay, calendarDaysAfterStart);
         due = `Due ${fmtDay(dueOn, { year: true })}, ${calendarDaysAfterStart} days after the first day`;
       } else if (daysAfterStart > 0) {
         dueOn = addBusinessDays(firstDay, daysAfterStart);
