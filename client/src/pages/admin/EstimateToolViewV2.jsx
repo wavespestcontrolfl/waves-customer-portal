@@ -56,7 +56,7 @@ import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/est
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
 import { ExternalLink } from "lucide-react";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
-import { createEstimateTransport } from "../tech/walkupEstimateHelpers";
+import { OfficeOnly, createEstimateTransport } from "../tech/walkupEstimateHelpers";
 import {
   buildManualDiscountPayload,
   buildServiceSpecificDiscountPayloads,
@@ -2469,7 +2469,7 @@ function EstimateToolViewV2({
   const navigate = useNavigate();
   const transport = createEstimateTransport(walkupScope, useEstimateSend());
   const { isWalkupScope, pricingConfigPrefix } = transport;
-  const isAdminOperator = useMemo(() => !isWalkupScope && isAdminOperatorSession(), [isWalkupScope]);
+  const isAdminOperator = useMemo(() => transport.isAdminOperator(isAdminOperatorSession), [isWalkupScope]);
   // ── Google Maps script (verbatim from V1) ─────────────────────
   const addressRef = useRef(null);
   const autocompleteRef = useRef(null);
@@ -3230,7 +3230,7 @@ function EstimateToolViewV2({
     setLinkedLead,
     pickedContactRef,
     pendingAutoLookupRef,
-    restoreSaved: !seed.form && !isWalkupScope,
+    restoreSaved: transport.restoreSavedDraft(seed.form),
   });
   const dialogSubject = useMemo(() => ({ form, editEstimateId, exclusionStudio }), [form, editEstimateId, exclusionStudio]);
   const { ask, dialog, inform } = useAdminDialogs(dialogSubject);
@@ -4838,9 +4838,7 @@ function EstimateToolViewV2({
       return false;
     };
     try {
-      const r = await fetch(
-        transport.propertyLookupUrl,
-        {
+      const r = await fetch(transport.propertyLookupUrl, {
         method: "POST",
         headers: authHeaders,
         // An association's common-area job is priced on the whole property,
@@ -5149,7 +5147,7 @@ function EstimateToolViewV2({
       // customer is already linked — a deliberate link is never second-
       // guessed by a re-lookup.
       setAddressMatches([]);
-      if (!customerAlreadyLinked && !isWalkupScope) {
+      if (transport.canAddressMatch(customerAlreadyLinked)) {
         try {
           // Server-side, unit-aware (the canonical street comparator): a
           // typed "Unit 4" excludes "Apt 7" at the same building; a typed
@@ -6413,12 +6411,12 @@ function EstimateToolViewV2({
       <header className="pt-4 pb-3">
         <Button variant="ghost" className="min-h-11 mb-2" onClick={async () => {
           if (!dirty || await confirmLeave()) onBack?.();
-        }}>{isWalkupScope ? "← Back to Today" : "← Back to Pipeline"}</Button>
+        }}>{transport.backLabel}</Button>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="ui-record-title">{editMode ? "Edit estimate" : "Create estimate"}</h1>
           <span role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
         </div>
-        {!isWalkupScope && form.customerPhone && <Button variant="primary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}
+        <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       </header>
       <EstimateSections />
       {" "}
@@ -6651,15 +6649,15 @@ function EstimateToolViewV2({
             <section tabIndex={-1} id="estimate-customer" className="estimate-workflow-section space-y-4" aria-label="Customer and property">
             <h2 className="text-18 font-bold">Customer & property</h2>
             <RestoredQuoteDraftNotice restoredAt={restoredAt} onDiscard={() => startNew("Discard this restored quote draft?")} />
-            {!isWalkupScope && (
+            <OfficeOnly hide={isWalkupScope}>
               <OfflineQuoteNotesBar
                 editEstimateId={editEstimateId}
                 form={form}
                 onLoadNote={(note, lookUpAddress) => startNew("Load this note and discard unsaved changes?", { form: note, unsaved: true, lookUpAddress })}
               />
-            )}
+            </OfficeOnly>
             {/* Customer Lookup */}
-            {!isWalkupScope && (
+            <OfficeOnly hide={isWalkupScope}>
             <div>
               {" "}
               <PanelTitle>Customer Lookup</PanelTitle>{" "}
@@ -6734,7 +6732,7 @@ function EstimateToolViewV2({
                 </div>
               )}
             </div>
-            )}
+            </OfficeOnly>
             {/* Contact on the estimate. Owner 2026-10-04: nobody types these to start
                 an estimate, the search fills them. They stay closed behind one line
                 that says who the estimate goes to, and open on request (a person who
@@ -6747,12 +6745,12 @@ function EstimateToolViewV2({
                     ? <>Estimate goes to: <strong>{contactSummary}</strong></>
                     : "No one is selected yet."}
                 </span>
-                {!isWalkupScope && (
+                <OfficeOnly hide={isWalkupScope}>
                   <Button aria-controls="estimate-contact-fields"
                     onClick={() => setContactOpen((open) => !open)} className="h-auto min-h-11 max-w-full whitespace-normal text-left">
                     {contactOpen ? "Hide contact details" : contactSummary ? "Edit contact details" : "Add a person by hand"}
                   </Button>
-                )}
+                </OfficeOnly>
               </div>
               <div id="estimate-contact-fields" hidden={!contactOpen} className={contactOpen ? "grid grid-cols-1 sm:grid-cols-2 gap-x-3" : "hidden"}>
                 <Field label="Customer name" id="estimate-customerName" className="mb-4">
@@ -6788,7 +6786,7 @@ function EstimateToolViewV2({
                   type="text"
                   value={form.address}
                   readOnly={isWalkupScope}
-                  onChange={(e) => { if (!isWalkupScope) set("address", e.target.value); }}
+                  onChange={(e) => transport.onAddressChange(set, e.target.value)}
                   placeholder="Start typing an address..."
 
                 />
@@ -6799,18 +6797,13 @@ function EstimateToolViewV2({
                   {addressUnverified.reason}
                   {addressUnverified.nearestNumbers?.length ? ` Nearest on the roll: ${addressUnverified.nearestNumbers.join(", ")}.` : ""}
                   {" "}The customer link stays off until the address is corrected or confirmed.
-                  {isWalkupScope ? (
-                    <p className="mt-2 mb-0">Ask the office to confirm this address before sending.</p>
-                  ) : (
+                  <OfficeOnly hide={!isWalkupScope}><p className="mt-2 mb-0">Ask the office to confirm this address before sending.</p></OfficeOnly>
+                  <OfficeOnly hide={isWalkupScope}>
                     <label className="flex items-center gap-2 mt-2">
-                      <input
-                        type="checkbox"
-                        checked={confirmAddress}
-                        onChange={(e) => setConfirmAddress(e.target.checked)}
-                      />
+                      <input type="checkbox" checked={confirmAddress} onChange={(e) => setConfirmAddress(e.target.checked)} />
                       <span>I confirmed this address with the customer — save to clear the block</span>
                     </label>
-                  )}
+                  </OfficeOnly>
                 </div>
               )}
               {form.leadServiceInterest && (
@@ -6820,12 +6813,12 @@ function EstimateToolViewV2({
                 </div>
               )}
               <StatusLine status={lookupStatus} />{" "}
-              <div className={isWalkupScope ? "grid grid-cols-1 gap-2 mb-2" : "grid grid-cols-2 gap-2 mb-2"}>
+              <div className={transport.lookupGridClass}>
                 {" "}
                 <Button onClick={() => doLookup()} variant="primary" size="md" disabled={lookupStatus.type === "loading"}>
                   Property Lookup
                 </Button>{" "}
-                {!isWalkupScope && (
+                <OfficeOnly hide={isWalkupScope}>
                 <Button
                   variant="primary"
                   size="md"
@@ -6932,7 +6925,7 @@ function EstimateToolViewV2({
                 >
                   Clear All
                 </Button>
-                )}{" "}
+                </OfficeOnly>{" "}
               </div>{" "}
               <StatusLine status={satelliteStatus} />
               {/* Above the property card: for a business inside a shared
@@ -6956,8 +6949,8 @@ function EstimateToolViewV2({
                   meta={lookupMeta}
                   refreshing={lookupStatus.type === "loading"}
                   onRefresh={() => doLookup({ refresh: true })}
-                  onEditAddress={isWalkupScope ? undefined : () => addressRef.current?.focus()}
-                  onVerify={isWalkupScope ? undefined : saveVerifiedValues}
+                  onEditAddress={transport.pickOffice(() => addressRef.current?.focus())}
+                  onVerify={transport.pickOffice(saveVerifiedValues)}
                   verification={verifySaveState}
                 />
               )}
@@ -6987,8 +6980,8 @@ function EstimateToolViewV2({
                   )}
                 </div>
               )}
-              {!isWalkupScope && <FieldFindingPreviewCard state={fieldFinding} editMode={editMode} leadId={form.leadId} />}
-              {!isWalkupScope && existingCustomerMatch && (
+              <OfficeOnly hide={isWalkupScope}><FieldFindingPreviewCard state={fieldFinding} editMode={editMode} leadId={form.leadId} /></OfficeOnly>
+              {existingCustomerMatch && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
                     <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
@@ -7020,7 +7013,7 @@ function EstimateToolViewV2({
                   form.customerId with no match object. The estimate IS linked
                   (lookup skips suggestions, save carries the id), so the
                   operator needs the same Unlink here (see canUnlink). */}
-              {!isWalkupScope && !existingCustomerMatch && form.customerId && canUnlink && (
+              {!existingCustomerMatch && form.customerId && canUnlink && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
                     <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
@@ -7036,7 +7029,7 @@ function EstimateToolViewV2({
                   </button>
                 </div>
               )}
-              {!isWalkupScope && addressMatches.length > 0 &&
+              {addressMatches.length > 0 &&
                 addressMatchesFor === addressMatchKey(form.address, form.customerPhone, form.customerEmail) &&
                 !existingCustomerMatch &&
                 !form.customerId && (
@@ -7445,7 +7438,7 @@ function EstimateToolViewV2({
               {commercialDetected && (
                 <div className="mb-3 px-3 py-2 bg-alert-bg border-hairline border-alert-fg rounded-xs text-14 text-alert-fg">
                   {COMMERCIAL_WARNING_TEXT}
-                  {!isWalkupScope && (
+                  <OfficeOnly hide={isWalkupScope}>
                     <div className="mt-2">
                       <Button
                         variant="primary"
@@ -7461,7 +7454,7 @@ function EstimateToolViewV2({
                             : "Save draft & build commercial proposal"}
                       </Button>
                     </div>
-                  )}
+                  </OfficeOnly>
                 </div>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -7490,7 +7483,7 @@ function EstimateToolViewV2({
                 </>}>
                   <InputV2 k="unitCount" type="number" min="1" max="2000" placeholder="1" />
                 </Field>
-                {!isWalkupScope && unitCountSavable && (
+                <OfficeOnly hide={isWalkupScope}>{unitCountSavable && (
                   <button data-ui-text-action
                     type="button"
                     onClick={saveVerifiedUnitCount}
@@ -7505,7 +7498,7 @@ function EstimateToolViewV2({
                           ? "Save failed — tap to retry"
                           : "Save unit count as field-verified"}
                   </button>
-                )}
+                )}</OfficeOnly>
               </div>
               {(form.svcTs || form.svcInjection) && (
                 <>
@@ -7901,7 +7894,7 @@ function EstimateToolViewV2({
                       />
                     </Field>{" "}
                   </div>{" "}
-                  {!isWalkupScope && form.roachModifier && form.roachModifier !== "NONE" && (
+                  <OfficeOnly hide={isWalkupScope}>{form.roachModifier && form.roachModifier !== "NONE" && (
                     <>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
                         <Field label="One-Time Fee Override ($)" id="estimate-roachFeeOverride" className="mb-4">
@@ -7917,7 +7910,7 @@ function EstimateToolViewV2({
                         variant="recurring"
                       />
                     </>
-                  )}
+                  )}</OfficeOnly>
                   <div className="text-14 text-ink-secondary mt-2">
                     Adds a one-time Cockroach Treatment line to recurring pest. This is not a recurring per-visit multiplier.
                     {form.roachModifier && form.roachModifier !== "NONE"
@@ -8006,11 +7999,11 @@ function EstimateToolViewV2({
                       )}
                     </div>
                   )}
-                  {!isWalkupScope && (
+                  <OfficeOnly hide={isWalkupScope}>
                   <Field label="Custom $/palm" id="estimate-palmCustomPricePerPalm" className="mb-4">
                     <InputV2 k="palmCustomPricePerPalm" type="number" placeholder="Optional" />
                   </Field>
-                  )}
+                  </OfficeOnly>
                   {palmMeasurementWarning && (
                     <div className="px-3 py-2 bg-alert-bg border-hairline border-alert-fg rounded-xs text-14 text-alert-fg">
                       {palmMeasurementWarning}
@@ -8391,7 +8384,7 @@ function EstimateToolViewV2({
                       Manager approval required. Dethatching St. Augustine / Floratam can damage stolons.
                     </div>
                   )}
-                  {!isWalkupScope && isDethatchingStAugustine && (
+                  <OfficeOnly hide={isWalkupScope}>{isDethatchingStAugustine && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
                       <Field label="Manager Approval Reason" id="estimate-dethatchingManagerApprovalReason" className="mb-4">
                         <SelectV2
@@ -8409,7 +8402,7 @@ function EstimateToolViewV2({
                         <CheckboxV2 k="dethatchingManagerApproved" label="Manager approval confirmed" />
                       </div>
                     </div>
-                  )}
+                  )}</OfficeOnly>
                 </div>
               )}
                 </div>
@@ -9038,8 +9031,8 @@ function EstimateToolViewV2({
                         standalone line is skipped. Use the One-Time Fee
                         Override under Pest Control's Roach Activity instead.
                       </div>
-                    ) : !isWalkupScope ? (
-                      <>
+                    ) : (
+                      <OfficeOnly hide={isWalkupScope}>
                         <Field label="Fee Override ($)" className="mb-0 mt-2" id="estimate-standaloneRoachFeeOverride">
                           <InputV2
                             k="standaloneRoachFeeOverride"
@@ -9055,8 +9048,8 @@ function EstimateToolViewV2({
                           estimate={estimate}
                           variant="standalone"
                         />
-                      </>
-                    ) : null)}
+                      </OfficeOnly>
+                    ))}
                 </div>
               )}
               <CheckboxV2 k="svcWasp" label="Bee / Wasp Nest Removal Service" />
@@ -9170,11 +9163,11 @@ function EstimateToolViewV2({
                           ]}
                         />
                       </Field>
-                      {!isWalkupScope && form.bedbugEquipment === "SUBCONTRACT" && (
+                      <OfficeOnly hide={isWalkupScope}>{form.bedbugEquipment === "SUBCONTRACT" && (
                         <Field label="Vendor Cost" id="estimate-bedbugSubcontractCost" className="mb-4">
                           <InputV2 k="bedbugSubcontractCost" type="number" min="1" />
                         </Field>
-                      )}
+                      )}</OfficeOnly>
                     </div>
                   )}
                 </div>
@@ -9304,7 +9297,7 @@ function EstimateToolViewV2({
                   {(exclusionWholeHomeAvailable || form.exclSealScope === "whole_home") && (
                     <ExclusionSealScope estimate={estimate} commercial={commercialDetected} exclusionPricingV2={exclusionPricingV2.available} blockedReason={wholeHomeRegenerateBlock(form, exclusionWholeHomeAvailable)} />
                   )}
-                  {!isWalkupScope && roofReadAvailable && (
+                  <OfficeOnly hide={isWalkupScope}>{roofReadAvailable && (
                     <RoofReadPanel
                       // A new estimate id (the draft was saved) also restarts the panel: a read taken before it
                       // belongs to the pre-draft context, so staff tap again and get this estimate's own copy.
@@ -9315,7 +9308,7 @@ function EstimateToolViewV2({
                       estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)}
                       customerId={form.customerId || null}
                     />
-                  )}{!isWalkupScope && <ExclusionStudioLauncher form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} />}
+                  )}</OfficeOnly><OfficeOnly hide={isWalkupScope}><ExclusionStudioLauncher form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} /></OfficeOnly>
                   {(exclusionRoofStyleAvailable || form.exclRoofStyle) && (
                     <ExclusionRoofStyle
                       evidence={roofEvidenceLine(enrichedProfile) || roofEvidenceLine(estimate?.engineRequest?.profile)}
@@ -9352,7 +9345,7 @@ function EstimateToolViewV2({
                       <InputV2 k="exclMeshConcreteLF" type="number" min="0" />
                     </Field>
                   </div>
-                  {!isWalkupScope && (
+                  <OfficeOnly hide={isWalkupScope}>
                   <Field label="Waive Inspection ($75)?" id="estimate-exclWaive" className="mb-4">
                     <SelectV2
                       k="exclWaive"
@@ -9362,7 +9355,7 @@ function EstimateToolViewV2({
                       ]}
                     />
                   </Field>
-                  )}
+                  </OfficeOnly>
                 </div>
               )}
               <CheckboxV2 k="svcRodentGuarantee" label="Rodent Guarantee Service" />
@@ -9384,11 +9377,11 @@ function EstimateToolViewV2({
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>
-            {!isWalkupScope && (
+            <OfficeOnly hide={isWalkupScope}>
             <Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record.">
               <Textarea rows={4} value={form.notes || ""} onChange={(event) => set("notes", event.target.value)} />
             </Field>
-            )}
+            </OfficeOnly>
                 <div className="mb-3 p-3 border-hairline border-zinc-300 rounded-xs bg-zinc-50">
                   {" "}
                   <div className="text-14 font-medium text-zinc-900 mb-2">
@@ -9456,7 +9449,7 @@ function EstimateToolViewV2({
                       </span>
                     </label>
                   )}
-                  {!isWalkupScope && (
+                  <OfficeOnly hide={isWalkupScope}>
                   <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none">
                     {" "}
                     <Checkbox
@@ -9474,9 +9467,9 @@ function EstimateToolViewV2({
                       </span>{" "}
                     </span>{" "}
                   </label>
-                  )}{" "}
+                  </OfficeOnly>{" "}
                 </div>{" "}
-            {!isWalkupScope && E && (
+            <OfficeOnly hide={isWalkupScope}>{E && (
               <LinePriceOverridesCard
                 estimate={E}
                 appliedOverrides={form.linePriceOverrides}
@@ -9486,8 +9479,8 @@ function EstimateToolViewV2({
                   doGenerate({ linePriceOverrides: drafts });
                 }}
               />
-            )}
-            {!isWalkupScope && isAdminOperator
+            )}</OfficeOnly>
+            {isAdminOperator
               && !moveMode
               && !editMoveEstimate
               && (isWaveGuardSetupFeeCandidate(form, { existingCustomerMatch, moveMode, editMoveEstimate }) || form.waiveWaveGuardSetupFee) && (
@@ -9503,7 +9496,7 @@ function EstimateToolViewV2({
                 />
               )}
             {/* Manual / Custom Discount */}
-            {!isWalkupScope && (
+            <OfficeOnly hide={isWalkupScope}>
             <div>
               {" "}
               <PanelTitle>Manual / Custom Discount (optional)</PanelTitle>{" "}
@@ -9582,8 +9575,8 @@ function EstimateToolViewV2({
                 one-time services. Re-click Generate Estimate to recalculate.
               </div>{" "}
             </div>
-            )}
-            {!isWalkupScope && isAdminOperator
+            </OfficeOnly>
+            {isAdminOperator
               && (hasAnyRecurringServiceSelected(form) || String(form.firstVisitDiscountAmount || "").trim() !== "") && (
                 <FirstVisitDiscountControl
                   amount={form.firstVisitDiscountAmount}
@@ -9599,7 +9592,7 @@ function EstimateToolViewV2({
                   }}
                 />
               )}
-            {!isWalkupScope && serviceCreditPresets.length > 0 && (
+            {serviceCreditPresets.length > 0 && (
               <div>
                 <PanelTitle>Service-Specific Credits</PanelTitle>
                 <div className="grid gap-2">
@@ -9654,7 +9647,7 @@ function EstimateToolViewV2({
                   {editMode?.status === "sent" || editMode?.status === "viewed" ? "Save changes" : "Save draft"}
                 </Button>
               )}
-              {estimate && (!isWalkupScope || savedViewUrl) && (
+              <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}>{estimate && (
                 <Button
                   variant="primary"
                   size="md"
@@ -9666,7 +9659,7 @@ function EstimateToolViewV2({
                   <ExternalLink size={14} strokeWidth={1.8} aria-hidden />
                   Preview
                 </Button>
-              )}
+              )}</OfficeOnly>
               <Button
                 variant="primary"
                 size="md"
@@ -9686,7 +9679,7 @@ function EstimateToolViewV2({
               </ActionFeedback>
             )}
             {/* A new-home estimate is never part of a multi-property group (moving PR B1). */}
-            {!isWalkupScope && (savedId || editMode?.id) && !moveMode && !editMoveEstimate && (
+            <OfficeOnly hide={isWalkupScope}>{(savedId || editMode?.id) && !moveMode && !editMoveEstimate && (
               <Button
                 variant="primary"
                 size="md"
@@ -9695,9 +9688,9 @@ function EstimateToolViewV2({
               >
                 Add another property for this customer
               </Button>
-            )}
+            )}</OfficeOnly>
 
-            {!isWalkupScope && savedId && <Button variant="ghost" onClick={() => startNew("Start another estimate with unsaved changes?", { form: keptServices(form) })}>Next estimate (keep services)</Button>}
+            <OfficeOnly hide={isWalkupScope}>{savedId && <Button variant="ghost" onClick={() => startNew("Start another estimate with unsaved changes?", { form: keptServices(form) })}>Next estimate (keep services)</Button>}</OfficeOnly>
             {memberLinkageWarning && (
               <div className="text-14 text-ink bg-zinc-50 border-hairline border-zinc-300 rounded-sm p-3 mt-2">
                 <span className="font-medium">Member pricing not applied.</span>{" "}
@@ -9716,7 +9709,7 @@ function EstimateToolViewV2({
                 . The saved/billed price is the server value.
               </div>
             )}
-            {!isWalkupScope && <EstimateWalkthroughPhotosPanel savedId={savedId} editMode={editMode} savedViewUrl={savedViewUrl} />}</section>
+            <OfficeOnly hide={isWalkupScope}><EstimateWalkthroughPhotosPanel savedId={savedId} editMode={editMode} savedViewUrl={savedViewUrl} /></OfficeOnly></section>
           </div>
           {/* Saved/working price summary and optional internal diagnostics. */}
           <aside className="min-w-0 lg:sticky lg:top-6 self-start">
@@ -9766,11 +9759,11 @@ function EstimateToolViewV2({
                   {" "}
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <h2 className="text-18 font-medium">Pricing summary</h2>
-                    {(!isWalkupScope || savedViewUrl) && (
+                    <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}>
                     <Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}>
                       <ExternalLink size={16} aria-hidden /> Preview saved estimate
                     </Button>
-                    )}
+                    </OfficeOnly>
                   </div>
                   <p className="text-14 text-zinc-600 mb-4">{savedId ? "Saved pricing. Preview shows the customer document." : "Working pricing. Save this version before previewing or sending."}</p>
                   {presentQuoteRequired ? <p role="status" className="text-14 mb-4">This scope requires a quote review before a firm price can be sent.</p> : (
@@ -10064,11 +10057,11 @@ function EstimateToolViewV2({
                       </div>
                     )}
 
-                    {!isWalkupScope && (
+                    <OfficeOnly hide={isWalkupScope}>
                       <PestProductionDiagnosticsPanel
                         diagnostics={E.productionDiagnostics}
                       />
-                    )}
+                    </OfficeOnly>
                     {/* Recurring Programs */}
                     {E.hasRecurring && (
                       <>
@@ -10626,7 +10619,7 @@ function EstimateToolViewV2({
                       // 2026-07-17: margins are surfaced, never enforced) —
                       // rendered alongside the engine's pricing metadata so
                       // the owner sees "this looks low" before sending.
-                      const marginNotes = isWalkupScope ? [] : collectMarginReviewNotes(E);
+                      const marginNotes = transport.pickOffice(collectMarginReviewNotes(E), []);
                       const pm = E.pricingMetadata || {};
                       const hasNotes =
                         pm.skippedServices?.length > 0 ||

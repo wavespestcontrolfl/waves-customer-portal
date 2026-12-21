@@ -40,6 +40,10 @@ const DISALLOWED_WALKUP_KEYS = [
   'pestProgramFloorPerVisit',
 ];
 
+export function OfficeOnly({ hide, children }) {
+  return hide ? null : children;
+}
+
 function stripDisallowedKeys(obj) {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return obj;
   const clean = { ...obj };
@@ -61,54 +65,59 @@ export function sanitizeWalkupCalculateBody(body) {
   };
 }
 
-export function sanitizeWalkupSavePayload(payload, { dryRun = false } = {}) {
-  const engineRequest = payload?.estimateData?.engineRequest
-    ? sanitizeWalkupCalculateBody(payload.estimateData.engineRequest)
-    : null;
-  const inputs = payload?.estimateData?.inputs
-    ? stripDisallowedKeys({ ...payload.estimateData.inputs, notes: '', billByInvoice: false })
-    : undefined;
-  return {
-    ...(payload?.expectedEditVersion ? { expectedEditVersion: payload.expectedEditVersion } : {}),
-    ...(dryRun || payload?.dryRun ? { dryRun: true } : {}),
-    estimateData: {
-      ...(inputs ? { inputs } : {}),
-      engineRequest,
-    },
+export function sanitizeWalkupSavePayload(payload, opts = {}) {
+  const ed = payload?.estimateData || {};
+  const estimateData = {
+    engineRequest: ed.engineRequest ? sanitizeWalkupCalculateBody(ed.engineRequest) : null,
+  };
+  if (ed.inputs) {
+    estimateData.inputs = stripDisallowedKeys({ ...ed.inputs, notes: '', billByInvoice: false });
+  }
+  const out = {
+    estimateData,
     satelliteUrl: payload?.satelliteUrl || null,
     showOneTimeOption: Boolean(payload?.showOneTimeOption),
     offerTiers: Boolean(payload?.offerTiers),
     offerTiersDeclined: Boolean(payload?.offerTiersDeclined),
   };
+  if (payload?.expectedEditVersion) out.expectedEditVersion = payload.expectedEditVersion;
+  if (opts?.dryRun || payload?.dryRun) out.dryRun = true;
+  return out;
 }
 
 export function createEstimateTransport(walkupScope, officeOpenSend) {
   const intakeId = walkupScope?.intakeId || null;
-  if (!intakeId) {
-    return {
-      isWalkupScope: false,
-      pricingConfigPrefix: '/admin/pricing-config',
-      turfPreviewUrl: '/api/admin/estimator/turf-preview',
-      propertyLookupUrl: '/api/admin/estimator/property-lookup',
-      calculateEstimateUrl: '/api/admin/estimator/calculate-estimate',
-      editSourceUrl: (id) => `/api/admin/estimates/${id}/edit-source`,
-      saveUrl: (id) => (id ? `/api/admin/estimates/${id}` : '/api/admin/estimates'),
-      buildCalculateBody: (body) => body,
-      buildSaveBody: (payload, opts) => (opts?.dryRun ? { ...payload, dryRun: true } : payload),
-      openSend: officeOpenSend,
-    };
-  }
-  const prefix = `/api/tech/walkup-estimates/intakes/${encodeURIComponent(intakeId)}`;
+  const isWalkupScope = Boolean(intakeId);
+  const prefix = isWalkupScope ? `/api/tech/walkup-estimates/intakes/${encodeURIComponent(intakeId)}` : null;
   return {
-    isWalkupScope: true,
-    pricingConfigPrefix: '/tech/walkup-estimates/pricing-config',
-    turfPreviewUrl: `${prefix}/turf-preview`,
-    propertyLookupUrl: `${prefix}/property-lookup`,
-    calculateEstimateUrl: `${prefix}/calculate-estimate`,
-    editSourceUrl: (id) => `${prefix}/estimates/${id}/edit-source`,
-    saveUrl: (id) => (id ? `${prefix}/estimates/${id}` : `${prefix}/estimates`),
-    buildCalculateBody: sanitizeWalkupCalculateBody,
-    buildSaveBody: sanitizeWalkupSavePayload,
-    openSend: (id, opts) => walkupScope.openWalkupSend?.(id, opts) ?? Promise.resolve(null),
+    isWalkupScope,
+    pricingConfigPrefix: isWalkupScope ? '/tech/walkup-estimates/pricing-config' : '/admin/pricing-config',
+    turfPreviewUrl: isWalkupScope ? `${prefix}/turf-preview` : '/api/admin/estimator/turf-preview',
+    propertyLookupUrl: isWalkupScope ? `${prefix}/property-lookup` : '/api/admin/estimator/property-lookup',
+    calculateEstimateUrl: isWalkupScope ? `${prefix}/calculate-estimate` : '/api/admin/estimator/calculate-estimate',
+    editSourceUrl: (id) => (isWalkupScope ? `${prefix}/estimates/${id}/edit-source` : `/api/admin/estimates/${id}/edit-source`),
+    saveUrl: (id) => {
+      const base = isWalkupScope ? `${prefix}/estimates` : '/api/admin/estimates';
+      return id ? `${base}/${id}` : base;
+    },
+    buildCalculateBody: (body) => (isWalkupScope ? sanitizeWalkupCalculateBody(body) : body),
+    buildSaveBody: (payload, opts) => (
+      isWalkupScope
+        ? sanitizeWalkupSavePayload(payload, opts)
+        : (opts?.dryRun ? { ...payload, dryRun: true } : payload)
+    ),
+    openSend: (id, opts) => (
+      isWalkupScope
+        ? (walkupScope.openWalkupSend?.(id, opts) ?? Promise.resolve(null))
+        : officeOpenSend(id, opts)
+    ),
+    canAddressMatch: (alreadyLinked) => !isWalkupScope && !alreadyLinked,
+    canPreviewCustomer: (savedViewUrl) => !isWalkupScope || Boolean(savedViewUrl),
+    restoreSavedDraft: (seedForm) => !isWalkupScope && !seedForm,
+    isAdminOperator: (checkFn) => !isWalkupScope && Boolean(checkFn()),
+    pickOffice: (val, fallback = undefined) => (isWalkupScope ? fallback : val),
+    onAddressChange: (setFn, value) => { if (!isWalkupScope) setFn('address', value); },
+    backLabel: isWalkupScope ? '← Back to Today' : '← Back to Pipeline',
+    lookupGridClass: isWalkupScope ? 'grid grid-cols-1 gap-2 mb-2' : 'grid grid-cols-2 gap-2 mb-2',
   };
 }

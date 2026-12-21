@@ -33,20 +33,29 @@ async function postWalkupSend(intakeId, { channel, expectedEditVersion, idempote
   return data;
 }
 
+function failedSendReason(data, sms, email) {
+  if (sms?.error) return sms.error;
+  if (email?.error) return email.error;
+  if (data?.stoppedSms) {
+    return 'Customer previously opted out of SMS (STOP) and no email is on file. The office has been alerted.';
+  }
+  return 'Estimate was not sent. Ask the office to follow up.';
+}
+
+function partialChannelNote(sms, email) {
+  if (sms?.ok === false && email?.ok) return `Email sent. Text message was not sent: ${sms.error || 'blocked'}.`;
+  if (email?.ok === false && sms?.ok) return `Text message sent. Email was not sent: ${email.error || 'failed'}.`;
+  return 'Estimate sent.';
+}
+
 function summarizeWalkupSendOutcome(data) {
   const sms = data?.channels?.sms || null;
   const email = data?.channels?.email || null;
   if (data?.uncertain) {
-    return {
-      isError: true,
-      text: 'Delivery outcome is uncertain. Check delivery records or ask the office before sending again.',
-    };
+    return { isError: true, text: 'Delivery outcome is uncertain. Check delivery records or ask the office before sending again.' };
   }
   if (data?.sent !== true && data?.ok !== true) {
-    const reason = sms?.error || email?.error || (data?.stoppedSms
-      ? 'Customer previously opted out of SMS (STOP) and no email is on file. The office has been alerted.'
-      : 'Estimate was not sent. Ask the office to follow up.');
-    return { isError: true, text: reason };
+    return { isError: true, text: failedSendReason(data, sms, email) };
   }
   if (data?.fallbackEmailed) {
     return { isError: false, text: 'Customer previously opted out of SMS (STOP), so Waves emailed the estimate and alerted the office.' };
@@ -54,13 +63,12 @@ function summarizeWalkupSendOutcome(data) {
   if (data?.stoppedSms) {
     return { isError: false, text: 'Email sent. SMS was skipped because this customer previously opted out (STOP), and the office was alerted.' };
   }
-  if (sms?.ok === false && email?.ok) {
-    return { isError: false, text: `Email sent. Text message was not sent: ${sms.error || 'blocked'}.` };
-  }
-  if (email?.ok === false && sms?.ok) {
-    return { isError: false, text: `Text message sent. Email was not sent: ${email.error || 'failed'}.` };
-  }
-  return { isError: false, text: 'Estimate sent.' };
+  return { isError: false, text: partialChannelNote(sms, email) };
+}
+
+function shouldDropAttemptKeyOnError(err) {
+  const status = Number(err?.status || 0);
+  return status >= 400 && status < 500 && err?.code !== 'SEND_OUTCOME_UNCERTAIN';
 }
 
 function buildSendChoices(intake) {
@@ -155,25 +163,17 @@ function WalkupSendDialog({ open, intake, warning = '', expectedEditVersion = ''
     if (sending || warningBlocksSend) return;
     setSending(true);
     setError('');
-    if (!attemptKeysRef.current[channel]) attemptKeysRef.current[channel] = newSendAttemptKey();
+    const key = attemptKeysRef.current[channel] || newSendAttemptKey();
+    attemptKeysRef.current[channel] = key;
     try {
-      const data = await postWalkupSend(intake.intakeId, {
-        channel,
-        expectedEditVersion,
-        idempotencyKey: attemptKeysRef.current[channel],
-      });
+      const data = await postWalkupSend(intake.intakeId, { channel, expectedEditVersion, idempotencyKey: key });
       if (!data?.uncertain) delete attemptKeysRef.current[channel];
       const summary = summarizeWalkupSendOutcome(data);
-      if (summary.isError) {
-        setError(summary.text);
-      } else {
-        setOutcome(summary);
-      }
+      if (summary.isError) setError(summary.text);
+      else setOutcome(summary);
       onSent?.(data);
     } catch (err) {
-      if (err?.status >= 400 && err?.status < 500 && err?.code !== 'SEND_OUTCOME_UNCERTAIN') {
-        delete attemptKeysRef.current[channel];
-      }
+      if (shouldDropAttemptKeyOnError(err)) delete attemptKeysRef.current[channel];
       setError(err?.message || 'Could not send estimate.');
     } finally {
       setSending(false);
