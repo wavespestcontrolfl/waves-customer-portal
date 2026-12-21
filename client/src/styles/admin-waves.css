@@ -10,7 +10,8 @@ html.admin-app,
   --waves-gold-ink: #04395e;
 }
 .admin-shell-v2,
-html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *),
+html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-field, .tech-field *) {
   --surface-page: #f3f7fa;
   --surface-primary: #ffffff;
   --surface-hover: #edf5fb;
@@ -60,22 +61,22 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
 }
 
 /* Primary CTA buttons inside Waves Admin only */
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
   background-color: var(--waves-gold);
   border-color: var(--waves-gold-border);
   color: var(--waves-gold-ink);
   border-radius: 10px;
   font-weight: 600;
 }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
   background-color: var(--waves-gold-hover);
   border-color: var(--waves-gold-border);
 }
-:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) :is(button, a).ui-control.ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
   background-color: var(--waves-gold-active);
 }
 @media (max-width: 767px) {
-  .admin-shell-v2 .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) { min-height: max(44px, var(--ui-control-height, 44px)); }
+  :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]) .ui-btn-primary:not(.tech-field, .tech-field *, [aria-current], [aria-pressed], [aria-expanded], [role="tab"]) { min-height: max(44px, var(--ui-control-height, 44px)); }
 }
 
 /* Phone top bar & bottom 5-tab bar */
@@ -325,7 +326,8 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
 
 @media not print {
   html.admin-app[data-admin-theme="dark"] .admin-shell-v2,
-  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
+  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *),
+  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) [data-focused-box-mic="true"]:not(.tech-field, .tech-field *) {
     --surface-page: #111315;
     --surface-primary: #181b1f;
     --surface-hover: #22262c;
@@ -382,15 +384,15 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .
     color: var(--waves-ocean);
   }
   /* Outrank the generic dark zinc utilities even on a hovered disabled button. */
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
+  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) :is(.admin-shell-v2, .ui-dialog, [data-focused-box-mic="true"]) :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]) {
     background-color: var(--waves-gold);
     border-color: var(--waves-gold-border);
     color: var(--waves-gold-ink);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
+  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) :is(.admin-shell-v2, .ui-dialog, [data-focused-box-mic="true"]) :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):hover:not(:disabled) {
     background-color: var(--waves-gold-hover);
   }
-  html.admin-app[data-admin-theme="dark"] .admin-shell-v2 :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
+  html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) :is(.admin-shell-v2, .ui-dialog, [data-focused-box-mic="true"]) :is(button, a).ui-btn-primary:not(.tech-field, .tech-field *):not([aria-current], [aria-pressed], [aria-expanded], [role="tab"]):active:not(:disabled) {
     background-color: var(--waves-gold-active);
   }
   /* Choices, view switches and menu triggers keep their quiet look: the zinc utilities drew them white, and a picked one dark on dark. */

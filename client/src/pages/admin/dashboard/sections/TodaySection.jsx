@@ -9,6 +9,7 @@ import WorkdayOverview from "../WorkdayOverview";
 import BuyerViewRow from "../BuyerViewRow";
 import OpsScoreboardCard from "../OpsScoreboardCard";
 import WeeklyBiCard from "../WeeklyBiCard";
+import PaidCallbacksCard from "../PaidCallbacksCard";
 import AdvisorPrioritiesCard from "../AdvisorPrioritiesCard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import Verdict from "../Verdict";
@@ -180,6 +181,10 @@ export default function TodaySection({
 }) {
   return (
     <DashboardSection id="today" title="Today">
+      <PaidCallbacksCard
+        items={weeklyBi?.advisorPriorities?.paidCallbacks}
+        error={errors.weeklyBi || (weeklyBi != null && !weeklyBi.advisorPriorities)}
+        pending={pending.weeklyBi} onRetry={onRetry} />
       <AlertsHandoffCard
         alerts={alerts}
         alertFailures={alertFailures}

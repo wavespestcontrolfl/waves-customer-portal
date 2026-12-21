@@ -19,7 +19,8 @@ describe("DictationButton live words bubble", () => {
     const bubble = screen.getByTestId("dictation-live-words");
     expect(bubble).toHaveTextContent("Treated the lanai for ghost ants");
     expect(bubble).toHaveAttribute("aria-live", "off");
-    expect(bubble.className).toMatch(/text-zinc-600/);
+    expect(bubble.className).toMatch(/text-ink-secondary/);
+    expect(bubble.className).toContain("waves-dictation-card");
     expect(screen.getByRole("button", { name: "Stop dictation" })).toBeInTheDocument();
   });
 
@@ -27,7 +28,7 @@ describe("DictationButton live words bubble", () => {
     hookState = { ...base, liveText: `${"older words ".repeat(40)}newest words here` };
     render(<DictationButton onAppend={vi.fn()} />);
     const bubble = screen.getByTestId("dictation-live-words");
-    expect(bubble).toHaveStyle({ fontSize: "14px", overflow: "hidden", height: "48px" });
+    expect(bubble).toHaveStyle({ fontSize: "14px", overflow: "hidden", height: "52px" });
     expect(bubble.textContent.length).toBeLessThanOrEqual(162);
     expect(bubble.textContent.endsWith("newest words here")).toBe(true);
     expect(bubble.textContent.startsWith("…")).toBe(true);

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "../ui";
@@ -301,27 +302,32 @@ export function MoneyWarningBanner({ money, busy, onDismiss, onApply, testId = "
   if (!changes.length && !ambiguous.length) return null;
   return (
     <div
-      className="mt-2 px-3 py-2 bg-amber-50 border border-amber-300 rounded-sm text-ui-label text-amber-950"
+      className="waves-dictation-warn mt-2 px-3.5 py-2.5 text-ui-body"
       data-testid={testId}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">{heading}</span>
-        <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer text-12 underline text-amber-900" disabled={busy} onClick={onDismiss}>
+        <span className="font-semibold">{heading}</span>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>
           Dismiss
-        </button>
+        </Button>
       </div>
       {changes.map((c, idx) => (
-        <div key={`chg-${idx}`} className="mt-1 flex items-center justify-between gap-2">
+        <div key={`chg-${idx}`} className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <span>
-            Heard &ldquo;{c.from}&rdquo; &rarr; <strong>{c.to}</strong>
+            Heard &ldquo;{c.from}&rdquo; &rarr; <strong className="u-nums">{c.to}</strong>
           </span>
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => onApply(c)}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onApply(c)}
+            className="waves-dictation-choice u-nums inline-flex min-h-[44px] sm:min-h-[34px] items-center justify-center px-3 py-1 text-ui-body disabled:opacity-50"
+          >
             Use {c.to}
-          </Button>
+          </button>
         </div>
       ))}
       {ambiguous.map((a, idx) => (
-        <div key={`amb-${idx}`} className="mt-1">
+        <div key={`amb-${idx}`} className="mt-2">
           Heard &ldquo;{a.heard}&rdquo; — confirm whether you meant {a.candidates.join(" or ")}.
         </div>
       ))}
@@ -332,11 +338,11 @@ export function MoneyWarningBanner({ money, busy, onDismiss, onApply, testId = "
 export function SuggestionChips({ suggestions, busy, onApply, onDismiss, testId = "dictation-suggestion-chips" }) {
   if (!Array.isArray(suggestions) || !suggestions.length) return null;
   return (
-    <div className="mt-2 flex flex-col gap-1.5" data-testid={testId}>
+    <div className="mt-2 flex flex-col gap-2" data-testid={testId}>
       {suggestions.map((item) => (
         <div
           key={item.found}
-          className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-sm text-12 text-zinc-800"
+          className="waves-dictation-card flex flex-wrap items-center gap-2 px-3.5 py-2.5 text-ui-body"
         >
           <span className="text-ink-secondary">Fix &ldquo;{item.found}&rdquo;:</span>
           {item.options.map((opt) => (
@@ -345,19 +351,21 @@ export function SuggestionChips({ suggestions, busy, onApply, onDismiss, testId 
               type="button"
               disabled={busy}
               onClick={() => onApply(item, opt)}
-              className="px-2 py-0.5 rounded-sm bg-white border border-zinc-300 font-medium text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
+              className="waves-dictation-choice inline-flex min-h-[44px] sm:min-h-[34px] items-center justify-center px-3 py-1 text-ui-body disabled:opacity-50"
             >
               {opt}
             </button>
           ))}
-          <button
+          <Button
             type="button"
+            size="sm"
+            variant="ghost"
             disabled={busy}
             onClick={() => onDismiss(item.found)}
-            className="ml-auto appearance-none border-0 bg-transparent p-0 cursor-pointer text-12 underline text-ink-tertiary hover:text-zinc-900 disabled:opacity-50"
+            className="ml-auto"
           >
             Keep
-          </button>
+          </Button>
         </div>
       ))}
     </div>
@@ -392,7 +400,7 @@ export function SmsMicButton({ dictation, listening, disabled, onClick }) {
       aria-label={label}
       title={label}
       aria-pressed={listening}
-      className={`sms-writing-tool ui-mic u-focus-ring${listening || starting ? " animate-pulse" : ""}`}
+      className="sms-writing-tool ui-mic u-focus-ring"
     >
       {busyIcon ? <Loader2 size={20} strokeWidth={2.2} className="animate-spin" /> : <MicGlyph />}
     </button>
@@ -412,7 +420,7 @@ function SmsLivePreviewBar({ dictation }) {
   return (
     <>
       {bar && (
-        <div className="mt-2 flex items-center gap-2" data-testid={bar.testId}>
+        <div className="mt-2 flex flex-wrap items-center gap-2.5" data-testid={bar.testId}>
           <DictationStatusPill
             starting={state === "starting"}
             recording={state === "recording"}
@@ -420,7 +428,7 @@ function SmsLivePreviewBar({ dictation }) {
             audioLevel={dictation.audioLevel}
             onCancel={dictation.abandon}
           />
-          <span className="text-12 text-ink-secondary">{bar.text}</span>
+          <span className="text-ui-body text-ink-secondary">{bar.text}</span>
         </div>
       )}
       {liveText && (
@@ -442,18 +450,18 @@ export function DictationRetryBar({ failedClip, busy, onRetry, onDiscard, testId
       role="status"
       data-testid={testId}
       data-focused-box-mic="true"
-      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-amber-300 bg-amber-50 px-3 py-2 text-12 text-amber-950"
+      className="waves-dictation-warn mt-2 flex flex-col gap-2 px-3.5 py-2.5 text-ui-body sm:flex-row sm:items-center sm:justify-between"
     >
       <span>{text}</span>
-      <div className="flex items-center gap-2">
+      <div className={failedClip.retryable ? "grid grid-cols-2 gap-2 sm:flex sm:items-center" : "flex items-center justify-end"}>
         {failedClip.retryable && (
-          <Button size="sm" variant="secondary" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onRetry}>
+          <Button type="button" size="sm" variant="primary" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onRetry}>
             Try again
           </Button>
         )}
-        <button type="button" className="appearance-none border-0 bg-transparent py-1 px-1 cursor-pointer underline text-amber-900 disabled:opacity-50" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
           {closeLabel}
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -465,16 +473,16 @@ export function PendingInsertBar({ label = "Draft changed while transcribing", b
       role="status"
       data-testid={testId}
       data-focused-box-mic="true"
-      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-zinc-300 bg-zinc-50 px-3 py-2 text-12 text-zinc-900"
+      className="waves-dictation-card mt-2 flex flex-col gap-2 px-3.5 py-2.5 text-ui-body sm:flex-row sm:items-center sm:justify-between"
     >
       <span>{label}</span>
-      <div className="flex items-center gap-2">
-        <Button size="sm" variant="secondary" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onInsert}>
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+        <Button type="button" size="sm" variant="primary" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onInsert}>
           Insert recording
         </Button>
-        <button type="button" className="appearance-none border-0 bg-transparent py-1 px-1 cursor-pointer underline text-ink-secondary disabled:opacity-50" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
           Discard
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -483,16 +491,15 @@ export function PendingInsertBar({ label = "Draft changed while transcribing", b
 function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo }) {
   if (!undo) return null;
   const locked = busy || tidying;
-  const linkCls = "appearance-none border-0 bg-transparent py-1 px-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50";
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-3 text-12 text-ink-secondary" data-testid="dictation-undo-bar">
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-body" data-testid="dictation-undo-bar">
       {showTidy && (
-        <button type="button" data-testid="dictation-tidy-btn" className="rounded-sm border border-zinc-300 bg-white px-2.5 py-1 text-12 font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50" disabled={locked} onClick={onTidy}>
+        <Button type="button" size="sm" variant="primary" data-testid="dictation-tidy-btn" loading={tidying || undefined} disabled={locked} onClick={onTidy}>
           {tidying ? "Tidying…" : "Tidy"}
-        </button>
+        </Button>
       )}
-      {undo.rawBody && <button type="button" className={linkCls} disabled={locked} onClick={onUseRaw}>Use raw text</button>}
-      <button type="button" className={linkCls} disabled={locked} onClick={onUndo}>Undo dictation</button>
+      {undo.rawBody && <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={onUseRaw}>Use raw text</Button>}
+      <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={onUndo}>Undo dictation</Button>
     </div>
   );
 }

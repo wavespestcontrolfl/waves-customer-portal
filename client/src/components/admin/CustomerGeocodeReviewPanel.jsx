@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, MapPin } from "lucide-react";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { adminFetch } from "../../utils/admin-fetch";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { Badge, Button, Card, CardBody, UiSurface, cn, useConfirmDialog } from "../ui";
@@ -75,8 +76,8 @@ function approveDiscard() {
 // guard in Customer360ProfileV2 (tab switches, All customers, customer
 // switching, closing the profile) — so the wording never drifts between them.
 export const DISCARD_DRAFT_MESSAGE = "This will discard the unsaved address review draft. Continue?";
-export function confirmDiscardDraft() {
-  const confirmed = window.confirm(DISCARD_DRAFT_MESSAGE);
+export async function confirmDiscardDraft(ask) {
+  const confirmed = await ask(DISCARD_DRAFT_MESSAGE, { confirmLabel: "Discard draft" });
   if (confirmed) approveDiscard();
   return confirmed;
 }
@@ -122,16 +123,18 @@ function ReviewEvidence({ review }) {
 
 function ReviewSummary({ record, draftActive, onSelectCustomer }) {
   const { status, label, help } = reviewStatus(record.review);
+  const { ask, dialog } = useAdminDialogs(draftActive);
   return (
     <>
+      {dialog}
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           {onSelectCustomer ? (
             <button
               type="button"
               className="p-0 border-0 bg-transparent text-left text-14 font-medium text-zinc-900 hover:underline cursor-pointer u-focus-ring"
-              onClick={() => {
-                if (draftActive && !confirmDiscardDraft()) return;
+              onClick={async () => {
+                if (draftActive && !(await confirmDiscardDraft(ask))) return;
                 onSelectCustomer(record.customer.id);
               }}
             >
@@ -615,7 +618,7 @@ function ReviewContents({ customerId, onSelectCustomer, model }) {
           key={record.customer.id}
           record={record}
           active={activeId === record.customer.id}
-          draftActive={Boolean(activeId)}
+          draftActive={activeId}
           actionsDisabled={Boolean(savingId) || Boolean(conflictId === record.customer.id) || Boolean(activeId && activeId !== record.customer.id)}
           saving={savingId === record.customer.id}
           error={activeId === record.customer.id ? error : ""}

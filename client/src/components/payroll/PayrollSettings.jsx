@@ -19,6 +19,7 @@ import PrintSlotsPanel from './PrintSlotsPanel';
 import ProductionSharePanel from './ProductionSharePanel';
 import { RateStepsButton } from './RateSteps';
 import { SimpleIraButton, SimpleSummary } from './SimpleIra';
+import './payroll-records.css';
 
 // Staff page, Payroll tab (owner 2026-10-25, basic payroll layer 1b-2a). An admin
 // types the W-4 elections from the signed PAPER form and records how each W-2
@@ -291,7 +292,7 @@ function WeekMinimumCell({ technician, onSaved }) {
       aria-label={`Minimum paid hours a week for ${technician.name}`} className="w-24" inputMode="decimal"
       autoComplete="off" placeholder="None" value={value} onChange={event => setValue(event.target.value)}
     />
-    {showLastDay && <label className="flex items-center gap-1 text-ui-caption text-ink-secondary">
+    {showLastDay && <label className="flex flex-wrap items-center gap-1 text-ui-caption text-ink-secondary">
       Last day
       <Input
         type="date" aria-label={`Last day for ${technician.name}`} className="w-40"
@@ -493,29 +494,24 @@ export default function PayrollSettings() {
   // Present only when the server has GATE_PAYROLL_MERCURY_STATUS on.
   const showMercury = hasField(technicians, 'mercuryRecipientId');
 
-  return <UiSurface density="touch" className="grid gap-4">
-    <header>
-      <h1 className="m-0 text-22 font-medium tracking-tight text-zinc-900">Payroll</h1>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">W-4 elections and pay method for W-2 employees. The paper W-4 is the legal record. This page keeps the numbers typed from it.</p>
-    </header>
+  return <UiSurface density="touch" className="grid grid-cols-[minmax(0,1fr)] gap-4">
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
     {!technicians && !error && <p role="status">Loading payroll settings…</p>}
     {technicians && technicians.length === 0 && <p>No W-2 employees yet.</p>}
-    {technicians && technicians.length > 0 && <Card>
-      <Table aria-label="W-2 employees">
+    {technicians && technicians.length > 0 && <Card className="overflow-hidden">
+      <Table aria-label="W-2 employees" layout="records" containerClassName="payroll-employee-records">
         <THead><TR>
           <TH>Employee</TH><TH>Pay rate</TH><TH>Pay method</TH><TH>Current W-4</TH><TH>SIMPLE IRA</TH>
-          {showAllowance && <TH>Paid time off hours per year</TH>}
-          {showAllowance && <TH>Minimum paid hours a week</TH>}
+          {showAllowance && <><TH>Paid time off hours per year</TH><TH>Minimum paid hours a week</TH></>}
           {showCoverage && <TH>Federal overtime law covers</TH>}
           {showFamily && <TH>Family employee</TH>}
           {showMercury && <TH>Mercury recipient id</TH>}
-          <TH><span className="sr-only">Actions</span></TH>
+          <TH aria-label="Actions" />
         </TR></THead>
         <TBody>
           {technicians.map(tech => <TR key={tech.id}>
-            <TD>
+            <TD className="font-medium">
               {tech.name}
               {tech.employmentStatus === 'prospective' && <span className="block text-ui-caption text-ink-secondary">Not started</span>}
               {/* Listed while a minimum paid week is set, so it can be cleared after the last week is paid. */}
@@ -527,18 +523,19 @@ export default function PayrollSettings() {
                   </span>
                 )}
             </TD>
-            <TD nums>{tech.payRate != null ? `${dollars(tech.payRate)}/hr` : 'Not set'}</TD>
-            <TD>{payMethodLabel(tech)}</TD>
-            <TD><W4Summary w4={tech.currentW4} /></TD>
-            <TD><SimpleSummary election={tech.currentSimple} /></TD>
+            <TD nums data-label="Pay rate">{tech.payRate != null ? `${dollars(tech.payRate)}/hr` : 'Not set'}</TD>
+            <TD data-label="Pay method">{payMethodLabel(tech)}</TD>
+            <TD data-label="Current W-4"><W4Summary w4={tech.currentW4} /></TD>
+            <TD data-label="SIMPLE IRA"><SimpleSummary election={tech.currentSimple} /></TD>
             {/* A person who is not W-2 now is listed only to clear a minimum: no W-2 setting or action on the row. */}
-            {showAllowance && <TD>{!tech.notW2 && <AllowanceCell key={`${tech.id}:${tech.ptoHoursPerYear}`} technician={tech} onSaved={saved} />}</TD>}
-            {showAllowance && <TD><WeekMinimumCell key={`${tech.id}:${tech.paidWeekMinimumHours}:${tech.paidWeekMinimumLastDay}`} technician={tech} onSaved={saved} /></TD>}
-            {showCoverage && <TD>{!tech.notW2 && <CoverageCell key={`${tech.id}:${tech.flsaOvertimeCovered}`} technician={tech} onSaved={saved} />}</TD>}
-            {showFamily && <TD>{!tech.notW2 && <FamilyCell key={`${tech.id}:${JSON.stringify(tech.familyEmployment)}`} technician={tech} onSaved={saved} />}</TD>}
-            {showMercury && <TD>{!tech.notW2 && <MercuryRecipientCell key={`${tech.id}:${tech.mercuryRecipientId}`} technician={tech} onSaved={saved} />}</TD>}
+            {showAllowance && <TD data-label="Paid time off hours per year">{!tech.notW2 && <AllowanceCell key={`${tech.id}:${tech.ptoHoursPerYear}`} technician={tech} onSaved={saved} />}</TD>}
+            {showAllowance && <TD data-label="Minimum paid hours a week"><WeekMinimumCell key={`${tech.id}:${tech.paidWeekMinimumHours}:${tech.paidWeekMinimumLastDay}`} technician={tech} onSaved={saved} /></TD>}
+            {showCoverage && <TD data-label="Federal overtime law covers">{!tech.notW2 && <CoverageCell key={`${tech.id}:${tech.flsaOvertimeCovered}`} technician={tech} onSaved={saved} />}</TD>}
+            {showFamily && <TD data-label="Family employee">{!tech.notW2 && <FamilyCell key={`${tech.id}:${JSON.stringify(tech.familyEmployment)}`} technician={tech} onSaved={saved} />}</TD>}
+            {showMercury && <TD data-label="Mercury recipient id">{!tech.notW2 && <MercuryRecipientCell key={`${tech.id}:${tech.mercuryRecipientId}`} technician={tech} onSaved={saved} />}</TD>}
             <TD>
-              {!tech.notW2 && <div className="flex flex-wrap gap-2">
+              {/* Three or more buttons stay on one row and swipe sideways only when the row is too narrow for them. */}
+              {!tech.notW2 && <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
                 <Button onClick={() => setDialog({ kind: 'w4', tech })}>Enter W-4</Button>
                 <Button onClick={() => setDialog({ kind: 'history', tech })}>History</Button>
                 <SimpleIraButton call={call} technician={tech} onSaved={saved} />

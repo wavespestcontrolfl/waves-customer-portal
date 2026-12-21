@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import React, { useCallback, useRef, useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import SmsDictationAssist, { replaceSuggestionWord, useSmsComposerDictation } from './SmsDictationAssist';
+import SmsDictationAssist, { replaceSuggestionWord, SmsMicButton, useSmsComposerDictation } from './SmsDictationAssist';
 import useSmsDraft from '../../hooks/useSmsDraft';
 
 let lastTranscriptCallback = null;
@@ -458,5 +458,53 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
       clips: 1,
       editDistance: 1,
     });
+  });
+
+  test('clicking any SMS dictation assist or mic button inside a form never triggers accidental form submit', () => {
+    const onSubmit = vi.fn((e) => e.preventDefault());
+    const dict = {
+      dictation: {
+        starting: false,
+        recording: true,
+        uploading: false,
+        elapsedSeconds: 4,
+        audioLevel: 0.5,
+        liveText: '',
+        tidyAvailable: true,
+        failedClip: { message: 'The words did not come back.', retryable: true, kind: 'error' },
+        retryFailedClip: vi.fn(),
+        discardFailedClip: vi.fn(),
+        abandon: vi.fn(),
+      },
+      undo: { prevBody: 'Hi', afterBody: 'Hi um sixty dollars', rawBody: 'Hi um sixty dollars', tidied: false },
+      tidying: false,
+      pendingInsert: { text: 'Later clip' },
+      money: { changes: [{ from: 'sixty dollars', to: '$60' }], ambiguous: [] },
+      suggestions: [{ found: 'Toma', options: ['Thomas'] }],
+      dismissMoney: vi.fn(),
+      applyMoneyChange: vi.fn(),
+      applySuggestion: vi.fn(),
+      dismissSuggestion: vi.fn(),
+      tidyLast: vi.fn(),
+      applyPendingInsert: vi.fn(),
+      discardPendingInsert: vi.fn(),
+      useRaw: vi.fn(),
+      undoLast: vi.fn(),
+    };
+
+    const { container } = render(
+      <form onSubmit={onSubmit}>
+        <SmsMicButton dictation={dict.dictation} listening={false} disabled={false} onClick={vi.fn()} />
+        <SmsDictationAssist dict={dict} />
+      </form>,
+    );
+
+    const buttons = Array.from(container.querySelectorAll('button'));
+    expect(buttons.length).toBeGreaterThanOrEqual(11);
+    for (const btn of buttons) {
+      expect(btn.getAttribute('type')).toBe('button');
+      fireEvent.click(btn);
+    }
+    expect(onSubmit).not.toHaveBeenCalled();
   });
 });
