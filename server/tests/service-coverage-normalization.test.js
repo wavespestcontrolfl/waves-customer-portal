@@ -1,6 +1,8 @@
 const {
   DEFAULT_SERVICE_COVERAGE_CONFIG,
+  mergeServiceCoverageConfig,
   normalizeCoverageStatus,
+  normalizeServiceCoverageLine,
   normalizeServiceCoverage,
 } = require('../services/service-report/service-coverage');
 
@@ -11,7 +13,7 @@ describe('service coverage normalization', () => {
       serviceLine: 'pest',
       serviceType: 'Quarterly Pest Control Service',
       serviceDate: '2026-05-17',
-      propertyAddress: '12312 Cedar Pass Trl, Parrish, FL 34219',
+      propertyAddress: '742 Sample Palm Way, Bradenton, FL 34202',
       serviceAreas: ['Perimeter', 'Entry Points'],
       serviceLocations: [],
       zones: [],
@@ -195,6 +197,80 @@ describe('service coverage normalization', () => {
       }, DEFAULT_SERVICE_COVERAGE_CONFIG);
       expect(coverage.items[0].customerDescription).toBe('Station checked.');
       expect(coverage.items[1].customerDescription).toBe('Inspection completed.');
+    });
+  });
+
+  describe('service-line whole-word matching (#16)', () => {
+    test.each([
+      ['Lawn Aeration', 'lawn'],
+      ['Integrated Pest Management', 'pest'],
+      ['Fire Ant Treatment', 'pest'],
+      ['fire_ant_treatment', 'pest'],
+      ['Rat Trapping', 'rodent'],
+      ['Rats in Attic', 'rodent'],
+      ['Aeration', 'other'],
+      ['Plant Health Care', 'other'],
+    ])('classifies "%s" as %s', (serviceType, expected) => {
+      expect(normalizeServiceCoverageLine(serviceType)).toBe(expected);
+    });
+  });
+
+  describe('map privacy, precision normalization, and internal tech notes (#3)', () => {
+    test('legacy approximate precision reads as exact and unknown values fail closed to hidden', () => {
+      expect(mergeServiceCoverageConfig({ mapPrecisionMode: 'approximate' }).mapPrecisionMode).toBe('exact');
+      expect(mergeServiceCoverageConfig({ mapPrecisionMode: 'exact' }).mapPrecisionMode).toBe('exact');
+      expect(mergeServiceCoverageConfig({ mapPrecisionMode: 'hidden' }).mapPrecisionMode).toBe('hidden');
+      expect(mergeServiceCoverageConfig({ mapPrecisionMode: 'bogus_value' }).mapPrecisionMode).toBe('hidden');
+      expect(mergeServiceCoverageConfig({ showTechnicianNotesToCustomer: true }).showTechnicianNotesToCustomer).toBe(false);
+    });
+
+    test.each([
+      ['showMap false', { showMap: false, mapPrecisionMode: 'exact' }],
+      ['mapPrecisionMode hidden', { showMap: true, mapPrecisionMode: 'hidden' }],
+    ])('strips all coordinates and geometry when %s, and never leaks technician notes', (_label, cfg) => {
+      const secretNote = 'INTERNAL_GATE_CODE_998877';
+      const report = {
+        serviceRecordId: 'service-priv',
+        serviceLine: 'pest',
+        serviceType: 'Quarterly Pest Control',
+        mapCenter: { lat: 27.5123, lng: -82.4321 },
+        mapZoom: 19,
+        serviceLocations: [
+          {
+            id: 'loc-1',
+            zoneId: 'zone-1',
+            name: 'Perimeter',
+            status: 'completed',
+            technicianNote: secretNote,
+            showTechnicianNoteToCustomer: true,
+            marker: { lat: 27.5123, lng: -82.4321 },
+            geometry: { type: 'Point', coordinates: [-82.4321, 27.5123] },
+            imageGeometry: { type: 'Point', coordinates: [0.5, 0.5] },
+          },
+        ],
+      };
+
+      const built = normalizeServiceCoverage(report, cfg);
+      expect(built.map).toEqual({ available: false, center: null, zoom: null, markers: [], polygons: [], lines: [] });
+      for (const item of [...built.items, ...built.groups.flatMap((g) => g.items)]) {
+        expect(item.marker).toBeNull();
+        expect(item.geometry).toBeNull();
+        expect(item.imageGeometry).toBeNull();
+        expect(item.polygon).toBeNull();
+        expect(item.line).toBeNull();
+        expect(item.technicianNote).toBeNull();
+        expect(item.showTechnicianNoteToCustomer).toBe(false);
+      }
+      const serialized = JSON.stringify(built);
+      expect(serialized).not.toContain('27.5123');
+      expect(serialized).not.toContain('-82.4321');
+      expect(serialized).not.toContain(secretNote);
+
+      // Passthrough pre-built serviceCoverage branch is sanitized the same way.
+      const passthrough = normalizeServiceCoverage({ serviceCoverage: normalizeServiceCoverage(report, DEFAULT_SERVICE_COVERAGE_CONFIG) }, cfg);
+      expect(passthrough.map).toEqual({ available: false, center: null, zoom: null, markers: [], polygons: [], lines: [] });
+      expect(JSON.stringify(passthrough)).not.toContain('27.5123');
+      expect(JSON.stringify(passthrough)).not.toContain(secretNote);
     });
   });
 });

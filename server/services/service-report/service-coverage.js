@@ -111,8 +111,20 @@ function mergeObject(defaultValue = {}, overrideValue = {}) {
   return merged;
 }
 
+function normalizeMapPrecisionMode(mode) {
+  if (mode === undefined || mode === null || mode === '') return 'exact';
+  // Legacy 'approximate' was a dead option and reads as 'exact' (owner 2026-12-21).
+  // Any other unrecognized value fails closed to 'hidden'.
+  if (mode === 'exact' || mode === 'approximate') return 'exact';
+  return 'hidden';
+}
+
 function mergeServiceCoverageConfig(config = {}) {
-  return mergeObject(DEFAULT_SERVICE_COVERAGE_CONFIG, parseJsonObject(config));
+  const merged = mergeObject(DEFAULT_SERVICE_COVERAGE_CONFIG, parseJsonObject(config));
+  merged.mapPrecisionMode = normalizeMapPrecisionMode(merged.mapPrecisionMode);
+  // Owner ruling 2026-07-16: technician notes are strictly internal.
+  merged.showTechnicianNotesToCustomer = false;
+  return merged;
 }
 
 async function loadServiceCoverageConfig(knex) {
@@ -131,16 +143,19 @@ function normalizeText(value) {
     .replace(/\s+/g, ' ');
 }
 
+const WHOLE_WORD_RAT_RE = /(?<![a-z])rats?(?![a-z])/;
+const WHOLE_WORD_ANT_RE = /(?<![a-z])ants?(?![a-z])/;
+
 function normalizeServiceCoverageLine(...values) {
   const raw = values.map((value) => normalizeText(value)).filter(Boolean).join(' ');
   if (!raw) return 'other';
   if (raw.includes('tree') || raw.includes('shrub') || raw.includes('palm') || raw.includes('ornamental')) return 'tree_shrub';
   if (raw.includes('termite')) return 'termite';
   if (raw.includes('mosquito')) return 'mosquito';
-  if (raw.includes('rodent') || raw.includes('rat') || raw.includes('mouse') || raw.includes('mice')) return 'rodent';
+  if (raw.includes('rodent') || WHOLE_WORD_RAT_RE.test(raw) || raw.includes('mouse') || raw.includes('mice')) return 'rodent';
   if (raw.includes('lawn') || raw.includes('turf') || raw.includes('weed') || raw.includes('fertil')) return 'lawn';
   if (raw.includes('commercial')) return 'commercial';
-  if (raw.includes('pest') || raw.includes('roach') || raw.includes('ant') || raw.includes('spider')) return 'pest';
+  if (raw.includes('pest') || raw.includes('roach') || WHOLE_WORD_ANT_RE.test(raw) || raw.includes('spider')) return 'pest';
   return 'other';
 }
 
@@ -330,8 +345,8 @@ function buildCoverageItem({ location = {}, index, zonesById, fallbackArea, repo
     inaccessibleReason: location.inaccessibleReason || location.inaccessible_reason || location.skippedReason || location.skipped_reason || null,
     needsFollowUp: normalizedStatus === 'needs_follow_up' || Boolean(location.needsFollowUp || location.needs_follow_up),
     followUpReason: location.followUpReason || location.follow_up_reason || null,
-    technicianNote: location.technicianNote || location.technician_note || null,
-    showTechnicianNoteToCustomer: config.showTechnicianNotesToCustomer === true && Boolean(location.showTechnicianNoteToCustomer || location.show_technician_note_to_customer),
+    technicianNote: null,
+    showTechnicianNoteToCustomer: false,
     geometryId: location.geometryId || location.geometry_id || zoneId || null,
     zoneId,
     marker,
@@ -389,6 +404,64 @@ function statusLegend(items = [], config) {
     }));
 }
 
+// Allowlist projection when the map is hidden (showMap off or mapPrecisionMode
+// 'hidden'): guarantees zero coordinates, markers, or geometry leak in any
+// customer payload item regardless of how coverage was built.
+function stripItemCoordinates(item) {
+  return {
+    id: item.id,
+    serviceReportId: item.serviceReportId,
+    serviceLine: item.serviceLine,
+    markerLabel: item.markerLabel,
+    areaName: item.areaName,
+    customerDescription: item.customerDescription,
+    internalDescription: item.internalDescription,
+    status: item.status,
+    customerStatusLabel: item.customerStatusLabel,
+    statusLabel: item.statusLabel,
+    actionTypes: item.actionTypes,
+    inaccessibleReason: item.inaccessibleReason,
+    needsFollowUp: item.needsFollowUp,
+    followUpReason: item.followUpReason,
+    technicianNote: null,
+    showTechnicianNoteToCustomer: false,
+    geometryId: null,
+    zoneId: null,
+    marker: null,
+    geometry: null,
+    imageGeometry: null,
+    polygon: null,
+    line: null,
+    sortOrder: item.sortOrder,
+    isVisibleToCustomer: item.isVisibleToCustomer,
+  };
+}
+
+function sanitizeCoverageForCustomer(coverage, config) {
+  if (!coverage || coverage.enabled === false) return coverage;
+  const mapHidden = config.showMap === false || config.mapPrecisionMode === 'hidden';
+  const cleanItem = (item) => (mapHidden ? stripItemCoordinates(item) : { ...item, technicianNote: null, showTechnicianNoteToCustomer: false });
+  const items = Array.isArray(coverage.items) ? coverage.items.map(cleanItem) : [];
+  const groups = Array.isArray(coverage.groups)
+    ? coverage.groups.map((g) => ({ ...g, items: Array.isArray(g.items) ? g.items.map(cleanItem) : [] }))
+    : [];
+  return {
+    ...coverage,
+    address: config.showAddress === false ? '' : (coverage.address || ''),
+    serviceDate: config.showServiceDate === false ? '' : (coverage.serviceDate || ''),
+    map: mapHidden
+      ? { available: false, center: null, zoom: null, markers: [], polygons: [], lines: [] }
+      : coverage.map,
+    items,
+    groups,
+    settings: {
+      ...(coverage.settings || {}),
+      showMap: !mapHidden,
+      mapPrecisionMode: config.mapPrecisionMode,
+    },
+  };
+}
+
 function normalizeServiceCoverage(report = {}, configOverride = {}) {
   const config = mergeServiceCoverageConfig(configOverride);
   if (!config.enabled || !config.showOnCustomerReports) {
@@ -396,12 +469,12 @@ function normalizeServiceCoverage(report = {}, configOverride = {}) {
   }
 
   if (report.serviceCoverage && report.serviceCoverage.enabled !== false) {
-    return {
+    return sanitizeCoverageForCustomer({
       ...report.serviceCoverage,
       title: report.serviceCoverage.title || config.defaultTitle,
       intro: report.serviceCoverage.intro || report.serviceCoverage.introText || config.introByServiceLine.default,
       disclaimer: report.serviceCoverage.disclaimer || config.disclaimerText,
-    };
+    }, config);
   }
 
   const serviceLine = normalizeServiceCoverageLine(report.serviceLine, report.serviceType, report.serviceDisplayName);
@@ -451,7 +524,7 @@ function normalizeServiceCoverage(report = {}, configOverride = {}) {
     return map;
   }, new Map());
 
-  return {
+  return sanitizeCoverageForCustomer({
     enabled: true,
     serviceReportId: String(report.serviceReportId || report.serviceRecordId || report.id || ''),
     serviceLine,
@@ -502,7 +575,7 @@ function normalizeServiceCoverage(report = {}, configOverride = {}) {
       mobileLayout: config.mobileLayout || 'summary_map_list',
       mapPrecisionMode: config.mapPrecisionMode || 'exact',
     },
-  };
+  }, config);
 }
 
 module.exports = {

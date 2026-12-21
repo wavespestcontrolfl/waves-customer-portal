@@ -220,6 +220,28 @@ five-component blend. Customer-visible pressure numbers no longer floor at
 0.3 — a rating of 0 reads 0.0. Auth, gates, headers and the rating POST are
 unchanged.
 
+Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
+- **Pest Pressure manual overrides (`/api/reports/:token/data` + PDF):** when a
+  stored `pest_pressure_scores` row has `is_overridden = true`, `pestPressure.label`
+  and `labelKey` resolve from `displayed_score` against the active label bands,
+  and stale calculated `trend` / `trendDelta` / `summary` are withheld (`null`)
+  so the report never contradicts the overridden score. Manual override PUT
+  refuses blank/null/non-numeric values with 400 (never coercing blank to 0).
+- **Service Coverage map privacy & internal notes (`/api/reports/:token/data` + PDF):**
+  `technicianNote` is always `null` and `showTechnicianNoteToCustomer` is always
+  `false` (owner ruling 2026-07-16). Stored `mapPrecisionMode: 'approximate'`
+  normalizes to `'exact'` and unknown values fail closed to `'hidden'`. When
+  `showMap` is `false` or `mapPrecisionMode === 'hidden'`, `serviceCoverage.map`
+  returns empty arrays with `available: false` and `center: null` / `zoom: null`,
+  and every item in `serviceCoverage.items` and `groups[*].items` strips
+  `marker`, `geometry`, `imageGeometry`, `polygon`, `line`, `geometryId`, and `zoneId`.
+- **Stored PDF visibility signature (`/api/reports/:token/pdf` + `pdf-queue.js`):**
+  `loadReportSectionsVisibilitySignature` (`server/services/service-report/report-sections-signature.js`)
+  appends `""` when Service Coverage and Visit Timeline match code defaults (keeping
+  existing cached PDF keys byte-identical) and `-scvt<12-char sha1>` whenever any
+  customer-visible toggle or copy setting differs from defaults, with mid-render
+  re-checks in both render paths. Auth, gates, rate limits, and headers are unchanged.
+
 Re-service report card (owner-approved design 2026-09-26, Fast Complete PR D;
 `GATE_RESERVICE_REPORT_CARD` — dark, off unless exactly `'true'`, read at call
 time): on the service-report payload (`/api/reports/:token/data` and the PDF,

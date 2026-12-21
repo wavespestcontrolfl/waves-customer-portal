@@ -9,6 +9,7 @@
  */
 
 const { DEFAULT_CONFIG } = require('./config');
+const { resolveLabel } = require('./label');
 const { isComparable } = require('./score-scale');
 const { scoreSourceFromComponents } = require('./calculate');
 const { detectFrequencyKey, isOneTimeServiceLabel } = require('./review-window');
@@ -91,7 +92,7 @@ function detectCadenceFromHistory(history) {
 // Default: only readings comparable to the newest reading's scale (#4741), so
 // the chart never draws a jump that is really the tap-vs-blended change.
 // Rows without a pressure_scale (older callers) are all kept.
-function shapeHistory(historyRows, { allScales = false } = {}) {
+function shapeHistory(historyRows, { allScales = false, labels = DEFAULT_CONFIG.labels } = {}) {
   if (!Array.isArray(historyRows) || historyRows.length === 0) return [];
   const scored = historyRows
     .filter((row) => row && row.displayed_score !== null && row.displayed_score !== undefined && row.service_date);
@@ -99,13 +100,39 @@ function shapeHistory(historyRows, { allScales = false } = {}) {
   return scored
     .filter((row) => allScales || row === newest || !newest.pressure_scale || !row.pressure_scale
       || isComparable(row.pressure_scale, newest.pressure_scale))
-    .map((row) => ({
-      serviceDate: formatDate(row.service_date),
-      score: Number(row.displayed_score),
-      label: row.label_name || null,
-    }))
+    .map((row) => {
+      const score = Number(row.displayed_score);
+      const resolved = row.is_overridden ? resolveLabel(score, labels) : null;
+      return {
+        serviceDate: formatDate(row.service_date),
+        score,
+        label: (resolved && resolved.name) || row.label_name || null,
+      };
+    })
     // store ships DESC; chart wants oldest → newest left-to-right.
     .reverse();
+}
+
+function resolveDisplayFields(scoreRow, score, activeLabels) {
+  if (scoreRow.is_overridden) {
+    const overrideLabel = resolveLabel(score, activeLabels);
+    // While a manual override is active, trend and summary computed from the old
+    // calculated score contradict the displayed number — hide both until restored.
+    return {
+      label: (overrideLabel && overrideLabel.name) || scoreRow.label_name || null,
+      labelKey: (overrideLabel && overrideLabel.key) || scoreRow.label_key || null,
+      trend: null,
+      trendDelta: null,
+      summary: null,
+    };
+  }
+  return {
+    label: scoreRow.label_name || null,
+    labelKey: scoreRow.label_key || null,
+    trend: scoreRow.trend,
+    trendDelta: scoreRow.trend_delta === null || scoreRow.trend_delta === undefined ? null : Number(scoreRow.trend_delta),
+    summary: scoreRow.explanation || null,
+  };
 }
 
 function buildPestPressureCustomerView({ config, scoreRow, serviceRecord = null, historyRows = null, oneTimeExcluded = false }) {
@@ -153,10 +180,13 @@ function buildPestPressureCustomerView({ config, scoreRow, serviceRecord = null,
     ? Number(serviceRecord.client_pest_rating)
     : null;
 
-  const history = shapeHistory(historyRows);
+  const activeLabels = Array.isArray(effectiveConfig.labels) && effectiveConfig.labels.length > 0
+    ? effectiveConfig.labels
+    : DEFAULT_CONFIG.labels;
+  const history = shapeHistory(historyRows, { labels: activeLabels });
   // Cadence is about visit spacing, not score scale: compute it from EVERY
   // scored visit, not just the plotted (same-scale) ones.
-  const cadence = detectCadenceFromHistory(shapeHistory(historyRows, { allScales: true }));
+  const cadence = detectCadenceFromHistory(shapeHistory(historyRows, { allScales: true, labels: activeLabels }));
 
   if (!scoreRow || scoreRow.data_completeness === 'insufficient' || scoreRow.displayed_score === null || scoreRow.displayed_score === undefined) {
     return {
@@ -183,19 +213,16 @@ function buildPestPressureCustomerView({ config, scoreRow, serviceRecord = null,
   }
 
   const score = Number(scoreRow.displayed_score);
+  const displayFields = resolveDisplayFields(scoreRow, score, activeLabels);
   return {
     enabled: true,
     showOnCustomerReport: true,
     score,
     displayScore: formatScore(score),
     maxScore: 5,
-    label: scoreRow.label_name || null,
-    labelKey: scoreRow.label_key || null,
-    trend: scoreRow.trend,
-    trendDelta: scoreRow.trend_delta === null || scoreRow.trend_delta === undefined ? null : Number(scoreRow.trend_delta),
+    ...displayFields,
     date: formatDate(scoreRow.service_date),
     dataCompleteness: scoreRow.data_completeness,
-    summary: scoreRow.explanation || null,
     howCalculated,
     showComponentBreakdown,
     components: showComponentBreakdown ? scoreRow.component_scores || null : null,

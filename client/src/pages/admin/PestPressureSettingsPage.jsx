@@ -273,6 +273,11 @@ function labelsCoverageError(labels) {
   return null;
 }
 
+function parseOverrideScoreInput(value) {
+  const raw = String(value ?? "").trim();
+  return /^\d(?:\.\d+)?$/.test(raw) ? Number(raw) : NaN;
+}
+
 export default function PestPressureSettingsPage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -448,7 +453,7 @@ export default function PestPressureSettingsPage() {
 
   const submitOverride = async () => {
     if (!overrideTarget) return;
-    const num = Number(overrideScore);
+    const num = parseOverrideScoreInput(overrideScore);
     if (!Number.isFinite(num) || num < 0 || num > 5) {
       setOverrideError("Score must be a number between 0 and 5.");
       return;
