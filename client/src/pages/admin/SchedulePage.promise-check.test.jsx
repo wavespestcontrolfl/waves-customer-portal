@@ -201,7 +201,7 @@ describe('the promise check on the completion form', () => {
     expect(onSubmit).not.toHaveBeenCalled();
 
     await act(async () => fireEvent.click(submit));
-    await answer('Continue', /You changed a promise mark after the report was written/);
+    await answer('OK', /You changed a promise mark after the report was written/);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     expect(onSubmit.mock.calls[0][1].promiseMarks).toEqual([{ id: PROMISES[0].id, mark: 'not_yet', version: PROMISES[0].version }]);
   });
@@ -363,7 +363,7 @@ describe('the promise check on the completion form', () => {
     expect(onSubmit).toHaveBeenCalledTimes(1);
 
     await act(async () => fireEvent.click(submit));
-    await answer('Continue', /A promise you marked changed/);
+    await answer('OK', /A promise you marked changed/);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(3));
     expect(onSubmit.mock.calls[2][1]).toEqual(expect.objectContaining({ promiseMarksConfirmed: true }));
   });

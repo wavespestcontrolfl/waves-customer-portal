@@ -1194,6 +1194,11 @@ export function completionPromiseMarksPrompt(error) {
   return `${lead}\n\nOK — send as is.\nCancel — go back (the promise list reloads).`;
 }
 
+function useVisitDialogs(visitId) {
+  const { ask, inform, dialog } = useAdminDialogs(visitId);
+  return { ask, inform, dialog: dialog && <UiSurface density="touch">{dialog}</UiSurface> };
+}
+
 // A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
 async function chooseFirstAskReason(reasons, ask) {
   for (const [message, code] of firstAskOptOutChoices(reasons)) {
@@ -9160,7 +9165,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 }
 
 export function RescheduleModal({ service, onClose, onRescheduled }) {
-  const { dialog, inform } = useAdminDialogs(service.id);
+  const { dialog, inform } = useVisitDialogs(service.id);
   const [options, setOptions] = useState([]);
   const [reason, setReason] = useState("customer_request");
   const [notes, setNotes] = useState("");
@@ -9368,9 +9373,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // manual path: never submit a midnight-truncated block.
     const suggestedBlock = windowFor(opt.suggestedWindow?.start);
     if (!suggestedBlock) {
-      await inform(
-        "That start time would run past midnight for this visit's duration — pick another slot.",
-      );
+      await inform("That start time would run past midnight for this visit's duration — pick another slot.");
       return;
     }
     // Same no-op guard as the manual path: a suggestion can equal the
@@ -9406,9 +9409,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     }
     const window = windowFor(manualTime);
     if (!window) {
-      await inform(
-        "That start time would run past midnight for this visit's duration — pick an earlier hour.",
-      );
+      await inform("That start time would run past midnight for this visit's duration — pick an earlier hour.");
       return;
     }
     await submitReschedule({
@@ -9441,7 +9442,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
 
   return (
     <>
-      {dialog && <UiSurface density="touch">{dialog}</UiSurface>}
+      {dialog}
       <RescheduleDialogView
         service={service} reason={reason} setReason={setReason} notes={notes} setNotes={setNotes}
         notificationType={notificationType} setNotificationType={setNotificationType}
@@ -13662,7 +13663,7 @@ export function CompletionPanel({
   // meanwhile (codex P2 #3187 r7).
   const sideEffectsPollTimerRef = useRef(null);
   const completionPanelClosedRef = useRef(false);
-  const { ask, dialog, inform } = useAdminDialogs(service.id);
+  const { ask, dialog, inform } = useVisitDialogs(service.id);
   useEffect(() => {
     completionPanelClosedRef.current = false;
     return () => {
@@ -17952,9 +17953,7 @@ export function CompletionPanel({
       }
     }
     if (failed > 0) {
-      await inform(
-        `${failed} photo${failed === 1 ? "" : "s"} could not be prepared for completion.`,
-      );
+      await inform(`${failed} photo${failed === 1 ? "" : "s"} could not be prepared for completion.`);
     }
     if (photoInputRef.current) photoInputRef.current.value = "";
   }
@@ -18331,7 +18330,7 @@ export function CompletionPanel({
       && installedReportDraftRef.current
       && generationPromiseSignatureRef.current != null
       && generationPromiseSignatureRef.current !== effectivePromiseSignature
-      && !(await ask(PROMISE_MARKS_CHANGED_PROMPT, { confirmLabel: "Continue" }))) {
+      && !(await ask(PROMISE_MARKS_CHANGED_PROMPT, { confirmLabel: "OK" }))) {
       return;
     }
     const specialtyPrecheckAlert = [
@@ -18588,9 +18587,7 @@ export function CompletionPanel({
         );
         if (companionScoreConflict) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          await inform(
-            `${label}: fix the activity score before submitting: ${companionScoreConflict}.`,
-          );
+          await inform(`${label}: fix the activity score before submitting: ${companionScoreConflict}.`);
           return;
         }
         const companionFieldConflicts = typedFieldValueConflicts(
@@ -18600,9 +18597,7 @@ export function CompletionPanel({
         );
         if (companionFieldConflicts.length) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          await inform(
-            `${label}: fix the findings before submitting: ${companionFieldConflicts.join("; ")}.`,
-          );
+          await inform(`${label}: fix the findings before submitting: ${companionFieldConflicts.join("; ")}.`);
           return;
         }
       }
@@ -19199,7 +19194,7 @@ export function CompletionPanel({
     const reconcileText = completionReconcilePrompt(e);
     if (reconcileText) {
       setSubmitting(false);
-      if (await ask(reconcileText, { confirmLabel: "Continue" })) {
+      if (await ask(reconcileText, { confirmLabel: "OK" })) {
         return handleSubmit(true, { rulesConfirmed, promisesConfirmed });
       }
       return;
@@ -19209,7 +19204,7 @@ export function CompletionPanel({
     const rulesText = completionReportRulesPrompt(e);
     if (rulesText) {
       setSubmitting(false);
-      if (await ask(rulesText, { confirmLabel: "Continue" })) {
+      if (await ask(rulesText, { confirmLabel: "OK" })) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed: true, promisesConfirmed });
       }
       return;
@@ -19220,7 +19215,7 @@ export function CompletionPanel({
     const promiseText = completionPromiseMarksPrompt(e);
     if (promiseText) {
       setSubmitting(false);
-      if (await ask(promiseText, { confirmLabel: "Continue" })) {
+      if (await ask(promiseText, { confirmLabel: "OK" })) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed, promisesConfirmed: true });
       }
       setPromiseReloadKey((key) => key + 1);
@@ -20011,7 +20006,7 @@ export function CompletionPanel({
 
     return createPortal(
       <>
-        {dialog && <UiSurface density="touch">{dialog}</UiSurface>}
+        {dialog}
         <div
           role="presentation"
           onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -22527,7 +22522,7 @@ export function CompletionPanel({
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
     <>
-      {dialog && <UiSurface density="touch">{dialog}</UiSurface>}
+      {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
         style={{
