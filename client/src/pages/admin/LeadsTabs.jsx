@@ -1,4 +1,5 @@
 // admin-ui-standard: v1
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -1266,6 +1267,14 @@ function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, 
   );
 }
 
+function useLeadCalls(leads, isCurrent) {
+  const { ask, dialog } = useRowDialogs(leads,
+    (lead) => JSON.stringify([lead.id, lead.phone, leadName(lead), lead.customer_id]), isCurrent);
+  const callLead = (lead) => callViaBridge(lead.phone, leadName(lead), undefined, lead.customer_id, undefined,
+    (message, options) => ask(lead, message, options));
+  return { callLead, callDialog: dialog };
+}
+
 export function LeadsSection({ newLeadRequest = 0 }) {
   const navigate = useNavigate();
   // Only this lead can seed the builder. Back restores the previous queue filters.
@@ -1311,6 +1320,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [apptSaving, setApptSaving] = useState(false);
   const [services, setServices] = useState([]);
   const [leads, setLeads] = useState([]);
+  const { callLead, callDialog } = useLeadCalls(leads, (lead) =>
+    tab === "pipeline" && pipelineLoadState === "success" && expandedLead === lead.id);
   const [leadsTotal, setLeadsTotal] = useState(0);
   const [sources, setSources] = useState([]);
   const [overview, setOverview] = useState(null);
@@ -2233,11 +2244,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                   className="mb-3"
                                   actions={[
                                     lead.phone && { key: "message", label: "Message", onClick: () => messageLead(lead) },
-                                    lead.phone && {
-                                      key: "call",
-                                      label: "Call",
-                                      onClick: () => callViaBridge(lead.phone, leadName(lead), undefined, lead.customer_id),
-                                    },
+                                    lead.phone && { key: "call", label: "Call", onClick: () => callLead(lead) },
                                     { key: "estimate", label: "Create estimate", onClick: () => startEstimate(lead) },
                                     consultationLink && {
                                       key: "consultation",
@@ -4391,6 +4398,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // ═════════════════════════════════════════════════════════════════════════
   return (
     <UiSurface className="min-w-0 max-w-[1400px] mx-auto text-zinc-900">
+      {callDialog}
       <style>{`
         .lead-queue-table td { overflow-wrap: anywhere; }
         .lead-queue-table :is(td, th) { padding-inline: 8px !important; }
