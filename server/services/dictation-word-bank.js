@@ -57,12 +57,11 @@ const SERVICE_DOMAIN_PATTERNS = [
 ];
 
 function classifyVisitDomain(serviceType) {
-  const text = String(serviceType || '').trim();
+  const text = String(serviceType || '').replace(/[_/-]+/g, ' ').trim();
   if (!text) return 'pest';
   for (const [domain, re] of SERVICE_DOMAIN_PATTERNS) if (re.test(text)) return domain;
   return 'pest';
 }
-
 const cleanTerm = (raw) => String(raw ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/[,;:"`<>{}[\]\\]/g, ' ').replace(/\s+/g, ' ').trim();
 const stripNonText = (raw) => String(raw || '').replace(URL_RE, ' ').replace(EMAIL_RE, ' ').replace(HTML_TAG_RE, ' ');
 
@@ -72,7 +71,6 @@ function shouldSkipTerm(cleaned, key, structured) {
   if (cleaned.length < 4) return true;
   return CONTRACTION_RE.test(cleaned) || PURE_DIGITS_OR_UNIT_RE.test(cleaned) || isCommonEnglishWord(key);
 }
-
 function recordEntry(map, term, { source, domain, priority, structured = false }) {
   const cleaned = cleanTerm(term);
   const key = cleaned.toLowerCase();
@@ -89,7 +87,6 @@ function recordEntry(map, term, { source, domain, priority, structured = false }
   if (priority > entry.priority) entry.priority = priority;
   if (structured) entry.structured = true;
 }
-
 function inferDocDomain(source, doc) {
   const base = SOURCE_DOMAIN_MAP[source] || 'general';
   if (base !== 'general' && source !== 'species' && source !== 'species_tech' && source !== 'protocol') return base;
@@ -97,7 +94,6 @@ function inferDocDomain(source, doc) {
   for (const [domain, re] of SERVICE_DOMAIN_PATTERNS) if (re.test(text)) return domain;
   return base;
 }
-
 function extractCorpusTokens(text, map, opts) {
   const matches = stripNonText(text).match(TOKEN_RE);
   if (!matches) return;
@@ -107,7 +103,6 @@ function extractCorpusTokens(text, map, opts) {
     recordEntry(map, tok, { ...opts, structured: false });
   }
 }
-
 function mostCommonSpelling(spellingsMap) {
   let best = '';
   let bestCount = -1;
@@ -116,7 +111,6 @@ function mostCommonSpelling(spellingsMap) {
   }
   return best;
 }
-
 function finalizeBankEntries(entryMap) {
   const items = [];
   for (const entry of entryMap.values()) {
@@ -128,7 +122,6 @@ function finalizeBankEntries(entryMap) {
   items.sort((a, b) => (b.priority - a.priority) || (b.sourceCount - a.sourceCount) || (b.useCount - a.useCount) || a.term.localeCompare(b.term));
   return items.slice(0, MAX_BANK_TERMS);
 }
-
 async function loadSafeDocumentTemplates(knex) {
   const rows = await knex('document_templates as dt')
     .join('document_template_versions as dtv', 'dtv.id', 'dt.active_version_id')
@@ -138,7 +131,6 @@ async function loadSafeDocumentTemplates(knex) {
     .select('dt.name', 'dt.category', 'dt.document_type', 'dtv.title', 'dtv.body');
   return Array.isArray(rows) ? rows : [];
 }
-
 async function loadProductUsageMap(knex, now = new Date()) {
   const since = new Date(now.getTime() - USAGE_WINDOW_DAYS * 86400 * 1000);
   const rows = await knex('product_inventory_movements as pim')
@@ -153,15 +145,14 @@ async function loadProductUsageMap(knex, now = new Date()) {
   for (const row of rows || []) if (row?.product_id != null) map.set(String(row.product_id), Number(row.uses) || 0);
   return map;
 }
-
 async function loadServiceUsageMap(knex, now = new Date()) {
   const since = new Date(now.getTime() - USAGE_WINDOW_DAYS * 86400 * 1000).toISOString().slice(0, 10);
   const rows = await knex('scheduled_services as ss')
     .where('ss.scheduled_date', '>=', since)
     .whereNot('ss.status', 'cancelled')
+    .groupBy('ss.service_id', 'ss.service_type')
     .select('ss.service_id', 'ss.service_type')
-    .count('* as uses')
-    .groupBy('ss.service_id', 'ss.service_type');
+    .count('* as uses');
   const byId = new Map();
   const byLabel = new Map();
   for (const row of rows || []) {
@@ -172,7 +163,6 @@ async function loadServiceUsageMap(knex, now = new Date()) {
   }
   return { byId, byLabel };
 }
-
 function addStructuredSeeds(entryMap) {
   for (const hint of STT_HINTS) recordEntry(entryMap, hint, { source: 'stt_hint', domain: 'sms', priority: 3, structured: true });
   for (const [domain, terms] of Object.entries(curatedTermsConfig?.domains || {})) {
@@ -181,7 +171,6 @@ function addStructuredSeeds(entryMap) {
     }
   }
 }
-
 function addCatalogRowTerms(entryMap, row, aliases) {
   const dom = classifyVisitDomain(row.category);
   for (const name of shortSpokenProductNames(row, aliases)) {
@@ -192,7 +181,6 @@ function addCatalogRowTerms(entryMap, row, aliases) {
     recordEntry(entryMap, ing, { source: 'product_catalog', domain: 'chemical', priority: 3, structured: true });
   }
 }
-
 async function addCatalogSeeds(knex, entryMap, deps) {
   const voiceFill = deps.voiceFill || require('./fast-complete-voice-fill');
   const loadCatalog = deps.loadRecapCatalogProducts || require('./pest-recap').loadRecapCatalogProducts;
@@ -207,12 +195,11 @@ async function addCatalogSeeds(knex, entryMap, deps) {
     return 0;
   }
 }
-
 async function addServiceSeeds(knex, entryMap) {
   try {
     const svcs = await knex('services').where({ is_active: true }).select('name', 'short_name', 'category');
     for (const row of svcs || []) {
-      const dom = classifyVisitDomain(row.category || row.name);
+      const dom = classifyVisitDomain(`${row.category || ''} ${row.name || ''}`);
       if (row.short_name) recordEntry(entryMap, row.short_name, { source: 'service', domain: dom, priority: 3, structured: true });
       if (row.name) recordEntry(entryMap, row.name, { source: 'service', domain: dom, priority: 3, structured: true });
     }
@@ -222,7 +209,6 @@ async function addServiceSeeds(knex, entryMap) {
     return 0;
   }
 }
-
 async function addAllowedConnectorDocs(entryMap, deps) {
   let loaded = 0;
   const ki = deps.knowledgeConnectors || require('./knowledge-index/connectors');
@@ -240,7 +226,6 @@ async function addAllowedConnectorDocs(entryMap, deps) {
   }
   return loaded;
 }
-
 async function addTemplateDocs(knex, entryMap) {
   try {
     for (const row of await loadSafeDocumentTemplates(knex)) {
@@ -254,22 +239,23 @@ async function addTemplateDocs(knex, entryMap) {
     return 0;
   }
 }
-
 async function buildDictationWordBank(knex = db, deps = {}) {
   const now = deps.now || new Date();
   const entryMap = new Map();
   addStructuredSeeds(entryMap);
-  const loadedCount = (await addCatalogSeeds(knex, entryMap, deps))
-    + (await addServiceSeeds(knex, entryMap))
-    + (await addAllowedConnectorDocs(entryMap, deps))
-    + (await addTemplateDocs(knex, entryMap));
-  if (loadedCount === 0) throw new Error('All dynamic dictation word bank sources failed');
+  const [catalogOk, serviceOk, connectorsOk, templatesOk] = [
+    await addCatalogSeeds(knex, entryMap, deps), await addServiceSeeds(knex, entryMap),
+    await addAllowedConnectorDocs(entryMap, deps), await addTemplateDocs(knex, entryMap),
+  ];
+  if (catalogOk + serviceOk + connectorsOk + templatesOk === 0) throw new Error('All dynamic dictation word bank sources failed');
+  let usageFailed = false;
   const [productUsage, serviceUsage] = await Promise.all([
-    loadProductUsageMap(knex, now).catch(() => new Map()),
-    loadServiceUsageMap(knex, now).catch(() => ({ byId: new Map(), byLabel: new Map() })),
+    loadProductUsageMap(knex, now).catch(() => { usageFailed = true; return new Map(); }),
+    loadServiceUsageMap(knex, now).catch(() => { usageFailed = true; return { byId: new Map(), byLabel: new Map() }; }),
   ]);
+  const degraded = !catalogOk || !serviceOk || !templatesOk || usageFailed;
   const terms = finalizeBankEntries(entryMap);
-  return { builtAt: now.getTime(), terms, size: terms.length, productUsage, serviceUsage };
+  return { builtAt: now.getTime(), terms, size: terms.length, productUsage, serviceUsage, degraded };
 }
 
 function dedupeTerms(list) {
@@ -331,9 +317,18 @@ function seedFallbackSnapshot() {
 async function refreshDictationWordBank(knex = db, deps = {}) {
   if (inFlightRefresh) return inFlightRefresh;
   inFlightRefresh = (async () => {
-    try { cachedSnapshot = await buildDictationWordBank(knex, deps); return cachedSnapshot; }
-    catch (err) { logger.warn(`[dictation-word-bank] refresh failed: ${err?.code || err?.name || 'Error'}`); return cachedSnapshot; }
-    finally { inFlightRefresh = null; }
+    try {
+      const next = await buildDictationWordBank(knex, deps);
+      if (next.degraded && cachedSnapshot) {
+        logger.warn('[dictation-word-bank] refresh degraded (database source unavailable); keeping last good bank');
+        return cachedSnapshot;
+      }
+      cachedSnapshot = next.degraded ? { ...next, builtAt: 0 } : next;
+      return cachedSnapshot;
+    } catch (err) {
+      logger.warn(`[dictation-word-bank] refresh failed: ${err?.code || err?.name || 'Error'}`);
+      return cachedSnapshot;
+    } finally { inFlightRefresh = null; }
   })();
   return inFlightRefresh;
 }

@@ -137,7 +137,9 @@ function termList({ channel = 'general', visitDomain = null, wordBank = null } =
   } else if (visitDomain) {
     ordered = [...bankWords, ...pestWords, ...lawnWords, ...STT_HINTS];
   } else {
-    ordered = [...pestWords, ...lawnWords, ...STT_HINTS, ...bankWords];
+    const coreLawn = lawnWords.filter((w) => /dollarweed|floratam|st\.\s*augustine|zoysia|chinch/i.test(w)).slice(0, 4);
+    const coreWords = [...STT_HINTS.slice(0, 2), ...pestWords.slice(0, 4), ...coreLawn];
+    ordered = [...coreWords, ...bankWords.slice(0, 18), ...pestWords, ...lawnWords, ...STT_HINTS, ...bankWords];
   }
 
   const words = ordered
@@ -227,9 +229,10 @@ async function serviceNames(knex, { serviceUsage = null } = {}) {
   const usesFor = (row) => {
     if (!serviceUsage) return 0;
     const byId = row.id != null ? (serviceUsage.byId?.get(String(row.id)) || 0) : 0;
-    const byName = row.name ? (serviceUsage.byLabel?.get(String(row.name).trim().toLowerCase()) || 0) : 0;
-    const byShort = row.short_name ? (serviceUsage.byLabel?.get(String(row.short_name).trim().toLowerCase()) || 0) : 0;
-    return Math.max(byId, byName + byShort);
+    const labels = new Set([row.name, row.short_name].map((v) => String(v || '').trim().toLowerCase()).filter(Boolean));
+    let byLabels = 0;
+    for (const lbl of labels) byLabels += serviceUsage.byLabel?.get(lbl) || 0;
+    return Math.max(byId, byLabels);
   };
   const ranked = (rows || [])
     .map((row, idx) => ({ row, idx, uses: usesFor(row) }))

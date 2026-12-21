@@ -270,5 +270,51 @@ describe('usage-ranked and context-aware buildDictationHints', () => {
     // SMS channel prioritizes sms/town terms ahead of lawn/pest terms.
     const smsPicked = pickContextTerms(wordBank, { channel: 'sms' });
     expect(smsPicked[0]).toBe('Bradenton');
+
+    // Underscore category keys normalize cleanly before domain classification.
+    expect(classifyVisitDomain('lawn_care')).toBe('lawn');
+    expect(classifyVisitDomain('tree_shrub')).toBe('tree_shrub');
+  });
+
+  test('preserves last good bank when DB sources fail even if file-backed connectors succeed, deduplicates service labels, and surfaces bank terms in default general mode', async () => {
+    const t0 = new Date('2026-12-21T12:00:00Z');
+    const goodConnectors = {
+      CONNECTORS: [{ source: 'protocol', load: async () => [{ sourceId: 'p1', title: 'Proto', content: 'Quinocarb Quinocarb' }] }],
+      loadCorpus: async (c) => c.load(),
+    };
+    const first = await refreshDictationWordBank(makeWordBankKnex(), { now: t0, knowledgeConnectors: goodConnectors });
+    expect(first.degraded).toBe(false);
+
+    // DB fails while file-backed protocol connector still succeeds -> preserves `first` instead of overwriting.
+    mockCatalog.mockRejectedValueOnce(new Error('db down'));
+    const brokenDb = () => { throw new Error('db down'); };
+    const afterDbOutage = await refreshDictationWordBank(brokenDb, {
+      now: new Date(t0.getTime() + BANK_TTL_MS + 1000),
+      knowledgeConnectors: goodConnectors,
+    });
+    expect(afterDbOutage).toBe(first);
+
+    // Identical service name & short_name must NOT double-count usage.
+    const bankWithRare = {
+      builtAt: Date.now(),
+      size: 10,
+      terms: [{ term: 'Zylomethrin', key: 'zylomethrin', sourceCount: 3, useCount: 12, priority: 3, domains: ['general'] }],
+      productUsage: new Map(),
+      serviceUsage: {
+        byId: new Map(),
+        byLabel: new Map([['web sweep', 20], ['quarterly pest control', 30]]),
+      },
+    };
+    const knex = makeWordBankKnex({
+      services: [
+        { id: 's-web', name: 'Web Sweep', short_name: 'Web Sweep' },
+        { id: 's-qpc', name: 'Quarterly Pest Control', short_name: 'QPC' },
+      ],
+    });
+    const { prompt } = await buildDictationHints({ scope: {}, wordBank: bankWithRare }, knex);
+    const svcSection = prompt.match(/Services that may be said: ([^.]*)\./)[1];
+    expect(svcSection.indexOf('Quarterly Pest Control')).toBeLessThan(svcSection.indexOf('Web Sweep'));
+    // Default general mode reserves room for top bank terms inside the 450-char terms cap.
+    expect(prompt).toContain('Zylomethrin');
   });
 });
