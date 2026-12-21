@@ -4,6 +4,8 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { addStaffCalendarDays } from '../../lib/staffTimeDate';
+import { etDateString } from '../../lib/timezone';
 import { resolveStaffTab } from './TimeTrackingPage';
 import { TeamTab } from './staff/TeamTab';
 
@@ -131,6 +133,26 @@ describe('TimeTrackingPage team account actions', () => {
     for (const name of ['+ Add Technician', 'Edit', 'Earnings', 'Capabilities', 'Deactivate', 'Activate']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
+  });
+
+  it("groups each person's buttons under their name and words a license that runs out soon or has run out", async () => {
+    const today = etDateString();
+    const soon = addStaffCalendarDays(today, 30);
+    const past = addStaffCalendarDays(today, -1);
+    vi.stubGlobal('fetch', vi.fn(async () => apiResponse({
+      technicians: [
+        { id: 'tech-1', name: 'River Tech', role: 'technician', active: true, employment_status: 'active', fl_applicator_license: 'JE1', license_expiry: soon },
+        { id: 'tech-2', name: 'Lake Tech', role: 'technician', active: true, employment_status: 'active', fl_applicator_license: 'JE2', license_expiry: past },
+      ],
+    })));
+
+    render(<TeamTab showToast={vi.fn()} />);
+
+    const river = await screen.findByRole('group', { name: 'Actions for River Tech' });
+    expect(within(river).getAllByRole('button').map((b) => b.textContent))
+      .toEqual(['Edit', 'Earnings', 'Capabilities', 'Photo', 'Deactivate']);
+    expect(screen.getByText(`FL Lic JE1 · exp ${soon} (soon)`)).toBeInTheDocument();
+    expect(screen.getByText(`FL Lic JE2 · expired ${past}`)).toBeInTheDocument();
   });
 });
 
