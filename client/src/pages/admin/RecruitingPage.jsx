@@ -13,9 +13,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { UserPlus, Phone, MessageSquare, Mail } from "lucide-react";
+import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
+import { formatPhone } from "../../lib/formatPhone";
 import OfferDialog from "../../components/admin/recruiting/OfferDialog";
 import OfferSection from "../../components/admin/recruiting/OfferSection";
 import PrehireVettingSection from "../../components/admin/recruiting/PrehireVettingSection";
@@ -92,7 +94,7 @@ const roleLabel = (role) => ROLE_LABELS[role] || role;
 // Contact actions in the detail dialog, in display order. Each renders only
 // when its snapshot field is present; the label falls back to the value.
 const CONTACT_LINKS = [
-  { key: "phone", scheme: "tel", Icon: Phone },
+  { key: "phone", scheme: "tel", Icon: Phone, format: formatPhone },
   { key: "phone", scheme: "sms", Icon: MessageSquare, label: "Text" },
   { key: "email", scheme: "mailto", Icon: Mail },
 ];
@@ -605,7 +607,7 @@ function StageChangeDialog({
           )
         )}
       </DialogBody>
-      <DialogFooter>
+      <DialogFooter className="max-md:portrait:pb-[140px]">
         {sendResult ? (
           <Button size="sm" onClick={onClose}>
             Close
@@ -1100,29 +1102,27 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
   );
 }
 
+// Every other stage in one row that slides sideways when it would wrap (the owner's button rule), the usual next
+// stage first. Rejected and Withdrawn are quiet; each stage opens its own confirm step.
 function StageActionFooter({ status, refreshError, offerPending, onStageButton, onClose }) {
+  const isNext = ({ key }) => Number(key === NEXT_STAGE[status]);
+  const moves = STATUS_TABS.filter(({ key }) => key !== status).sort((a, b) => isNext(b) - isNext(a));
   return (
-    <DialogFooter>
-      <div className="flex flex-wrap gap-1.5">
-        {STATUS_TABS.filter(({ key }) => key !== status).map(({ key, label }) => {
-          const variant = key === NEXT_STAGE[status]
-            ? "primary"
-            : TERMINAL_STAGES.has(key)
-              ? "ghost"
-              : "secondary";
-          return (
-            <Button
-              key={key}
-              size="sm"
-              variant={variant}
-              onClick={() => onStageButton(key)}
-              disabled={Boolean(refreshError) || (key === "offer" && offerPending)}
-            >
-              {label}
-            </Button>
-          );
-        })}
-        <Button size="sm" variant="ghost" onClick={onClose}>
+    <DialogFooter className="items-center max-md:portrait:pb-[140px]">
+      <ActionSlider
+        label="Move to stage"
+        className="flex-1"
+        actions={moves.map(({ key, label }) => ({
+          key,
+          label,
+          quiet: TERMINAL_STAGES.has(key),
+          onClick: () => onStageButton(key),
+          disabled: Boolean(refreshError) || (key === "offer" && offerPending),
+        }))}
+      />
+      {/* Wrapped: a phone gives each button directly in a dialog footer half the row, which would squeeze the slider. */}
+      <div className="shrink-0">
+        <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
       </div>
@@ -1157,7 +1157,7 @@ function ApplicationDetailContent({
   const offerForm = offerFlow.enabled && technician && !closed;
   const offerPending = technician && !closed && (offerFlow.loading || Boolean(offerFlow.error) || Boolean(offerFlow.refreshError));
   const onStageButton = (key) => (key === "offer" && offerForm ? offerFlow.openForm() : onOpenStageDialog(key));
-  const callSummary = detail?.source?.call_summary || null;
+  const callSummary = detail.source?.call_summary;
 
   useEffect(() => {
     setEditingContact(false);
@@ -1191,15 +1191,15 @@ function ApplicationDetailContent({
         )}
         <div className="flex flex-wrap items-center gap-3 mb-4">
           {CONTACT_LINKS.filter(({ key }) => contact[key]).map(
-            ({ key, scheme, Icon, label }) => (
+            ({ key, scheme, Icon, label, format }) => (
               <a key={scheme} className={contactLinkClass} href={`${scheme}:${contact[key]}`}>
                 <Icon className="w-4 h-4" />
-                {label || contact[key]}
+                {label || (format ? format(contact[key]) : contact[key])}
               </a>
             ),
           )}
           {contact.city && <span className="text-14 text-zinc-500">{contact.city}</span>}
-          <Badge>{detail.status}</Badge>
+          <Badge>{STATUS_LABEL[detail.status] || detail.status}</Badge>
           {!editingContact && (
             <Button size="sm" variant="ghost" onClick={() => setEditingContact(true)}>
               Edit contact
