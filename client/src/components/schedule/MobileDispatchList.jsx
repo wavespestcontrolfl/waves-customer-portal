@@ -520,7 +520,7 @@ function AppointmentRowBadges({ service, done, owesCompletion }) {
         done ? (
           <span
             className="inline-flex items-center rounded-xs font-bold"
-            style={{ minHeight: 24, padding: '2px 8px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+            style={{ minHeight: 24, padding: '2px 8px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
             title={prepaidBadgeTitle(service, false)}
           >
             Paid
@@ -587,9 +587,9 @@ function AppointmentRow(props) {
     service.status === 'skipped' || !service.technicianId || customerMissing;
 
   const accent = needsAttention
-    ? '#C8312F'
+    ? 'var(--waves-tint-alert-ink)'
     : service.status === 'completed'
-    ? '#A1A1AA'
+    ? 'var(--text-tertiary)'
     : serviceColor(service.serviceType).bg;
 
   const displayName = customerMissing ? 'Unassigned' : name;
@@ -673,17 +673,17 @@ function AppointmentRow(props) {
 function OpenHourRow({ hour, onBook, free }) {
   const names = (free || []).map((t) => t.name).filter(Boolean);
   return (
-    <div className="bg-zinc-50 border-b border-hairline border-zinc-200" style={{ padding: '6px 10px' }}>
+    <div className="bg-[var(--surface-page)] border-b border-hairline border-[var(--border-default)]" style={{ padding: '6px 10px' }}>
       <button
         type="button"
         onClick={onBook}
-        className="open-hour-row flex items-center w-full text-left rounded-xs border border-dashed border-zinc-300 bg-zinc-50 hover:border-zinc-900 hover:bg-white active:bg-white u-focus-ring"
+        className="open-hour-row flex items-center w-full text-left rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-primary)] hover:border-[var(--waves-ocean)] hover:bg-[var(--surface-hover)] active:bg-[var(--surface-active)] u-focus-ring"
         style={{ height: 44, padding: '0 12px', gap: 12 }}
         aria-label={`Book open hour ${formatOpenRow(hour)}`}
         aria-description={names.length ? `Free: ${names.join(', ')}` : undefined}
         title={names.length ? `Free: ${names.join(', ')}` : undefined}
       >
-        <span className="u-nums font-bold text-zinc-900" style={{ fontSize: 14, minWidth: 92 }}>
+        <span className="u-nums font-bold text-[color:var(--text-primary)]" style={{ fontSize: 14, minWidth: 92 }}>
           {formatOpenRow(hour)}
         </span>
         {free && free.length > 0 && (
@@ -691,7 +691,7 @@ function OpenHourRow({ hour, onBook, free }) {
             {free.slice(0, 3).map((t) => (
               <span
                 key={t.id}
-                className="inline-flex items-center justify-center rounded-xs bg-zinc-900 text-white font-bold u-nums"
+                className="inline-flex items-center justify-center rounded-md waves-pill-selected font-bold u-nums"
                 style={{ minWidth: 28, height: 24, padding: '0 6px', fontSize: 14 }}
               >
                 {techInitials(t.name)}
@@ -701,7 +701,7 @@ function OpenHourRow({ hour, onBook, free }) {
           </span>
         )}
         <span className="text-ink-tertiary" style={{ fontSize: 14 }}>Open</span>
-        <span className="open-hour-book ml-auto font-bold text-[#065A8C]" style={{ fontSize: 14 }}>+ Book</span>
+        <span className="open-hour-book ml-auto font-bold text-[color:var(--waves-ocean)]" style={{ fontSize: 14 }}>+ Book</span>
       </button>
     </div>
   );
@@ -788,7 +788,7 @@ function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeathe
   }
   return (
     <header data-route-totals={false}
-      className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-bold text-zinc-900"
+      className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-bold text-[color:var(--text-primary)]"
       style={DAY_HEADER_STYLE}
     >
       {/* A week section names its day and carries that day's rain chance

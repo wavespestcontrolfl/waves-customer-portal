@@ -2,7 +2,7 @@
 @import "./styles/design-tokens.css";
 @import "./styles/buttons.css";
 @import "./styles/tokens.css";
-@import "./styles/theme-square.css";
+@import "./styles/admin-theme-base.css";
 @import "./styles/ui-workspace.css";
 @import "./components/admin/adminTypography.css";
 

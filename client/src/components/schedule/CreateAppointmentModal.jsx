@@ -1987,7 +1987,7 @@ function AppointmentStartTime({ timeChosen, windowStart, onChange, disabled }) {
   return (
     <div>
       <label htmlFor="new-appt-time" style={labelStyle}>Time</label>
-      <select id="new-appt-time" aria-describedby={timeChosen ? undefined : 'new-appt-time-help'} required value={timeChosen ? windowStart : ''} onChange={e => onChange(normalizeHourTime(e.target.value, windowStart))} disabled={disabled} className="waves-sq-date" style={inputStyle}>
+      <select id="new-appt-time" aria-describedby={timeChosen ? undefined : 'new-appt-time-help'} required value={timeChosen ? windowStart : ''} onChange={e => onChange(normalizeHourTime(e.target.value, windowStart))} disabled={disabled} className="appointment-date-control" style={inputStyle}>
         {!timeChosen && <option value="" disabled>Choose a time</option>}
         {HOURLY_TIME_OPTIONS.map((option) => (
           <option key={option.value} value={option.value}>{option.label}</option>
@@ -6006,15 +6006,15 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         aria-labelledby="new-appointment-title"
       >
         <style>{`
-          .waves-sq-date::-webkit-calendar-picker-indicator { opacity: 0.8; cursor: pointer; filter: grayscale(1); transition: opacity 0.15s; }
-          .waves-sq-date::-webkit-calendar-picker-indicator:hover { opacity: 1; }
-          .waves-sq-date::-webkit-datetime-edit { color: inherit; font-family: inherit; font-weight: 400; }
-          .waves-sq-date::-webkit-datetime-edit-fields-wrapper { padding: 0; }
-          .waves-sq-row { transition: background-color 0.12s ease; }
-          .waves-sq-row:hover { background: var(--surface-hover); }
-          .waves-sq-row:active { background: var(--surface-active); }
+          .appointment-date-control::-webkit-calendar-picker-indicator { opacity: 0.8; cursor: pointer; transition: opacity 0.15s; }
+          .appointment-date-control::-webkit-calendar-picker-indicator:hover { opacity: 1; }
+          .appointment-date-control::-webkit-datetime-edit { color: inherit; font-family: inherit; font-weight: 400; }
+          .appointment-date-control::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+          .appointment-result-row { background: transparent; transition: background-color 0.12s ease; }
+          .appointment-result-row:hover { background: var(--surface-hover); }
+          .appointment-result-row:active { background: var(--surface-active); }
           html[data-admin-theme="dark"] .appointment-form { --booking-error: #fca5a5; }
-          .waves-sq-row:last-child { border-bottom: none !important; }
+          .appointment-result-row:last-child { border-bottom: none !important; }
         `}</style>
         <ScheduleModalHeader
           isMobile={isMobile}
@@ -6077,7 +6077,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     {customerResults.map((c, at) => (
                       <Fragment key={c.id}>
                       {isApproximateRow(c) && !isApproximateRow(customerResults[at - 1]) && <DidYouMean />}
-                      <button type="button" onClick={() => selectCustomer(c)} className="waves-sq-row u-focus-ring" style={{ width: '100%', textAlign: 'left', font: 'inherit', background: 'transparent', border: 'none', padding: '12px 14px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, color: D.text, minHeight: 58, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <button type="button" onClick={() => selectCustomer(c)} className="appointment-result-row u-focus-ring" style={{ width: '100%', textAlign: 'left', font: 'inherit', border: 'none', padding: '12px 14px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, color: D.text, minHeight: 58, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 500 }}>
                             {c.firstName} {c.lastName}
@@ -6383,7 +6383,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10, marginBottom: 10 }}>
             <div>
               <label htmlFor="new-appt-date" style={labelStyle}>Date</label>
-              <input id="new-appt-date" type="date" value={apptDate} onChange={e => setApptDate(e.target.value)} disabled={partialCommitLocked} className="waves-sq-date" style={inputStyle} />
+              <input id="new-appt-date" type="date" value={apptDate} onChange={e => setApptDate(e.target.value)} disabled={partialCommitLocked} className="appointment-date-control" style={inputStyle} />
             </div>
             <AppointmentStartTime timeChosen={timeChosen} windowStart={windowStart} onChange={setWindowStart} disabled={partialCommitLocked} />
           </div>
