@@ -1268,7 +1268,7 @@ function RecruitingFilterBar({
       value={roleFilter}
       onChange={(e) => onRoleFilterChange(e.target.value)}
       className={cn(
-        "min-h-11 md:min-h-9 rounded-md border border-hairline bg-white px-3 text-14 text-zinc-800 u-focus-ring",
+        "min-h-11 md:min-h-9 rounded-md border border-hairline bg-white px-3 text-16 text-zinc-800 u-focus-ring",
         isMobile && "w-full",
       )}
     >
