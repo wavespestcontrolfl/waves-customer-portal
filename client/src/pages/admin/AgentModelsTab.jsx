@@ -190,17 +190,13 @@ export default function AgentModelsTab() {
     });
   };
 
-  // "Change model" on an Overview lane card lands here as ?lane=<id>: show
-  // that lane and open its picker once, then drop the param so a refresh or
-  // a closed dialog does not reopen it. A locked / fixed-in-code lane has no
-  // picker; its card says why.
+  // ?lane=<id> (a lane's "Change model" link): show that lane, open its picker once, drop the param.
   useEffect(() => {
     if (!laneParam || !data) return;
-    setHubParams({ lane: null });
     const lane = data.lanes.find((l) => l.id === laneParam);
-    if (!lane) return;
-    document.getElementById(`lane-model-${lane.id}`)?.scrollIntoView?.({ block: "center" });
-    if (!lane.lock && envForLeg(lane.primary)) openPicker(lane, lane.primary, "primary");
+    setHubParams({ lane: null });
+    document.getElementById(`lane-model-${laneParam}`)?.scrollIntoView?.({ block: "center" });
+    if (lane && !lane.lock && envForLeg(lane.primary)) openPicker(lane, lane.primary, "primary");
   }, [laneParam, data]);
 
   const onFound = (envs, model) => {
