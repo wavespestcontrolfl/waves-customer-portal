@@ -209,7 +209,7 @@ describe('RecruitingPage — stage change dialog', () => {
     expect(await screen.findByText('Text sent · Email sent')).toBeInTheDocument();
   });
 
-  it('shows a secondary Resend link button next to a booked interview time, wired to the resend flow', async () => {
+  it('shows a Resend link button next to a booked interview time, wired to the resend flow', async () => {
     const fetchMock = vi.fn((url, options = {}) => {
       const method = options.method || 'GET';
       if (url.includes('/admin/careers?status=')) {
@@ -251,8 +251,8 @@ describe('RecruitingPage — stage change dialog', () => {
 
     // The booked time itself still renders...
     await screen.findByText(/Phone call/);
-    // ...next to a secondary Resend link button (not the primary Send/Resend
-    // link CTA, which only shows when there's no booking yet).
+    // ...next to a Resend link button (not the Send/Resend link call to
+    // action, which only shows when there's no booking yet).
     const resendButton = await screen.findByRole('button', { name: 'Resend link' });
     fireEvent.click(resendButton);
 
