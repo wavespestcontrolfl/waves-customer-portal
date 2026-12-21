@@ -553,6 +553,7 @@ function ApproveDialog({ open, onClose, batchKey, totals, earliest, approving, o
         <div className="flex justify-between gap-3"><span className="text-ink-secondary">Effective</span><span className="text-right">each customer's first application on or after their anniversary{earliest ? ` (earliest ${fmtDay(earliest)})` : ""}</span></div>
         <div className="flex justify-between gap-3"><span className="text-ink-secondary">Proposed</span><span className="u-nums text-right">{signedDollars(totals.greenAnnualCents)} per year</span></div>
         <p className="m-0">Approving sends nothing. Letters go out only from Send letters, below the table. Exceptions are not included.</p>
+        <p className="m-0">Sending also schedules each rate change. If a customer&apos;s rate changes another way before the effective date, that account holds and shows up here.</p>
       </DialogBody>
       <DialogFooter className="grid grid-cols-2 gap-2">
         <Button variant="ghost" className="w-full" onClick={onClose} disabled={approving}>Cancel</Button>

@@ -283,6 +283,8 @@ describe("RateReviewPage", () => {
     const dialog = await screen.findByRole("dialog", { name: "Approve January 2027 batch" });
     expect(within(dialog).getByText("3 in the whole batch")).toBeInTheDocument();
     expect(within(dialog).getByText("Approving sends nothing. Letters go out only from Send letters, below the table. Exceptions are not included.")).toBeInTheDocument();
+    // A money warning the standard keeps: sending also schedules the new rate, and an account whose rate moves another way holds.
+    expect(within(dialog).getByText(/^Sending also schedules each rate change\. If a customer.s rate changes another way before the effective date, that account holds and shows up here\.$/)).toBeInTheDocument();
     expect(within(dialog).getByText("+$126.96 per year")).toBeInTheDocument();
     expect(within(dialog).getByText(/earliest Jan 6, 2027/)).toBeInTheDocument();
 
