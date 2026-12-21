@@ -502,10 +502,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
 
   const toggleUpload = useCallback(async () => {
     // Second tap stops the recording; the clip uploads on stop.
-    if (recorderRef.current) {
-      stopQuietly(recorderRef.current);
-      return;
-    }
+    if (recorderRef.current) return stopQuietly(recorderRef.current);
     if (uploading || startingRef.current) return;
     const tapStartedAt = Date.now();
     startingRef.current = true;
@@ -526,7 +523,10 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       if (mountedRef.current) setStarting(false);
     };
     const reportMicError = (message) => reportCaptureError({ inlineRetry, mountedRef, targetRef, saveFailedClip, clip, message });
-    if (isGlassesMicReadySync() && await startGlassesDictationSession({ clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef, setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly })) return;
+    if (isGlassesMicReadySync() && await startGlassesDictationSession({
+      clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef, setNativeRecording, setListening,
+      uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly, onMicError: reportMicError,
+    })) return;
     const stream = await acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting, onMicError: reportMicError, audioConstraints: audioConstraintsRef.current });
     if (!stream) return;
     clip.captureMeta = readTrackCaptureMeta(stream, tapStartedAt);
