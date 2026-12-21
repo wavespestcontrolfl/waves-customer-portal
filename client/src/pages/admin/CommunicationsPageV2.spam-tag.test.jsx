@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 
 // Mark spam tags the sender (texts stay, no alerts) instead of blocking it;
@@ -86,6 +86,27 @@ it("an unlinked thread without a verdict shows no Spam tag", async () => {
   await screen.findByRole("button", { name: /Mark spam/ });
   expect(screen.queryByText(/Spam · no alert sent/)).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Not spam/ })).not.toBeInTheDocument();
+});
+
+let navigate;
+function History() {
+  navigate = useNavigate();
+  return null;
+}
+
+it("a history step while a spam question is open dismisses it and tags nothing", async () => {
+  localStorage.setItem("waves_admin_token", "synthetic-token");
+  const calls = stubServer({ messages: [pitch()] });
+  render(<MemoryRouter><SmsTab active /><History /></MemoryRouter>);
+  fireEvent.click(await screen.findByText("Unsolicited pitch"));
+  fireEvent.click(await screen.findByRole("button", { name: /Mark spam/ }));
+  expect(await screen.findByRole("dialog", { name: "Confirmation" })).toBeInTheDocument();
+  // Browser Back or Forward changes the route key, and that closes the chat.
+  act(() => { navigate("/admin/communications"); });
+  await settle();
+  expect(screen.queryByRole("button", { name: /Mark spam/, hidden: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
+  expect(calls.some((c) => c.path.endsWith("/spam-senders"))).toBe(false);
 });
 
 it("a failed tag or a failed read after the tag says so in the page dialog", async () => {

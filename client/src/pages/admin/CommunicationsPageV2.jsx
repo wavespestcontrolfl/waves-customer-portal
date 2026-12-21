@@ -946,8 +946,11 @@ function ConversationViewV2({
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
   const likeView = useConversationView(messages, compact, highlightMessageId, thread.unread, olderHistory);
+  // The spam question lives with this conversation: leaving or switching it dismisses the question unanswered.
+  const { ask, dialog } = useAdminDialogs(contactPhone);
   return (
     <div className="flex flex-col h-full">
+      {dialog}
       <div className="staff-conversation-header flex flex-col md:flex-row md:flex-wrap md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
           <Button size="sm" variant="secondary" onClick={onBack}>Back</Button>
@@ -972,23 +975,17 @@ function ConversationViewV2({
         <div className="flex items-center gap-2 md:gap-3 shrink-0 flex-wrap">
           <SmsTriageActionButton thread={thread} spamTagged={spamTagged} disabled={triageDisabled} onTriageThread={onTriageThread} triageBusy={triageBusy} />
           {canNotSpam ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="flex-1 md:flex-none"
+            <Button size="sm" variant="secondary" className="flex-1 md:flex-none"
               title="Bring this number's texts back as needing a reply"
-              onClick={() => onNotSpam(thread)}
+              onClick={async () => { if (await ask(`Bring ${contactPhone}'s texts back as needing a reply?`, { confirmLabel: "Not spam" })) onNotSpam(thread); }}
             >
               <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
               Not spam
             </Button>
           ) : canMarkSpam && !spamTagged ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="flex-1 md:flex-none"
+            <Button size="sm" variant="secondary" className="flex-1 md:flex-none"
               title="Tag this number as spam: its texts stay here, marked read, with no alerts"
-              onClick={() => onMarkSpam(thread)}
+              onClick={async () => { if (await ask(`Mark ${contactPhone} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" })) onMarkSpam(thread); }}
             >
               <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
               Mark spam
@@ -3685,11 +3682,10 @@ export function SmsTab({
   // inbox, marked read with a Spam tag and no alerts, and calls still ring.
   // Only offered on threads with no customer behind them; the server refuses a
   // customer's or an open lead's number.
-  const { ask: askSpam, dialog: spamDialog, inform: informSpam } = useAdminDialogs();
+  const { dialog: spamDialog, inform: informSpam } = useAdminDialogs();
   const handleTagSpam = async (thread) => {
     const number = thread?.contactPhone;
     if (!number) return;
-    if (!(await askSpam(`Mark ${number} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" }))) return;
     try {
       const result = await adminFetch(`/admin/communications/spam-senders`, {
         method: "POST",
@@ -3709,7 +3705,6 @@ export function SmsTab({
   const handleNotSpam = async (thread) => {
     const number = thread?.contactPhone;
     if (!number) return;
-    if (!(await askSpam(`Bring ${number}'s texts back as needing a reply?`, { confirmLabel: "Not spam" }))) return;
     try {
       await adminFetch(`/admin/communications/spam-senders/${encodeURIComponent(number)}`, { method: "DELETE" });
     } catch (e) {
