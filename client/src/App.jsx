@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { Component, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { reportError } from './lib/reportError';
@@ -5,7 +6,10 @@ import {
   CHUNK_RELOAD_FLAG, isChunkError, isStaleChunkReloadPending, markStaleChunkReloadPending, missingCodeIsNewVersion,
   noteChunkLoaded, reloadForMissingCode, reloadFromNetwork, staffTab, takeChunkReload, trackStaffImport, usedOnPageInView,
 } from './lib/staleChunkReload';
-import { PortalUpdateBar, PortalUpdateGate, useBrowserOffline, useHoldAwareReload, useNewerBuild, usePageUse } from './components/PortalUpdate';
+import {
+  PORTAL_RELOAD_CARD_CLASS, PortalReloadButton, PortalUpdateBar, PortalUpdateGate,
+  useBrowserOffline, useHoldAwareReload, useNewerBuild, usePageUse,
+} from './components/PortalUpdate';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { COLORS, FONTS } from './theme-brand';
 import { CUSTOMER_SURFACE } from './theme-customer';
@@ -353,30 +357,19 @@ function ChunkLoadFallback({ newVersion = false, staff = false }) {
     ? { text: 'The portal has a new version.', button: 'Reload' }
     : { text: 'Check your connection and try again.', button: 'Retry' };
   return (
-    <div style={{
-      minHeight: '100vh', background: '#FAF8F3', display: 'flex', alignItems: 'center',
-      justifyContent: 'center', padding: 24, fontFamily: FONTS.body, boxSizing: 'border-box',
-    }}>
-      <div data-portal-reload-prompt="" style={{
-        width: 'min(420px, 100%)', background: '#fff', border: '1px solid #E7E2D7',
-        borderRadius: 8, padding: 24, textAlign: 'center', boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-      }}>
-        <div style={{ fontSize: 18, fontWeight: 700, color: COLORS.glassNavy, marginBottom: 8, fontFamily: FONTS.heading }}>
+    <div className="box-border flex min-h-[100dvh] items-center justify-center bg-[var(--surface-page,#f3f7fa)]
+      pt-[calc(1.5rem_+_env(safe-area-inset-top,0px))] pb-[calc(1.5rem_+_env(safe-area-inset-bottom,0px))]
+      pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))]">
+      <div data-portal-reload-prompt="page" className={`${PORTAL_RELOAD_CARD_CLASS} w-full max-w-[420px] p-6 text-center shadow-sm`}>
+        <div className="mb-2 text-lg font-bold">
           Couldn&rsquo;t load this page
         </div>
-        <div style={{ fontSize: 14, color: '#64748B', marginBottom: 20, lineHeight: 1.5 }}>
+        <div role="status" className="mb-5 max-h-[40vh] overflow-y-auto break-words leading-relaxed text-[color:var(--text-secondary,#475569)]">
           {named ? heldText : idle.text}
         </div>
-        <button
-          onClick={() => tryReload(usedOnPageInView())}
-          style={{
-            minHeight: 42, padding: '0 18px', background: COLORS.glassNavy, color: '#fff',
-            border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 700,
-            fontFamily: FONTS.heading, cursor: 'pointer',
-          }}
-        >
+        <PortalReloadButton onClick={() => tryReload(usedOnPageInView())}>
           {named ? 'Reload anyway' : idle.button}
-        </button>
+        </PortalReloadButton>
       </div>
     </div>
   );
