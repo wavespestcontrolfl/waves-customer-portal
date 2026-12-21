@@ -13,6 +13,8 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {"id":"06d7cbdd5f85af3db8d2f7b7","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":246,"handler":"AskAnotherProductCard"},"operation":{"method":"GET","endpoint":"/admin/inventory/order-catalog","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"rqh3FvAfIHf-wORfrRk50cErV3tgcodW7Tnupf2c_aY","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen PR 1 (owner 2026-12-21 approval, $0/mo): Opus 5.5 adversarial design check, server Jest role/duplicate/bell tests, client Vitest RTL tests, and Playwright 390px/1440px light/dark visual check.","reason":"Allow-listed product search for the technician Ask for another product card (GET /admin/inventory/order-catalog, zero prices/vendors/SKUs); UI picker read outside Intelligence Bar tool scope."}},
+    {"id":"f018fc7f13b490d2c8ee5c08","module":"InventoryOrderSection.jsx","ui":{"file":"client/src/pages/admin/InventoryOrderSection.jsx","line":112,"handler":"submit"},"operation":{"method":"POST","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"90G0jCezTMyB1pM4lrAh3EQ-z9Hhj-Xtai4zFUf10mM","tools":[],"evidence":["server/tests/inventory-order-screen-pr1.test.js","client/src/pages/admin/InventoryPage.order-screen.test.jsx"],"exception":{"review":"Inventory Order screen PR 1 (owner 2026-12-21 approval, $0/mo): Opus 5.5 adversarial design check, server Jest role/duplicate/bell tests, client Vitest RTL tests, and Playwright 390px/1440px light/dark visual check.","reason":"Order screen inline How many + Size request creation (POST /admin/inventory/restock-requests, technician and admin); Intelligence Bar already has create_restock_request."}},
     {"id":"09aa9996cb2892970dc2f5bc","module":"shared admin","ui":{"file":"client/src/pages/tech/TechWalkupEstimatePage.jsx","line":318,"handler":"TechWalkupEstimatePage"},"operation":{"method":"GET","endpoint":"/admin/today","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lgG5RST81iri7KCi9sT5zxSZBCbrS8lZKNjYAe_Fqbk","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
     {"id":"38484356479e3ff5e430bf62","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4572,"handler":"fetchRow"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"pdVjcloAlbmL0Azle1yDfANnRbut0pDiVXgQRZLY9FE","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
     {"id":"3fb7cb0ce230a705ec28828d","module":"shared admin","ui":{"file":"client/src/components/tech/TechWalkupQrDrawer.jsx","line":180,"handler":"TechWalkupQrDrawer"},"operation":{"method":"GET","endpoint":"/admin/walkup-estimate/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"hZ7q-pRr3aO_0lTYpp8lmU9AIhvxFGiM0IJEZOtu3eI","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
@@ -26633,45 +26635,7 @@
       "baselineFingerprint": "slhjOyiGbLS5nq8qdLWX9DSKQZLx8JVvLFVB4HvkjUA",
       "status": "unmapped"
     },
-    {
-      "id": "a04e0f2483700bf599d8b59d",
-      "module": "InventoryPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/InventoryPage.jsx",
-        "line": 2848,
-        "handler": "RestockRequestsTab"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/inventory/restock-requests",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "2S2ogmQf93unwB76AuG0zzap0jGUCH8R-yAAmOhVWqg",
-      "status": "partially_verified",
-      "reviewedFingerprint": "6YhcU6wSPc1c2LaE9o30PerIU2xoLLSzZ5FEISah9Ho",
-      "tools": [
-        "get_restock_queue"
-      ],
-      "domainOperation": "inventory-restock-queue.listRestockRequests",
-      "permission": "Portal permits technician/admin; this IB phase preserves its admin-only executor policy.",
-      "approval": "none",
-      "inputsAndEffects": "Status and optional request ID select the current restock queue, stock and known supplier-order state; read-only. A pinned request includes terminal statuses.",
-      "verifiedScopes": [
-        "admin"
-      ],
-      "remainingScopes": [
-        {
-          "scope": "technician",
-          "reason": "Existing IB technician isolation is read-only; extend per-capability policy and verify before claiming role parity."
-        }
-      ],
-      "review": "docs/intelligence-bar-inventory-workflows.md",
-      "evidence": [
-        "server/tests/intelligence-bar-inventory-db.test.js",
-        "client/src/pages/admin/InventoryPage.ib-refresh.test.jsx",
-        "docs/intelligence-bar-inventory-workflows.md"
-      ]
-    },
+    {"id":"a04e0f2483700bf599d8b59d","module":"InventoryPage.jsx","ui":{"file":"client/src/pages/admin/InventoryPage.jsx","line":2299,"handler":"RestockRequestsTab"},"operation":{"method":"GET","endpoint":"/admin/inventory/restock-requests","resolution":"literal_or_template"},"baselineFingerprint":"2S2ogmQf93unwB76AuG0zzap0jGUCH8R-yAAmOhVWqg","status":"partially_verified","reviewedFingerprint":"R3zUXaNU0QzU9sfYXeILhkpMVc6RfItakOnk3rmmmNw","tools":["get_restock_queue"],"domainOperation":"inventory-restock-queue.listRestockRequests","permission":"Portal permits technician/admin; this IB phase preserves its admin-only executor policy.","approval":"none","inputsAndEffects":"Status, optional request ID, and includeLow=1 select the role-scoped restock queue and low-stock Order rows; read-only. A pinned request includes terminal statuses.","verifiedScopes":["admin"],"remainingScopes":[{"scope":"technician","reason":"Existing IB technician isolation is read-only; extend per-capability policy and verify before claiming role parity."}],"review":"docs/intelligence-bar-inventory-workflows.md","evidence":["server/tests/intelligence-bar-inventory-db.test.js","client/src/pages/admin/InventoryPage.ib-refresh.test.jsx","docs/intelligence-bar-inventory-workflows.md","client/src/pages/admin/InventoryPage.order-screen.test.jsx"]},
     {
       "id": "a06af2a62b04479cf94beadb",
       "module": "EquipmentMaintenancePage.jsx",

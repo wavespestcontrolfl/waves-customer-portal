@@ -20,7 +20,7 @@ const sections = [
   ["Approvals", "approvals"],
   ["Vendors", "vendors"],
   ["Forecast", "forecast"],
-  ["Restock", "restock"],
+  ["Order", "restock"],
   ["Product usage", "protocols"],
 ];
 const bookmarks = [
@@ -136,7 +136,9 @@ function responseFor(url) {
   if (pathname === "/api/admin/inventory/unit-review")
     return { products: [{ ...product, inventoryUnit: "unknown", suggestedUnit: "fl_oz", reasons: [{ code: "unsupported", message: "Choose a supported unit" }] }], forecastRows: [], counts: {} };
   if (pathname === "/api/admin/inventory/restock-requests")
-    return { requests: [] };
+    return { requests: [], lowStock: [] };
+  if (pathname === "/api/admin/inventory/order-catalog")
+    return { products: [] };
   if (pathname === "/api/admin/inventory/auto-order-policy")
     return {
       policy: {

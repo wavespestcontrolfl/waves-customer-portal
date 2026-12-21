@@ -18,21 +18,20 @@ const REQUEST = {
 };
 const reply = (data, status = 200) => ({ ok: status < 400, status, json: async () => data });
 let act;
-let policy;
+let lowRows;
 let request;
 const calls = (part) => fetch.mock.calls.filter(([url]) => String(url).includes(part));
 const sent = () => calls('/action').map(([, init]) => JSON.parse(init.body));
 
 beforeEach(() => {
   act = () => reply({ success: true });
-  policy = () => reply({});
+  lowRows = null;
   request = REQUEST;
   vi.stubGlobal('localStorage', { getItem: () => 'synthetic-test' });
   vi.stubGlobal('fetch', vi.fn((url) => {
     const path = String(url);
     if (path.includes('/action')) return Promise.resolve(act());
-    if (path.includes('/auto-order-policy')) return Promise.resolve(policy());
-    if (path.includes('/restock-requests?')) return Promise.resolve(reply({ requests: [request] }));
+    if (path.includes('/restock-requests?')) return Promise.resolve(reply({ requests: [request], ...(lowRows ? { lowStock: lowRows } : {}) }));
     return Promise.resolve(reply({}));
   }));
 });
@@ -122,20 +121,24 @@ it('a refused receive keeps what was typed and says why', async () => {
   expect(screen.getByLabelText('Amount received')).toHaveValue(2);
 });
 
-it('a received delivery updates the stock on the Sticker Mule card, and a limit being typed stays', async () => {
-  let inventoryOnHand = 254;
-  act = () => { inventoryOnHand = 754; return reply({ success: true }); };
-  policy = () => reply({
-    policy: { enabled: false, approvedItems: [], maxPerOrderCents: null, maxMonthlyCents: null, revision: 0 },
-    items: [{ itemKey: 'stickermule:1', name: 'Synthetic sticker', eligible: true, inventoryOnHand, inventoryUnit: 'each', lowStockThreshold: 50 }],
-    canEdit: true,
-  });
+it('a received delivery refreshes the Low now list with updated stock', async () => {
+  lowRows = [{
+    id: REQUEST.productId,
+    name: 'Synthetic herbicide',
+    inventoryOnHand: 0.5,
+    lowStockThreshold: 2,
+    inventoryUnit: 'gal',
+    sizeOptions: [{ key: 'unit:gal', label: 'gal', unit: 'gal', amountPerUnit: 1, isPack: false }],
+    activeRequest: { id: REQUEST.id, status: 'ordered', label: 'On the list', isOwn: true },
+  }];
+  act = () => {
+    lowRows = [];
+    return reply({ success: true });
+  };
   const receive = await open();
-  expect(await screen.findByText(/Stock 254/)).toBeInTheDocument();
-  type('Per-order limit ($)', '350');
+  expect(await screen.findByText('Low now · 1')).toBeInTheDocument();
   fireEvent.click(receive);
-  expect(await screen.findByText(/Stock 754/)).toBeInTheDocument();
-  expect(screen.getByLabelText('Per-order limit ($)')).toHaveValue('350');
+  await waitFor(() => expect(screen.queryByText('Low now · 1')).not.toBeInTheDocument());
 });
 
 it('a request shows its days as days: the server sends timestamps, and a late evening is still that day', async () => {
