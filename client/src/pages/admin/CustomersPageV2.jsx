@@ -751,7 +751,7 @@ function CustomerFiltersDialog({
         </div>
         <FiltersViewSection compact={compact} viewOptions={viewOptions} />
       </DialogBody>{" "}
-      <DialogFooter>
+      <DialogFooter className="max-md:portrait:pb-[140px]">
         {" "}
         <Button variant="primary" onClick={onClearFilters}>
           Clear all
