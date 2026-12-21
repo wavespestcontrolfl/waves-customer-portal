@@ -12,7 +12,7 @@ import PayerArAgingDialog from "./PayerArAgingDialog";
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const response = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
-const payer = { id: 42, display_name: "Example payer", payment_terms: "net30", active: true };
+const payer = { id: 42, display_name: "Example payer", payment_terms: "net30", active: true, ap_email: "ap@example.invalid" };
 const statement = { id: 71, status: "sent", total: 240, invoice_count: 1 };
 const ar = { summary: { statement_count: 0 } };
 const renderRecovery = () => render(
@@ -195,7 +195,7 @@ describe("Admin billing failure and draft boundaries", () => {
     expect(screen.queryByText(/No payers yet/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByRole("button", { name: payer.display_name });
-    expect(fetch.mock.calls.every(([url, options]) => url === "/api/admin/payers?" && !options?.method)).toBe(true);
+    expect(fetch.mock.calls.every(([url, options]) => url === "/api/admin/payers?includeInactive=true" && !options?.method)).toBe(true);
   });
 
   it("retains failed offline-payment fields through tab navigation and clears them for a different payer", async () => {
@@ -290,6 +290,10 @@ describe("Admin billing failure and draft boundaries", () => {
     expect(screen.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Send reminder now" }));
+    const confirm = within(await screen.findByRole("dialog", { name: "Confirmation" }));
+    // The server turns a paused chain back on when it sends; with no status, the ask says so.
+    expect(confirm.getByText(/If reminders are paused, this turns them back on\./)).toBeInTheDocument();
+    fireEvent.click(confirm.getByRole("button", { name: "Send reminder" }));
     await screen.findByText("Reminder temporarily unavailable");
     expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([
       ["/api/admin/payers/42/statements/71/followups/send-now", expect.objectContaining({ method: "POST", body: "{}" })],

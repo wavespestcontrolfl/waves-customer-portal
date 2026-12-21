@@ -14494,7 +14494,7 @@
       "module": "PayersPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/PayersPage.jsx",
-        "line": 143,
+        "line": 331,
         "handler": "save"
       },
       "operation": {
@@ -14503,7 +14503,17 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "eXM3vTgEhk90U8u-Q9mLdt_lOeYP5VOmPssMtUtCylc",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "EEcz8i7LyY-zgL4_bqm8pfbuKBMv3UD2C7EOrTUc6aA",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/Payers.actions.test.jsx",
+        "client/src/pages/admin/AdminBillingFoundation.test.jsx"
+      ],
+      "exception": {
+        "review": "Payers audit (owner 2026-12-19 admin audit program): source review plus client Vitest RTL tests of the payer save (new payer POST body, edit PUT with changed fields only, Active change confirm).",
+        "reason": "Same staff payer create/update calls (POST /admin/payers, PUT /admin/payers/:id). An edit now sends only the fields staff changed and asks before Active changes; no new Intelligence Bar action or parity claim."
+      }
     },
     {
       "id": "5603f904e5c994a1d86aa49f",
