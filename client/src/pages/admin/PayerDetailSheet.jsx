@@ -31,6 +31,7 @@ import {
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import ActionSlider from "../../components/admin/ActionSlider";
 
 const money = (n) =>
   n == null ? "—" : `$${Number(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -256,7 +257,7 @@ export default function PayerDetailSheet({ payer, onClose, onChanged }) {
               <p className="text-ui-caption text-ink-secondary">{payer.company_name}</p>
             )}
             <p className="text-ui-caption text-ink-secondary mt-1">
-              {payer.ap_email || "no AP email"} · {termLabel(payer.payment_terms)}
+              {payer.ap_email || "No AP email"} · {termLabel(payer.payment_terms)}
             </p>
           </div>
           <Button variant="ghost" size="sm" disabled={pending} onClick={close} aria-label="Close">Close</Button>
@@ -285,7 +286,7 @@ export default function PayerDetailSheet({ payer, onClose, onChanged }) {
             {loading && <ActionFeedback>Loading…</ActionFeedback>}
             {!loading && !statementsError && statements.length === 0 ? (
               <p className="text-ui-body text-ink-secondary py-4">
-                No statements yet. NET-terms visits accrue here once payer statements are enabled.
+                No statements yet.
               </p>
             ) : (
               <div className="divide-y divide-zinc-100 border-hairline border-zinc-200 rounded-md">
@@ -332,9 +333,9 @@ function StatementRow({ payerId, statement, recipient, expanded, onToggle, onCha
         disabled={pending}
         aria-expanded={expanded}
         aria-controls={expanded ? detailsId : undefined}
-        className="w-full h-auto whitespace-normal flex-wrap justify-between px-4 py-3 text-left"
+        className="w-full h-auto whitespace-normal items-start justify-between gap-3 px-4 py-3 text-left"
       >
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-medium text-zinc-900 text-ui-body">S-{statement.id}</span>
             <Badge tone={STATUS_TONE[statement.status] || "neutral"}>
@@ -491,28 +492,20 @@ function StatementDetail({ payerId, statement, recipient, onChanged, onPendingCh
       )}
 
       {/* Actions */}
-      <div className="grid grid-cols-2 gap-2 mt-3 [&>*]:w-full [&>:only-child]:col-span-2">
-        {emailAction && recipient && (
-          <Button size="sm" variant="primary" loading={busy === emailAction.label} disabled={!!busy}
-            onClick={() => confirmThen(emailAction.ask(named, recipient), emailAction.button, emailAction.label, `${base}${emailAction.path}`, emailAction.body)}>
-            {emailAction.button}
-          </Button>
-        )}
-        {status === "open" && (
-          <Button size="sm" variant="primary" loading={busy === "Statement closed"} disabled={!!busy}
-            onClick={() => confirmThen(`Close ${named} without sending it? ${LATER_VISITS}`, "Close only", "Statement closed", `${base}/close`, {})}>
-            Close only
-          </Button>
-        )}
-        {canReconcile && (
-          <Button size="sm" variant="primary" disabled={!!busy} onClick={() => setReconcileOpen((v) => !v)}>
-            Record offline payment
-          </Button>
-        )}
-        {status === "paid" && (
-          <span className="text-ui-caption text-ink-secondary">Settled {statement.paid_at ? `on ${dateInET(statement.paid_at)}` : ""}.</span>
-        )}
-      </div>
+      <ActionSlider
+        label="Statement actions"
+        className="mt-3 max-md:[&>*]:flex-1"
+        actions={[
+          emailAction && recipient && { key: "email", label: emailAction.button, size: "sm", loading: busy === emailAction.label, disabled: !!busy,
+            onClick: () => confirmThen(emailAction.ask(named, recipient), emailAction.button, emailAction.label, `${base}${emailAction.path}`, emailAction.body) },
+          status === "open" && { key: "close", label: "Close only", size: "sm", loading: busy === "Statement closed", disabled: !!busy,
+            onClick: () => confirmThen(`Close ${named} without sending it? ${LATER_VISITS}`, "Close only", "Statement closed", `${base}/close`, {}) },
+          canReconcile && { key: "pay", label: "Record offline payment", size: "sm", disabled: !!busy, onClick: () => setReconcileOpen((v) => !v) },
+        ]}
+      />
+      {status === "paid" && (
+        <p className="text-ui-caption text-ink-secondary mt-3">Settled {statement.paid_at ? `on ${dateInET(statement.paid_at)}` : ""}.</p>
+      )}
       {emailAction && !recipient && <p className="text-ui-caption text-alert-fg mt-2">This payer has no AP email. Add one to email this statement.</p>}
 
       {reconcileOpen && canReconcile && (
@@ -620,27 +613,16 @@ function DunningControls({ base, canSend, named, recipient, ask, sequence, statu
           Reminders: {reminderStatusText(sequence, statusLoading, statusUnavailable)}
         </span>
       </div>
-      <div className="u-scroll-strip flex min-w-0 gap-2 [&>*]:shrink-0">
-        {canSend && recipient && !ended && (
-          <Button size="sm" variant="primary" loading={busy === "Reminder sent"} disabled={actionsDisabled} onClick={sendNow}>
-            Send reminder now
-          </Button>
-        )}
-        {st === "paused" ? (
-          <Button size="sm" variant="primary" loading={busy === "Reminders resumed"} disabled={actionsDisabled} onClick={() => act("Reminders resumed", `${base}/followups/resume`, {})}>
-            Resume
-          </Button>
-        ) : !ended ? (
-          <Button size="sm" variant="primary" loading={busy === "Reminders paused"} disabled={actionsDisabled} onClick={() => act("Reminders paused", `${base}/followups/pause`, {})}>
-            Pause
-          </Button>
-        ) : null}
-        {!ended && (
-          <Button size="sm" variant="ghost" loading={busy === "Reminders stopped"} disabled={actionsDisabled} onClick={stop}>
-            Stop
-          </Button>
-        )}
-      </div>
+      <ActionSlider
+        label="Reminder actions"
+        actions={[
+          canSend && recipient && !ended && { key: "send", label: "Send reminder now", size: "sm", loading: busy === "Reminder sent", disabled: actionsDisabled, onClick: sendNow },
+          !ended && (st === "paused"
+            ? { key: "resume", label: "Resume", size: "sm", loading: busy === "Reminders resumed", disabled: actionsDisabled, onClick: () => act("Reminders resumed", `${base}/followups/resume`, {}) }
+            : { key: "pause", label: "Pause", size: "sm", loading: busy === "Reminders paused", disabled: actionsDisabled, onClick: () => act("Reminders paused", `${base}/followups/pause`, {}) }),
+          !ended && { key: "stop", label: "Stop", quiet: true, size: "sm", loading: busy === "Reminders stopped", disabled: actionsDisabled, onClick: stop },
+        ]}
+      />
     </div>
   );
 }
@@ -656,7 +638,7 @@ function ArSummary({ summary }) {
     ["1–15 days", buckets.b1_15],
     ["16–30 days", buckets.b16_30],
     ["31–45 days", buckets.b31_45],
-    ["45+ days", buckets.b45_plus],
+    ["46+ days", buckets.b45_plus],
   ];
   return (
     <div className="space-y-3">

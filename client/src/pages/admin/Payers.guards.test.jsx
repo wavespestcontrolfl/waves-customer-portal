@@ -272,7 +272,7 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
     );
 
     // Operator opens a loaded payer while the deep-link fetch is still pending.
-    fireEvent.click(await screen.findByRole("button", { name: "Local Payer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Statements for Local Payer" }));
     expect(await screen.findByRole("heading", { name: "Local Payer" })).toBeInTheDocument();
 
     // Late deep-link response must not replace the currently open sheet.
@@ -288,8 +288,8 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
   it("confirms before discarding unsaved edits in the payer modal, and closes cleanly when pristine", async () => {
     const existing = {
       id: "p1",
-      display_name: "West Bay Builders",
-      company_name: "West Bay Builders LLC",
+      display_name: "Example Builders",
+      company_name: "Example Builders LLC",
       ap_email: "ap@example.invalid",
       payment_terms: "net30",
       notes: null,
@@ -312,24 +312,24 @@ describe("PayersPage URL encoding, detail cancellation, and dirty edit modal gua
     );
 
     // Pristine edit dialog closes with no confirmation prompt.
-    fireEvent.click(await screen.findByRole("button", { name: "Edit West Bay Builders" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Edit Example Builders" }));
     let dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     // Dirty edit dialog prompts; cancelling confirm keeps the modal and typed value.
-    fireEvent.click(screen.getByRole("button", { name: "Edit West Bay Builders" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit Example Builders" }));
     dialog = await screen.findByRole("dialog");
     const nameInput = within(dialog).getByLabelText(/Payer name/);
-    fireEvent.change(nameInput, { target: { value: "West Bay Updated" } });
+    fireEvent.change(nameInput, { target: { value: "Example Updated" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.getByText("Discard unsaved payer changes?")).toBeInTheDocument();
     fireEvent.click(within(screen.getByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Cancel" }));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    expect(nameInput).toHaveValue("West Bay Updated");
+    expect(nameInput).toHaveValue("Example Updated");
 
     // Reverting back to the initial value closes cleanly without prompting.
-    fireEvent.change(nameInput, { target: { value: "West Bay Builders" } });
+    fireEvent.change(nameInput, { target: { value: "Example Builders" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 

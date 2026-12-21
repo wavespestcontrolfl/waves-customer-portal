@@ -194,7 +194,7 @@ describe("Admin billing failure and draft boundaries", () => {
     await screen.findByText("Directory unavailable");
     expect(screen.queryByText(/No payers yet/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByRole("button", { name: payer.display_name });
+    await screen.findByRole("button", { name: `Edit ${payer.display_name}` });
     expect(fetch.mock.calls.every(([url, options]) => url === "/api/admin/payers?includeInactive=true" && !options?.method)).toBe(true);
   });
 
@@ -326,16 +326,16 @@ describe("Admin billing failure and draft boundaries", () => {
     });
     vi.stubGlobal("fetch", fetch);
     render(<MemoryRouter><PayersPage /></MemoryRouter>);
-    await screen.findByRole("button", { name: payer.display_name });
+    await screen.findByRole("button", { name: `Edit ${payer.display_name}` });
     expect(screen.getByText("Example Co")).toBeInTheDocument();
     expect(screen.getByText("ap@example.com")).toBeInTheDocument();
-    expect(screen.getByText("Net 30 · PO required")).toBeInTheDocument();
+    expect(screen.getByText("Net 30 · Usually needs a PO")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Unpaid statements" }));
-    const arDialog = within(await screen.findByRole("dialog", { name: "Payer AR aging" }));
-    expect(await arDialog.findByText("45+ days")).toBeInTheDocument();
+    const arDialog = within(await screen.findByRole("dialog", { name: "Unpaid statements" }));
+    expect(await arDialog.findByText("46+ days")).toBeInTheDocument();
     fireEvent.click(arDialog.getByRole("button", { name: "Close" }));
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Payer AR aging" })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Unpaid statements" })).not.toBeInTheDocument());
 
     fireEvent.click(screen.getByRole("button", { name: `Statements for ${payer.display_name}` }));
     expect(await screen.findByRole("heading", { name: payer.display_name })).toBeInTheDocument();
@@ -346,9 +346,9 @@ describe("Admin billing failure and draft boundaries", () => {
     vi.stubGlobal("fetch", fetch);
     render(<UiSurface><PayerArAgingDialog onClose={vi.fn()} /></UiSurface>);
     await screen.findByText("AR unavailable");
-    expect(screen.queryByText(/No outstanding payer statements/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No unpaid statements/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    await screen.findByText(/No outstanding payer statements/);
+    await screen.findByText(/No unpaid statements/);
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
   });
 });

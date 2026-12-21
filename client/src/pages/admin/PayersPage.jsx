@@ -13,13 +13,10 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { BarChart3, Building2, ChevronRight, Plus, Search } from "lucide-react";
+import { Building2, Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import {
-  MoneyHeader,
-  MoneyHelpNote,
-  MoneySectionCard,
-} from "../../components/admin/MoneyLayout";
+import { MoneyHeader } from "../../components/admin/MoneyLayout";
+import ActionSlider from "../../components/admin/ActionSlider";
 import {
   Button,
   Input,
@@ -29,6 +26,7 @@ import {
   ActionFeedback,
   Checkbox,
   Field,
+  SearchInput,
   UiSurface,
   Dialog,
   DialogHeader,
@@ -92,16 +90,12 @@ function termLabel(value) {
   return TERMS.find((t) => t.value === value)?.label || value || "—";
 }
 
+// The list route returns at most 100 payers (listPayers' default limit).
+const LIST_CAP = 100;
+
 function PayerList({ payers, loading, loadError, load, search, openStatements, openEdit }) {
   return (
-    <MoneySectionCard
-      title="Third-party payers"
-      right={
-        !loadError && (!loading || payers.length > 0)
-          ? `${payers.length} ${payers.length === 1 ? "result" : "results"}`
-          : undefined
-      }
-    >
+    <section className="money-card money-payers-list" aria-label="Payers" aria-busy={loading}>
       {loading && payers.length === 0 ? (
         <div role="status" className="money-card-section-pad text-center text-ink-secondary min-h-[160px] flex items-center justify-center">
           Loading…
@@ -116,54 +110,35 @@ function PayerList({ payers, loading, loadError, load, search, openStatements, o
         </div>
       ) : (
         payers.map((p) => (
-          <article key={p.id} className="money-payer-row">
+          <article key={p.id} className="money-payer-row" aria-label={p.display_name}>
             <div className="money-identity">
               <div className="money-payer-head">
-                <button
-                  type="button"
-                  className="money-payer-name u-focus-ring"
-                  onClick={(event) => openStatements(p, event)}
-                >
-                  {p.display_name}
-                </button>
-                {p.active ? (
-                  <span className="money-status-active">Active</span>
-                ) : (
-                  <Badge tone="neutral">Inactive</Badge>
-                )}
+                <span className="money-payer-name">{p.display_name}</span>
+                {!p.active && <Badge tone="neutral">Inactive</Badge>}
               </div>
               {p.company_name && p.company_name !== p.display_name && (
                 <div className="money-subline">{p.company_name}</div>
               )}
-              <div className="money-subline">{p.ap_email || "—"}</div>
+              <div className="money-subline">{p.ap_email || "No AP email"}</div>
             </div>
             <div className="money-payer-terms">
-              {termLabel(p.payment_terms)} · {p.requires_po ? "PO required" : "PO optional"}
+              {termLabel(p.payment_terms)}{p.requires_po ? " · Usually needs a PO" : ""}
             </div>
-            <div className="money-row-actions">
-              <button
-                type="button"
-                className="money-link-btn u-focus-ring"
-                aria-label={`Statements for ${p.display_name}`}
-                onClick={(event) => openStatements(p, event)}
-              >
-                <span>Statements</span>
-                <ChevronRight size={15} strokeWidth={1.9} aria-hidden="true" />
-              </button>
-              <Button
-                aria-label={`Edit ${p.display_name}`}
-                onClick={(event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  openEdit(p);
-                }}
-              >
-                Edit
-              </Button>
-            </div>
+            <ActionSlider
+              label={`${p.display_name} actions`}
+              className="max-md:mt-2 md:shrink-0"
+              actions={[
+                { key: "statements", label: "Statements", "aria-label": `Statements for ${p.display_name}`, onClick: (event) => openStatements(p, event) },
+                { key: "edit", label: "Edit", "aria-label": `Edit ${p.display_name}`, onClick: (event) => { event.currentTarget.focus({ preventScroll: true }); openEdit(p); } },
+              ]}
+            />
           </article>
         ))
       )}
-    </MoneySectionCard>
+      {!loadError && payers.length >= LIST_CAP && (
+        <p className="money-card-section-pad money-subline">Showing the first {LIST_CAP} payers. Search to find the rest.</p>
+      )}
+    </section>
   );
 }
 
@@ -361,36 +336,21 @@ export default function PayersPage() {
         title="Payers"
         icon={Building2}
         right={
-          <Button variant="primary" onClick={openNew}>
-            <Plus size={17} strokeWidth={2} aria-hidden="true" />
-            New payer
-          </Button>
+          <ActionSlider
+            label="Payer actions"
+            actions={[
+              { key: "new", label: <><Plus size={17} strokeWidth={2} aria-hidden="true" />New payer</>, onClick: openNew },
+              { key: "unpaid", label: "Unpaid statements", onClick: openUnpaidStatements },
+            ]}
+          />
         }
       />
 
-      <div className="money-payers-tools">
-        <label className="money-search-wrap">
-          <span className="sr-only">Search payers</span>
-          <Search size={17} strokeWidth={1.9} className="money-search-icon" aria-hidden="true" />
-          <Input className="money-search-input" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </label>
-        <Button
-          className="money-payers-unpaid"
-          onClick={openUnpaidStatements}
-        >
-          Unpaid statements
-          <BarChart3 size={16} strokeWidth={1.9} aria-hidden="true" />
-        </Button>
-      </div>
+      <SearchInput className="money-search" aria-label="Search payers" value={search} onChange={(e) => setSearch(e.target.value)} />
       {detailError && <ActionFeedback error className="mb-4">{detailError}</ActionFeedback>}
-      {loading && payers.length > 0 && <ActionFeedback className="mb-3">Refreshing payers…</ActionFeedback>}
 
       <PayerList payers={payers} loading={loading} loadError={loadError} load={load}
         search={search} openStatements={openStatements} openEdit={openEdit} />
-
-      <MoneyHelpNote>
-        Assign a payer on the customer profile or on a single job.
-      </MoneyHelpNote>
 
       {editing && (
         <Dialog open onClose={closeEditor}>
@@ -404,7 +364,6 @@ export default function PayersPage() {
                 ref={nameInputRef}
                 value={form.display_name}
                 onChange={(e) => { set("display_name", e.target.value); setNameMissing(false); }}
-                placeholder="e.g. Homes by West Bay"
               />
             </Field>
             <Field label="Company name (shown as Bill-To on the invoice)">
@@ -513,7 +472,7 @@ export default function PayersPage() {
           </fieldset>
             {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className="max-md:portrait:pb-[140px]">
             <Button variant="ghost" disabled={saving} onClick={closeEditor}>
               Cancel
             </Button>

@@ -232,12 +232,12 @@ async function recoveryWorkflow(page, server, state, report, name) {
 
 async function payerWorkflow(page, server, state, report, name) {
   await page.goto(`${server.baseUrl}/admin/payers?source=qa`);
-  await page.getByRole('button', { name: payerName, exact: true }).waitFor();
+  await page.getByRole('button', { name: `Edit ${payerName}`, exact: true }).waitFor();
   await screenshot(page, report, `${name}-payers`);
   await page.getByLabel('Search payers').fill('no match');
   await page.getByText('No payers match your search.').waitFor();
   await page.getByLabel('Search payers').fill('');
-  await page.getByRole('button', { name: payerName, exact: true }).waitFor();
+  await page.getByRole('button', { name: `Edit ${payerName}`, exact: true }).waitFor();
   const edit = page.getByRole('button', { name: `Edit ${payerName}`, exact: true });
   await edit.click();
   const editor = page.getByRole('dialog', { name: 'Edit payer', exact: true });
@@ -257,7 +257,7 @@ async function payerWorkflow(page, server, state, report, name) {
   assert.deepEqual(writes[0].body, writes[1].body);
   assert.equal(await edit.evaluate((node) => document.activeElement === node), true, 'Editor focus return');
 
-  const opener = page.getByRole('button', { name: payerName, exact: true });
+  const opener = page.getByRole('button', { name: `Statements for ${payerName}`, exact: true });
   await opener.click();
   const sheet = page.getByRole('dialog', { name: `${payerName} payer details`, exact: true });
   await sheet.getByRole('button', { name: /S-71/ }).click();
@@ -290,13 +290,13 @@ async function payerWorkflow(page, server, state, report, name) {
   state.failures.add('GET /api/admin/payers/ar-aging');
   const agingOpener = page.getByRole('button', { name: 'Unpaid statements', exact: true });
   await agingOpener.click();
-  const aging = page.getByRole('dialog', { name: 'Payer AR aging', exact: true });
+  const aging = page.getByRole('dialog', { name: 'Unpaid statements', exact: true });
   await aging.getByText('Synthetic request failed. Try again.', { exact: true }).waitFor();
-  assert.equal(await aging.getByText(/No outstanding payer statements/).count(), 0);
+  assert.equal(await aging.getByText(/No unpaid statements/).count(), 0);
   state.failures.delete('GET /api/admin/payers/ar-aging');
   await aging.getByRole('button', { name: 'Try again', exact: true }).click();
   await aging.getByRole('button', { name: payerName, exact: true }).waitFor();
-  await geometry(page, state, 'Payer AR aging');
+  await geometry(page, state, 'Unpaid statements');
   await screenshot(page, report, `${name}-payer-aging`);
   await aging.getByRole('button', { name: payerName, exact: true }).click();
   await sheet.waitFor();
@@ -324,12 +324,12 @@ async function matrix(page, server, state) {
     await geometry(page, state, 'Free-visit dialog');
     await page.keyboard.press('Escape');
     await page.goto(`${server.baseUrl}/admin/payers`);
-    await page.getByRole('button', { name: payerName, exact: true }).waitFor();
+    await page.getByRole('button', { name: `Edit ${payerName}`, exact: true }).waitFor();
     await geometry(page, state, 'Payers');
     await page.getByRole('button', { name: 'New payer', exact: true }).click();
     await geometry(page, state, 'New payer editor');
     await page.keyboard.press('Escape');
-    await page.getByRole('button', { name: payerName, exact: true }).click();
+    await page.getByRole('button', { name: `Statements for ${payerName}`, exact: true }).click();
     const sheet = page.getByRole('dialog');
     await sheet.getByRole('button', { name: /S-71/ }).click();
     await sheet.getByRole('button', { name: 'Record offline payment' }).click();
@@ -337,7 +337,7 @@ async function matrix(page, server, state) {
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'Unpaid statements', exact: true }).click();
     await page.getByRole('dialog').getByRole('button', { name: payerName, exact: true }).waitFor();
-    await geometry(page, state, 'Payer AR aging');
+    await geometry(page, state, 'Unpaid statements');
     await page.keyboard.press('Escape');
   }
 }

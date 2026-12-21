@@ -210,6 +210,13 @@ describe("payer list and editor", () => {
     expect(screen.queryByLabelText("Show inactive")).not.toBeInTheDocument();
   });
 
+  it("says when the list stops at the route's 100-payer cap", async () => {
+    const many = Array.from({ length: 100 }, (_, i) => ({ id: 500 + i, display_name: `Example Payer ${i}`, payment_terms: "due_on_receipt", active: true }));
+    vi.stubGlobal("fetch", vi.fn(async () => response({ payers: many })));
+    render(<MemoryRouter><PayersPage /></MemoryRouter>);
+    expect(await screen.findByText("Showing the first 100 payers. Search to find the rest.")).toBeInTheDocument();
+  });
+
   it("an edit sends only the changed fields", async () => {
     const fetch = stubPage();
     render(<MemoryRouter><PayersPage /></MemoryRouter>);
