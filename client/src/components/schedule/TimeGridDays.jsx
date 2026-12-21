@@ -20,7 +20,7 @@ import {
   pointerWithin,
 } from '@dnd-kit/core';
 import { Check, ChevronLeft, ChevronRight, CloudRain, Leaf } from 'lucide-react';
-import { Button, cn } from '../ui';
+import { Button, buttonStyles, cn } from '../ui';
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
@@ -225,7 +225,7 @@ function computeLanes(services) {
 // onEdit, so the chip is the cue, not the control (Codex #3799 pre-push).
 function CloseoutOwedChip() {
   return (
-    <span className="inline-flex items-center h-4 px-1 rounded-xs bg-alert-bg text-alert-fg text-10 font-medium uppercase tracking-label whitespace-nowrap">
+    <span className="inline-flex items-center min-h-5 px-1 rounded-md bg-alert-bg text-alert-fg text-14 font-medium whitespace-nowrap">
       Closeout owed
     </span>
   );
@@ -258,7 +258,7 @@ function VisitNameRow({ service, onViewCustomer, owesCompletion, showPrepaid = t
       {showPrepaid && service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && (
         <span
           className="inline-flex items-center shrink-0 rounded-full uppercase tracking-label font-medium"
-          style={{ height: 18, padding: '0 6px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+          style={{ height: 18, padding: '0 6px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
           title="Prepaid"
         >$</span>
       )}
@@ -282,7 +282,7 @@ function AppointmentQuickActions({ service, onComplete, onTreatmentPlan }) {
             e.stopPropagation();
             onComplete(service);
           }}
-          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-zinc-900/90 text-white border-hairline border-white/25 u-focus-ring"
+          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring"
           title="Complete visit"
           aria-label={`Complete ${service.customerName || 'visit'}`}
         >
@@ -297,7 +297,7 @@ function AppointmentQuickActions({ service, onComplete, onTreatmentPlan }) {
             e.stopPropagation();
             onTreatmentPlan(service);
           }}
-          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-white/90 text-zinc-800 border-hairline border-zinc-300 u-focus-ring"
+          className="h-5 w-5 inline-flex items-center justify-center rounded-xs bg-[var(--waves-gold)] text-[color:var(--waves-gold-ink)] border-hairline border-[var(--waves-gold-border)] u-focus-ring"
           title="Treatment plan"
           aria-label="Open treatment plan"
         >
@@ -336,7 +336,7 @@ function AppointmentBlock({ service, top, height, laneIdx = 0, laneCount = 1, on
       className={cn(
         'absolute px-1.5 py-0.5 rounded-md cursor-grab active:cursor-grabbing select-none overflow-hidden text-14 leading-tight u-focus-ring',
         statusBlockClasses(service.status),
-        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-zinc-900',
+        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-[var(--waves-ocean)]',
       )}
       style={{
         top,
@@ -536,8 +536,8 @@ function DayColumn({ day, onEdit, onComplete, onTreatmentPlan, onViewCustomer, o
             style={{
               top: selTop,
               height: selHeight,
-              background: 'rgba(24, 24, 27, 0.08)',
-              borderLeft: '2px solid #18181B',
+              background: 'var(--waves-ice)',
+              borderLeft: '2px solid var(--waves-ocean)',
             }}
           />
         )}
@@ -630,7 +630,7 @@ function RailItem({ service, dayLabel, onEdit, onTreatmentPlan, onViewCustomer, 
       className={cn(
         'px-2 py-2 rounded-md cursor-grab active:cursor-grabbing select-none text-14 leading-tight u-focus-ring',
         statusBlockClasses(service.status),
-        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-zinc-900',
+        isDragging && 'opacity-90 z-50 shadow-2xl ring-2 ring-[var(--waves-ocean)]',
       )}
       style={{ background: statusBlockFill(service.status) || undefined, border: `1px solid ${statusBlockFill(service.status) || 'var(--border-default, #e4e4e7)'}`, ...dragStyle }}
       title={`${service.customerName || 'Unassigned'} · ${serviceDisplayName(service)} · ${dayLabel} ${timeLabel}`}
@@ -650,7 +650,7 @@ function RailItem({ service, dayLabel, onEdit, onTreatmentPlan, onViewCustomer, 
             e.stopPropagation();
             onTreatmentPlan(service);
           }}
-          className="mt-1 h-7 w-full inline-flex items-center justify-center gap-1 rounded-xs bg-zinc-900 text-white text-14 uppercase tracking-label u-focus-ring"
+          className={buttonStyles({ density: 'comfortable', className: 'mt-1 w-full gap-1' })}
         >
           <Leaf size={12} strokeWidth={1.75} />
           Plan
@@ -698,7 +698,7 @@ function UnassignedRail({ items, onEdit, onTreatmentPlan, onViewCustomer, owesCo
             <div className="flex items-center gap-2">
               {/* Count rendered in waves-blue + bold so the dispatcher can
                   spot a non-zero unassigned backlog at a glance. */}
-              <span className="u-nums text-14 font-bold text-waves-blue" style={{ color: '#2E7DB3' }}>{items.length}</span>
+              <span className="u-nums text-14 font-bold text-[color:var(--waves-ocean)]">{items.length}</span>
               <button
                 type="button"
                 onClick={onToggleCollapsed}

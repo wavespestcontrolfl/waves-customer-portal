@@ -1,25 +1,7 @@
 // admin-ui-standard: v1
 import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
-/**
- * CalendarViewsV2.jsx
- * client/src/components/schedule/CalendarViewsV2.jsx
- *
- * Monochrome Week/Month calendar views for the redesigned Dispatch (V2) page.
- * Strict 1:1 with V1 CalendarViews on:
- *   - endpoints (/admin/schedule/week, /admin/schedule/month)
- *   - slice counts (5 services/day in Week, 3/day in Month)
- *   - summary stats (total, completed, pending, unique + byCategory + byTech)
- *   - click behavior (onDateClick switches back to day view)
- *
- * Visual differences vs V1:
- *   - Zinc palette, no teal/amber/purple accents
- *   - Hairline borders, no colored tinted backgrounds
- *   - Category dots collapse to zinc-900 / zinc-300 (status-based), not color-coded
- *   - Uppercase labels via .u-label, tabular numerals via .u-nums
- *   - No emoji icons
- */
-
+import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { Button, Card, CardBody, cn } from '../ui';
 import {
@@ -142,7 +124,7 @@ export function ViewModeSelectorV2({ viewMode, onViewModeChange, allowed }) {
 function CalendarLoadError({ label, onRetry }) {
   return (
     <div className="py-10 text-center">
-      <div className="text-14 text-ink-secondary mb-3">
+      <div className="text-14 text-[color:var(--text-secondary)] mb-3">
         Couldn&rsquo;t load the {label}. Check your connection and try again.
       </div>
       <Button variant="primary" density="comfortable" className="min-h-11 w-full sm:w-auto" onClick={onRetry}>Retry</Button>
@@ -178,7 +160,7 @@ export function WeekViewV2({ startDate, onDateClick }) {
     return () => { cancelled = true; };
   }, [startDate, retryTick]);
 
-  if (loading) return <div className="py-10 text-center text-13 text-ink-secondary">Loading week…</div>;
+  if (loading) return <div className="py-10 text-center text-14 text-[color:var(--text-secondary)]">Loading week…</div>;
   if (error) return <CalendarLoadError label="week" onRetry={() => setRetryTick((t) => t + 1)} />;
   if (!data?.days) return null;
 
@@ -205,26 +187,25 @@ export function WeekViewV2({ startDate, onDateClick }) {
               key={day.date}
               onClick={() => onDateClick(day.date)}
               className={cn(
-                'text-left bg-white rounded-md p-3 transition-colors u-focus-ring min-h-[140px]',
-                'border-hairline',
+                'text-left rounded-[14px] p-3 transition-colors u-focus-ring min-h-[140px] border-hairline',
                 isToday
-                  ? 'border-zinc-900 ring-1 ring-zinc-900'
+                  ? 'bg-[var(--surface-primary)] border-[var(--waves-ocean)] ring-1 ring-[var(--waves-ocean)]'
                   : isSelected
-                    ? 'border-zinc-900'
-                    : 'border-zinc-200 hover:bg-zinc-50',
+                    ? 'border-[var(--waves-ice-border)] bg-[var(--waves-ice)]'
+                    : 'border-[var(--border-default)] bg-[var(--surface-primary)] hover:bg-[var(--surface-hover)]',
                 dim && 'opacity-60'
               )}
             >
               {/* Day header */}
               <div className="flex items-start justify-between mb-2">
                 <div>
-                  <div className="u-label text-ink-secondary">{day.dayOfWeek}</div>
-                  <div className="u-nums text-22 font-medium tracking-tight mt-0.5 text-zinc-900 leading-none">
+                  <div className="text-14 text-[color:var(--text-secondary)]">{day.dayOfWeek}</div>
+                  <div className="u-nums text-22 font-medium tracking-tight mt-0.5 text-[color:var(--text-primary)] leading-none">
                     {day.dayNum}
                   </div>
                 </div>
                 {day.count > 0 && (
-                  <span className="u-nums text-12 font-medium text-zinc-900">
+                  <span className="u-nums text-14 font-medium text-[color:var(--text-primary)]">
                     {day.count}
                   </span>
                 )}
@@ -236,22 +217,23 @@ export function WeekViewV2({ startDate, onDateClick }) {
                   <div
                     key={s.id}
                     className={cn(
-                      'text-11 truncate rounded-[3px] px-1.5 py-0.5 font-medium',
-                      s.status === 'completed' ? 'line-through bg-zinc-200 text-zinc-500' : 'text-white'
+                      'text-14 truncate rounded-md px-1.5 py-0.5 font-medium',
+                      statusBlockClasses(s.status),
+                      s.status === 'completed' && 'line-through'
                     )}
-                    style={s.status === 'completed' ? undefined : { background: s.status === 'en_route' ? '#1E40AF' : s.status === 'on_site' ? '#18181B' : '#3B82F6' }}
+                    style={{ background: statusBlockFill(s.status) || undefined }}
                   >
                     {s.windowStart ? `${minutesToLabelMonth(parseHHMM(s.windowStart) || 0)} ` : ''}{s.customerName?.split(' ')[0] || '—'}
                   </div>
                 ))}
               </div>
               {day.count > 5 && (
-                <div className="text-11 text-ink-tertiary mt-1">
+                <div className="text-14 text-[color:var(--text-secondary)] mt-1">
                   +{day.count - 5} more
                 </div>
               )}
 
-              {/* Zone dots — all zinc, count signals density not category */}
+              {/* Zone dots show density */}
               {Object.keys(day.zones || {}).length > 0 && (
                 <div className="flex gap-1 mt-2 flex-wrap">
                   {Object.entries(day.zones).map(([zone, count]) => (
@@ -271,14 +253,14 @@ export function WeekViewV2({ startDate, onDateClick }) {
 
       {/* Week summary bar */}
       <Card>
-        <CardBody className="py-3 px-5 flex items-center justify-center gap-6 text-12 text-ink-secondary">
+        <CardBody className="py-3 px-5 flex items-center justify-center gap-6 text-14 text-[color:var(--text-secondary)]">
           <span>
-            <strong className="u-nums text-zinc-900 font-medium">{totalServices}</strong>{' '}
+            <strong className="u-nums text-[color:var(--text-primary)] font-medium">{totalServices}</strong>{' '}
             services this week
           </span>
-          <span className="u-hairline w-px h-4 bg-zinc-200" aria-hidden />
+          <span className="u-hairline w-px h-4 bg-[var(--border-default)]" aria-hidden />
           <span>
-            <strong className="u-nums text-zinc-900 font-medium">{completedServices}</strong>{' '}
+            <strong className="u-nums text-[color:var(--text-primary)] font-medium">{completedServices}</strong>{' '}
             completed
           </span>
         </CardBody>
@@ -291,11 +273,7 @@ export function WeekViewV2({ startDate, onDateClick }) {
 // ─── MONTH VIEW ──────────────────────────────────────────────────
 
 const NON_DRAGGABLE_CHIP_STATUSES = new Set(['completed', 'cancelled', 'skipped']);
-const MONTH_CHIP_FILL = { en_route: '#1E40AF', on_site: '#18181B', completed: null, skipped: null };
 
-// Flat-blue month-cell chip: solid pill with "time · customer" stacked
-// across the row. Mirrors the appointment-block palette in
-// TimeGridDay/TimeGridDays so the calendar reads as one visual system.
 function MonthServiceChip({ service, onViewCustomer }) {
   const completed = service.status === 'completed';
   const dragDisabled = NON_DRAGGABLE_CHIP_STATUSES.has(service.status);
@@ -306,7 +284,6 @@ function MonthServiceChip({ service, onViewCustomer }) {
   });
   const startMin = parseHHMM(service.windowStart);
   const time = startMin != null ? minutesToLabelMonth(startMin) : '';
-  const fill = service.status in MONTH_CHIP_FILL ? MONTH_CHIP_FILL[service.status] : '#3B82F6';
 
   return (
     <div
@@ -314,15 +291,14 @@ function MonthServiceChip({ service, onViewCustomer }) {
       {...attributes}
       {...(dragDisabled ? {} : listeners)}
       className={cn(
-        'min-w-0 flex-1 text-14 truncate leading-tight select-none px-1.5 py-0.5 rounded-[3px] font-medium',
+        'min-w-0 flex-1 text-14 truncate leading-tight select-none px-1.5 py-0.5 rounded-md font-medium',
         dragDisabled ? 'cursor-pointer' : 'cursor-grab active:cursor-grabbing',
-        completed && 'bg-zinc-200 text-zinc-500 line-through',
-        service.status === 'skipped' && 'bg-alert-bg text-alert-fg',
-        !completed && service.status !== 'skipped' && 'text-white',
+        statusBlockClasses(service.status),
+        completed && 'line-through',
         isDragging && 'opacity-60'
       )}
       style={{
-        background: fill || undefined,
+        background: statusBlockFill(service.status) || undefined,
         transform: transform ? `translate3d(${transform.x}px, ${transform.y}px, 0)` : undefined,
         zIndex: isDragging ? 50 : undefined,
       }}
@@ -354,35 +330,33 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
         if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onDateClick(day.date); }
       }}
       className={cn(
-        'text-left min-h-[56px] md:min-h-[120px] p-1 md:p-1.5 transition-colors u-focus-ring cursor-pointer',
-        day.isToday ? 'bg-zinc-50' : 'bg-white hover:bg-zinc-50',
+        'min-w-0 text-left min-h-[60px] md:min-h-[120px] p-1 md:p-1.5 transition-colors u-focus-ring cursor-pointer',
+        day.isToday ? 'bg-[var(--waves-ice)]' : 'bg-[var(--surface-primary)] hover:bg-[var(--surface-hover)]',
         !day.isCurrentMonth && 'opacity-40',
-        isOver && 'bg-zinc-100 ring-1 ring-zinc-400 ring-inset'
+        isOver && 'ring-2 ring-[var(--waves-ocean)] ring-inset'
       )}
-      style={di < 6 ? { borderRight: '1px solid #E4E4E7' } : undefined}
+      style={di < 6 ? { borderRight: '1px solid var(--border-default)' } : undefined}
     >
       {/* Day number */}
-      <div className="flex items-center justify-between mb-1">
+      <div className="flex flex-col md:flex-row items-center justify-between gap-0.5 mb-1">
         <span
           className={cn(
             'u-nums text-14',
             day.isToday
-              ? 'font-medium text-white bg-zinc-900 rounded-full w-6 h-6 inline-flex items-center justify-center'
-              : 'text-ink-primary'
+              ? 'waves-pill-selected rounded-full w-6 h-6 inline-flex items-center justify-center'
+              : 'text-[color:var(--text-primary)]'
           )}
         >
           {day.dayNum}
         </span>
         {day.count > 0 && (
-          <span className="u-nums text-14 font-medium text-ink-tertiary">
+          <span className="u-nums text-14 font-semibold text-[color:var(--waves-ocean)]">
             {day.count}
           </span>
         )}
       </div>
 
-      {/* Flat-blue chip stack — desktop only; mobile cells keep just the
-          day number + total. Chips show time + customer name on a solid
-          blue pill, mirroring the swimlane block palette. */}
+      {/* Phones show totals. Wider cells also show individual visits. */}
       <div className="hidden md:block space-y-1">
         {day.services.slice(0, 6).map((s) => (
           <div key={s.id} className="flex items-center gap-1">
@@ -392,7 +366,7 @@ function MonthDayCell({ day, di, onDateClick, onViewCustomer }) {
         ))}
       </div>
       {day.count > 6 && (
-        <div className="hidden md:block text-14 text-ink-tertiary mt-1">
+        <div className="hidden md:block text-14 text-[color:var(--text-secondary)] mt-1">
           +{day.count - 6} more
         </div>
       )}
@@ -542,7 +516,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
 
   const viewData = optimistic || data;
 
-  if (loading) return <div className="py-10 text-center text-14 text-ink-secondary">Loading calendar…</div>;
+  if (loading) return <div className="py-10 text-center text-14 text-[color:var(--text-secondary)]">Loading calendar…</div>;
   if (error) return <CalendarLoadError label="calendar" onRetry={() => { setLoading(true); reload(); }} />;
   if (!viewData?.weeks) return null;
 
@@ -563,16 +537,16 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
         {SUMMARY_STATS.map((stat) => (
           <Card key={stat.label}>
             <CardBody className="p-4 text-center">
-              <div className="u-nums text-22 font-medium tracking-tight text-zinc-900 leading-none">
+              <div className="u-nums text-22 font-medium tracking-tight text-[color:var(--text-primary)] leading-none">
                 {stat.value}
               </div>
-              <div className="text-14 uppercase tracking-label font-medium text-ink-secondary mt-2">{stat.label}</div>
+              <div className="text-14 font-medium text-[color:var(--text-secondary)] mt-2">{stat.label}</div>
             </CardBody>
           </Card>
         ))}
       </div>
 
-      {/* Category breakdown (monochrome chips) — desktop only */}
+      {/* Category breakdown — desktop only */}
       {Object.keys(summary.byCategory || {}).length > 0 && (
         <div className="hidden md:flex gap-2 mb-4 flex-wrap">
           {Object.entries(summary.byCategory)
@@ -580,12 +554,12 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
             .map(([cat, count]) => (
               <span
                 key={cat}
-                className="inline-flex items-center gap-2 text-14 px-2.5 h-6 rounded-sm bg-white text-ink-secondary"
-                style={{ border: '1px solid #E4E4E7' }}
+                className="inline-flex items-center gap-2 text-14 px-2.5 h-6 rounded-sm bg-[var(--surface-primary)] text-[color:var(--text-secondary)]"
+                style={{ border: '1px solid var(--border-default)' }}
               >
                 <span className="u-dot u-dot--filled" />
                 <span className="lowercase">{cat}</span>
-                <span className="u-nums text-zinc-900 font-medium">{count}</span>
+                <span className="u-nums text-[color:var(--text-primary)] font-medium">{count}</span>
               </span>
             ))}
         </div>
@@ -597,11 +571,11 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
         <Card className="overflow-hidden md:min-w-0">
           {/* Day of week headers */}
           <div
-            className="grid grid-cols-7 bg-zinc-50"
-            style={{ borderBottom: '1px solid #E4E4E7' }}
+            className="grid grid-cols-7 bg-[var(--surface-hover)]"
+            style={{ borderBottom: '1px solid var(--border-default)' }}
           >
             {DOW.map((d) => (
-              <div key={d} className="text-14 uppercase tracking-label font-medium text-ink-secondary py-2 text-center">
+              <div key={d} className="text-14 font-medium text-[color:var(--text-secondary)] py-2 text-center">
                 {d}
               </div>
             ))}
@@ -612,7 +586,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
             <div
               key={wi}
               className="grid grid-cols-7"
-              style={wi < viewData.weeks.length - 1 ? { borderBottom: '1px solid #E4E4E7' } : undefined}
+              style={wi < viewData.weeks.length - 1 ? { borderBottom: '1px solid var(--border-default)' } : undefined}
             >
               {week.map((day, di) => (
                 <MonthDayCell key={day.date} day={day} di={di} onDateClick={onDateClick} onViewCustomer={onViewCustomer} />
@@ -622,7 +596,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
         </Card>
         </div>
         {busy && (
-          <div className="mt-2 text-14 text-ink-secondary text-center">Saving…</div>
+          <div className="mt-2 text-14 text-[color:var(--text-secondary)] text-center">Saving…</div>
         )}
       </DndContext>
 
@@ -648,7 +622,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
       {Object.keys(summary.byTech || {}).length > 0 && (
         <Card className="hidden md:block mt-4">
           <CardBody className="p-4">
-            <div className="text-14 uppercase tracking-label font-medium text-ink-secondary mb-3">
+            <div className="text-14 font-medium text-[color:var(--text-secondary)] mb-3">
               Tech Workload — {viewData.monthName}
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
@@ -661,18 +635,18 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
                   return (
                     <div
                       key={tech}
-                      className="rounded-sm bg-white p-3"
-                      style={{ border: '1px solid #E4E4E7' }}
+                      className="rounded-sm bg-[var(--surface-primary)] p-3"
+                      style={{ border: '1px solid var(--border-default)' }}
                     >
                       <div className="flex items-baseline justify-between">
-                        <div className="text-14 font-medium text-ink-primary">{tech}</div>
-                        <span className="u-nums text-14 font-medium text-zinc-900">
+                        <div className="text-14 font-medium text-[color:var(--text-primary)]">{tech}</div>
+                        <span className="u-nums text-14 font-medium text-[color:var(--text-primary)]">
                           {count}
                         </span>
                       </div>
-                      <div className="mt-2 h-1.5 bg-zinc-100 rounded-sm overflow-hidden">
+                      <div className="mt-2 h-1.5 waves-progress-track overflow-hidden">
                         <div
-                          className="h-full bg-zinc-900 transition-all"
+                          className="h-full waves-progress-fill transition-all"
                           style={{ width: `${pct}%` }}
                         />
                       </div>

@@ -1,5 +1,5 @@
 // Full-screen picker shown from MobileCheckoutSheet's "Add Item or Discount"
-// button. Mirrors the Jobber-style reference: X-close header, search bar,
+// button. Search appears first,
 // then three quick-action rows (Gift Cards, Redeem Rewards, Custom Amount)
 // above the full discount list. Tapping a row calls onSelect() with a shape
 // the caller turns into a checkout line item.
@@ -9,12 +9,13 @@
 //   Custom $: { kind: 'custom_amount', label, amount }
 //   Custom D: { kind: 'custom_discount', discount_type, amount }
 
+import VisitSheet from './VisitSheet';
 import { useEffect, useState } from 'react';
 import { stackablePresets } from '../../lib/discountStack';
 import { SearchInput } from '../ui';
 import { rankDiscounts } from '../../lib/catalog-search';
 import { useStaffRole } from '../../hooks/useStaffRole';
-import { X, Tag, Gift, Star, DollarSign } from 'lucide-react';
+import { Tag, Gift, Star, DollarSign } from 'lucide-react';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 
@@ -102,39 +103,21 @@ export default function MobileItemDiscountPickerSheet({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 text-left w-full u-focus-ring disabled:opacity-60 disabled:cursor-not-allowed"
+      className="visit-sheet-option u-focus-ring disabled:opacity-60 disabled:cursor-not-allowed"
     >
       <div
-        className="flex items-center justify-center rounded-sm shrink-0 bg-white border border-zinc-200 text-zinc-600"
-        style={{ width: 56, height: 56 }}
+        className="visit-sheet-icon"
         aria-hidden
       >
         {icon}
       </div>
-      <div className="flex-1 font-medium text-ink-primary" style={{ fontSize: 15 }}>{label}</div>
+      <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>{label}</div>
     </button>
   );
 
   return (
-    <div className={`ui-dialog visit-sheet fixed inset-0 z-[110] bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
-      <div
-        className="sticky top-0 z-[1] bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
-        >
-          <X size={22} strokeWidth={1.75} />
-        </button>
-        <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
-          Add Item or Discount
-        </div>
-        <div className="w-11" />
-      </div>
-
+    <VisitSheet title="Add Item or Discount" onClose={onClose}
+      className={`z-[110] overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 640 }}>
         <SearchInput
           className="mb-3"
@@ -144,7 +127,7 @@ export default function MobileItemDiscountPickerSheet({
           aria-label="Search"
         />
 
-        <div className="flex flex-col">
+        <div className="visit-sheet-panel">
           {/* Quick-action rows (match reference grayed-out treatment) */}
           <QuickRow
             icon={<Gift size={22} strokeWidth={1.75} />}
@@ -170,47 +153,47 @@ export default function MobileItemDiscountPickerSheet({
               <button
                 type="button"
                 onClick={() => handleCustomDiscount('dollar')}
-                className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 cursor-pointer hover:bg-zinc-50 text-left u-focus-ring"
+                className="visit-sheet-option u-focus-ring"
               >
-                <div className="flex items-center justify-center rounded-sm shrink-0 bg-white border border-zinc-200 text-zinc-600" style={{ width: 56, height: 56 }} aria-hidden>
+                <div className="visit-sheet-icon" aria-hidden>
                   <Tag size={22} strokeWidth={1.75} />
                 </div>
-                <div className="flex-1 font-medium text-ink-primary" style={{ fontSize: 15 }}>Custom Discount</div>
-                <div className="text-ink-secondary" style={{ fontSize: 14 }}>Variable $</div>
+                <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>Custom Discount</div>
+                <div className="visit-sheet-muted" style={{ fontSize: 14 }}>Variable $</div>
               </button>
               <button
                 type="button"
                 onClick={() => handleCustomDiscount('percent')}
-                className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 cursor-pointer hover:bg-zinc-50 text-left u-focus-ring"
+                className="visit-sheet-option u-focus-ring"
               >
-                <div className="flex items-center justify-center rounded-sm shrink-0 bg-white border border-zinc-200 text-zinc-600" style={{ width: 56, height: 56 }} aria-hidden>
+                <div className="visit-sheet-icon" aria-hidden>
                   <Tag size={22} strokeWidth={1.75} />
                 </div>
-                <div className="flex-1 font-medium text-ink-primary" style={{ fontSize: 15 }}>Custom Discount</div>
-                <div className="text-ink-secondary" style={{ fontSize: 14 }}>Variable %</div>
+                <div className="flex-1 min-w-0 font-medium text-inherit" style={{ fontSize: 15 }}>Custom Discount</div>
+                <div className="visit-sheet-muted" style={{ fontSize: 14 }}>Variable %</div>
               </button>
             </>
           )}
 
           {/* Library discounts (office-only — server rejects technician discounts during field checkout) */}
           {isStaffAdmin && (loading ? (
-            <div className="p-10 text-center text-ink-secondary" style={{ fontSize: 14 }}>Loading…</div>
+            <div className="p-10 text-center visit-sheet-muted" style={{ fontSize: 14 }}>Loading…</div>
           ) : activeDiscounts.map((d) => (
             <button
               key={d.id}
               type="button"
               onClick={() => onSelect?.({ kind: 'discount', discount: d })}
-              className="flex items-center gap-3 py-3 border-b border-hairline border-zinc-200 cursor-pointer hover:bg-zinc-50 text-left u-focus-ring"
+              className="visit-sheet-option u-focus-ring"
             >
-              <div className="flex items-center justify-center rounded-sm shrink-0 bg-white border border-zinc-200 text-zinc-600" style={{ width: 56, height: 56 }} aria-hidden>
+              <div className="visit-sheet-icon" aria-hidden>
                 <Tag size={22} strokeWidth={1.75} />
               </div>
-              <div className="flex-1 min-w-0 font-medium text-ink-primary truncate" style={{ fontSize: 15 }}>{d.name}</div>
-              <div className="u-nums font-medium text-ink-primary shrink-0" style={{ fontSize: 14 }}>{formatAmount(d)}</div>
+              <div className="flex-1 min-w-0 font-medium text-inherit break-words" style={{ fontSize: 15 }}>{d.name}</div>
+              <div className="u-nums font-medium text-inherit shrink-0" style={{ fontSize: 14 }}>{formatAmount(d)}</div>
             </button>
           )))}
         </div>
       </div>
-    </div>
+    </VisitSheet>
   );
 }
