@@ -272,7 +272,7 @@ function costBlockStatus(config) {
 function TotalsLine({ totals }) {
   return (
     <div className="text-14 text-ink-secondary u-nums">
-      {plural(totals.notices, "rate change")} · {totals.noChange} no change · {signedDollars(totals.proposedAnnualCents)} a year
+      {plural(totals.notices, "rate change")} · {totals.noChange} no change · {plural(totals.exceptions, "exception")} waiting · {signedDollars(totals.proposedAnnualCents)} a year
     </div>
   );
 }

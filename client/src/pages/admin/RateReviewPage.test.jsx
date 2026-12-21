@@ -173,7 +173,8 @@ describe("RateReviewPage", () => {
 
     expect(screen.getByRole("option", { name: "January 2027 · anniversaries Jan 1–31" })).toBeInTheDocument();
     // The monthly line's $1.33 × 12 brings cents into the sum: shown, never rounded away.
-    expect(screen.getByText("3 rate changes · 1 no change · +$126.96 a year")).toBeInTheDocument();
+    // Exceptions stay counted above the table: once a letter is sent, the batch no longer changes.
+    expect(screen.getByText("3 rate changes · 1 no change · 1 exception waiting · +$126.96 a year")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Approve all 3 rate changes" })).toBeEnabled();
 
     const table = screen.getByRole("table", { name: "Rate review rows" });

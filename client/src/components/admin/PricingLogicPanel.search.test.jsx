@@ -122,7 +122,7 @@ describe("Prices search", () => {
     ["$64", "Monthly lawn prices", ["5,000"]],
     ["st. augustine 10000", "Monthly lawn prices", ["10,000"]],
     ["applications per year", "Monthly lawn prices", ["5,000", "10,000"]], // the words before the look
-    ["6 times a year", "Monthly lawn prices", ["5,000", "10,000"]], // a visit count, not a price that starts with 6
+    ["$6", "Monthly lawn prices", ["5,000"]], // a dollar amount: Bermuda's $64, never the 6 visits a year
     ["palm discount", "Service discount rules", ["palm injection"]],
     ["10%", "Service discount rules", ["palm injection"]],
     ["waveguard discount", "Service discount rules", ["palm injection", "mosquito"]],

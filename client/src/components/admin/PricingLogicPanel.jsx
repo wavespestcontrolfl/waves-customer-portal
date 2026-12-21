@@ -85,13 +85,12 @@ const rowText = (...words) => {
   return [text, ...(text.match(/\b0\.\d+/g) || []).map((share) => `${Number((share * 100).toFixed(2))}%`)].join(" ");
 };
 const LAWN_NAMES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
-const LAWN_TIERS = [["standard", 6], ["enhanced", 9], ["premium", 12]]; // tier, visits a year
 const settingRows = (data) => (data.configs || []).filter((config) => SERVICE_LABELS[config.category]).map((config) => ({
   ...config, id: config.config_key, text: rowText(config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)),
 }));
 const lawnRows = (data) => Object.entries(data.tracks || {}).flatMap(([track, cells]) => [...new Set(cells.map((cell) => cell.sqft_bracket))].sort((a, b) => a - b).map((sqft) => {
   const prices = Object.fromEntries(cells.filter((cell) => cell.sqft_bracket === sqft).map((cell) => [cell.tier, cell.monthly_price]));
-  return { id: `${track} ${sqft}`, category: "lawn", track, sqft, prices, text: `Monthly lawn prices brackets table ${LAWN_NAMES[track] || track} ${sqft} sq ft square feet ${LAWN_TIERS.filter(([tier]) => tier in prices).map(([, times]) => times).join(" ")} times a year applications per year ${JSON.stringify(prices)}` };
+  return { id: `${track} ${sqft}`, category: "lawn", track, sqft, prices, text: `Monthly lawn prices brackets table ${LAWN_NAMES[track] || track} ${sqft} sq ft square feet times a year applications per year ${JSON.stringify(prices)}` };
 }));
 const ruleRows = (data) => (data.rules || []).map((rule) => ({
   ...rule, id: `rule ${rule.service_key}`, category: "waveguard",
@@ -262,6 +261,7 @@ function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
 
 function LawnBracketsTab({ rows, save, locked }) {
   const [picked, setPicked] = useState("st_augustine");
+  const tiers = [["standard", 6], ["enhanced", 9], ["premium", 12]];
   const trackKeys = [...new Set(rows.map((row) => row.track))];
   // A search can leave out the grass that was open.
   const activeTrack = trackKeys.includes(picked) ? picked : trackKeys[0];
@@ -275,7 +275,7 @@ function LawnBracketsTab({ rows, save, locked }) {
   return <Card><CardHeader><CardTitle className="text-16">Monthly lawn prices</CardTitle></CardHeader><CardBody className="space-y-4">
     <div className="u-scroll-strip flex gap-2" role="group" aria-label="Lawn type">{trackKeys.map((track) => <Button key={track} className="shrink-0" aria-pressed={activeTrack === track} onClick={() => setPicked(track)}>{LAWN_NAMES[track] || track}</Button>)}</div>
     {LAWN_TABLES_FOR_OLD_QUOTES.includes(activeTrack) && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before the one-price lawn rule. New {LAWN_NAMES[activeTrack]} quotes use the St. Augustine table.</p>}
-    <Table key={activeTrack} aria-label="Monthly lawn prices"><THead><TR><TH className="!px-1">Sq ft</TH>{LAWN_TIERS.map(([tier, times]) => <TH key={tier} align="right" className="!px-1">{times} times a year</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums className="!px-1 !py-1 !align-middle">{row.sqft.toLocaleString()}</TD>{LAWN_TIERS.map(([tier]) => <TD key={tier} align="right" className="!px-1 !py-1">{row.prices[tier] != null && <span className="text-ink-secondary">$</span>}<ValueCell value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
+    <Table key={activeTrack} aria-label="Monthly lawn prices"><THead><TR><TH className="!px-1">Sq ft</TH>{tiers.map(([tier, times]) => <TH key={tier} align="right" className="!px-1">{times} times a year</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums className="!px-1 !py-1 !align-middle">{row.sqft.toLocaleString()}</TD>{tiers.map(([tier]) => <TD key={tier} align="right" className="!px-1 !py-1">{row.prices[tier] != null && <span className="text-ink-secondary">$</span>}<ValueCell value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
   </CardBody></Card>;
 }
 
