@@ -16229,12 +16229,12 @@
       "status": "unmapped"
     },
     {
-      "id": "5ecf49ece2f84a81add019e1",
+      "id": "c53cab55818a69bfeb4b1928",
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 60,
-        "handler": "approveWinbackBatch"
+        "line": 163,
+        "handler": "sendWinback"
       },
       "operation": {
         "method": "POST",
@@ -16242,15 +16242,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "W0TZm9RSEb-w1YtfmnY5xe-rHkx59JkIiS8yjmUoaj4",
+      "reviewedFingerprint": "Dwxf369RQeuXuaQBHTBG76Mukf07-3Wz38Ib3caU62g",
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up Approve-First 90-day Win-Back send (owner 2026-11-29 /grill-me Decisions 10-12, 100% dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK): admin-only POST /api/admin/leads/followup-queue/winback/approve protected by router-level adminAuthenticate + requireAdmin; hard-blocks 409 while dark, requires explicit checkbox selection + inline confirmation. 2026-12-20, Quotes lane: path, method and body are unchanged; the inline confirmation is now the shared confirm popup, which names the number of emails.",
+        "reason": "Owner approve-first bulk win-back customer email send stays explicitly on the Follow-Up review panel; never exposed as an Intelligence Bar action."
+      },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",
         "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up Approve-First 90-day Win-Back send (owner 2026-11-29 /grill-me Decisions 10-12, 100% dark behind GATE_NEW_LEAD_FOLLOWUP_WINBACK): admin-only POST /api/admin/leads/followup-queue/winback/approve protected by router-level adminAuthenticate + requireAdmin; hard-blocks 409 while dark, requires explicit checkbox selection + inline confirmation.",
-        "reason": "Owner approve-first bulk win-back customer email send stays explicitly on the Follow-Up review panel; never exposed as an Intelligence Bar action."
-      }
+      ]
     },
     {
       "id": "5ee7e35132ac461dd0a0a254",
@@ -30913,12 +30913,12 @@
       "status": "unmapped"
     },
     {
-      "id": "b65a5ea07b07654f11be7c82",
+      "id": "9b609a08f6a2e2dfd7dfac91",
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 241,
-        "handler": "StaleDraftsSection"
+        "line": 118,
+        "handler": "draftAction"
       },
       "operation": {
         "method": "GET",
@@ -30927,14 +30927,14 @@
       },
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "NXymTKJmMceE8ITzu-4QF8yH_50h-NehQ7rCKRnQ7KI",
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up navigation affordance opening an existing draft estimate in the estimator builder (/admin/pipeline?tab=new&editEstimateId=...). 2026-12-20, Quotes lane: the same link, now the \"Open draft\" button of the row.",
+        "reason": "Client-side page navigation to the estimator builder; not an HTTP mutation or Intelligence Bar action."
+      },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",
         "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up navigation affordance opening an existing draft estimate in the estimator builder (/admin/pipeline?tab=new&editEstimateId=...).",
-        "reason": "Client-side page navigation to the estimator builder; not an HTTP mutation or Intelligence Bar action."
-      }
+      ]
     },
     {
       "id": "b67afd2c25d38b118c25c630",
@@ -40068,12 +40068,12 @@
       "status": "unmapped"
     },
     {
-      "id": "eaa13bb740ff1e2819ab9751",
+      "id": "5dd894be5ff7c930bf887065",
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 52,
-        "handler": "dismissFollowUpBucketItem"
+        "line": 104,
+        "handler": "dismiss"
       },
       "operation": {
         "method": "POST",
@@ -40081,15 +40081,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "g9mHf19wbUmyG5OK2XdXtAxNalB861uVH8DDus8_R0Y",
+      "reviewedFingerprint": "iAPMyfOUqalnHBV3sETq-2VeQ16r9ZplDRNzpyCWfbo",
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up item dismiss (owner 2026-11-29 /grill-me Decision 11): admin-only POST /api/admin/leads/followup-queue/dismiss protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js. 2026-12-20, Quotes lane: the request moved into the panel; path, method and body are unchanged.",
+        "reason": "Inline UI queue dismissal for Follow-Up cards; not an Intelligence Bar operator action."
+      },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",
         "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up item dismiss (owner 2026-11-29 /grill-me Decision 11): admin-only POST /api/admin/leads/followup-queue/dismiss protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js.",
-        "reason": "Inline UI queue dismissal for Follow-Up cards; not an Intelligence Bar operator action."
-      }
+      ]
     },
     {
       "id": "eaa69b8c9f22c34dbf7fd18c",
@@ -43830,12 +43830,12 @@
       "status": "unmapped"
     },
     {
-      "id": "ff240bc4d0561cf117dfe29b",
+      "id": "fbe4e24170cf30c26d6ee70a",
       "module": "LeadFollowUpPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/LeadFollowUpPanel.jsx",
-        "line": 44,
-        "handler": "fetchFollowUpQueue"
+        "line": 81,
+        "handler": "LeadFollowUpPanel"
       },
       "operation": {
         "method": "GET",
@@ -43843,15 +43843,15 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Hp3N0VH93NVfB1SggMXbClg-jwKvjSCvId0qMdabHnM",
+      "reviewedFingerprint": "DnrBV4wy4qKsb9Mig_IIdm0qgXDE93heWhFHDxwj9eE",
+      "exception": {
+        "review": "Admin -> Leads -> Follow-Up workspace preview (owner 2026-11-29 /grill-me Decision 11): lazy-loaded admin-only GET /api/admin/leads/followup-queue protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js. 2026-12-20, Quotes lane: the panel loads the list itself; path and method are unchanged.",
+        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers, 90d Win-Back); introduces no Intelligence Bar tool."
+      },
       "evidence": [
         "server/tests/lead-followup-queue.test.js",
         "client/src/components/admin/LeadFollowUpPanel.test.jsx"
-      ],
-      "exception": {
-        "review": "Admin -> Leads -> Follow-Up workspace preview (owner 2026-11-29 /grill-me Decision 11): lazy-loaded admin-only GET /api/admin/leads/followup-queue protected by router-level adminAuthenticate + requireAdmin in server/routes/admin-leads.js.",
-        "reason": "Admin-only daily follow-up workspace view (Hot Clicks, Stale Drafts, Quiet Callers, 90d Win-Back); introduces no Intelligence Bar tool."
-      }
+      ]
     },
     {
       "id": "ff5b945194c6ca9d184601fc",
