@@ -405,9 +405,6 @@
     "client/src/pages/admin/EstimatesPageV2.jsx": {
       "browser-popup": 44
     },
-    "client/src/pages/admin/LawnAssessmentPanel.jsx": {
-      "raw-hex-color": 3
-    },
     "client/src/pages/admin/NotificationEventsTabV2.jsx": {
       "browser-popup": 1
     },

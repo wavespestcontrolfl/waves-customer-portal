@@ -49,7 +49,9 @@ async function main() {
         if (message.type() === "error")
           report.consoleErrors.push(`${width}: ${message.text()}`);
       });
-      await page.routeWebSocket("**/*", (socket) => socket.close());
+      // Only the app socket closes: the dev server's reload socket must connect, or
+      // its failure shows as a console error.
+      await page.routeWebSocket("**/socket.io/**", (socket) => socket.close());
       await page.addInitScript(() => {
         localStorage.setItem("waves_admin_token", "synthetic-token");
         localStorage.setItem(
@@ -103,8 +105,7 @@ async function main() {
                 address: "123 Main Street, Sarasota",
                 phone: "941-555-0100",
                 serviceType: "Lawn care",
-                windowStart: "9:00 AM",
-                lastAssessment: "2026-08-20",
+                windowStart: "09:00:00",
               },
             ],
           };
@@ -150,7 +151,7 @@ async function main() {
               turf_density: 80,
               weed_suppression: 70,
               color_health: 60,
-              fungus_control: 50,
+              fungus_control: null,
               thatch_level: 40,
             },
             divergenceFlags: [
@@ -213,7 +214,7 @@ async function main() {
 
       async function capture(name, anchor = customer) {
         const panel = page
-          .locator('[data-ui-density="comfortable"]')
+          .locator('[data-ui-density="touch"]')
           .filter({ has: anchor })
           .last();
         const metrics = await panel.evaluate((node) => {
@@ -257,8 +258,8 @@ async function main() {
         );
         for (const control of metrics.controls) {
           assert.ok(
-            control.height >= 43.5,
-            `${name}: control below 44px ${JSON.stringify(control)}`,
+            control.height >= 47.5,
+            `${name}: field control below 48px ${JSON.stringify(control)}`,
           );
           assert.ok(
             control.font >= 14,
@@ -287,10 +288,7 @@ async function main() {
       await capture(`profile-${width}`, profileHeading);
       await page.getByRole("button", { name: "Back", exact: true }).click();
       await page.getByLabel("Search today's lawn customers").waitFor();
-      await page
-        .getByText("Synthetic Customer", { exact: false })
-        .last()
-        .click();
+      await page.getByRole("button", { name: "Assess", exact: true }).click();
       await page
         .getByRole("button", { name: "Add Photo", exact: true })
         .waitFor();
@@ -305,70 +303,50 @@ async function main() {
       const scoreHeading = page.getByRole("heading", { name: /AI Scorecard/ });
       await scoreHeading.waitFor();
       await capture(`scorecard-${width}`, scoreHeading);
+      // One tile per metric, two per row at every width; a metric the AI left
+      // blank holds a 48 px fill-in entry inside its tile.
       const scoreGeometry = await page
-        .locator('[data-ui-density="comfortable"]')
+        .locator('[data-ui-density="touch"]')
         .filter({ has: scoreHeading })
         .last()
         .evaluate((node) => {
-          const buttons = [
-            ...node.querySelectorAll('button[aria-label^="Decrease "]'),
-          ];
-          const tiles = buttons.map((button) => {
-            const tile = button.parentElement.parentElement.parentElement;
-            const increase = tile.querySelector(
-              'button[aria-label^="Increase "]',
+          const box = (element) => {
+            const rect = element.getBoundingClientRect();
+            return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom, height: rect.height };
+          };
+          const labels = ["Turf Density", "Weed Suppression", "Color Health", "Fungus Control", "Thatch Level"];
+          return labels.map((label) => {
+            const text = [...node.querySelectorAll("div")].find(
+              (element) => element.children.length === 0 && element.textContent.trim() === label,
             );
-            const tileRect = tile.getBoundingClientRect();
-            const decreaseRect = button.getBoundingClientRect();
-            const increaseRect = increase.getBoundingClientRect();
-            return {
-              label: button.getAttribute("aria-label").replace("Decrease ", ""),
-              tile: {
-                left: tileRect.left,
-                right: tileRect.right,
-                top: tileRect.top,
-                bottom: tileRect.bottom,
-              },
-              decrease: {
-                left: decreaseRect.left,
-                right: decreaseRect.right,
-                width: decreaseRect.width,
-                height: decreaseRect.height,
-              },
-              increase: {
-                left: increaseRect.left,
-                right: increaseRect.right,
-                width: increaseRect.width,
-                height: increaseRect.height,
-              },
-            };
+            const tile = text && text.closest(".ui-card");
+            const input = tile && tile.querySelector("input");
+            return { label, tile: tile ? box(tile) : null, input: input ? box(input) : null };
           });
-          return tiles;
         });
       assert.equal(
-        scoreGeometry.length,
+        scoreGeometry.filter((score) => score.tile).length,
         5,
         `${width}: expected five score tiles`,
       );
+      assert.equal(
+        scoreGeometry.filter((score) => score.input).length,
+        1,
+        `${width}: expected one fill-in entry`,
+      );
       for (const score of scoreGeometry) {
+        if (!score.input) continue;
+        assert.ok(score.input.height >= 47.5, `${width}: fill-in target ${score.label}`);
         assert.ok(
-          score.decrease.width >= 43.5 && score.decrease.height >= 43.5,
-          `${width}: decrease target ${score.label}`,
-        );
-        assert.ok(
-          score.increase.width >= 43.5 && score.increase.height >= 43.5,
-          `${width}: increase target ${score.label}`,
-        );
-        assert.ok(
-          score.decrease.left >= score.tile.left &&
-            score.increase.right <= score.tile.right,
-          `${width}: score controls escape ${score.label}`,
-        );
-        assert.ok(
-          score.decrease.right <= score.increase.left,
-          `${width}: score controls overlap ${score.label}`,
+          score.input.left >= score.tile.left && score.input.right <= score.tile.right,
+          `${width}: fill-in escapes ${score.label}`,
         );
       }
+      assert.equal(
+        scoreGeometry[0].tile.top,
+        scoreGeometry[1].tile.top,
+        `${width}: score tiles are not two per row`,
+      );
       for (let left = 0; left < scoreGeometry.length; left += 1) {
         for (let right = left + 1; right < scoreGeometry.length; right += 1) {
           const a = scoreGeometry[left].tile;

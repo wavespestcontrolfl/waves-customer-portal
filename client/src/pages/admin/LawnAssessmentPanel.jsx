@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect, useRef } from "react";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
@@ -21,6 +22,8 @@ import LawnVisitReview, { createVisitReview, visitReviewPayload } from "../../co
 import { formatETDateOnly } from "../../lib/timezone";
 import { invoiceDateOnly } from "../../lib/invoiceDates";
 import { adminFetch } from "../../utils/admin-fetch";
+import { formatPhone } from "../../lib/formatPhone";
+import { formatTimeWindow } from "../../components/schedule/timeWindow";
 
 // A refusal reads as the server's own reasons (the profile fields that failed)
 // or its one-line error ("Photo 2 is 6.1 MB …"), never a bare status code.
@@ -66,10 +69,32 @@ function profileForm(row) {
   return form;
 }
 
-// Preserve the accepted score semantics while the surrounding workspace uses
-// the shared zinc admin system.
-const scoreColor = (v) =>
-  v >= 75 ? "#15803D" : v >= 50 ? "#A16207" : "#991B1B";
+// Score bands keep their accepted meaning (75 and up good, 50 and up watch,
+// under 50 poor) in theme colors that hold in dark mode.
+const scoreTone = (v) =>
+  v >= 75 ? "text-waves-success" : v >= 50 ? "text-warn-fg" : "text-alert-fg";
+
+// The server sends a visit's start as a TIME ("08:00:00"): show "8:00 AM".
+const visitTime = (start) =>
+  /^\d{1,2}:\d{2}(:\d{2})?$/.test(start || "") ? formatTimeWindow(start) : start;
+
+// Readable names for the stored profile values (the values never change).
+const OPTION_LABELS = { st_augustine: "St. Augustine", in_ground: "In-ground" };
+const optionLabel = (value) =>
+  OPTION_LABELS[value] || (value.charAt(0).toUpperCase() + value.slice(1)).replace(/_/g, " ");
+
+// Claude and Gemini disagreed by more than 20 points (one flag per photo, so
+// metrics are counted). The visit read sends no flags.
+function DivergenceNote({ flags }) {
+  const count = new Set((flags || []).map((f) => f.metric)).size;
+  if (!count) return null;
+  return (
+    <div role="note" className="waves-tint-warn mb-3 rounded-[10px] border p-3">
+      AI models disagreed on {count} metric{count === 1 ? "" : "s"} by more
+      than 20 points. Check the marked tiles by eye before confirming.
+    </div>
+  );
+}
 
 // GATE_LAWN_SCORE_SCALE_V2: an analysis read under score scale 2 (its row says so).
 const readsScale2 = (result) => Number(result?.assessment?.score_scale) === 2;
@@ -141,11 +166,10 @@ function CapturePhotoTips({ open, onToggle }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span>45° angle, 6–8 ft of turf, avoid shadows and feet.</span>
         <Button
-          type="button"
-          size="sm"
+          variant="ghost"
           aria-expanded={open}
           onClick={onToggle}
-          className="min-h-11 shrink-0"
+          className="shrink-0"
         >
           {open ? "Hide tips" : "Photo tips"}
         </Button>
@@ -586,13 +610,14 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
   };
 
   return (
+    // On a phone the last button scrolls clear of the lowest 140 px (tab bar, Safari).
     <UiSurface
-      density="comfortable"
-      className="mx-auto max-w-[1200px] text-ui-body text-ink-primary"
+      density="touch"
+      className="mx-auto max-w-[1200px] pb-20 text-ui-body text-ink-primary md:pb-0"
     >
       {dialog}
       {step !== "select" && (
-        <Button onClick={backToSelect} variant="ghost" className="mb-3 gap-1.5">
+        <Button onClick={backToSelect} variant="ghost" className="mb-3 gap-2">
           <ArrowLeft size={14} aria-hidden="true" /> Back
         </Button>
       )}
@@ -607,43 +632,30 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
           />{" "}
           <div className="mt-3 grid grid-cols-1 gap-2">
             {filteredCustomers.map((c) => (
-              // key uses serviceId when present so a customer with two
-              // scheduled visits on the same day renders as two distinct
-              // rows. Falls back to customer id on the no-services path.
               <Card
-                key={c.serviceId || c.id}
-                className="min-w-0 [overflow-wrap:anywhere] flex flex-col justify-between gap-3 rounded-[14px] p-4 sm:flex-row sm:items-center"
+                key={rowKey(c)}
+                className="flex min-w-0 flex-col gap-3 rounded-[14px] p-4 [overflow-wrap:anywhere] sm:flex-row sm:items-center sm:justify-between"
               >
-                <button
-                  type="button"
-                  onClick={() => startAssessment(c)}
-                  className="min-h-[48px] w-full sm:w-auto flex-1 min-w-0 whitespace-normal [overflow-wrap:anywhere] cursor-pointer rounded-[10px] border-0 bg-transparent p-0 text-left u-focus-ring"
-                >
-                  <div className="min-w-0 [overflow-wrap:anywhere] text-ui-body font-medium text-ink-primary">
-                    {c.windowStart && (
-                      <span className="mr-2">{c.windowStart}</span>
-                    )}
-                    {c.firstName} {c.lastName}
+                <div className="min-w-0">
+                  <div className="font-medium text-ink-primary">
+                    {c.windowStart && <span className="mr-2">{visitTime(c.windowStart)}</span>}
+                    {`${c.firstName} ${c.lastName}`}
                   </div>
-                  <div className="min-w-0 [overflow-wrap:anywhere] text-14 text-ink-secondary">
-                    {c.address} · {c.phone}
+                  <div className="text-ink-secondary">
+                    {[c.address, formatPhone(c.phone)].filter(Boolean).join(" · ")}
                   </div>
-                  {c.serviceType && (
-                    <div className="mt-1 min-w-0 [overflow-wrap:anywhere] text-14 text-ink-secondary">
-                      {c.serviceType}
-                    </div>
-                  )}
-                </button>
-                <div className="flex flex-wrap items-center gap-2">
-                  <ActionSlider
-                    label="Customer actions"
-                    className="max-w-full"
-                    actions={[
-                      { key: "profile", label: "Profile", density: "touch", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
-                      { key: "history", label: "History", density: "touch", onClick: () => { loadHistory(c.id); setSelectedCustomer(c); } },
-                    ]}
-                  />
+                  {c.serviceType && <div className="mt-1 text-ink-secondary">{c.serviceType}</div>}
                 </div>
+                <ActionSlider
+                  // Names the row for screen readers; the time tells two visits apart.
+                  label={[`${c.firstName} ${c.lastName}`, visitTime(c.windowStart)].filter(Boolean).join(", ")}
+                  className="max-w-full shrink-0"
+                  actions={[
+                    { key: "assess", label: "Assess", onClick: () => startAssessment(c) },
+                    { key: "profile", label: "Profile", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
+                    { key: "history", label: "History", onClick: () => { setSelectedCustomer(c); loadHistory(c.id); } },
+                  ]}
+                />
               </Card>
             ))}
             {customersState === "failed" && (
@@ -685,42 +697,34 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
             open={showPhotoTips}
             onToggle={() => setShowPhotoTips((v) => !v)}
           />
-          {/* Photo grid */}
-          <div className="mb-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="mb-4 grid grid-cols-2 gap-2">
             {photos.map((p, i) => (
-              <div
-                key={i}
-                className="relative aspect-[4/3] overflow-hidden rounded-md border-hairline border-zinc-200"
-              >
-                {" "}
+              <div key={i} className="min-w-0">
                 <img
                   src={p.preview}
-                  alt=""
-                  className="h-full w-full object-cover"
-                />{" "}
+                  alt={`Photo ${i + 1}`}
+                  className="aspect-[4/3] w-full rounded-md border-hairline border-zinc-200 object-cover"
+                />
                 <Button
                   onClick={() => removePhoto(i)}
                   variant="ghost"
                   aria-label={`Remove photo ${i + 1}`}
-                  className="absolute right-1 top-1 !h-11 !min-h-11 !w-11 !min-w-11 !rounded-full !p-0 !bg-[var(--surface-primary)] !text-[color:var(--text-primary)] !text-22 shadow-sm"
+                  className="w-full"
                 >
-                  ×
-                </Button>{" "}
+                  Remove
+                </Button>
               </div>
             ))}
-            {photos.length < 3 && (
+            {photos.length < MAX_PHOTOS && (
               <Button
                 onClick={() => fileRef.current?.click()}
-                className="aspect-[4/3] h-auto flex-col border-dashed text-ui-body"
+                className="aspect-[4/3] h-auto flex-col"
               >
-                {" "}
-                <span className="text-24 leading-none" aria-hidden="true">
-                  +
-                </span>{" "}
-                <span>Add Photo</span>{" "}
+                <Plus size={22} aria-hidden="true" />
+                Add Photo
               </Button>
             )}
-          </div>{" "}
+          </div>
           <input
             ref={fileRef}
             type="file"
@@ -743,18 +747,8 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
       )}
       {/* STEP 3: Analyzing */}
       {step === "analyzing" && (
-        <ActionFeedback className="flex-col justify-center gap-2 p-10 text-center">
-          <span className="text-16 font-medium text-zinc-900">
-            Analyzing with Claude + Gemini...
-          </span>{" "}
-          <span>Running dual-model vision analysis for accuracy</span>{" "}
-          <span className="mt-2 flex flex-wrap justify-center gap-2">
-            {["Claude Sonnet", "Gemini Flash"].map((m) => (
-              <Badge key={m} tone="neutral">
-                {m}
-              </Badge>
-            ))}
-          </span>{" "}
+        <ActionFeedback className="justify-center p-10 text-center">
+          Analyzing photos…
         </ActionFeedback>
       )}
       {/* STEP 4: Review Scores */}
@@ -767,37 +761,10 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
               AI Scorecard — {selectedCustomer.firstName}{" "}
               {selectedCustomer.lastName}
             </h2>
-            {/* Divergence summary — shown when Claude and Gemini disagreed on at least one metric.
-                Multi-photo assessments emit one flag per photo, so dedupe by metric to match the
-                number of highlighted tiles below. */}
-            {(() => {
-              const uniqueMetrics = new Set(
-                (result.divergenceFlags || []).map((f) => f.metric),
-              );
-              if (uniqueMetrics.size === 0) return null;
-              return (
-                <ActionFeedback className="mb-3 block rounded-md border-hairline border-warn-fg bg-warn-bg p-3 text-warn-fg">
-                  {" "}
-                  <div className="mb-1 text-ui-body font-medium">
-                    AI models disagreed on {uniqueMetrics.size} metric
-                    {uniqueMetrics.size === 1 ? "" : "s"}
-                  </div>{" "}
-                  <div className="text-ui-caption text-ink-secondary">
-                    Tiles below marked{" "}
-                    <span className="font-medium text-warn-fg">DIVERGENCE</span>{" "}
-                    are where Claude and Gemini gave scores that differed by
-                    more than 20 points. Verify by eye before confirming.
-                  </div>{" "}
-                </ActionFeedback>
-              );
-            })()}
-            {/* Scores — read-only from the AI (owner ruling 2026-09-24): a
-                metric the AI scored is fixed and shown twice (AI / TECH) for
-                provenance only. The one exception is a metric the AI left
-                blank (aiVal == null), which gets a small numeric input so the
-                tech can fill it — the server enforces the same rule
-                independently. */}
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <DivergenceNote flags={result.divergenceFlags} />
+            {/* A metric the AI scored is shown as read. A metric the AI left
+                blank gets an entry so the tech can fill it (see fillTechScore). */}
+            <div className="grid grid-cols-2 gap-2">
               {[
                 // Tech review stays granular so a blank underlying signal
                 // (disease/thatch) can still be filled to complete Stress
@@ -816,79 +783,37 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                 const aiVal = lawnScores.lawnScoreValue(
                   (result.adjustedScores || result.displayScores)?.[m.key],
                 );
-                const techVal = techScores?.[m.key] ?? aiVal;
                 const flag = (result.divergenceFlags || []).find(
                   (f) => f.metric === m.key,
                 );
-                const overridden = techVal !== aiVal;
                 return (
-                  <Card
-                    key={m.key}
-                    className={cn(
-                      "p-3 text-center",
-                      flag && "border-2 border-warn-fg",
-                    )}
-                  >
-                    {" "}
-                    <div className="text-ui-caption font-medium text-ink-secondary">
-                      AI
-                    </div>{" "}
-                    <div
-                      style={
-                        aiVal == null ? undefined : { color: scoreColor(aiVal) }
-                      }
-                      className={cn(
-                        "u-nums text-22 font-medium",
-                        aiVal == null && "text-ink-secondary",
-                      )}
-                    >
-                      {aiVal == null ? "—" : `${aiVal}%`}
-                    </div>{" "}
-                    <div className="mt-0.5 text-ui-body font-medium text-zinc-900">
-                      {m.label}
-                    </div>
-                    {flag && (
+                  <Card key={m.key} className={cn("min-w-0 p-3", flag && "waves-tint-warn")}>
+                    <div className="font-medium text-ink-primary">{m.label}</div>
+                    {aiVal == null ? (
                       <>
-                        {" "}
-                        <div className="mt-1 text-ui-caption text-ink-secondary">
-                          Claude: {flag.claude}% · Gemini: {flag.gemini}%
-                        </div>{" "}
-                        <div className="mt-0.5 text-ui-caption font-medium text-warn-fg">
-                          DIVERGENCE — verify
-                        </div>{" "}
-                      </>
-                    )}
-                    <div className="mt-2.5 border-t border-hairline border-zinc-200 pt-2">
-                      {" "}
-                      <div
-                        className={cn(
-                          "text-ui-caption font-medium",
-                          overridden ? "text-zinc-900" : "text-ink-secondary",
-                        )}
-                      >
-                        TECH {overridden ? "· FILLED" : ""}
-                      </div>{" "}
-                      {aiVal == null ? (
                         <Input
                           type="number"
                           min={0}
                           max={100}
-                          value={techVal ?? ""}
+                          value={techScores?.[m.key] ?? ""}
                           aria-label={`Enter ${m.label}`}
                           disabled={locked}
                           placeholder="0-100"
                           onChange={(e) => fillTechScore(m.key, e.target.value)}
-                          className="mt-1 text-center"
+                          className="mt-1"
                         />
-                      ) : (
-                        <div
-                          style={{ color: scoreColor(techVal) }}
-                          className="mt-1 u-nums text-20 font-medium"
-                        >
-                          {techVal}%
-                        </div>
-                      )}{" "}
-                    </div>{" "}
+                        <div className="mt-1 text-ink-secondary">AI left this blank</div>
+                      </>
+                    ) : (
+                      <div className={cn("u-nums text-22 font-medium", scoreTone(aiVal))}>
+                        {aiVal}%
+                      </div>
+                    )}
+                    {flag && (
+                      <div className="mt-1">
+                        Claude {flag.claude}% · Gemini {flag.gemini}%
+                      </div>
+                    )}
                   </Card>
                 );
               })}
@@ -947,13 +872,12 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                 {result.observations}
               </Card>
             )}
-            {/* Season badge */}
-            <div className="mt-3 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-ink-secondary">
               Season: <Badge tone="neutral">{result.season}</Badge>
               {result.isBaseline && (
                 <Badge tone="warn">This is the baseline assessment</Badge>
               )}
-            </div>{" "}
+            </div>
           </Card>
           <StepNotice notice={notice} />
           {/* No visit today (the office's customer list): the confirm route texts
@@ -963,27 +887,23 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
               No visit today: Confirm also texts the customer their lawn report.
             </div>
           )}
-          <div className="flex gap-2">
-            {assessmentConfirmed ? (
-              <Button onClick={finishAssessment} className="flex-1">
-                Done
-              </Button>
-            ) : (
-              <Button
-                onClick={handleConfirm}
-                disabled={confirming}
-                className="flex-1"
-              >
+          {assessmentConfirmed ? (
+            <Button onClick={finishAssessment} className="w-full">
+              Done
+            </Button>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              <Button onClick={handleConfirm} disabled={confirming}>
                 {confirming ? "Confirming..." : "Confirm Scores"}
               </Button>
-            )}{" "}
-            <Button
-              onClick={() => { setNotice(null); setStep("capture"); }}
-              disabled={locked}
-            >
-              Retake
-            </Button>{" "}
-          </div>{" "}
+              <Button
+                onClick={() => { setNotice(null); setStep("capture"); }}
+                disabled={confirming}
+              >
+                Retake
+              </Button>
+            </div>
+          )}
         </div>
       )}
       {/* HISTORY VIEW */}
@@ -1032,10 +952,9 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                     <div key={label} className="min-w-0 text-center">
                       {" "}
                       <div
-                        style={val == null ? undefined : { color: scoreColor(val) }}
                         className={cn(
-                          "u-nums text-ui-body font-medium md:text-16",
-                          val == null && "text-ink-secondary",
+                          "u-nums font-medium md:text-16",
+                          val == null ? "text-ink-secondary" : scoreTone(val),
                         )}
                       >
                         {val == null ? (
@@ -1111,7 +1030,7 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                     <option value="">—</option>
                     {opts.map((o) => (
                       <option key={o} value={o}>
-                        {o.replace(/_/g, " ")}
+                        {optionLabel(o)}
                       </option>
                     ))}
                   </Select>
@@ -1207,15 +1126,13 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                   </div>
                 )}
               <StepNotice notice={notice} />
-              <div className="mt-3 flex gap-2">
-                <Button
-                  onClick={saveTurfProfile}
-                  disabled={profileSaving}
-                  className="flex-1"
-                >
-                  {profileSaving ? "Saving…" : "Save Turf Profile"}
-                </Button>{" "}
-              </div>{" "}
+              <Button
+                onClick={saveTurfProfile}
+                disabled={profileSaving}
+                className="mt-3 w-full"
+              >
+                {profileSaving ? "Saving…" : "Save Turf Profile"}
+              </Button>
             </Card>
           )}
         </div>
