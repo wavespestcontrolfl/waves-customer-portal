@@ -65,7 +65,7 @@ describe('TeamTab Can create estimates', () => {
 
   it('the add form does not show it: a new technician starts off', async () => {
     setup(BASE_TECH);
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add technician' }));
     expect(screen.queryByRole('checkbox', { name: /Can create estimates/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /Can raise estimate prices/ })).not.toBeInTheDocument();
   });

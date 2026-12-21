@@ -117,7 +117,7 @@ describe('TeamTab work days', () => {
 
   it('the add form starts with every day on and posts null', async () => {
     const { writes } = setup(BASE_TECH);
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add technician' }));
     for (const day of DAYS) expect(toggle(day)).toHaveAttribute('aria-pressed', 'true');
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'New Tech' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));

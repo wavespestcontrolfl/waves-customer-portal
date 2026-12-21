@@ -175,7 +175,7 @@ describe('TeamTab shift hours', () => {
 
   it('the add form starts empty and posts null', async () => {
     const { writes, showToast } = setup(BASE_TECH);
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add technician' }));
     expect(start()).toHaveValue('');
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'New Tech' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -189,7 +189,7 @@ describe('TeamTab shift hours', () => {
 
   it('the add form posts the hours the admin typed', async () => {
     const { writes, showToast } = setup(BASE_TECH);
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add technician' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'New Tech' } });
     fireEvent.change(start(), { target: { value: '07:00' } });
     fireEvent.change(end(), { target: { value: '17:00' } });
@@ -204,7 +204,7 @@ describe('TeamTab shift hours', () => {
   // so only the add form shows that the gate itself keeps the field off the wire.
   it('gate off: the add form has no row and posts nothing about shift hours', async () => {
     const { writes, showToast } = setup(BASE_TECH, { enabled: false });
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add technician' }));
     expect(screen.queryByLabelText('Shift start')).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'New Tech' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));

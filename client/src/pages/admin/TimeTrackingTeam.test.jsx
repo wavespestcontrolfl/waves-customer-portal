@@ -130,7 +130,7 @@ describe('TimeTrackingPage team account actions', () => {
     const ownRow = (await screen.findByText('Sky Tech')).closest('tr');
     expect(within(ownRow).getByRole('button', { name: 'Photo' })).toBeInTheDocument();
     expect(within(screen.getByText('River Tech').closest('tr')).queryByRole('button')).not.toBeInTheDocument();
-    for (const name of ['+ Add Technician', 'Edit', 'Earnings', 'Capabilities', 'Deactivate', 'Activate']) {
+    for (const name of ['Add technician', 'Edit', 'Earnings', 'Capabilities', 'Deactivate', 'Activate']) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument();
     }
   });

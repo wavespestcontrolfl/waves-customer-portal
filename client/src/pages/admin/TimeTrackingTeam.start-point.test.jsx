@@ -125,7 +125,7 @@ describe('TeamTab start point', () => {
 
   it('the add form has no start-point field', async () => {
     setup(BASE_TECH);
-    fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Add technician' }));
     expect(screen.queryByLabelText('Starts the day from')).not.toBeInTheDocument();
   });
 });
