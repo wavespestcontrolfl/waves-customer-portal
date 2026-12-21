@@ -305,7 +305,32 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) {
 .admin-shell-v2 .ui-line-tab-list,
 html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) .ui-line-tab-list { border-bottom-color: var(--border-default); }
 .admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *),
-html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) :is(.ui-line-tab, .ui-section-tab) { color: var(--text-secondary); }
+html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) :is(.ui-line-tab, .ui-section-tab) {
+  min-width: 44px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+
+/* admin-ui-standard: v1. Keep three or more staff actions on one row at desktop widths. */
+@media screen and (min-width: 768px) {
+  :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) .u-mobile-slider:not(.tech-field *):has(> :nth-child(3)) {
+    flex-wrap: nowrap;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+  :is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) .u-mobile-slider:not(.tech-field *):has(> :nth-child(3)) > * {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+}
+/* Keep the focus ring visible at either edge. */
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog) .u-mobile-slider:not(.tech-field *):has(> :nth-child(3)) > :focus-visible {
+  outline-offset: -3px;
+}
+
 .admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *):hover:not(:disabled),
 html.admin-app:has(.admin-shell-v2) .ui-dialog:not(.tech-field, .tech-field *) :is(.ui-line-tab, .ui-section-tab):hover:not(:disabled) { color: var(--waves-ocean); }
 .admin-shell-v2 :is(.ui-line-tab, .ui-section-tab):not(.tech-field *):focus-visible,
