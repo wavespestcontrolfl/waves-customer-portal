@@ -10,25 +10,23 @@ const data = {
     {
       key: "pest", label: "Pest Control", sent: 12, accepted: 6, lost: 4, resolved: 10, open: 2, close_rate: 60, aging7: 3,
       ret90: { cohort: 8, retained: 6, rate: 75 },
-      cac: { leads: 20, converted: 4, spend: 200, value: 50 },
     },
     {
       key: "lawn", label: "Lawn Care", sent: 0, accepted: 0, lost: 0, resolved: 0, open: 0, close_rate: null, aging7: 0,
       ret90: { cohort: 0, retained: 0, rate: null },
-      cac: { leads: 0, converted: 0, spend: 0, value: null },
     },
     {
       key: "termite", label: "Termite", sent: null, accepted: null, lost: null, resolved: null, open: null, close_rate: null, aging7: null,
-      ret90: null, cac: null,
+      ret90: null,
     },
   ],
-  caveats: ["Cost per new customer uses lead data from Jul 1, 2026; the other columns use the full period.", "Cost per new customer could not be loaded right now."],
+  caveats: ['90-day retention could not be loaded right now, so those columns show "—".'],
 };
 
 describe("ServiceLineTiles", () => {
   afterEach(cleanup);
 
-  test("renders one row per line with its four numbers and the API caveats", () => {
+  test("renders one row per line with its three numbers and the API caveats, and no cost per customer", () => {
     render(<ServiceLineTiles data={data} />);
     const pest = screen.getByText("Pest Control").closest("tr");
     expect(within(pest).getByText("60%")).toBeInTheDocument();
@@ -36,9 +34,9 @@ describe("ServiceLineTiles", () => {
     expect(within(pest).getByText("3")).toBeInTheDocument();
     expect(within(pest).getByText("75%")).toBeInTheDocument();
     expect(within(pest).getByText("6/8 kept")).toBeInTheDocument();
-    expect(within(pest).getByText("$50")).toBeInTheDocument();
-    expect(screen.getByText("Cost per new customer uses lead data from Jul 1, 2026; the other columns use the full period.")).toBeInTheDocument();
     expect(screen.getByText(/could not be loaded right now/)).toBeInTheDocument();
+    // The cost to win a customer has one formula, on the scorecard; this card does not split it by line.
+    expect(screen.queryByText("Cost per new customer")).not.toBeInTheDocument();
   });
 
   test("names how many wins were booked another way", () => {
@@ -50,11 +48,11 @@ describe("ServiceLineTiles", () => {
   test("shows a dash for null numbers, never a zero", () => {
     render(<ServiceLineTiles data={data} />);
     const termite = screen.getByText("Termite").closest("tr");
-    // close rate, open >7d, retention and cost per new customer
-    expect(within(termite).getAllByText("—").length).toBeGreaterThanOrEqual(4);
+    // close rate, open >7d and retention
+    expect(within(termite).getAllByText("—").length).toBeGreaterThanOrEqual(3);
     const lawn = screen.getByText("Lawn Care").closest("tr");
     expect(within(lawn).queryByText("0%")).not.toBeInTheDocument();
-    expect(within(lawn).getAllByText("—").length).toBeGreaterThanOrEqual(3);
+    expect(within(lawn).getAllByText("—").length).toBeGreaterThanOrEqual(2);
   });
 
   test("shows a retry button when the feed failed", () => {
