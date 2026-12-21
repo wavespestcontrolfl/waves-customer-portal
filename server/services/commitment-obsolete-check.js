@@ -74,9 +74,9 @@ function resolveCommitmentCustomerId(row, customer, customerId) {
   return customer?.id || customerId || row.email_customer_id || row.sms_context?.customer_id || null;
 }
 
-async function evaluateObsoleteCommitment(conn, {
-  row, customer = null, customerId = null, direction = null, now = new Date(),
-} = {}) {
+async function evaluateObsoleteCommitment(conn, opts = {}) {
+  const { row, customer, customerId, direction } = opts;
+  const now = opts.now || new Date();
   if (!isOpenUnreviewedWaves(row) || !isInboundRequestRow(row, direction)) return null;
   if (!INACTIVE_OBSOLETE_KINDS.has(row.kind)) return null;
   const cid = resolveCommitmentCustomerId(row, customer, customerId);
