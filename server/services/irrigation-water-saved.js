@@ -132,11 +132,17 @@ function resolveDepthAndRuns({ explicit, days, derived, planDepth, planEvents, o
   return { depth: DEFAULT_DEPTH_PER_RUN_INCHES, runs: Math.min(DEFAULT_RUNS_PER_WEEK, ...orderDays), basis: 'default', exceeded: null };
 }
 
+function orderDaysForRestriction(restriction) {
+  if (!restriction || restriction.unrestricted) return [];
+  const days = restriction.maxDaysPerWeek;
+  return Number.isInteger(days) && days > 0 ? [days] : [];
+}
+
 function waterSavedForDecision({ lawnSqft, runMinutes = null, wateringDays = null, systemType = null, explicitInchesPerWeek = null, rates, planDepthInches = null, planEvents = null, ignoreDrip = true, waterSource = null, county = null, restriction } = {}) {
   const sqft = positiveLawnSqft(lawnSqft);
   if (!sqft) return null;
 
-  const orderDays = [Object(restriction).maxDaysPerWeek].filter((n) => Number.isInteger(n) && n > 0);
+  const orderDays = orderDaysForRestriction(restriction);
   const days = normalizeRuntimeInputs({ runMinutes, wateringDays, systemType }).wateringDays;
   const derived = deriveIrrigationInchesPerWeek({ runMinutes, wateringDays, systemType }, { rates, ignoreDrip });
   const { depth, runs, basis, exceeded } = resolveDepthAndRuns({
