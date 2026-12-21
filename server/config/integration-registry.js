@@ -481,8 +481,8 @@ const ADMIN_INTEGRATIONS = [
     name: 'Google Postmaster',
     platform: 'Google',
     description: 'Daily email domain reputation and spam-rate checks',
-    env: { required: ['POSTMASTER_REFRESH_TOKEN', 'GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET'], supporting: ['POSTMASTER_DOMAINS'] },
-    health: { type: 'token-health', key: 'google_postmaster', primaryEnvKey: 'POSTMASTER_REFRESH_TOKEN' },
+    env: { required: ['GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET'], supporting: ['POSTMASTER_REFRESH_TOKEN', 'POSTMASTER_DOMAINS'] },
+    health: { type: 'token-health', key: 'google_postmaster', primaryEnvKey: 'GMAIL_CLIENT_ID' },
     gates: [],
   },
   {

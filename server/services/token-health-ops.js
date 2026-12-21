@@ -12,6 +12,7 @@
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const config = require('../config');
+const db = require('../models/db');
 const { parseWidgetSecrets } = require('../utils/turnstile');
 
 const PROBE_TIMEOUT_MS = 8000;
@@ -36,6 +37,14 @@ function cleanErr(value) {
 function fetchWithTimeout(url, options = {}) {
   const signal = AbortSignal.timeout ? AbortSignal.timeout(PROBE_TIMEOUT_MS) : undefined;
   return fetch(url, signal ? { ...options, signal } : options);
+}
+
+function withTimeout(promise, ms, message) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(message)), ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 async function saveAndReturn(upsertResult, payload) {
@@ -179,23 +188,37 @@ async function checkPostHog(upsert) {
   }
 }
 
+async function verifyTurnstileWidget(secret) {
+  const body = new URLSearchParams({ secret, response: 'waves-health-check' });
+  const res = await fetchWithTimeout(TURNSTILE_VERIFY_URL, { method: 'POST', body });
+  const data = await res.json().catch(() => ({}));
+  const codes = Array.isArray(data['error-codes']) ? data['error-codes'] : [];
+  if (codes.includes('invalid-input-secret') || codes.includes('missing-input-secret')) {
+    return { status: 'expired', error: 'Turnstile secret rejected by Cloudflare' };
+  }
+  if (res.ok) return { status: 'healthy', error: null };
+  return { status: 'error', error: `HTTP ${res.status}` };
+}
+
 async function checkCloudflareTurnstile(upsert) {
   const platform = 'cloudflare_turnstile';
   const widgets = parseWidgetSecrets(process.env.TURNSTILE_SECRET_KEY);
-  const firstSecret = widgets[0]?.secret;
-  if (!firstSecret) {
+  if (!widgets.length) {
     return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'TURNSTILE_SECRET_KEY', status: 'not_configured', lastError: 'Missing or invalid TURNSTILE_SECRET_KEY' });
   }
   try {
-    const body = new URLSearchParams({ secret: firstSecret, response: 'waves-health-check' });
-    const res = await fetchWithTimeout(TURNSTILE_VERIFY_URL, { method: 'POST', body });
-    const data = await res.json().catch(() => ({}));
-    const codes = Array.isArray(data['error-codes']) ? data['error-codes'] : [];
-    if (codes.includes('invalid-input-secret') || codes.includes('missing-input-secret')) {
-      return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'TURNSTILE_SECRET_KEY', status: 'expired', lastError: 'Turnstile secret rejected by Cloudflare' });
+    let firstError = null;
+    for (const widget of widgets) {
+      const outcome = await verifyTurnstileWidget(widget.secret);
+      if (outcome.status === 'expired') {
+        return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'TURNSTILE_SECRET_KEY', status: 'expired', lastError: outcome.error });
+      }
+      if (outcome.status === 'error' && !firstError) firstError = outcome.error;
     }
-    if (res.ok) return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'TURNSTILE_SECRET_KEY', status: 'healthy' });
-    return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'TURNSTILE_SECRET_KEY', status: 'error', lastError: `HTTP ${res.status}` });
+    if (firstError) {
+      return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'TURNSTILE_SECRET_KEY', status: 'error', lastError: firstError });
+    }
+    return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'TURNSTILE_SECRET_KEY', status: 'healthy' });
   } catch (err) {
     return saveAndReturn(upsert, { platform, tokenType: 'api_key', envVarName: 'TURNSTILE_SECRET_KEY', status: 'error', lastError: cleanErr(err.message) });
   }
@@ -234,6 +257,16 @@ async function checkApns(upsert) {
   }
 }
 
+function earliestWalletCertExpiry(signerCert, wwdrCert) {
+  const signerExp = new Date(signerCert.validTo);
+  const wwdrExp = new Date(wwdrCert.validTo);
+  if (!Number.isFinite(signerExp.getTime()) || !Number.isFinite(wwdrExp.getTime())) return null;
+  if (wwdrExp.getTime() < signerExp.getTime()) {
+    return { label: 'WWDR', expiresAt: wwdrExp };
+  }
+  return { label: 'signing', expiresAt: signerExp };
+}
+
 async function checkAppleWallet(upsert) {
   const platform = 'apple_wallet';
   const certB64 = process.env.PASS_SIGNER_CERT_B64;
@@ -243,19 +276,20 @@ async function checkAppleWallet(upsert) {
     return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'not_configured', lastError: 'Missing Apple Wallet signing cert env vars' });
   }
   try {
-    const cert = new crypto.X509Certificate(Buffer.from(certB64, 'base64'));
-    new crypto.X509Certificate(Buffer.from(wwdrB64, 'base64'));
+    const signerCert = new crypto.X509Certificate(Buffer.from(certB64, 'base64'));
+    const wwdrCert = new crypto.X509Certificate(Buffer.from(wwdrB64, 'base64'));
     crypto.createPrivateKey(Buffer.from(keyB64, 'base64'));
-    const expiresAt = new Date(cert.validTo);
-    if (!Number.isFinite(expiresAt.getTime())) {
+    const earliest = earliestWalletCertExpiry(signerCert, wwdrCert);
+    if (!earliest) {
       return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'error', lastError: 'Apple Wallet certificate expiry date could not be read.' });
     }
+    const { label, expiresAt } = earliest;
     const daysLeft = Math.floor((expiresAt.getTime() - Date.now()) / 86_400_000);
     if (daysLeft < 0) {
-      return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'expired', expiresAt, lastError: 'Apple Wallet Pass signing certificate is expired.' });
+      return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'expired', expiresAt, lastError: `Apple Wallet Pass ${label} certificate is expired.` });
     }
     if (daysLeft <= CERT_WARN_DAYS) {
-      return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'expiring-soon', expiresAt, lastError: `Apple Wallet Pass certificate expires in ${daysLeft} days.` });
+      return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'expiring-soon', expiresAt, lastError: `Apple Wallet Pass ${label} certificate expires in ${daysLeft} days.` });
     }
     return saveAndReturn(upsert, { platform, tokenType: 'certificate', envVarName: 'PASS_SIGNER_CERT_B64', status: 'healthy', expiresAt });
   } catch (err) {
@@ -271,9 +305,16 @@ async function checkGoogleServiceAccountToken(platform, envVarName, scope, upser
   try {
     const credentials = JSON.parse(raw);
     const { google } = require('googleapis');
-    const auth = new google.auth.GoogleAuth({ credentials, scopes: [scope] });
-    const client = await auth.getClient();
-    const tokenRes = await client.getAccessToken();
+    const auth = new google.auth.GoogleAuth({
+      credentials,
+      scopes: [scope],
+      clientOptions: { transporterOptions: { timeout: PROBE_TIMEOUT_MS } },
+    });
+    const tokenRes = await withTimeout(
+      auth.getClient().then((client) => client.getAccessToken()),
+      PROBE_TIMEOUT_MS,
+      'Google OAuth token exchange timed out',
+    );
     if (tokenRes?.token) return saveAndReturn(upsert, { platform, tokenType: 'service_account', envVarName, status: 'healthy' });
     return saveAndReturn(upsert, { platform, tokenType: 'service_account', envVarName, status: 'expired', lastError: 'Google OAuth returned no access token' });
   } catch (err) {
@@ -334,23 +375,34 @@ async function checkGoogleStaffSignin(upsert) {
   }
 }
 
+async function resolvePostmasterRefreshToken() {
+  const dedicated = (process.env.POSTMASTER_REFRESH_TOKEN || '').trim();
+  if (dedicated) return { refresh: dedicated, envVarName: 'POSTMASTER_REFRESH_TOKEN' };
+  try {
+    const row = await db('email_sync_state').first('refresh_token');
+    const stored = (row?.refresh_token || '').trim();
+    if (stored) return { refresh: stored, envVarName: 'GMAIL_CLIENT_ID' };
+  } catch { /* fall through to not_configured when DB row unavailable */ }
+  return { refresh: '', envVarName: 'POSTMASTER_REFRESH_TOKEN' };
+}
+
 async function checkGooglePostmaster(upsert) {
   const platform = 'google_postmaster';
-  const refresh = process.env.POSTMASTER_REFRESH_TOKEN;
   const cid = process.env.GMAIL_CLIENT_ID;
   const csec = process.env.GMAIL_CLIENT_SECRET;
+  const { refresh, envVarName } = await resolvePostmasterRefreshToken();
   if (!refresh || !cid || !csec) {
-    return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName: 'POSTMASTER_REFRESH_TOKEN', status: 'not_configured', lastError: 'Missing POSTMASTER_REFRESH_TOKEN or Gmail OAuth client' });
+    return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName, status: 'not_configured', lastError: 'Missing POSTMASTER_REFRESH_TOKEN (or connected Gmail OAuth)' });
   }
   try {
     const body = new URLSearchParams({ client_id: cid, client_secret: csec, refresh_token: refresh, grant_type: 'refresh_token' });
     const res = await fetchWithTimeout('https://oauth2.googleapis.com/token', { method: 'POST', body });
     const data = await res.json().catch(() => ({}));
-    if (res.ok && data.access_token) return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName: 'POSTMASTER_REFRESH_TOKEN', status: 'healthy' });
+    if (res.ok && data.access_token) return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName, status: 'healthy' });
     const status = data.error === 'invalid_grant' || res.status === 401 ? 'expired' : 'error';
-    return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName: 'POSTMASTER_REFRESH_TOKEN', status, lastError: cleanErr(data.error_description || data.error || `HTTP ${res.status}`) });
+    return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName, status, lastError: cleanErr(data.error_description || data.error || `HTTP ${res.status}`) });
   } catch (err) {
-    return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName: 'POSTMASTER_REFRESH_TOKEN', status: 'error', lastError: cleanErr(err.message) });
+    return saveAndReturn(upsert, { platform, tokenType: 'oauth', envVarName, status: 'error', lastError: cleanErr(err.message) });
   }
 }
 

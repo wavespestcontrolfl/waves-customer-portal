@@ -1,5 +1,8 @@
 const crypto = require('crypto');
 
+const mockDbFirst = jest.fn(async () => null);
+jest.mock('../models/db', () => jest.fn(() => ({ first: mockDbFirst })));
+
 const mockS3Send = jest.fn();
 const mockS3Destroy = jest.fn();
 jest.mock('@aws-sdk/client-s3', () => ({
@@ -8,12 +11,13 @@ jest.mock('@aws-sdk/client-s3', () => ({
 }));
 
 const mockGetAccessToken = jest.fn();
+const mockGoogleAuth = jest.fn(() => ({
+  getClient: jest.fn(async () => ({ getAccessToken: mockGetAccessToken })),
+}));
 jest.mock('googleapis', () => ({
   google: {
     auth: {
-      GoogleAuth: jest.fn(() => ({
-        getClient: jest.fn(async () => ({ getAccessToken: mockGetAccessToken })),
-      })),
+      GoogleAuth: mockGoogleAuth,
     },
   },
 }));
@@ -69,6 +73,7 @@ describe('token-health-ops ($0 active integration checks)', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    mockDbFirst.mockResolvedValue(null);
     process.env = { ...originalEnv };
     for (const key of OPS_ENV_KEYS) delete process.env[key];
     global.fetch = jest.fn();
@@ -142,12 +147,20 @@ describe('token-health-ops ($0 active integration checks)', () => {
     expect((await checkOpsPlatform('sentry', upsert)).status).toBe('expired');
   });
 
-  test('Cloudflare Turnstile parses JSON array secrets and distinguishes bad secret from dummy token failure', async () => {
-    process.env.TURNSTILE_SECRET_KEY = JSON.stringify([{ hostname: 'wavespestcontrol.com', secret: 'ts-secret-1' }]);
-    global.fetch.mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-response'] }));
+  test('Cloudflare Turnstile checks every configured widget secret and catches a bad second widget', async () => {
+    process.env.TURNSTILE_SECRET_KEY = JSON.stringify([
+      { hostname: 'wavespestcontrol.com', secret: 'ts-secret-1' },
+      { hostname: 'spoke.example.com', secret: 'ts-secret-2' },
+    ]);
+    global.fetch
+      .mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-response'] }))
+      .mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-response'] }));
     expect((await checkOpsPlatform('cloudflare_turnstile', upsert)).status).toBe('healthy');
+    expect(global.fetch).toHaveBeenCalledTimes(2);
 
-    global.fetch.mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-secret'] }));
+    global.fetch
+      .mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-response'] }))
+      .mockResolvedValueOnce(okJson({ success: false, 'error-codes': ['invalid-input-secret'] }));
     expect((await checkOpsPlatform('cloudflare_turnstile', upsert)).status).toBe('expired');
   });
 
@@ -169,38 +182,51 @@ describe('token-health-ops ($0 active integration checks)', () => {
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
-  test('Apple Wallet inspects cert expiry: healthy, expiring-soon within 30d, and expired', async () => {
-    process.env.PASS_SIGNER_CERT_B64 = Buffer.from('cert').toString('base64');
-    process.env.PASS_WWDR_CERT_B64 = Buffer.from('wwdr').toString('base64');
+  test('Apple Wallet inspects both signer and WWDR cert expiry and surfaces the earliest date', async () => {
+    process.env.PASS_SIGNER_CERT_B64 = Buffer.from('signer-cert').toString('base64');
+    process.env.PASS_WWDR_CERT_B64 = Buffer.from('wwdr-cert').toString('base64');
     process.env.PASS_SIGNER_KEY_B64 = Buffer.from(ecPrivateKeyPem).toString('base64');
 
-    let validTo = new Date(Date.now() + 90 * 86_400_000).toUTCString();
-    const x509Spy = jest.spyOn(crypto, 'X509Certificate').mockImplementation(() => ({ validTo }));
+    let signerValidTo = new Date(Date.now() + 90 * 86_400_000).toUTCString();
+    let wwdrValidTo = new Date(Date.now() + 180 * 86_400_000).toUTCString();
+    const x509Spy = jest.spyOn(crypto, 'X509Certificate').mockImplementation((buf) => ({
+      validTo: buf.toString('utf8') === 'wwdr-cert' ? wwdrValidTo : signerValidTo,
+    }));
     try {
       const ok = await checkOpsPlatform('apple_wallet', upsert);
       expect(ok.status).toBe('healthy');
       expect(ok.expiresAt).toBeInstanceOf(Date);
 
-      validTo = new Date(Date.now() + 12 * 86_400_000).toUTCString();
+      signerValidTo = new Date(Date.now() + 12 * 86_400_000).toUTCString();
       const warn = await checkOpsPlatform('apple_wallet', upsert);
       expect(warn.status).toBe('expiring-soon');
-      expect(warn.lastError).toMatch(/expires in 1[12] days/);
+      expect(warn.lastError).toMatch(/signing certificate expires in 1[12] days/);
 
-      validTo = new Date(Date.now() - 2 * 86_400_000).toUTCString();
+      signerValidTo = new Date(Date.now() + 120 * 86_400_000).toUTCString();
+      wwdrValidTo = new Date(Date.now() + 9 * 86_400_000).toUTCString();
+      const wwdrWarn = await checkOpsPlatform('apple_wallet', upsert);
+      expect(wwdrWarn.status).toBe('expiring-soon');
+      expect(wwdrWarn.lastError).toMatch(/WWDR certificate expires in [89] days/);
+
+      wwdrValidTo = new Date(Date.now() - 2 * 86_400_000).toUTCString();
       const exp = await checkOpsPlatform('apple_wallet', upsert);
       expect(exp.status).toBe('expired');
+      expect(exp.lastError).toMatch(/WWDR certificate is expired/);
     } finally {
       x509Spy.mockRestore();
     }
   });
 
-  test('FCM and Google Play exchange OAuth tokens without sending pushes or publishing releases', async () => {
+  test('FCM and Google Play exchange OAuth tokens with bounded transport timeout', async () => {
     const sa = JSON.stringify({ client_email: 'svc@waves.iam.gserviceaccount.com', private_key: ecPrivateKeyPem });
     process.env.FCM_SERVICE_ACCOUNT = sa;
     process.env.PLAY_SERVICE_ACCOUNT_JSON = sa;
 
     mockGetAccessToken.mockResolvedValueOnce({ token: 'ya29.fcm' });
     expect((await checkOpsPlatform('fcm', upsert)).status).toBe('healthy');
+    expect(mockGoogleAuth).toHaveBeenCalledWith(expect.objectContaining({
+      clientOptions: { transporterOptions: { timeout: 8000 } },
+    }));
 
     mockGetAccessToken.mockRejectedValueOnce(new Error('invalid_grant: key revoked'));
     expect((await checkOpsPlatform('google_play', upsert)).status).toBe('expired');
@@ -226,6 +252,12 @@ describe('token-health-ops ($0 active integration checks)', () => {
     process.env.GMAIL_CLIENT_ID = 'gid';
     process.env.GMAIL_CLIENT_SECRET = 'gsec';
     global.fetch.mockResolvedValueOnce(okJson({ access_token: 'ya29.pm' }));
+    expect((await checkOpsPlatform('google_postmaster', upsert)).status).toBe('healthy');
+
+    // Falls back to stored Gmail OAuth refresh_token in email_sync_state when POSTMASTER_REFRESH_TOKEN is unset.
+    delete process.env.POSTMASTER_REFRESH_TOKEN;
+    mockDbFirst.mockResolvedValueOnce({ refresh_token: 'gmail-stored-ref' });
+    global.fetch.mockResolvedValueOnce(okJson({ access_token: 'ya29.gmail-fallback' }));
     expect((await checkOpsPlatform('google_postmaster', upsert)).status).toBe('healthy');
 
     process.env.GOOGLE_SMTP_PASSWORD = 'app-password';
