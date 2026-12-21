@@ -939,14 +939,9 @@ function VisitTimelineSettingsCard() {
 
   return (
     <Card>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1">
-          <CardTitle>Visit Timeline</CardTitle>
-          <p className="mt-1 text-ui-body text-ink-secondary">
-            Configure the customer-facing timeline that uses Bouncie for movement and Waves report finalization for service completion.
-          </p>
-        </div>
-        <div className="ui-record-actions">
+      <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <CardTitle>Visit Timeline</CardTitle>
+        <div className="grid grid-cols-2 gap-2 sm:flex">
           <Button variant="ghost" onClick={reset} disabled={saving}>
             <RotateCcw size={15} aria-hidden /> Restore defaults
           </Button>
@@ -2113,14 +2108,9 @@ function ServiceCoverageSettingsTab() {
       <VisitTimelineSettingsCard />
 
       <Card>
-        <CardHeader className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <CardTitle>Service coverage</CardTitle>
-            <p className="mt-1 text-ui-body text-ink-secondary">
-              Configure the unified customer-facing report card that combines serviced areas, technician-marked coverage, map display, and status wording.
-            </p>
-          </div>
-          <div className="ui-record-actions">
+        <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <CardTitle>Service coverage</CardTitle>
+          <div className="grid grid-cols-2 gap-2 sm:flex">
             <Button variant="ghost" onClick={reset} disabled={saving}>
               <RotateCcw size={15} aria-hidden /> Restore defaults
             </Button>

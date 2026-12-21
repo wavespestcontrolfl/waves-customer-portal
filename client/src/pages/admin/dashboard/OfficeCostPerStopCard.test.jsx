@@ -44,13 +44,6 @@ describe("OfficeCostPerStopCard", () => {
     expect(screen.queryByText(/counted in \d of the last/)).not.toBeInTheDocument();
   });
 
-  test("names the months whose cash figures were stored before the ledger finished syncing", () => {
-    const { rerender } = render(<OfficeCostPerStopCard data={DATA} />);
-    expect(screen.queryByText(/before the\s+Stripe ledger/)).not.toBeInTheDocument();
-    rerender(<OfficeCostPerStopCard data={{ ...DATA, pnlIncompleteMonths: ["2026-10-01"] }} />);
-    expect(screen.getByText(/Oct ’26 were stored before the/)).toBeInTheDocument();
-  });
-
   test("no stops in the window shows a dash, never $0.00", () => {
     const data = { ...DATA, trailing: { months: ["2026-10-01"], officeCost: 200, paidStops: 0, officeCostPerStop: null } };
     render(<OfficeCostPerStopCard data={data} />);

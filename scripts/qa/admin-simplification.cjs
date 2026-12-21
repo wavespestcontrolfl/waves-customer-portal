@@ -169,12 +169,14 @@ async function main() {
       await page.reload();
       await page.getByRole('button', { name: /auto applied/i, exact: true }).waitFor();
     });
-    await scenario('all six live PPC tabs and live SEO chunk mount', async () => {
+    await scenario('all four live PPC tabs, call matching sub-view, and live SEO chunk mount', async () => {
       await page.goto(`${server.baseUrl}/admin/ppc`);
       await page.getByRole('button', { name: 'Dashboard', exact: true }).waitFor();
-      for (const label of ['Overview', 'Bridge', 'Services', 'Advisor', 'Route Fill', 'Dashboard']) {
+      for (const label of ['Route Fill', 'Advisor', 'Services', 'Dashboard']) {
         await page.getByRole('button', { name: label, exact: true }).first().click();
       }
+      await page.goto(`${server.baseUrl}/admin/ppc?tab=call-bridge`);
+      await page.getByText('Bridge Queue', { exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/seo`);
       await page.getByRole('button', { name: 'AI Visibility', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Organic Rankings', exact: true }).click();

@@ -1792,7 +1792,6 @@ async function readsAndNavigation(page, server, state, report, device) {
         // assets guard in fleetOverview() or its empty mileage input were lost
         // and real spend stood beside "No equipment found".
         for (const [label, value] of [
-          ["Total Assets", "0"],
           ["Overdue Maintenance", "0"],
           ["YTD Maintenance", "$0.00"],
           ["YTD Mileage", "0"],

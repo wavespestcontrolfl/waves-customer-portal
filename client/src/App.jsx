@@ -126,13 +126,25 @@ export class PageErrorBoundary extends Component {
     if (this.state.error && isStaleChunkReloadPending()) return <RouteFallback />;
     if (this.state.error && this.state.missingStaffCode) return <MissingPageCode />;
     if (this.state.error) {
+      const reload = () => { this.setState({ error: null }); window.location.reload(); };
       if (this.props.customerGlass) {
         return (
           <CustomerFailureScreen
             title="Something went wrong"
             message="This page could not be displayed. Please try again."
-            onRetry={() => { this.setState({ error: null }); window.location.reload(); }}
+            onRetry={reload}
           />
+        );
+      }
+      if (staffTab()) {
+        return (
+          <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--surface-page,#f3f7fa)] p-6">
+            <div role="alert" className={`${PORTAL_RELOAD_CARD_CLASS} w-full max-w-[420px] p-6 text-center shadow-sm`}>
+              <div className="mb-2 text-lg font-bold">Something went wrong</div>
+              <div className="mb-5 max-h-[40vh] overflow-y-auto break-words">{this.state.error.message}</div>
+              <PortalReloadButton onClick={reload}>Reload Page</PortalReloadButton>
+            </div>
+          </div>
         );
       }
       return (
@@ -172,7 +184,7 @@ export class PageErrorBoundary extends Component {
             <div style={{ fontSize: 13, color: '#64748B', marginBottom: 20, lineHeight: 1.5 }}>
             {this.state.error.message}
             </div>
-            <button onClick={() => { this.setState({ error: null }); window.location.reload(); }} style={{
+            <button onClick={reload} style={{
               minHeight: 42,
               padding: '0 18px',
               background: COLORS.glassNavy,
