@@ -13578,12 +13578,12 @@
       }
     },
     {
-      "id": "50b297b2ca16dbbfaccb1ba7",
+      "id": "cb113c5e23cb0c577171034a",
       "module": "AgentActivityTab.jsx",
       "ui": {
         "file": "client/src/pages/admin/AgentActivityTab.jsx",
-        "line": 256,
-        "handler": "AgentActivityTab"
+        "line": 244,
+        "handler": "useActivityFeed"
       },
       "operation": {
         "method": "GET",
@@ -13593,9 +13593,12 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "xUl3gQW9E9bMZrOsXgS7mSst6cRLcBddexzDKOwAlZ4",
       "exception": {
-        "review": "PR #5236 admin alerts brevity: the activity feed read gains an optional focus query so the bell deep link can load its one digest row even when read and outside the window. Server path covered by agent-activity tests; Codex round 4 clean on 9f71257f91.",
+        "review": "PR #5236 admin alerts brevity: the activity feed read gains an optional focus query so the bell deep link can load its one digest row even when read and outside the window. Server path covered by agent-activity tests; Codex round 4 clean on 9f71257f91. PR #10000 Runs phone-first restyle: the same call moved into the useActivityFeed hook with the same endpoint, method and body; source review and AgentActivityTab Vitest tests.",
         "reason": "Existing admin-only GET /admin/agents/activity read; the optional focus parameter only adds one already-visible ops-digest row to the response. Read-only, no mutation or customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
+      },
+      "evidence": [
+        "client/src/pages/admin/AgentActivityTab.test.jsx"
+      ]
     },
     {
       "id": "50c3899512ba81f7c9c5c2c5",
@@ -33686,12 +33689,12 @@
       "status": "unmapped"
     },
     {
-      "id": "c5819f633ac3368475665d97",
+      "id": "71c4d8a8f0c9b96a3c916d9d",
       "module": "AgentActivityTab.jsx",
       "ui": {
         "file": "client/src/pages/admin/AgentActivityTab.jsx",
-        "line": 295,
-        "handler": "AgentActivityTab"
+        "line": 265,
+        "handler": "useActivityFeed"
       },
       "operation": {
         "method": "PUT",
@@ -33699,11 +33702,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iObzX2HvCx5HcCh2mutNePdr7KC7aNHStHlh42LNYQQ",
+      "reviewedFingerprint": "DvB34KFdRdcWJ60lczfNHYg3NBOUYl3V-AJMIlmBmCw",
       "exception": {
-        "review": "PR #5462 admin alert done state: the Agents Activity feed gains a Done button for ops digests that never reach the bell (Activity-only), calling the same version-fenced PUT /admin/notifications/:id/done the bell uses. Covered by agent-activity and AgentActivityTab tests; local pre-push audit clean.",
+        "review": "PR #5462 admin alert done state: the Agents Activity feed gains a Done button for ops digests that never reach the bell (Activity-only), calling the same version-fenced PUT /admin/notifications/:id/done the bell uses. Covered by agent-activity and AgentActivityTab tests; local pre-push audit clean. PR #10000 Runs phone-first restyle: the same call moved into the useActivityFeed hook with the same endpoint, method and body; source review and AgentActivityTab Vitest tests.",
         "reason": "Admin-only internal notification state (done_at/done_by/resolution) on an ops digest; no customer send, money movement or business record change. The write is fenced on the row's content version (409 if it changed) and recoverable from Recently done (Reopen). Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
+      },
+      "evidence": [
+        "client/src/pages/admin/AgentActivityTab.test.jsx"
+      ]
     },
     {
       "id": "c59a1fecf7a3b4866fe4cc81",
