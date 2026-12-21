@@ -717,6 +717,24 @@ function reviewPrefsStopReason(prefs) {
 }
 const EMAIL_DISABLED_CHANNELS = new Set(["email", "email_disabled"]);
 
+async function isEmailOnlyReviewPref(customerId) {
+  if (!customerId) return false;
+  try {
+    const prefs = await db("notification_prefs")
+      .where({ customer_id: customerId })
+      .first("review_request_channel");
+    return prefs?.review_request_channel === "email";
+  } catch {
+    return false;
+  }
+}
+
+async function disabledEmailEnrollmentReason(customerId, reviewChannel) {
+  if (EMAIL_DISABLED_CHANNELS.has(reviewChannel)) return "email_review_requests_disabled";
+  if (await isEmailOnlyReviewPref(customerId)) return "no_review_channel";
+  return null;
+}
+
 async function enrollSmsUnavailableReason(customerId, reviewChannel) {
   if (EMAIL_DISABLED_CHANNELS.has(reviewChannel)) return "email_review_requests_disabled";
   const [customer, prefs] = await Promise.all([
@@ -804,7 +822,7 @@ function baseNextTouchAt(startedAt, step, dayOffset, now) {
   return new Date(new Date(anchor).getTime() + dayOffset * 86400000);
 }
 
-function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date() }) {
+function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date(), applySpacingFloor = true }) {
   const dayOffset = Number(step?.day) || 0;
   let at = baseNextTouchAt(startedAt, step, dayOffset, now);
   if (at <= now) at = new Date(now.getTime() + 60000);
@@ -814,7 +832,7 @@ function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date()
   // (codex #4141 r4 P2) — the runner's delivered-ask re-check is the
   // authority at dispatch. No previousStep = the step just sent was an ask.
   const previousWasAsk = previousStep == null || OUTREACH.isAskTemplate(previousStep.templateKey);
-  if (dayOffset > 0 && previousWasAsk && OUTREACH.isAskTemplate(step?.templateKey)) {
+  if (applySpacingFloor && dayOffset > 0 && previousWasAsk && OUTREACH.isAskTemplate(step?.templateKey)) {
     const minAt = new Date(now.getTime() + ASK_SPACING_MS);
     if (at < minAt) at = minAt;
   }
@@ -1355,11 +1373,16 @@ function isHeldReportCandidate(seq) {
     && Date.now() - new Date(seq.started_at || 0).getTime() <= 24 * 3600000;
 }
 
-function preSendSuppressionReason(request, customer) {
+async function preSendSuppressionReason(request, customer) {
   if (request.template_key === "yearly_ask") return "yearly_removed";
   if (customer && customer.deleted_at) return "customer-deleted";
   if (customer && customer.has_left_google_review) return "already-reviewed-flag";
+  if (OUTREACH.isAskTemplate(request.template_key) && await isEmailOnlyReviewPref(request.customer_id)) return "email_review_channel";
   return null;
+}
+
+async function followupCustomerBlocked(customer, customerId) {
+  return !customer || customer.deleted_at || customer.has_left_google_review || await isEmailOnlyReviewPref(customerId);
 }
 
 const ReviewService = {
@@ -2207,7 +2230,8 @@ const ReviewService = {
     reportTextAnchor = null, isBackfill,
     askContext, firstTouchAtOverride, customReviewDelayDays, reviewChannel, reviewFollowupCount,
   }) {
-    if (EMAIL_DISABLED_CHANNELS.has(reviewChannel)) return { started: false, reason: "email_review_requests_disabled" };
+    const emailBlock = await disabledEmailEnrollmentReason(customerId, reviewChannel);
+    if (emailBlock) return { started: false, reason: emailBlock };
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
     // asked for (completion panel, or the visit record for a combined visit) still goes. A failed
@@ -2254,10 +2278,7 @@ const ReviewService = {
           .select("service_records.service_type", "technicians.name as tech_name")
           .first()
           .catch(() => null);
-        if (sr) {
-          svcType ||= sr.service_type;
-          tName ||= sr.tech_name;
-        }
+        if (sr) { svcType ||= sr.service_type; tName ||= sr.tech_name; }
       }
       // Skip when SMS cannot send (email review requests disabled, opted out, no phone)
       // or when the owner already asked this customer by hand.
@@ -2620,8 +2641,8 @@ const ReviewService = {
     const customer = await db("customers")
       .where({ id: request.customer_id })
       .first();
-    // Suppress retired yearly asks, soft-deleted customers, and already-reviewed flags before sending.
-    const suppressReason = preSendSuppressionReason(request, customer);
+    // Suppress retired yearly asks, soft-deleted customers, already-reviewed flags, and email-only prefs before sending.
+    const suppressReason = await preSendSuppressionReason(request, customer);
     if (suppressReason) {
       await db("review_requests").where({ id: requestId }).update({
         status: "suppressed",
@@ -4760,8 +4781,8 @@ const ReviewService = {
           const customer = await db("customers")
             .where({ id: request.customer_id })
             .first();
-          // Dedup #3: CSR flagged the customer as already-reviewed (Customer 360 toggle).
-          if (!customer || customer.deleted_at || customer.has_left_google_review) {
+          // Dedup #3: CSR flagged the customer as already-reviewed, deleted, or email-only review pref.
+          if (await followupCustomerBlocked(customer, request.customer_id)) {
             await db("review_requests").where({ id: request.id }).update({
               followup_sent: true,
               followup_sent_at: new Date(),

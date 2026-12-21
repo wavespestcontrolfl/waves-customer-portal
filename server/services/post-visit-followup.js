@@ -840,6 +840,15 @@ async function previewComposerContext({ serviceId, isAdmin }, conn = db) {
   };
 }
 
+function reviewBundleSuppressed(plan, cadenceEnabled = isReviewSequencesOn()) {
+  return Boolean(cadenceEnabled) || plan?.reviewChannel === 'email' || plan?.reviewChannel === 'email_disabled';
+}
+
+async function mintBundledReviewIfAllowed({ clickedSinceVisit, plan, ReviewService, customerId, serviceRecordId }) {
+  if (clickedSinceVisit || reviewBundleSuppressed(plan, false)) return null;
+  return ReviewService.createInline({ customerId, serviceRecordId });
+}
+
 module.exports = {
   FOLLOWUP_MESSAGE_TYPE, FOLLOWUP_ENTRY_POINT, MAX_FOLLOWUP_DAYS, MAX_PENDING_FOLLOWUPS_PER_CUSTOMER,
   FOLLOWUP_EXPIRY_HOURS, DAY0_SAMPLE_URL, BIG_6_HOLIDAY_KEYS, SAFE_PEST_CHIP_CATALOG, MAX_REVIEW_FOLLOWUP_COUNT,
@@ -848,6 +857,6 @@ module.exports = {
   composerCopyViolations, nextValidSendDayET, computeDelayedSendAtET, validateVisitComposerPayload,
   listPendingFollowupsForCustomer, enqueueVisitFollowups, cancelPendingFollowupsForVisit,
   recheckPostVisitFollowup, resolveCustomReviewBodyAtSend, resolveCustomReviewBodyForSend,
-  prepareForCompletion, attachedVisitLine, structuredNotesFields, reviewEnrollOverrides, packetComposerNotes, askContextInsertColumn,
+  prepareForCompletion, attachedVisitLine, structuredNotesFields, reviewEnrollOverrides, reviewBundleSuppressed, mintBundledReviewIfAllowed, packetComposerNotes, askContextInsertColumn,
   clearPlanReviewFields, enqueueForCompletedVisit, enqueueForCompletedVisitOrRelease, previewComposerContext,
 };

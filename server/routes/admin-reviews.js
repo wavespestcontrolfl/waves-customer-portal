@@ -1160,9 +1160,10 @@ router.post('/outreach/start-sequence', requireAdmin, async (req, res, next) => 
           let effectivePlan = explicitPlan;
           let seriesFinal = false;
           // If stripping a leading email step promoted a delayed step (day > 0)
-          // to index 0, schedule it for its intended day instead of firing now.
+          // to index 0, schedule it for its intended day without an artificial
+          // 72h previous-ask floor (dispatch still checks real delivery history).
           const firstTouchAt = explicitPlan && Number(explicitPlan[0].day) > 0
-            ? ReviewService.nextTouchRunAt({ startedAt: new Date(), step: explicitPlan[0] })
+            ? ReviewService.nextTouchRunAt({ startedAt: new Date(), step: explicitPlan[0], applySpacingFloor: false })
             : null;
           if (!effectivePlan) {
             const resolved = await ReviewService.resolveSequencePlanForEnrollment({ customerId });

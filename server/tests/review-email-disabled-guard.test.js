@@ -417,6 +417,12 @@ describe('EmailTemplateLibrary hard-stop for review_request_email', () => {
     });
     expect(thankYou.ok).toBe(true);
   });
+
+  test('NO_STORED_COPY_REPLAY blocks stored review_request emails on provider retry and bounce recovery while leaving thank-you emails unaffected', () => {
+    const { staleStoredCopyReason, REVIEW_REQUEST_CATEGORY } = require('../constants/email-replay-exclusions');
+    expect(staleStoredCopyReason([REVIEW_REQUEST_CATEGORY])).toMatch(/email review requests are turned off/i);
+    expect(staleStoredCopyReason(['review_thank_you_lwr'])).toBeNull();
+  });
 });
 
 describe('ReviewService cadence, fallback, and enrollment guards', () => {
@@ -563,6 +569,42 @@ describe('ReviewService cadence, fallback, and enrollment guards', () => {
 
     const inline = await ReviewService.createInline({ customerId: 'c-pref-email', triggeredBy: 'admin' });
     expect(inline).toBeNull();
+
+    // Legacy gate-off enroll, sendSMS, and processFollowups must also block email-only customers from SMS.
+    process.env.GATE_REVIEW_SEQUENCES = 'false';
+    const legacyEnroll = await ReviewService.enrollPostService({ customerId: 'c-pref-email', completedAt: new Date() });
+    expect(legacyEnroll).toMatchObject({ started: false, reason: 'no_review_channel' });
+
+    mock.__tables.review_requests.push({
+      id: 'rr-email-pref-pending',
+      customer_id: 'c-pref-email',
+      status: 'pending',
+      channel: 'sms',
+      template_key: 'day0_ask',
+      token: 'tok-ep-1',
+      location_id: 'venice',
+      created_at: new Date(),
+    });
+    await ReviewService.sendSMS('rr-email-pref-pending');
+    expect(mock.__tables.review_requests.find((r) => r.id === 'rr-email-pref-pending').status).toBe('suppressed');
+
+    mock.__tables.review_requests.push({
+      id: 'rr-email-pref-fu',
+      customer_id: 'c-pref-email',
+      status: 'sent',
+      channel: 'sms',
+      template_key: 'day0_ask',
+      token: 'tok-ep-2',
+      location_id: 'venice',
+      sms_sent_at: new Date(Date.now() - 4 * 86400000),
+      followup_sent: false,
+      rated_at: null,
+      score: null,
+      created_at: new Date(Date.now() - 4 * 86400000),
+    });
+    await ReviewService.processFollowups();
+    expect(mock.__tables.review_requests.find((r) => r.id === 'rr-email-pref-fu').followup_sent).toBe(true);
+
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mockSendgridSendOne).not.toHaveBeenCalled();
   });
@@ -731,6 +773,18 @@ describe('PostVisitFollowUp stale-client tolerance', () => {
       reviewChannel: plan.reviewChannel,
     });
     expect(legacyEnroll).toMatchObject({ started: false, reason: 'email_review_requests_disabled' });
+
+    // Gate-off immediate completion SMS must also exclude email_disabled from bundling.
+    const spyCreateInline = jest.fn(async () => ({ url: 'https://portal.test/l/x', requestId: 'rr-x' }));
+    expect(await PostVisitFollowUp.mintBundledReviewIfAllowed({
+      clickedSinceVisit: false, plan, ReviewService: { createInline: spyCreateInline }, customerId: 'c-stale', serviceRecordId: 'rec-1',
+    })).toBeNull();
+    expect(spyCreateInline).not.toHaveBeenCalled();
+    expect(await PostVisitFollowUp.mintBundledReviewIfAllowed({
+      clickedSinceVisit: false, plan: { reviewChannel: 'sms' }, ReviewService: { createInline: spyCreateInline }, customerId: 'c-stale', serviceRecordId: 'rec-1',
+    })).toMatchObject({ requestId: 'rr-x' });
+    expect(spyCreateInline).toHaveBeenCalledWith({ customerId: 'c-stale', serviceRecordId: 'rec-1' });
+
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(mockSendgridSendOne).not.toHaveBeenCalled();
   });
@@ -791,7 +845,7 @@ describe('admin-reviews outreach routes enforce SMS-only review asks', () => {
     });
   });
 
-  test('POST /outreach/start-sequence schedules remaining delayed SMS step instead of firing immediately when leading email step is stripped', async () => {
+  test('POST /outreach/start-sequence schedules remaining delayed SMS step at its own Day-1 offset (no artificial 72h floor) when leading email step is stripped', async () => {
     const mock = wireDb({
       customers: [{ id: 'c-seq-delay', first_name: 'Sam', last_name: 'B', phone: '+19415550113', email: 'sam@example.test', nearest_location_id: 'bradenton' }],
       notification_prefs: [{ customer_id: 'c-seq-delay', review_request: true, sms_enabled: true, email_enabled: true }],
@@ -809,19 +863,20 @@ describe('admin-reviews outreach routes enforce SMS-only review asks', () => {
           customerIds: ['c-seq-delay'],
           plan: [
             { day: 0, channel: 'email', templateKey: 'final_nudge' },
-            { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true },
+            { day: 1, channel: 'sms', templateKey: 'soft_reminder' },
           ],
         }),
       });
       expect(res.status).toBe(200);
       const body = await res.json();
       expect(body).toMatchObject({ success: true, started: 1, total: 1 });
-      // Must NOT fire immediately — scheduled ~4+ days out for the remaining SMS reminder.
+      // Must NOT fire immediately, and must keep Day-1 (~24h) rather than pushing to Day-3 (72h).
       expect(mockSendCustomerMessage).not.toHaveBeenCalled();
       expect(mockSendgridSendOne).not.toHaveBeenCalled();
       expect(mock.__tables.review_sequences).toHaveLength(1);
       const nextRun = new Date(mock.__tables.review_sequences[0].next_run_at).getTime();
-      expect(nextRun).toBeGreaterThan(before + 3 * 86400000);
+      expect(nextRun).toBeGreaterThan(before + 12 * 3600000);
+      expect(nextRun).toBeLessThan(before + 48 * 3600000);
     });
   });
 

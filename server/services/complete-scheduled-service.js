@@ -15279,9 +15279,8 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // completion message itself still goes out below without a review URL.
         const clickedSinceVisit = await require('../services/review-click-guard')
           .touchSuppressedByClick(svc.customer_id, { serviceRecordId: record.id, scheduledServiceId: svc.id });
-        const inlineReview = clickedSinceVisit ? null : await ReviewService.createInline({
-          customerId: svc.customer_id,
-          serviceRecordId: record.id,
+        const inlineReview = await require('./post-visit-followup').mintBundledReviewIfAllowed({
+          clickedSinceVisit, plan: visitComposerPlan, ReviewService, customerId: svc.customer_id, serviceRecordId: record.id,
         });
         if (typeof inlineReview === 'string') {
           bundledReviewUrl = inlineReview;
