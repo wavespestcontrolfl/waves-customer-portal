@@ -60,6 +60,8 @@ function adminFetch(path, options = {}) {
 const STATUS_CONFIG = {
   draft: { label: "Draft", color: C.gray, bg: `${C.gray}22` },
   sent: { label: "Sent", color: C.teal, bg: `${C.teal}22` },
+  // Delivery in progress; the list shows it until the send finishes.
+  sending: { label: "Sending", color: C.teal, bg: `${C.teal}22` },
   scheduled: { label: "Scheduled", color: C.teal, bg: `${C.teal}22` },
   viewed: { label: "Viewed", color: C.amber, bg: `${C.amber}22` },
   accepted: { label: "Accepted", color: C.green, bg: `${C.green}22` },
@@ -549,10 +551,10 @@ function classifyEstimate(e) {
 
 // Rows without a share token (quote-wizard mirrors, legacy imports) have no
 // customer link to send — the SMS/email would carry a literal /estimate/null.
-// The server refuses these too (assertEstimateSendable); hiding the
-// affordance keeps the operator from hitting that error blind.
+// The server refuses these and archived rows (assertEstimateSendable); hiding
+// the affordance keeps the operator from hitting that error blind.
 function canSendEstimate(estimate) {
-  if (!String(estimate?.token || "").trim()) return false;
+  if (estimate?.archivedAt || !String(estimate?.token || "").trim()) return false;
   return (
     Number(estimate?.monthlyTotal || 0) > 0 ||
     Number(estimate?.onetimeTotal || estimate?.oneTimeTotal || 0) > 0

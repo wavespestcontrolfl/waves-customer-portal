@@ -24,6 +24,7 @@ const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-
 const { verifyThreadCompletion, BASIS: THREAD_BASIS } = require('./sms-commitment-thread-close');
 const { loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, replyFulfillment, withExtendedEvidence, fulfillmentFingerprint, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow } = require('./sms-commitment-fulfillment');
 const { witnessChangeSignature, recordHardProofShadow } = require('./sms-hard-proof-shadow');
+const { dismissObsoleteSmsCommitment } = require('./commitment-obsolete-check');
 
 const { hashSensitiveValue } = require('./data-hygiene/sensitive-vault');
 const REPLAY_VERSION = `${VERSION}:replay`;
@@ -1116,12 +1117,26 @@ const UNSEEN_EVENT_ACTIVITY = `(SELECT MAX(a.at) FROM (
 // closed while verification ran all return null, so the verdict is retried
 // against the current state.
 async function lockLiveCommitment(trx, row, message) {
-  const customer = await trx('customers').where({ id: message.customer_id }).whereNull('deleted_at').forUpdate().first('id');
+  const customer = await trx('customers').where({ id: message.customer_id }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
   const source = customer && await scheduledSourceMessage(trx, await trx('sms_log').where({ id: message.id }).forUpdate().first());
   const sameSource = !!source && eligibleMessage(source, { captured: true })
     && source.customer_id === message.customer_id && source.message_body === message.message_body;
   const live = sameSource && await trx('call_commitments').where({ id: row.id }).forUpdate().first();
-  return live && smsCommitmentsEnabled() && live.status === 'open' && live.human_state == null ? { source, live } : null;
+  return live && smsCommitmentsEnabled() && live.status === 'open' && live.human_state == null ? { source, live, customer } : null;
+}
+
+function obsoleteSmsDismissHelpers() {
+  return {
+    lockLiveCommitment,
+    lockCustomerAlert,
+    smsCustomerAlertKey,
+    CUSTOMER_ALERT_LISTS_SQL,
+    listedOn,
+    alertMeta,
+    alertPromises,
+    foldCustomerAlerts,
+    closeSmsCommitmentAlerts,
+  };
 }
 
 // The explanation behind the bell, kept in `detail` (the why carries the customer's
@@ -1347,9 +1362,9 @@ function writeCustomerAlert(trx, { customerId, members, stands, verdict, scanned
 // rewritten to those promises and does not ring (a refresh of an OPEN row only; nothing is created). Returns the ids
 // of the customer's alert rows to close: the open row when no promise is left on it and, unless `openOnly`, a row a
 // person marked done once no promise it lists is open (their Reopen would bring back an alert with nothing behind it).
-async function customerAlertsToClose(trx, { customerId, commitmentId, openOnly, now }) {
+async function customerAlertsToClose(trx, { customerId, commitmentId, openOnly, now, folded = null }) {
   await lockCustomerAlert(trx, customerId);
-  const { stands, known } = await foldCustomerAlerts(trx, { customerId, ids: [commitmentId] });
+  const { stands, known } = folded || await foldCustomerAlerts(trx, { customerId, ids: [commitmentId] });
   // The state comes from the promises still open, never from the one that just
   // settled (a settled promise's "kept late" must not stay on the alert).
   const remaining = await needingAlert(trx, known.filter((item) => item.id !== commitmentId), customerId, now);
@@ -1366,13 +1381,13 @@ async function customerAlertsToClose(trx, { customerId, commitmentId, openOnly, 
 // The customer's alert stays open while another promise still needs it (notOnTrack: rule 3 of
 // GATE_PROMISE_RECORD_EVIDENCE holds one with a visit booked ahead). `openOnly` touches open rows only: a temporary
 // close (rule 3, on track until a visit) never takes over a row a person marked done.
-async function closeSmsCommitmentAlerts(trx, { commitmentId, smsLogId, settled = true, openOnly = false, now = new Date() }, update) {
+async function closeSmsCommitmentAlerts(trx, { commitmentId, smsLogId, settled = true, openOnly = false, now = new Date(), folded = null }, update) {
   const rows = () => trx('notifications').where({ recipient_type: 'admin' }).modify((q) => { if (openOnly) q.whereNull('done_at'); });
   // The text's owner now.
   const text = await trx('sms_log as s').where({ 's.id': smsLogId }).first('s.customer_id');
   // A non-settling update (edit, snooze) marks the alerts that speak for the promise read, not done.
   if (!settled) return rows().whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[commitmentId], [commitmentId]]).update(update);
-  const closing = text?.customer_id ? await customerAlertsToClose(trx, { customerId: text.customer_id, commitmentId, openOnly, now }) : [];
+  const closing = text?.customer_id ? await customerAlertsToClose(trx, { customerId: text.customer_id, commitmentId, openOnly, now, folded }) : [];
   return rows().whereIn('id', closing).update(update);
 }
 
@@ -1858,16 +1873,30 @@ async function resolveFulfillmentVerdict({ current, evidence, threadOnly, inWind
   return { checked, witnessSig };
 }
 
-// One open row: skip, verify, and close or bell. Returns what happened so
-// the caller can count it.
-async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verifyThreadCompletion, shadowBudget = { left: SHADOW_MODEL_CALLS_PER_RUN }) {
+async function prepareSmsCommitmentForRefresh(conn, row, now) {
   const message = await scheduledSourceMessage(conn, await conn('sms_log').where({ id: row.sms_log_id }).first(...SOURCE_COLUMNS));
   // A later delivery failure cannot erase already-recorded staff work.
   // Intake still refuses failed sources; captured promises stay actionable.
-  if (!message || !eligibleMessage(message, { captured: true })) return { outcome: 'ineligible' };
+  if (!message || !eligibleMessage(message, { captured: true })) return { early: { outcome: 'ineligible' } };
   // The SMS foreign key follows merges and merge undo. Embedded context
   // is only a snapshot; never let its former owner strand the obligation.
   const current = { ...row, sms_context: { ...row.sms_context, customer_id: message.customer_id } };
+  const obsolete = await dismissObsoleteSmsCommitment(conn, { row: current, message, now }, obsoleteSmsDismissHelpers());
+  if (obsolete === 'dismissed') {
+    return { early: { outcome: 'dismissed_obsolete', verdict: { verdict: 'dismissed' }, closed: false, dismissed: true } };
+  }
+  if (obsolete === 'deferred') {
+    return { early: { outcome: 'deferred' } };
+  }
+  return { message, current };
+}
+
+// One open row: skip, verify, and close or bell. Returns what happened so
+// the caller can count it.
+async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verifyThreadCompletion, shadowBudget = { left: SHADOW_MODEL_CALLS_PER_RUN }) {
+  const prep = await prepareSmsCommitmentForRefresh(conn, row, now);
+  if (prep.early) return prep.early;
+  const { message, current } = prep;
   const evidence = await loadSmsFulfillmentEvidence(conn, current, message, now);
   // An outcome reached while a source query failed outright (truncation is
   // persistent, so it does not count) is retried: the missing source may hold
@@ -1993,6 +2022,14 @@ async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verif
   return { outcome: persisted && !verdict.retry_after ? settle('verified') : 'deferred', verdict, closed };
 }
 
+function recordSmsRefreshCounts(counts, result) {
+  if (result.outcome === 'no_witness') counts.skipped_no_witness += 1;
+  if (result.outcome === 'not_due') counts.skipped_not_due += 1;
+  if (result.verdict?.verdict === 'uncertain') counts.unverified += 1;
+  if (result.closed) counts.fulfilled += 1;
+  if (result.dismissed) counts.dismissed = (counts.dismissed || 0) + 1;
+}
+
 async function refreshSmsCommitments({ now = new Date(), conn = db, verify = verifySmsFulfillment, verifyThread = verifyThreadCompletion } = {}) {
   if (!smsCommitmentsEnabled()) return { skipped: 'gate_off' };
   if (!gateEnvTimestamp('GATE_SMS_OPERATIONAL_ACTIONS_SINCE')) return { skipped: 'activation_time_required' };
@@ -2076,10 +2113,7 @@ async function refreshSmsCommitments({ now = new Date(), conn = db, verify = ver
     if (!smsCommitmentsEnabled()) return { ...counts, skipped: 'gate_off' };
     counts.scanned += 1;
     const result = await refreshSmsCommitment(conn, row, now, verify, budgetedThread, shadowBudget);
-    if (result.outcome === 'no_witness') counts.skipped_no_witness += 1;
-    if (result.outcome === 'not_due') counts.skipped_not_due += 1;
-    if (result.verdict?.verdict === 'uncertain') counts.unverified += 1;
-    if (result.closed) counts.fulfilled += 1;
+    recordSmsRefreshCounts(counts, result);
     // Stamped only after the row is handled: an error above, or a deferred
     // close, leaves its event pending for the next tick.
     // Only while the row is still open and untouched by staff: a human

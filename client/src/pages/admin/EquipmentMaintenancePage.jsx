@@ -5,6 +5,7 @@ import { Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } fr
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
+// admin-ui-standard: v1
 const API = import.meta.env.VITE_API_URL || "/api";
 // Alert severity → shared Badge tone. Critical and high are genuine alerts
 // (alert tone); medium stays prominent (strong); low is informational (neutral).
@@ -417,7 +418,6 @@ function FleetTab({
       {/* Stats */}
       {overview && <div className="mb-4">
         <CompactStatSummary items={[
-          { label: "Total Assets", value: overview.total_assets },
           { label: "Overdue Maintenance", value: overview.overdue_maintenance, alert: overview.overdue_maintenance > 0 },
         ]} />
         <CompactStatDisclosure label="Year-to-date totals" items={[

@@ -47,9 +47,24 @@ const ISO_DATE_SPLIT_RE = /((?:^|(?<=\())(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1
 // the alphanumeric "B", which the identifier lookbehind above would skip —
 // handle the encoded form first, before the boundary logic runs.
 const URL_ENCODED_PHONE_RE = /%2B(\d{7,15})(?![A-Za-z0-9])/gi;
-// The house number is not the minutes of a clock time (a digit then a colon; "Address:421 Spring Ave" still redacts) ("8:00 AM at 421 Spring Ave" kept "8:[address]") and not an
-// hour followed by AM/PM ("8 AM at ..."): those numbers start no address.
-const STREET_ADDRESS_RE = /\b(?<!\d)(?<!\d:)\d{1,6}(?!\s*(?:a\.?m\b|p\.?m\b))\s+[A-Za-z0-9 .'-]+?\s(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way)\b/gi;
+// Street-address redaction: excludes clock times, phone tails, and masked tokens;
+// covers Florida suffixes, hyphenated numbers, Spanish/Via prefixes, and unit tails (omitting "Fl").
+const UNIT_TAIL_PART = '(?:(?:\\.?,\\s*|\\.\\s+|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMENT|apartment|Unit|UNIT|unit|Suite|SUITE|suite|Ste|STE|ste|Bldg|BLDG|bldg|Building|BUILDING|building|Space|SPACE|space|Spc|SPC|spc|Lot|LOT|lot|Floor|FLOOR|floor)(?:\\.\\s*|\\s+)(?:#\\s*)?|#\\s*)(?:[A-Za-z]?\\d+[A-Za-z0-9-]*|[A-Za-z]\\b)))*';
+const STREET_SUFFIXES = 'Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr';
+const DIR_TOKEN = '(?:North|South|East|West|N|S|E|W|NE|NW|SE|SW)';
+const HOUSE_NUM_BOUNDARY = '\\b(?<!\\*\\*\\*)(?<!\\d)(?<!\\d[:.-])(?<!(?:\\(\\d{3}\\)|\\b\\d{3})[\\s.-]+\\d{3}[\\s.-]+)(?!(?<=\\(\\d{3}\\)\\s*)\\d{3}-\\d{4}\\b)(?!(?<=\\b\\d{3}[\\s.-]+)\\d{3}-\\d{4}\\b)\\d{1,6}(?:-\\d{1,6})?(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))';
+const COMPOUND_EXT_TOKEN = `(?:${DIR_TOKEN}|(?!(?:Do|Not|No|Please|Cancel|Call|Text|Email|Leave|Keep|Use|Stop|Skip)\\b)[A-Z][A-Za-z'.-]+)`;
+// Allow numeric route tokens ("123 Old 41 Rd") while blocking prose/prohibition bridges.
+const PROSE_STOP_WORDS = 'do|not|please|cancel|enter|through|spray|leave|keep|stop|skip|behind|around|under|about|there|their|they|have|will|would|could|should';
+const STREET_NEXT_TOKEN = `(?!(?:${PROSE_STOP_WORDS})\\b)(?!(?:at|near|by|on|in|for|to|from)\\s+\\d)(?!\\d{1,6}\\s+(?!(?:${STREET_SUFFIXES}|${DIR_TOKEN})\\b)[A-Za-z])[A-Za-z0-9'.-]+`;
+const COMPOUND_STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${COMPOUND_EXT_TOKEN}){0,2}\\s+(?:${STREET_SUFFIXES})\\b(?:\\.?\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'g');
+const STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\.?\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
+// Suffixless prefix streets run AFTER suffixed matchers so "123 Via Santa Maria Dr Unit 3" redacts completely.
+const SPANISH_PREFIX_STREET_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:Avenida|Calle|Camino|Paseo)\\s+(?:(?:de|del|la|las|los)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'gi');
+const VIA_PREFIX_STREET_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:Via|VIA)\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'g');
+const UNIT_SHAPED_CITY_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|fl|floor|rm|room)\b|\b(?:gate|code|access|pin|key|lockbox)\b/i;
+// Explicit trailing US state after a comma so street suffixes ("Ct") never parse as a state.
+const TRAILING_STATE_TAIL_RE = /,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|Florida)\b(?:\s+\d{5}(?:-\d{4})?)?\s*$/;
 const SENSITIVE_TEXT_KEY_RE = /(message|body|note|reason|summary|text|description|title)/i;
 
 function maskPhone(value) {
@@ -80,9 +95,44 @@ function redactSensitiveText(value) {
   if (value === null || value === undefined) return value;
   return String(value)
     .replace(EMAIL_RE, (match) => maskEmail(match))
+    .replace(COMPOUND_STREET_ADDRESS_RE, '[address]')
     .replace(STREET_ADDRESS_RE, '[address]')
+    .replace(SPANISH_PREFIX_STREET_RE, '[address]')
+    .replace(VIA_PREFIX_STREET_RE, '[address]')
     .replace(URL_ENCODED_PHONE_RE, (match, digits) => maskPhone(digits))
     .replace(PHONE_CANDIDATE_RE, redactPhoneCandidate);
+}
+
+function cleanRedactedCity(raw) {
+  const city = String(raw || '').trim();
+  if (!city || city.length < 2 || /[#\d]/.test(city) || UNIT_SHAPED_CITY_RE.test(city)) return '';
+  return /^[A-Za-z][A-Za-z .'-]*$/.test(city) ? city : '';
+}
+
+function cleanRedactedZip(raw) {
+  const zip = String(raw || '').trim();
+  return /^\d{5}(?:-\d{4})?$/.test(zip) ? zip : '';
+}
+
+function formatRedactedLocality(parts, fallback) {
+  const city = cleanRedactedCity(parts?.city);
+  const zip = cleanRedactedZip(parts?.zip);
+  if (!city && !zip) return fallback;
+  const stateZip = [String(parts?.state || '').trim(), zip].filter(Boolean).join(' ');
+  const locality = [city, stateZip].filter(Boolean).join(', ');
+  return locality ? `[address], ${redactSensitiveText(locality)}` : fallback;
+}
+
+// For structured street+locality strings or locality objects (quotes, hot estimate
+// views), build directly from validated city/state/zip via normalizeLeadAddress so
+// street names and unit/bldg/space segments (e.g. "123 Example Loop, #3") never leak.
+function redactStructuredAddress(value, fallback = null) {
+  if (value && typeof value === 'object') return formatRedactedLocality(value, fallback ?? '[address]');
+  const trimmed = String(value || '').trim();
+  if (!trimmed) return fallback;
+  if (!TRAILING_STATE_TAIL_RE.test(trimmed)) return '[address]';
+  const parsed = require('../utils/address-normalizer').normalizeLeadAddress({ address: trimmed });
+  return formatRedactedLocality(parsed, '[address]');
 }
 
 function sanitizeNotificationValue(value, key = '') {
@@ -2457,6 +2507,7 @@ module.exports = {
     pushExpiryFor,
     PRIORITY_VIBRATE,
     redactSensitiveText,
+    redactStructuredAddress,
     registryLabels,
     sanitizeBuiltNotification,
     sanitizeNotificationPayload,

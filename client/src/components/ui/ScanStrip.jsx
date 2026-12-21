@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Horizontal scan-and-tap picker: a scrollable strip of fixed-height tiles,
 // one selected at a time. Same look as the schedule's MobileDayStrip, for any
 // short list (programs, months, visits). Tiles size to their content; the
@@ -5,6 +6,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { cn } from './cn';
+import '../../styles/admin-selection.css';
 
 const KEY_STEP = { ArrowRight: 1, ArrowLeft: -1 };
 
@@ -77,7 +79,7 @@ export function ScanStrip({ items, selectedKey, onSelect, ariaLabel, className }
             aria-label={item.ariaLabel}
             onClick={() => onSelect(item.key)}
             className={cn(
-              'snap-start flex-shrink-0 min-w-[64px] h-14 px-3 rounded-sm border-hairline u-focus-ring transition-colors flex flex-col items-center justify-center gap-0.5',
+              'ui-scan-tile snap-start flex-shrink-0 min-w-[64px] h-14 px-3 rounded-sm border-hairline u-focus-ring transition-colors flex flex-col items-center justify-center gap-0.5',
               selected
                 ? 'bg-zinc-900 text-white border-zinc-900'
                 : 'bg-white text-zinc-900 border-zinc-300 hover:bg-zinc-50',
