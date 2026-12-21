@@ -711,7 +711,7 @@ function EquipmentCard({
                   }}>
                           {intervals.join(" / ") || "--"}
                         </TD>
-                        <TD data-label="Next due" className="whitespace-nowrap" style={{
+                        <TD data-label="Next due" className="sm:whitespace-nowrap" style={{
                     color: s.is_overdue ? "var(--waves-ring-alert)" : "var(--text-primary)"
                   }}>
                           {s.is_overdue && "OVERDUE "}
@@ -720,7 +720,7 @@ function EquipmentCard({
                           {s.next_due_hours ? ` / ${s.next_due_hours} hrs` : ""}
                         </TD>
                         <TD data-label="Priority">
-                          <Badge tone={SEVERITY_TONES[s.priority] || "neutral"}>{s.priority}</Badge>
+                          <Badge className="justify-self-start" tone={SEVERITY_TONES[s.priority] || "neutral"}>{s.priority}</Badge>
                         </TD>
                         {!readOnly && <TD data-label="Est. cost" align="right" className="whitespace-nowrap" style={{
                     color: "var(--text-primary)"
@@ -831,7 +831,7 @@ function EquipmentCard({
                           {r.task_name}
                         </TD>
                         <TD data-label="Type">
-                          <Badge tone="neutral">{r.maintenance_type}</Badge>
+                          <Badge className="justify-self-start" tone="neutral">{r.maintenance_type}</Badge>
                         </TD>
                         <TD data-label="By" style={{
                   color: "var(--text-tertiary)"

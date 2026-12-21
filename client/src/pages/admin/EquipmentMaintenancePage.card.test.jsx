@@ -59,7 +59,8 @@ it('keeps the alert tone on lost equipment and neutral on the rest', async () =>
 it('keeps date and amount cells on one line in the detail tables', async () => {
  await expandCard();
  expect(screen.getByText('high').className).toContain('text-alert-fg'); // priority keeps its urgency tone
- const nowrapCells = text => screen.getByText(text).closest('tr').querySelectorAll('td.whitespace-nowrap').length;
+ // The next-due cell holds its line from 640 px up: on a phone its long value wraps inside the record.
+ const nowrapCells = text => screen.getByText(text).closest('tr').querySelectorAll('td.whitespace-nowrap, td.sm\\:whitespace-nowrap').length;
  expect(nowrapCells('Oil change')).toBe(2); // next due + estimated cost
  expect(nowrapCells('Tire rotation')).toBe(2); // performed date + total cost
  expect(nowrapCells('$26.80')).toBe(3); // log date + fuel cost + IRS deduction
