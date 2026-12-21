@@ -22,6 +22,7 @@ import {
   Users,
 } from "lucide-react";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
+import { CUSTOMER_WORKSPACE_SECTIONS } from "../../components/admin/Customer360Sections";
 import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTable";
 import { DISCARD_DRAFT_MESSAGE } from "../../components/admin/CustomerGeocodeReviewPanel";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
@@ -798,6 +799,7 @@ function CustomersWorkspacePage({
 }
 
 const CUSTOMER_OVERVIEW_ROUTE = { initialTab: "overview", tabKey: "overview" };
+const RECORD_TAB_KEYS = new Set(CUSTOMER_WORKSPACE_SECTIONS.map((section) => section.key));
 
 // What the URL opens. Every other param only changes what shows inside.
 function customerRouteSignature(searchParams, isAdmin) {
@@ -811,9 +813,10 @@ function customerRouteSignature(searchParams, isAdmin) {
   return {
     view,
     customerId: searchParams.get("customerId") || null,
-    // The profile is keyed on tabKey, which is location.key while
-    // tab=comms: every navigation to, from, or within Comms remounts it.
-    comms: searchParams.get("tab") === "comms",
+    // ?tab=<record tab> opens the record on that tab. The profile is keyed on
+    // tabKey, which is location.key while a tab link is in the URL: every
+    // navigation to, from, or between tab links remounts it on the linked tab.
+    tab: RECORD_TAB_KEYS.has(searchParams.get("tab")) ? searchParams.get("tab") : null,
   };
 }
 
@@ -925,8 +928,8 @@ export default function CustomersPageV2() {
   const context = useOutletContext();
   const outlet = location.search ? null : context;
   const savedList = usePhoneListReturn(outlet, "customers", directoryActive);
-  const customerProfileRoute = customerRoute.comms
-    ? { initialTab: "comms", tabKey: location.key }
+  const customerProfileRoute = customerRoute.tab
+    ? { initialTab: customerRoute.tab, tabKey: location.key }
     : CUSTOMER_OVERVIEW_ROUTE;
   const savedViewController = useAdminTableViews({
     tableId: "customers",

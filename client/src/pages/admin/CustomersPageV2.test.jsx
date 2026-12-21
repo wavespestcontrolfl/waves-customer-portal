@@ -89,6 +89,11 @@ function RepeatCommsNotification({ workspace = false }) {
   return <button onClick={() => navigate('/admin/customers?customerId=customer-a&tab=comms' + (workspace ? '&customer360=workspace' : ''))}>Open SMS notification</button>;
 }
 
+function RecordTabLink({ tab }) {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate(`/admin/customers?customerId=customer-a&tab=${tab}`)}>Open {tab} link</button>;
+}
+
 function HealthRiskHistoryControls() {
   const navigate = useNavigate();
   return <>
@@ -1224,6 +1229,24 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByTestId('profile-active-tab')).toHaveTextContent('overview');
     fireEvent.click(screen.getByRole('button', { name: 'Open SMS notification' }));
     await waitFor(() => expect(screen.getByTestId('profile-active-tab')).toHaveTextContent('comms'));
+  });
+
+  it.each(['billing', 'property', 'contacts', 'contracts'])('opens the record on %s from its tab link, also after a tab change', async (tab) => {
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={[`/admin/customers?customerId=customer-a&tab=${tab}`]}>
+      <RecordTabLink tab={tab} /><CustomersPageV2 />
+    </MemoryRouter>);
+    expect(await screen.findByTestId('profile-active-tab')).toHaveTextContent(tab);
+    fireEvent.click(screen.getByRole('button', { name: 'Profile overview' }));
+    expect(screen.getByTestId('profile-active-tab')).toHaveTextContent('overview');
+    fireEvent.click(screen.getByRole('button', { name: `Open ${tab} link` }));
+    await waitFor(() => expect(screen.getByTestId('profile-active-tab')).toHaveTextContent(tab));
+  });
+
+  it('opens Summary for a tab link the record does not have', async () => {
+    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
+    render(<MemoryRouter initialEntries={['/admin/customers?customerId=customer-a&tab=payroll']}><CustomersPageV2 /></MemoryRouter>);
+    expect(await screen.findByTestId('profile-active-tab')).toHaveTextContent('overview');
   });
 
   it('clears stale rows and keeps search controls available when refresh fails', async () => {
