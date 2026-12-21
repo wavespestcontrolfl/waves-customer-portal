@@ -334,10 +334,10 @@ function fitBody(text) {
 const SIGN_IN_STANDS_SQL = "CASE WHEN jsonb_typeof(ps.subscription_data::jsonb->'session_exp') = 'number' "
   + "THEN (ps.subscription_data::jsonb->>'session_exp')::numeric > extract(epoch FROM now()) ELSE false END";
 const routeData = (value) => (typeof value === 'string' ? value : JSON.stringify(value ?? null));
-async function namedDevices(technicianId, conn) {
+function namedDeviceRows(technicianId, conn) {
   const { STAFF_APP_BUNDLE_ID } = require('./apns');
   const { staffMfaPushFilter } = require('./push-notifications');
-  const rows = await staffMfaPushFilter(conn('push_subscriptions as ps')
+  return staffMfaPushFilter(conn('push_subscriptions as ps')
     .join('technicians as t', 'ps.admin_user_id', 't.id')
     .where({ 'ps.admin_user_id': technicianId, 'ps.active': true, 'ps.platform': 'ios', 't.active': true })
     .whereIn('t.role', ['admin', 'technician'])
@@ -347,8 +347,9 @@ async function namedDevices(technicianId, conn) {
     .whereRaw('NOT EXISTS (SELECT 1 FROM push_subscriptions o WHERE o.id <> ps.id AND lower(o.device_token) = lower(ps.device_token))')
     .whereRaw(SIGN_IN_STANDS_SQL))
     .select('ps.id', 'ps.device_token', 'ps.subscription_data');
-  return new Map(rows.map((row) => [String(row.id), { token: row.device_token, data: routeData(row.subscription_data) }]));
 }
+const deviceMap = (rows = []) => new Map(rows.map((row) => [String(row.id), { token: row.device_token, data: routeData(row.subscription_data) }]));
+const namedDevices = async (id, conn) => deviceMap(await namedDeviceRows(id, conn));
 
 // What one device shows (sendToAdminUsers' per-device form, which the sender
 // calls right after that device's recheck): the visit's details only on a
@@ -1703,7 +1704,7 @@ async function refreshVisitCards(rows, conn = db) {
 }
 
 module.exports = {
-  namedDevices, forDevice,
+  namedDevices, namedDeviceRows, deviceMap, forDevice,
   // The per-visit ordering chain, shared with visit-prep-tech-alert.js so a
   // photo alert and a move/cancel notice for the same visit deliver in
   // commit order (one queue, not two).

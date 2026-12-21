@@ -1,6 +1,5 @@
 'use strict';
 
-// Milestones share the recap budget and work before the scoreboard is released.
 const db = require('../models/db');
 const logger = require('./logger');
 const { applyAssignable } = require('./technician-eligibility');
@@ -9,7 +8,7 @@ const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const { readTechPushState, MAX_SCOREBOARD_PUSHES_PER_DAY } = require('./tech-scoreboard-v3-notifications');
 const { readWinSources } = require('./tech-win-sources');
 const pushService = require('./push-notifications');
-const { namedDevices, forDevice, VISIT_CARD_TYPES } = require('./tech-visit-notifications');
+const { namedDevices, namedDeviceRows, deviceMap, forDevice, VISIT_CARD_TYPES } = require('./tech-visit-notifications');
 const { scopeRouteNotices, FEED_LIMIT } = require('./tech-notice-scope');
 
 const WIN_TYPES = new Set(['scoreboard_win', 'tech_win']);
@@ -28,7 +27,7 @@ const fieldStaff = (conn) => applyAssignable(conn('technicians').where({ role: '
 async function ready(conn, id, now, delivering = null) {
   const { hour } = etParts(now);
   if (hour < 7 || hour >= 19) return null;
-  // Keep the final safety and preference checks in one database snapshot.
+  const cutoff = new Date(now.getTime() - 10 * 60 * 1000);
   const active = () => conn('time_entries').where({ technician_id: id, status: 'active' });
   const stop = conn('scheduled_services').where({ technician_id: id })
     .where((q) => q.whereIn('status', ['en_route', 'on_site']).orWhereIn('track_state', ['en_route', 'on_property']))
@@ -38,7 +37,10 @@ async function ready(conn, id, now, delivering = null) {
     .whereNotExists(active().whereIn('entry_type', ['break', 'drive', 'job']))
     .whereNotExists(stop)
     .modify((q) => {
-      if (!delivering || delivering.payload.pushOnly) return;
+      if (!delivering) return;
+      // One final snapshot covers the device, preferences, availability and both GPS feeds.
+      q.select(conn.raw('(select json_agg(d) from (?) d) as devices', [namedDeviceRows(id, conn)]));
+      if (delivering.payload.pushOnly) return;
       const open = () => conn('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at');
       const kept = ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking', 'tech_open_visit_nudge',
         'tech_clock_out_reminder', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'lawn_watering_tech_note'];
@@ -49,9 +51,11 @@ async function ready(conn, id, now, delivering = null) {
           'COUNT(*) >= ? OR COUNT(*) FILTER (WHERE type = ANY(?::text[])) >= 2 OR BOOL_OR(type = ANY(?::text[]))',
           [FEED_LIMIT, kept, VISIT_CARD_TYPES]));
     })
-    // GPS can detect a trip before the next visit starts. Match GPS arrival freshness.
     .whereNotExists(conn('tech_status').where('tech_id', id).whereIn('status', ['driving', 'en_route'])
-      .where('location_updated_at', '>=', new Date(now.getTime() - 10 * 60 * 1000)))
+      .where('location_updated_at', '>=', cutoff))
+    .whereNotExists(conn('vehicle_locations as v').whereColumn('v.bouncie_imei', 'technicians.bouncie_imei')
+      .where('v.speed_mph', '>', 5).whereRaw('v.ignition IS NOT FALSE').where('v.reported_at', '>=', cutoff)
+      .whereRaw('(technicians.bouncie_imei_changed_at IS NULL OR (v.updated_at > technicians.bouncie_imei_changed_at AND v.reported_at > technicians.bouncie_imei_changed_at))'))
     .leftJoin('notification_preferences as prefs', function () {
       this.on('prefs.admin_user_id', 'technicians.id').andOnVal('prefs.trigger_key', 'tech_wins');
     })
@@ -82,10 +86,9 @@ async function stage(conn, id, now) {
     // Keep at most one compatible retry. A new batch supersedes a delayed banner.
     const pending = enabled && !fresh.length && waiting.find((r) => keys.includes(r.dedupe_key) && r.payload.pushOnly === pushOnly
       && (pushOnly || !r.dismissed_at));
-    for (const r of waiting) {
-      if (r !== pending) await trx('tech_notifications').where({ id: r.id })
-        .update({ payload: { ...r.payload, pushPending: false } });
-    }
+    const retired = waiting.filter((r) => r !== pending).map((r) => r.id);
+    if (retired.length) await trx('tech_notifications').whereIn('id', retired)
+      .update({ payload: trx.raw("jsonb_set(payload, '{pushPending}', 'false'::jsonb)") });
     const rows = fresh.map((e, i) => ({
       technician_id: id, dedupe_key: keyFor(id, e), type: 'tech_win',
       message: COPY[e.kind][1], payload: JSON.stringify({ headline: COPY[e.kind][0], kind: e.kind,
@@ -101,10 +104,7 @@ async function stage(conn, id, now) {
 
 // Claim once at handoff under the same per-person lock as the weekly recap.
 async function startBanner(trx, id, row, clock) {
-  const { todayPushCount } = await readTechPushState(trx, id, etDateString(clock()));
-  if (todayPushCount >= MAX_SCOREBOARD_PUSHES_PER_DAY) return false;
-  const state = await ready(trx, id, clock(), row);
-  if (!canSend(state, row)) return false;
+  if ((await readTechPushState(trx, id, etDateString(clock()))).todayPushCount >= MAX_SCOREBOARD_PUSHES_PER_DAY) return false;
   const claim = trx('tech_notifications').where({ id: row.id, technician_id: id, type: 'tech_win' })
     .whereRaw("payload->>'pushPending' = 'true'");
   if (!row.payload.pushOnly) claim.whereNull('dismissed_at');
@@ -122,25 +122,25 @@ async function notify(conn, id, push, clock) {
   if (!row) return;
   let verified = new Map();
   let started = false;
+  const deferred = new Error('Defer milestone');
   const beforeHandoff = async (sub) => {
     const allowed = await conn.transaction(async (trx) => {
       await lock(trx, id);
-      const events = await recent(trx, id, clock());
-      if (!events.some((e) => keyFor(id, e) === row.dedupe_key)) return false;
-      if (!(started ? canSend(await ready(trx, id, clock(), row), row) : await startBanner(trx, id, row, clock))) return false;
-      verified = await namedDevices(id, trx);
-      // Roll back a push-only claim if the device changed during reservation.
-      if (row.payload.pushOnly && content(id, sub) !== details) throw new Error('Staff device changed');
+      if (!(await recent(trx, id, clock())).some((e) => keyFor(id, e) === row.dedupe_key)) return false;
+      if (!started && !(await startBanner(trx, id, row, clock))) return false;
+      const state = await ready(trx, id, clock(), row);
+      if (!canSend(state, row)) throw deferred;
+      verified = deviceMap(state.devices || []);
+      if (row.payload.pushOnly && content(id, sub) !== details) throw deferred;
       return true;
-    });
+    }).catch((err) => { if (err !== deferred) throw err; return false; });
     if (allowed) started = true;
     return allowed;
   };
-  const board = techRewardsScoreboardLive();
   const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent };
   const details = { ...common, title: COPY[row.payload.kind][0],
     body: row.payload.pushOnly ? '' : 'Open Waves for details.',
-    url: board ? '/admin/timetracking?tab=scoreboard' : '/admin/today' };
+    url: techRewardsScoreboardLive() ? '/admin/timetracking?tab=scoreboard' : '/admin/today' };
   const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
   const content = forDevice(details, () => verified, generic);
   const permittedDevices = row.payload.pushOnly ? await namedDevices(id, conn) : null;
@@ -158,15 +158,13 @@ async function dispatchTechWins({ conn = db, push = pushService, clock = () => n
 
 // Hide stale and reassigned wins, source IDs and unreleased scoreboard links.
 async function filterWinCards(conn, id, rows, now = new Date()) {
-  let events;
+  let events = [];
   try {
     const candidates = await recent(conn, id, now);
     const state = await ready(conn, id, now);
-    events = state && state.bell_enabled !== false ? candidates : [];
+    if (state && state.bell_enabled !== false) events = candidates;
   } catch (err) {
-    // Keep serving safety alerts, route changes and texts on a failed lookup.
     logger.warn(`[tech-wins] feed check failed (${err.code || err.name || 'error'})`);
-    return rows.filter((row) => !WIN_TYPES.has(row.type));
   }
   const byKey = new Map(events.map((e) => [keyFor(id, e), e]));
   return rows.flatMap((row) => {

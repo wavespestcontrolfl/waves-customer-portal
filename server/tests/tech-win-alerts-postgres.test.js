@@ -53,7 +53,8 @@ const log = require('../services/logger');
     conn = await db.transaction();
     await conn.raw(`
       create temp table push_subscriptions(id uuid, device_token text, subscription_data jsonb, platform text, admin_user_id uuid, active boolean, customer_id uuid, staff_token_version int);
-      create temp table technicians(id uuid, active boolean default true, auth_token_version int default 1, role text, employment_type text, employment_status text, field_dispatchable boolean);
+      create temp table technicians(id uuid, bouncie_imei text, bouncie_imei_changed_at timestamptz, active boolean default true, auth_token_version int default 1, role text, employment_type text, employment_status text, field_dispatchable boolean);
+      create temp table vehicle_locations(bouncie_imei text, speed_mph numeric, ignition boolean, reported_at timestamptz, updated_at timestamptz);
       create temp table tech_status(tech_id uuid, status text, location_updated_at timestamptz);
       create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
       create temp table scheduled_services(id uuid default gen_random_uuid(), scheduled_date date, customer_pick_by date, window_start time, arrived_at timestamptz, source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
@@ -186,6 +187,41 @@ const log = require('../services/logger');
     expect(await cards()).toHaveLength(0);
     await sweep();
     expect(banners[0].title).toBe('Estimate accepted');
+  });
+
+  test('fresh movement on the assigned truck holds wins even if the technician GPS update failed', async () => {
+    await conn('technicians').where({ id }).update({ bouncie_imei: 'truck-1', bouncie_imei_changed_at: yesterday });
+    await conn('vehicle_locations').insert({ bouncie_imei: 'truck-1', speed_mph: 26, ignition: true, reported_at: now, updated_at: now });
+    await addSale();
+    await sweep();
+    expect(await cards()).toHaveLength(0);
+    expect(banners).toHaveLength(0);
+    await conn('vehicle_locations').update({ updated_at: yesterday });
+    await sweep();
+    expect(banners).toHaveLength(1);
+    await conn('vehicle_locations').update({ updated_at: now });
+    expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff(device)).toBe(false);
+    await conn('technicians').where({ id }).update({ bouncie_imei: 'truck-2' });
+    expect(await filterWinCards(conn, id, await cards(), now)).toHaveLength(1);
+  });
+
+  test('losing the shift during the claim rolls back the banner and its daily slot', async () => {
+    await addSale();
+    await conn.raw(`
+      CREATE FUNCTION pg_temp.end_shift_on_claim() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        UPDATE pg_temp.time_entries SET status = 'closed';
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER end_shift_on_claim AFTER UPDATE ON pg_temp.tech_notifications
+      FOR EACH ROW EXECUTE FUNCTION pg_temp.end_shift_on_claim();
+    `);
+    await sweep();
+    expect(banners).toHaveLength(0);
+    expect(await conn('tech_notifications').where({ type: 'scoreboard_win' })).toHaveLength(0);
+    await conn.raw('DROP TRIGGER end_shift_on_claim ON pg_temp.tech_notifications');
+    await sweep();
+    expect(banners).toHaveLength(1);
   });
 
   test('GPS movement between stops holds cards and pushes through every device handoff', async () => {

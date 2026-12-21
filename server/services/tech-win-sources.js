@@ -5,8 +5,7 @@ const { LADDER_TIERS, SERVICE_RATE_CAPS_BPS } = require('./dynamic-sales-ladder'
 const { getPolicyStrict, withMonthRank, isOverMonthlyCap } = require('./review-incentives');
 const { SOURCE_TYPE } = require('./payroll-commission');
 
-// No prospect, current route assignment, estimate author or message recipient
-// can stand in for a recorded seller. A sale is not a commission decision.
+// Credit only the seller on record at acceptance, independently of commission.
 function accepted(conn, id) {
   return conn('estimates as e')
     .where({ 'e.sold_by_technician_id': id, 'e.status': 'accepted' })
@@ -15,8 +14,7 @@ function accepted(conn, id) {
 }
 
 async function creditedReviews(conn, id, since, now) {
-  // Only an actual credit, still matched to the same review and customer.
-  // One stable key per review even if an office correction replaces a payout.
+  // Key by review so a replacement payout cannot trigger a second banner.
   const policy = await getPolicyStrict(conn).catch((err) => {
     if (err.code !== 'review_policy_malformed') throw err;
     return null;
@@ -41,9 +39,7 @@ async function creditedReviews(conn, id, since, now) {
 }
 
 async function higherTiers(conn, id, since, now) {
-  // First attainment of each actual locked ladder rate. A capped or
-  // previewed rate, a flat sale and a repeat at the same tier do not count.
-  // Match verified-commission-plan's sale boundary, including self-booked quotes.
+  // First locked rate per tier, using the same sales as verified-commission-plan.
   const sales = conn('estimates as e').where('e.sold_by_technician_id', id)
     // Booking retires a successful wizard draft. Only the first valid
     // booking below can supply the sale date for that archived draft.
