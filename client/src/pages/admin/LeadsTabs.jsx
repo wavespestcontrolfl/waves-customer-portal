@@ -414,6 +414,8 @@ const stageLabel = (status) => {
   const words = status.replace(/_/g, " ");
   return words[0].toUpperCase() + words.slice(1);
 };
+// Timeline badges show plain words, not the stored code ("ai_triage" reads "AI triage").
+const activityLabel = (type) => stageLabel(String(type || "activity")).replace(/\b(ai|sms|qa)\b/gi, (word) => word.toUpperCase());
 const LEAD_STAGE_OPTIONS = [
   { value: "open", label: "Open" },
   { value: "all", label: "All" },
@@ -910,7 +912,7 @@ function LeadDialog({ title, onClose, size, error, action, children }) {
     <Dialog open onClose={onClose} size={size}>
       <DialogHeader className="flex items-center justify-between gap-3">
         <DialogTitle className="m-0">{title}</DialogTitle>
-        <Button variant="ghost" onClick={onClose} aria-label="Close">
+        <Button variant="ghost" onClick={onClose} aria-label="Close" className="min-w-11">
           ×
         </Button>
       </DialogHeader>
@@ -2698,7 +2700,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         >
                                           {" "}
                                           <LeadBadge
-                                            label={a.activity_type}
+                                            label={activityLabel(a.activity_type)}
                                             tone={"strong"}
                                             className="mr-[8px]"
                                           />{" "}
