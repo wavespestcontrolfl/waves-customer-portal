@@ -259,7 +259,10 @@ async function createLeadCustomer(params) {
     exactUsPhone: true,
   });
   const [customer] = await database('customers')
-    .insert(buildNewLeadCustomerRow(params, account, new Date()))
+    .insert({
+      account_id: account.accountId,
+      ...buildNewLeadCustomerRow(params, account, new Date()),
+    })
     .returning('*');
 
   await createDefaultCustomerRows(database, customer.id);
