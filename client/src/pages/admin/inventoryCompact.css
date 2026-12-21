@@ -25,9 +25,7 @@
 .inv-compact .inv-row-toggle:hover { color: var(--waves-ocean); }
 .inv-compact .inv-row-name { overflow-wrap: anywhere; }
 .inv-compact .inv-row-inactive { color: var(--text-secondary); font-weight: 500; }
-/* The shared scroll shadow is for tables that do scroll sideways (role="region"). On the others it covered the
-   card's rounded corners and left a faint line above the list. */
-html.admin-app .inv-compact .ui-records-table:not([role="region"]) { background: none; }
+/* A list in a card keeps the card's rounded corners. */
 .inv-compact .ui-card:has(> .ui-records-table) { overflow: hidden; }
 .inv-compact .ui-card > .ui-records-table > table > tbody > .ui-table-row:last-child { border-bottom: 0; }
 .inv-compact .inv-detail-section { display: flow-root; padding: 16px 0; border-top: 1px solid var(--border-default); }
