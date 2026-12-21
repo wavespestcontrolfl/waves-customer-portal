@@ -6,6 +6,7 @@
  */
 const logger = require('../logger');
 const { etDateString } = require('../../utils/datetime-et');
+const { EXPECTED_CORE_ZIP_COUNT } = require('./route-fill-controller');
 
 const AD_FILLER_RECAP_START = '2026-12-21';
 const AD_FILLER_RECAP_END = '2027-01-04';
@@ -90,28 +91,46 @@ function formatCapacityLine(lastRun, campaigns) {
   return `14-day room${range}: ${parts.join(' · ')}`;
 }
 
-function formatDecisionsLine(campaigns, isLive) {
-  if (!campaigns.length) return 'Decisions: no route-fill campaigns configured';
+function formatDecisionsLine(lastRun, campaigns, isLive) {
+  if (!campaigns.length) {
+    return lastRun?.error
+      ? 'Decisions: unavailable (last run failed — open Ads page)'
+      : 'Decisions: no route-fill campaigns configured';
+  }
   const parts = campaigns.map((c) => `${lineLabel(c)}: ${plannedActionWord(c, isLive)} (actual: ${actualStatusLabel(c)})`);
   return `Decisions: ${parts.join(' · ')}`;
+}
+
+function classifyHistoryRow(row) {
+  const camps = Array.isArray(row?.campaigns) ? row.campaigns : [];
+  if (!camps.length) return 'error';
+  const modes = new Set(camps.map((c) => {
+    if (c?.budget_mode === 'base') return 'run';
+    if (c?.budget_mode === 'stop') return 'stop';
+    return 'hold';
+  }));
+  if (modes.size > 1) return 'mixed';
+  return [...modes][0];
 }
 
 function summarizeHistory24h(history, nowMs) {
   const list = Array.isArray(history) ? history : [];
   const cutoff = nowMs - 24 * 3600 * 1000;
-  let [runs, runCnt, holdCnt, stopCnt] = [0, 0, 0, 0];
+  const counts = { run: 0, hold: 0, stop: 0, mixed: 0, error: 0 };
+  let runs = 0;
   for (const row of list) {
     const atMs = Date.parse(row?.at || '');
     if (!Number.isFinite(atMs) || atMs < cutoff || atMs > nowMs + 5 * 60 * 1000) continue;
     runs += 1;
-    const camps = Array.isArray(row?.campaigns) ? row.campaigns : [];
-    if (camps.some((c) => c?.budget_mode === 'stop')) stopCnt += 1;
-    else if (camps.some((c) => c?.budget_mode === 'base')) runCnt += 1;
-    else holdCnt += 1;
+    counts[classifyHistoryRow(row)] += 1;
   }
-  return runs > 0
-    ? `Last 24h: ${runs} check${runs === 1 ? '' : 's'} (${runCnt} run, ${holdCnt} hold, ${stopCnt} stop)`
-    : 'Last 24h: 0 checks recorded';
+  if (runs === 0) return 'Last 24h: 0 checks recorded';
+  const extras = [
+    ...(counts.mixed > 0 ? [`${counts.mixed} mixed`] : []),
+    ...(counts.error > 0 ? [`${counts.error} failed`] : []),
+  ];
+  const suffix = extras.length ? `, ${extras.join(', ')}` : '';
+  return `Last 24h: ${runs} check${runs === 1 ? '' : 's'} (${counts.run} run, ${counts.hold} hold, ${counts.stop} stop${suffix})`;
 }
 
 function campaignHasIssue(c) {
@@ -124,14 +143,23 @@ function campaignHasIssue(c) {
   );
 }
 
+function hasFullZipVerification(c) {
+  const t = c && c.targets;
+  const zipsOk = Array.isArray(c && c.zips) && c.zips.length === EXPECTED_CORE_ZIP_COUNT;
+  return Boolean(t && t.ok === true && zipsOk && Number(t.current) === EXPECTED_CORE_ZIP_COUNT && Number(t.add || 0) === 0 && Number(t.remove || 0) === 0);
+}
+
 function formatSafetyLabel(lastRun, campaigns) {
   const p = lastRun && lastRun.portfolio;
   const portfolioBad = Boolean(p && (p.tripped || p.error || p.syncIncomplete));
   if (lastRun?.error || portfolioBad || campaigns.some(campaignHasIssue)) {
     return 'Safety: attention needed (open Ads page)';
   }
-  const allVerified = campaigns.length > 0 && campaigns.every((c) => c && c.targets && c.targets.ok === true);
-  return allVerified ? 'Safety: 32 ZIPs & settings OK' : 'Safety: verification unavailable (open Ads page)';
+  if (!campaigns.length || !campaigns.every((c) => c && c.targets && c.targets.ok === true)) {
+    return 'Safety: verification unavailable (open Ads page)';
+  }
+  if (campaigns.every(hasFullZipVerification)) return 'Safety: 32 ZIPs & settings OK';
+  return 'Safety: settings OK (32-ZIP check skipped)';
 }
 
 function formatSafetyAndSpend(lastRun, campaigns) {
@@ -173,7 +201,7 @@ function formatAdFillerRecap({ lastRun, history = [], nowDate = new Date() } = {
   return [
     `Mode: ${modeLabel} · Day ${dayInfo.day} of ${dayInfo.total} (auto-ends Jan 4)${staleNote}`,
     formatCapacityLine(lastRun, campaigns),
-    formatDecisionsLine(campaigns, isLive),
+    formatDecisionsLine(lastRun, campaigns, isLive),
     `${summarizeHistory24h(history, nowMs)} · ${formatSafetyAndSpend(lastRun, campaigns)}`,
   ];
 }
