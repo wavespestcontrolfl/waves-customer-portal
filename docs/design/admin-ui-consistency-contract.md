@@ -81,7 +81,7 @@ These promotions cover presentation and component structure only. Existing data,
 
 The admin font is scoped by `.admin-shell-v2` in `client/src/index.css`. Do not add another global font override.
 
-Named preservation exception: unconverted Tier-1 pages and the `customer360=overlay` presentation retain the earlier scale while their migration is out of scope. Shared primitives have a `legacy` fallback for those existing callers; it is not a density choice for new work. The old numeric type utilities remain for those callers. Use semantic `text-ui-*` utilities on migrated content, including content reused inside portals.
+Unconverted Tier-1 pages retain the earlier scale. Reserve the `legacy` fallback and old numeric type utilities for those existing callers. Use semantic `text-ui-*` utilities on migrated content, including content reused inside portals.
 
 ## Page geometry and spacing
 
@@ -125,7 +125,7 @@ Use the existing Tier-1 primitives instead of restyling local copies:
 - Keep money, short dates, counts, and short status labels intact. Scrolling tables must retain readable column widths; do not use `overflow-wrap: anywhere` to force every column into the viewport. Long descriptions may wrap at word boundaries. Each nested table chooses its own scrolling or record layout.
 - An overflowing table exposes a named, focusable scroll region with horizontal arrow-key access. Tables that fit their container do not add a scroll-region tab stop.
 - List controls use `TableToolbar`, `TablePagination`, and `TableColumnPicker`. Keep search, filter, and sort values in the existing page controller; changing the query or page size returns to page 1. Filters and sort controls that remain after rule 7 of the phone-first standard use visible `Field` labels. Pagination shows the result range and total. Page number and Previous/Next actions appear only when there is more than one page, with the unavailable one disabled; the rows-per-page choice shows from 768px up.
-- Customer workspace Directory and Bid Desk use these controls by default. `?tableControls=0` restores their legacy controls; existing `?tableControls=1` links still work. Customer Map and explicit overlay mode retain their existing controls and 500-row requests.
+- The [customer directory](customer-360-workspace-notes.md) uses one set of list controls for all links. Customer Map loads 500 records per request. Bid Desk still supports `?tableControls=0` for its legacy controls and `?tableControls=1` for the default controls.
 - Column selection always retains record identity and row actions. Hidden columns must disappear from both headings and cells, including mobile records; expanded rows span the visible columns. Column choices apply within the current page session until a separate persistence workflow is adopted.
 - A server-paged list uses server totals and sorting. A capped local list describes its results as loaded records and calls out the cap when reached; it must not imply that search or sorting covers records the API did not return.
 - Record lists prioritize the record identity and next action on phones. Banking payouts use a compact amount/date/status summary; Bid Desk gives the project action the full record width. Supporting values remain labeled and expanded details retain their existing actions.

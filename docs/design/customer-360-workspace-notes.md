@@ -1,6 +1,8 @@
 # Customer workspace
 
-[Customers](../../client/src/pages/admin/CustomersPageV2.jsx) opens the directory at `/admin/customers`. Selecting a record sets `customerId`. Preserve the list search and filters when returning through All customers. Keep `customer360=workspace` links working and `customer360=overlay` available for the overlay presentation.
+[Customers](../../client/src/pages/admin/CustomersPageV2.jsx) opens the directory at `/admin/customers`. Selecting a record sets `customerId`. Preserve the list search and filters when returning through All customers. Older links with `tableControls=0`, `customer360=workspace` or `customer360=overlay` open the same directory and full-page record.
+
+Phone and desktop share the [New customer dialog](../../client/src/components/admin/NewCustomerDialog.jsx). Opening `/admin/customers/new` shows that form directly. Cancel returns to the directory. A successful save opens the returned customer ID. Keep any prefilled details and show a failed save in the open form.
 
 ## Opening and leaving a record
 
@@ -51,7 +53,7 @@ The directory replaces health and retention charts, aggregate cards, and the sep
 
 Use the [admin UI checks](../development.md#admin-ui-checks) for shared controls. Exercise the customer workflow separately with fictional records and intercepted requests.
 
-1. Open each linked filter, select a record, reload, navigate Back and Forward, then return to the directory. Check the selected record, filters and list state.
+1. Open each linked filter, select a record, reload, navigate Back and Forward, then return to the directory. Check the selected record, filters and list state. Try the older links and verify the record opens once with no overlay. Check cancel, failed save and successful creation from `/admin/customers/new`.
 2. Check all six admin sections and the four permitted technician sections. Check restricted responses as well as visible actions. Verify the estimate prefill and individual invoice links.
 3. Switch sections with an edit or message draft. Cancel a change of customer and verify the draft stays with its owner. Check successful changes, stale responses, errors and retries.
 4. Check focus after closing the message drawer, keyboard navigation, phone scrolling, both themes and page overflow. Check device dictation and the installed iPhone app separately.
