@@ -4,6 +4,7 @@ import {
   ActionFeedback,
   Badge,
   Button,
+  buttonStyles,
   Sheet,
   SheetBody,
   SheetHeader,
@@ -11,11 +12,26 @@ import {
 import { IntegrationLogoTile } from "./IntegrationCard";
 import { formatRelativeCheck } from "./integrationsHubCatalog";
 
-function ConnectionRow({ part, signin, busyGbpId, busyLinkedin, onConnectGbp, onConnectLinkedin }) {
-  const isGbp = signin === "gbp" && part.canConnect;
-  const isLinkedin = signin === "linkedin" && part.canConnect;
-  const loading = isGbp ? busyGbpId === part.id : isLinkedin ? busyLinkedin : false;
-  const buttonLabel = loading ? "Opening..." : part.connected ? "Reconnect" : "Connect";
+function resolveConnectAction(signin, part, oauth) {
+  if (!part.canConnect) return null;
+  if (signin === "gbp") {
+    return { loading: oauth.busyGbpId === part.id, onClick: () => oauth.onConnectGbp(part.id) };
+  }
+  if (signin === "linkedin") {
+    return { loading: oauth.busyLinkedin, onClick: oauth.onConnectLinkedin };
+  }
+  if (signin === "gmail") {
+    return { loading: oauth.busyGmail, onClick: oauth.onConnectGmail };
+  }
+  if (signin === "bouncie") {
+    return { loading: oauth.busyBouncie, onClick: oauth.onConnectBouncie };
+  }
+  return null;
+}
+
+function ConnectionRow({ part, signin, oauth }) {
+  const action = resolveConnectAction(signin, part, oauth);
+  const buttonLabel = action?.loading ? "Opening..." : part.connected ? "Reconnect" : "Connect";
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-hairline border-zinc-200 py-3 first:border-t-0">
@@ -25,17 +41,11 @@ function ConnectionRow({ part, signin, busyGbpId, busyLinkedin, onConnectGbp, on
           {part.detail || part.statusLabel}
         </div>
       </div>
-      {isGbp && (
-        <Button variant="primary" loading={loading} onClick={() => onConnectGbp(part.id)}>
+      {action ? (
+        <Button variant="primary" loading={action.loading} onClick={action.onClick}>
           {buttonLabel}
         </Button>
-      )}
-      {isLinkedin && (
-        <Button variant="primary" loading={loading} onClick={onConnectLinkedin}>
-          {buttonLabel}
-        </Button>
-      )}
-      {!isGbp && !isLinkedin && (
+      ) : (
         <Badge tone={part.tone} dot className="shrink-0">
           {part.statusLabel}
         </Badge>
@@ -44,9 +54,10 @@ function ConnectionRow({ part, signin, busyGbpId, busyLinkedin, onConnectGbp, on
   );
 }
 
-function ConnectionSection({ item, busyGbpId, busyLinkedin, onConnectGbp, onConnectLinkedin }) {
+function ConnectionSection({ item, oauth }) {
   const parts = item.parts || [];
-  const hasSignin = item.signin === "gbp" || item.signin === "linkedin";
+  const hasSignin = Boolean(item.signin);
+  const externalRoute = item.externalRoute || null;
 
   return (
     <section>
@@ -62,10 +73,7 @@ function ConnectionSection({ item, busyGbpId, busyLinkedin, onConnectGbp, onConn
               key={part.id}
               part={part}
               signin={item.signin}
-              busyGbpId={busyGbpId}
-              busyLinkedin={busyLinkedin}
-              onConnectGbp={onConnectGbp}
-              onConnectLinkedin={onConnectLinkedin}
+              oauth={oauth}
             />
           ))}
         </div>
@@ -75,7 +83,20 @@ function ConnectionSection({ item, busyGbpId, busyLinkedin, onConnectGbp, onConn
           <Badge tone={item.badgeTone} dot>{item.badgeLabel}</Badge>
         </div>
       )}
-      {!hasSignin && (
+      {externalRoute && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-hairline border-zinc-200 pt-3">
+          <p className="min-w-0 flex-1 text-ui-caption text-ink-tertiary">
+            {item.connectionHint || "Manage this connection on its dedicated screen."}
+          </p>
+          <a
+            href={externalRoute.to}
+            className={buttonStyles({ variant: "primary", density: "comfortable" })}
+          >
+            {externalRoute.label}
+          </a>
+        </div>
+      )}
+      {!hasSignin && !externalRoute && (
         <p className="mt-1 text-ui-caption text-ink-tertiary">
           This service uses a key stored on the server. There is no sign-in to redo.
         </p>
@@ -139,6 +160,16 @@ function TechnicalDetails({ item }) {
 }
 
 function HealthCheckSection({ item, checking, checkError, healthLoadError, onRetryHealth, onCheckAll }) {
+  const isSync = item.checkMode === "sync";
+  const statusLine = item.lastCheckedAt
+    ? formatRelativeCheck(item.lastCheckedAt, item.checkMode)
+    : isSync ? "No sync yet" : "No check yet";
+  const helpLine = item.syncOnly
+    ? "Last sync status only. Local Services Ads has no live key check."
+    : isSync
+      ? "Status reflects the latest scheduled sync."
+      : "Checks also run on their own during the day.";
+
   return (
     <section className="space-y-3 border-t border-hairline border-zinc-200 pt-4">
       {checkError && <ActionFeedback error>Failed to refresh checks: {checkError}</ActionFeedback>}
@@ -150,15 +181,17 @@ function HealthCheckSection({ item, checking, checkError, healthLoadError, onRet
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <div className="font-medium text-ink-primary u-nums">
-            {item.lastCheckedAt ? formatRelativeCheck(item.lastCheckedAt) : "No check yet"}
+            {statusLine}
           </div>
           <p className="text-ui-caption text-ink-tertiary">
-            Checks also run on their own during the day.
+            {helpLine}
           </p>
         </div>
-        <Button variant="primary" loading={checking} onClick={onCheckAll}>
-          {checking ? "Checking..." : "Check now"}
-        </Button>
+        {!item.syncOnly && (
+          <Button variant="primary" loading={checking} onClick={onCheckAll}>
+            {checking ? "Checking..." : "Check now"}
+          </Button>
+        )}
       </div>
     </section>
   );
@@ -166,9 +199,14 @@ function HealthCheckSection({ item, checking, checkError, healthLoadError, onRet
 
 export default function IntegrationDetailSheet({
   item, onClose, checking, checkError, healthLoadError, onRetryHealth, onCheckAll,
-  busyGbpId, busyLinkedin, connectError, onConnectGbp, onConnectLinkedin, onRetryGbp, onRetryLinkedin,
+  busyGbpId, busyLinkedin, busyGmail, busyBouncie, connectError,
+  onConnectGbp, onConnectLinkedin, onConnectGmail, onConnectBouncie, onRetryGbp, onRetryLinkedin,
 }) {
   const retryHandler = item?.signin === "gbp" ? onRetryGbp : item?.signin === "linkedin" ? onRetryLinkedin : null;
+  const oauth = {
+    busyGbpId, busyLinkedin, busyGmail, busyBouncie,
+    onConnectGbp, onConnectLinkedin, onConnectGmail, onConnectBouncie,
+  };
 
   return (
     <Sheet open={Boolean(item)} onClose={onClose} width="sm" ariaLabel={item ? `${item.name} details` : "Integration details"}>
@@ -194,13 +232,7 @@ export default function IntegrationDetailSheet({
               {item.loadError && <ActionFeedback error onRetry={retryHandler}>{item.loadError}</ActionFeedback>}
             </div>
 
-            <ConnectionSection
-              item={item}
-              busyGbpId={busyGbpId}
-              busyLinkedin={busyLinkedin}
-              onConnectGbp={onConnectGbp}
-              onConnectLinkedin={onConnectLinkedin}
-            />
+            <ConnectionSection item={item} oauth={oauth} />
             <UsedByAndFeatures item={item} />
             <HealthCheckSection
               item={item}

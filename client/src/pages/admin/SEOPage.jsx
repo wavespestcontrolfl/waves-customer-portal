@@ -424,128 +424,16 @@ function DashboardTab({ domain }) {
 
 // ── Stub tabs that fetch from existing endpoints ──
 function SyncHealthCard() {
-  const [health, setHealth] = useState(null);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    adminFetch("/admin/seo/sync-health")
-      .then((d) => {
-        setHealth(d);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, []);
-  if (loading) return null;
-  if (!health?.gsc || !health?.gbp) return null;
-  const { gsc, gbp } = health;
-  const gbpLocations = Array.isArray(gbp.locations) ? gbp.locations : [];
-  const gscOk = gsc.configured && gsc.daily?.count > 0;
-  const gbpOk = gbp.anyConfigured && gbpLocations.some((l) => l.rowCount > 0);
-  const anyIssue = !gscOk || !gbpOk;
-  if (!anyIssue) return null; // Only surface when there's something to fix
-
-  const StatusDot = ({ ok, warn }) => (
-    <span
-      style={{
-        background: ok ? "#15803D" : warn ? "#A16207" : "#991B1B",
-      }}
-      className="inline-block [width:8px] [height:8px] rounded-xs [margin-right:8px]"
-    />
-  );
-  const section = (label, children) => (
-    <div className="[margin-bottom:10px]">
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:4px]">
-        {label}
-      </div>{" "}
-      <div className="text-ui-body text-zinc-900 [line-height:1.6]">
-        {children}
-      </div>{" "}
-    </div>
-  );
   return (
-    <UiCard className="p-6 border-l border-hairline border-zinc-200">
-      {" "}
-      <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:8px]">
-        SEO sync health
-      </div>{" "}
-      <div className="text-ui-body text-ink-secondary [margin-bottom:12px]">
-        The Advisor runs on data from <code>gsc_performance_daily</code> +{" "}
-        <code>gbp_performance_daily</code>. Below is what's actually present in
-        the DB right now.
-      </div>
-      {section(
-        "Google Search Console",
-        <>
-          {" "}
-          <div>
-            <StatusDot ok={gsc.configured} />{" "}
-            <strong>{gsc.configured ? "Configured" : "Not configured"}</strong>
-            {!gsc.configured && (
-              <span className="text-ink-secondary">
-                — set <code>GOOGLE_SERVICE_ACCOUNT_JSON</code> on Railway
-              </span>
-            )}
-          </div>{" "}
-          <div>
-            <StatusDot
-              ok={gsc.daily?.count > 0}
-              warn={gsc.daily?.count === 0}
-            />{" "}
-            <strong>{gsc.daily?.count || 0} daily rows</strong>
-            {gsc.daily?.lastDate && (
-              <span className="text-ink-secondary">
-                · last sync {String(gsc.daily.lastDate).slice(0, 10)}
-                {gsc.staleDays != null && gsc.staleDays > 2
-                  ? ` (${gsc.staleDays}d old)`
-                  : ""}
-              </span>
-            )}
-          </div>{" "}
-          <div className="text-ink-secondary">
-            {gsc.queries?.count || 0} query rows in{" "}
-            <code>gsc_queries</code>{" "}
-          </div>{" "}
-        </>,
-      )}
-      {section(
-        "Google Business Profile (per location)",
-        <div className="grid [grid-template-columns:1fr_1fr] [gap:6px]">
-          {gbpLocations.map((l) => (
-            <div key={l.id}>
-              {" "}
-              <StatusDot
-                ok={l.configured && l.rowCount > 0}
-                warn={l.configured && l.rowCount === 0}
-              />{" "}
-              <strong>{l.name}</strong>{" "}
-              <div className="text-ui-body text-ink-secondary [margin-left:16px]">
-                {!l.configured ? (
-                  <>
-                    env <code>{l.envVar}</code> missing
-                  </>
-                ) : l.rowCount === 0 ? (
-                  <>token set, 0 rows</>
-                ) : (
-                  <>
-                    {l.rowCount} rows · last {String(l.lastDate).slice(0, 10)}
-                  </>
-                )}
-              </div>{" "}
-            </div>
-          ))}
-          {gbpLocations.length === 0 && (
-            <div className="text-ink-secondary">
-              No location sync rows reported.
-            </div>
-          )}
-        </div>,
-      )}
-      <div className="text-ui-body text-ink-secondary [margin-top:10px] [padding-top:8px] border-t border-hairline border-zinc-200">
-        Sync runs daily at 6am ET (see <code>scheduler.js</code>). If rows stay
-        at 0 after 24h, grep Railway logs for <code>[GSC]</code> and{" "}
-        <code>[GBP]</code> to see init errors.
-      </div>{" "}
-    </UiCard>
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
+      <span>Search Console and Google Business Profile connections live in Settings &gt; Integrations.</span>
+      <a
+        href="/admin/settings?tab=integrations&category=data"
+        className="font-medium text-[var(--waves-ocean)] underline"
+      >
+        Open Integrations
+      </a>
+    </div>
   );
 }
 function AdvisorTab() {

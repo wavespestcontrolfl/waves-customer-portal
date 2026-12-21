@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { UiSurface } from "../ui/UiSurface";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { getAdminAuthToken, getAdminUser, isSameStaffSessionRenewal, subscribeAdminTokenRefresh } from "../../lib/adminAuth";
 
@@ -57,7 +58,7 @@ function watchSession(current, resolve, signal) {
 function AdminQuestion({ message, options, resolve }) {
   const { ask, dialog } = useAdminDialogs();
   useEffect(() => { void ask(message, options).then(resolve); }, [ask, message, options, resolve]);
-  return dialog;
+  return <UiSurface density="touch">{dialog}</UiSurface>;
 }
 
 export async function showAdminDialog(message, options, signal) {

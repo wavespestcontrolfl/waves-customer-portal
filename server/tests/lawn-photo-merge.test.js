@@ -66,14 +66,18 @@ describe('withConcurrency', () => {
     expect(out).toEqual([20, 60, 10, 40, 0]);
   });
 
-  test('actually parallelises within a batch', async () => {
-    const start = Date.now();
-    // 4 items × 50ms each, cap=2 → ~2 batches × 50ms = ~100ms.
-    // If sequential, we'd see ~200ms.
-    await withConcurrency([1, 2, 3, 4], 2, () => new Promise((r) => setTimeout(r, 50)));
-    const elapsed = Date.now() - start;
-    expect(elapsed).toBeLessThan(180);
-    expect(elapsed).toBeGreaterThanOrEqual(95);
+  test('runs items together, up to the cap and never past it', async () => {
+    // Counts calls in flight, not elapsed time: a busy CI runner is slow
+    // enough to fail a wall-clock limit.
+    let inFlight = 0;
+    let peak = 0;
+    await withConcurrency([1, 2, 3, 4], 2, async () => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((r) => setTimeout(r, 1));
+      inFlight -= 1;
+    });
+    expect(peak).toBe(2);
   });
 
   test('cap of 1 is effectively sequential', async () => {

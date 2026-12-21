@@ -43,7 +43,7 @@ export default function TerritoryReadoutCard() {
   // Three columns fit a phone: each technician heads its rows, the areas under it, then its total.
   return (
     <UiSurface density="comfortable">
-      <Card role="region" aria-label="Territories">
+      <Card role="region" aria-label="Territories" className="min-w-0 overflow-hidden">
         <CardHeader className="grid gap-1">
           <CardTitle className="m-0">Territories</CardTitle>
           <p className="m-0 text-ui-caption text-ink-secondary">Stops a week: booked over the next {weeks} weeks, done over the last {weeks}.</p>

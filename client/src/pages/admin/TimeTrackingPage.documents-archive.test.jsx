@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Staff documents, archive and restore (daily-work audit 2026-11-06): the
-// archive confirm says where an archived document goes, "Show archived" lists
+// archive confirm says where an archived document goes, Status: Archived lists
 // those documents with a Restore action, and Restore posts to the restore route
 // and reads the list again. Rows keep the actions of the view they were read
 // for while the next read is still on its way, and the read after a write
@@ -76,24 +76,25 @@ describe("archived staff documents", () => {
     renderDocuments();
 
     expect(await screen.findByText("Vehicle policy")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Archive Vehicle policy" })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Show archived" }));
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "archived" } });
     expect(await screen.findByText("Old uniform policy")).toBeInTheDocument();
-    expect(screen.getByText("Archived documents")).toBeInTheDocument();
+    expect(screen.getByRole("table", { name: "Archived documents" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Status")).toHaveValue("archived");
     expect(screen.queryByText("Vehicle policy")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "+ Upload Document" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Archive / })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Edit / })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Upload document" })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
-    expect(await screen.findByText("No archived documents.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Restore Old uniform policy" }));
+    expect(await screen.findByText("No archived documents")).toBeInTheDocument();
     const restore = calls.find(([u]) => u.pathname.endsWith("/restore"));
     expect(restore[0].pathname).toBe("/api/admin/timetracking/documents/doc-archived/restore");
     expect(restore[1].method).toBe("POST");
     expect(screen.getByText("Document restored")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Show active" }));
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "active" } });
     expect(await screen.findByText("Old uniform policy")).toBeInTheDocument();
     expect(screen.getByText("Vehicle policy")).toBeInTheDocument();
   });
@@ -106,12 +107,12 @@ describe("archived staff documents", () => {
     }));
     renderDocuments();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Archive" }));
-    expect(screen.getByText('Archive "Vehicle policy"? You can restore it from Show archived.')).toBeVisible();
+    fireEvent.click(await screen.findByRole("button", { name: "Archive Vehicle policy" }));
+    expect(screen.getByText('Archive "Vehicle policy"? To restore it later, set Status to Archived.')).toBeVisible();
     const deletes = () => fetch.mock.calls.filter(([, options]) => options?.method === "DELETE");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(deletes()).toHaveLength(0);
-    fireEvent.click(screen.getByRole("button", { name: "Archive" }));
+    fireEvent.click(screen.getByRole("button", { name: "Archive Vehicle policy" }));
     fireEvent.click(screen.getByRole("button", { name: "Archive document" }));
     await waitFor(() => expect(deletes()).toHaveLength(1));
     expect(deletes()[0][0]).toMatch(/\/documents\/doc-active$/);
@@ -129,14 +130,14 @@ describe("archived staff documents", () => {
     renderDocuments();
 
     expect(await screen.findByText("Vehicle policy")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show archived" }));
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "archived" } });
     // The active row is still on screen: it offers Archive, never Restore.
     expect(screen.getByText("Vehicle policy")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Archive Vehicle policy" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Restore / })).not.toBeInTheDocument();
 
     await act(async () => { finishArchived(json({ documents: [ARCHIVED] })); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Restore" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Restore Old uniform policy" })).toBeInTheDocument());
     expect(screen.queryByText("Vehicle policy")).not.toBeInTheDocument();
   });
 
@@ -160,19 +161,19 @@ describe("archived staff documents", () => {
     renderDocuments();
 
     expect(await screen.findByText("Vehicle policy")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Show archived" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Restore" }));
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "archived" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Old uniform policy" }));
     // The POST is still on its way when the admin goes back to the active view.
-    fireEvent.click(screen.getByRole("button", { name: "Show active" }));
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "active" } });
     expect(await screen.findByText("Vehicle policy")).toBeInTheDocument();
 
     const readsBefore = reads.length;
     await act(async () => { finishRestore(); });
     expect(await screen.findByText("Old uniform policy")).toBeInTheDocument();
     expect(screen.getByText("Vehicle policy")).toBeInTheDocument();
-    expect(screen.queryByText("Archived documents")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Show archived" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Archived documents" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Status")).toHaveValue("active");
+    expect(screen.queryByRole("button", { name: /^Restore / })).not.toBeInTheDocument();
     // The reload after the restore read the active view, never the archived one.
     expect(reads.slice(readsBefore)).toEqual([null]);
   });

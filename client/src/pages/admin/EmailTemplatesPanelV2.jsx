@@ -318,7 +318,7 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
                     <td className="py-3 pr-4 whitespace-nowrap">
                       <button
                         type="button"
-                        className="inline-flex min-h-11 items-center text-left text-zinc-900 hover:text-sky-700 sm:min-h-0"
+                        className="inline-flex min-h-11 min-w-11 items-center text-left text-zinc-900 hover:text-sky-700"
                         onClick={() => onOpenTemplate(issue.template_key)}
                       >
                         {issue.template_key || "-"}
@@ -381,7 +381,7 @@ function SuppressionsPanel({
           </Button>
         </CardHeader>
         <CardBody className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_180px_180px_auto] gap-2">
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-[1fr_208px_180px_auto] gap-2">
             <Input
               value={form.email}
               onChange={(e) => onForm({ ...form, email: e.target.value })}
@@ -417,7 +417,7 @@ function SuppressionsPanel({
             onChange={(e) => onForm({ ...form, reason: e.target.value })}
             placeholder="Reason"
           />
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_180px_180px] gap-2">
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_180px_180px] gap-2">
             <SearchInput
               aria-label="Filter by email"
               value={filter.email}
@@ -482,13 +482,13 @@ function SuppressionsPanel({
                           <div>
                             <a
                               href={`/admin/customers?customerId=${encodeURIComponent(s.customer.id)}`}
-                              className="inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500 sm:min-h-0"
+                              className="inline-flex min-h-11 min-w-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500"
                             >
                               {[s.customer.first_name, s.customer.last_name].filter(Boolean).join(" ") || "Unnamed customer"}
                             </a>
                             {s.customer.phone ? (
                               <div className="text-ui-caption text-ink-tertiary">
-                                <a href={`tel:${s.customer.phone}`}>{s.customer.phone}</a>
+                                <a className="inline-flex min-h-11 min-w-11 items-center" href={`tel:${s.customer.phone}`}>{s.customer.phone}</a>
                               </div>
                             ) : null}
                           </div>
@@ -543,8 +543,6 @@ function DeliverabilityPanel({ data, loading }) {
   const health = data?.health || {};
   const counts = data?.status_counts || {};
   const configItems = [
-    ["SendGrid API", provider.configured ? "Configured" : "Missing", provider.configured],
-    ["Webhook signing", provider.webhook_public_key_configured ? "Configured" : "Missing", provider.webhook_public_key_configured],
     ["Service ASM", provider.service_asm_group_id || "Not set", !!provider.service_asm_group_id],
     ["Newsletter ASM", provider.newsletter_asm_group_id || "Not set", !!provider.newsletter_asm_group_id],
   ];
@@ -563,32 +561,28 @@ function DeliverabilityPanel({ data, loading }) {
           ) : (
             <div className="space-y-5">
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-14 text-ink-secondary">30d messages</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{health.total_messages || 0}</div>
-                </div>
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-14 text-ink-secondary">Delivery</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.delivery_rate)}</div>
-                </div>
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-14 text-ink-secondary">Bounce</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.bounce_rate)}</div>
-                </div>
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-14 text-ink-secondary">Complaint</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.complaint_rate)}</div>
-                </div>
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-14 text-ink-secondary">Active suppressions</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{health.active_suppressions || 0}</div>
-                </div>
+                {[
+                  ["30d messages", health.total_messages || 0],
+                  ["Delivery", rateText(rates.delivery_rate)],
+                  ["Bounce", rateText(rates.bounce_rate)],
+                  ["Complaint", rateText(rates.complaint_rate)],
+                  ["Active suppressions", health.active_suppressions || 0],
+                ].map(([label, val]) => (
+                  <div key={label} className="rounded-sm border-hairline border-zinc-200 p-3">
+                    <div className="text-14 text-ink-secondary">{label}</div>
+                    <div className="mt-1 text-22 font-medium text-zinc-900">{val}</div>
+                  </div>
+                ))}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="space-y-3">
                   <div className="text-14 text-ink-secondary">Provider Configuration</div>
                   <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-14 text-ink-secondary">
+                      <span>SendGrid status lives in Settings &gt; Integrations.</span>
+                      <a href="/admin/settings?tab=integrations&category=messaging" className="font-medium text-[var(--waves-ocean)] underline">Open Integrations</a>
+                    </div>
                     {configItems.map(([label, value, ok]) => (
                       <div key={label} className="flex items-center justify-between gap-3 px-3 py-2">
                         <span className="text-14 text-ink-secondary">{label}</span>

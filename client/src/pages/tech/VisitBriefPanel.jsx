@@ -1240,7 +1240,8 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
   // opens its own sheet or form, as the page routes it.
   const project = isProjectBackedCompletion(service) ? service.linkedProject : null;
   const reportDisabled = !closeoutAvailable && (TERMINAL_STATUSES.has(service.status) || projectReportClosed(service));
-  const btn = { flex: '1 1 auto' };
+  // One swipe row (admin contract: 3+ actions scroll, never wrap); every tool the same width.
+  const btn = { flex: '0 0 168px', whiteSpace: 'nowrap' };
   return (
     <div style={{ marginTop: 8 }}>
       {showType && (
@@ -1254,7 +1255,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
           </span>
         </p>
       )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div className="u-scroll-strip" style={{ display: 'flex', gap: 8 }}>
         <button
           className="tf-button"
           disabled={reportDisabled}
@@ -1328,10 +1329,10 @@ export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }
         style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${DARK.border}`, background: DARK.card, color: DARK.text, fontSize: 16, resize: 'vertical' }}
       />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 48, padding: '8px 14px', borderRadius: 4, border: 'none', background: DARK.teal, color: DARK.onAccent, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
+        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 48, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: 'none', background: DARK.teal, color: DARK.onAccent, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
           {state.busy ? 'Sending…' : 'Send'}
         </button>
-        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 48, padding: '8px 12px', borderRadius: 4, border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>Close</button>
+        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 48, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>Close</button>
         <span style={{ ...factMutedStyle, margin: 0, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
       </div>
       {state.sent && <p role="status" style={{ ...factMutedStyle, color: DARK.ok, marginTop: 6 }}>Sent.</p>}
@@ -1378,9 +1379,9 @@ function SetTextRow({ options, line, customerName, onSend, onBusyChange, onSent,
   return (
     <div data-testid="set-text-row" style={{ marginTop: 8 }}>
       <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>Set texts from your line</div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <div className="u-scroll-strip" style={{ display: 'flex', gap: 8 }}>
         {options.map((o) => (
-          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={setTextBtnStyle}>
+          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={{ ...setTextBtnStyle, flex: '0 0 160px', whiteSpace: 'nowrap' }}>
             {state.busyKind === o.kind ? 'Sending…' : o.label}
           </button>
         ))}

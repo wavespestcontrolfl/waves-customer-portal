@@ -125,7 +125,10 @@
 .tf-alert-title { display: block; margin-bottom: 2px; font-weight: 700; }
 .tf-error { background: var(--tfx-red-bg, #fcebeb); color: var(--tfx-red, #a32d2d); }
 .tf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.tf-actions > * { flex: 1 1 auto; }
+/* Peers share the row equally (owner 2026-12-21: same-size buttons); a row wraps only when labels cannot fit. */
+.tf-actions > * { flex: 1 1 0; }
+.tf-actions-stack { flex-direction: column; }
+.tf-actions-stack > * { flex: none; }
 .tf-actions-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .tf-actions-pair .tf-button { min-height: 52px; padding-inline: 5px; }
 .tf-button { overflow-wrap: normal; display: inline-flex; justify-content: center; align-items: center; gap: 6px; box-sizing: border-box; min-height: 48px; padding: 8px 12px; border: 1px solid var(--tf-line-strong); border-radius: 10px; background: var(--tf-surface); color: var(--tf-ink); font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; }

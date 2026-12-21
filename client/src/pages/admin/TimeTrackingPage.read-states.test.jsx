@@ -363,8 +363,9 @@ describe("failed reads are not empty lists", () => {
         <TimeTrackingPage />
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "SOPs" }));
-    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    const category = await screen.findByLabelText("Category");
+    fireEvent.change(category, { target: { value: "sop" } });
+    fireEvent.change(category, { target: { value: "general" } });
     expect(await screen.findByText("General handbook")).toBeInTheDocument();
 
     await act(async () => { finishSop(json({ documents: [doc("d-sop", "Old SOP")] })); });

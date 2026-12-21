@@ -392,6 +392,116 @@ describe("IntegrationsHubTab", () => {
     expect(screen.getByText("LinkedIn")).toBeInTheDocument();
   });
 
+  it("renders Step 2 cards (Google Ads, LSA last-sync-only, Bank feed, Gmail, YouTube, Search Console) and wires Gmail, Bouncie, and Banking actions", async () => {
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600_000).toISOString();
+    overrides["/admin/integrations/health"] = () => jsonResp({
+      integrations: [
+        ...SAMPLE_INTEGRATIONS,
+        {
+          id: "google_ads",
+          category: "Advertising",
+          name: "Google Ads",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, checkMode: "sync", children: [] },
+          env: [{ key: "GOOGLE_ADS_CUSTOMER_ID", present: true, required: true }],
+          gates: [],
+        },
+        {
+          id: "google_lsa",
+          category: "Advertising",
+          name: "Local Services Ads",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, checkMode: "sync", children: [] },
+          env: [{ key: "GOOGLE_LSA_CUSTOMER_ID", present: true, required: true }],
+          gates: [],
+        },
+        {
+          id: "plaid",
+          category: "Payments & Billing",
+          name: "Bank feed",
+          health: {
+            status: "connected",
+            label: "Connected · 1/1",
+            connectedChecks: 1,
+            totalChecks: 1,
+            lastCheckedAt: twoHoursAgo,
+            checkMode: "sync",
+            children: [{ id: "1", label: "Mercury", status: "connected", reason: null }],
+          },
+          env: [{ key: "PLAID_CLIENT_ID", present: true, required: true }],
+          gates: [],
+        },
+        {
+          id: "gmail",
+          category: "Messaging",
+          name: "Gmail",
+          health: { status: "not_configured", label: "Not configured", reason: "Gmail is not connected yet.", lastCheckedAt: null, children: [] },
+          env: [
+            { key: "GMAIL_CLIENT_ID", present: true, required: true },
+            { key: "GMAIL_CLIENT_SECRET", present: true, required: true },
+            { key: "GMAIL_REDIRECT_URI", present: true, required: true },
+          ],
+          gates: [],
+        },
+        {
+          id: "youtube",
+          category: "Social & Listings",
+          name: "YouTube",
+          health: { status: "connected", label: "Connected", lastCheckedAt: null, children: [] },
+          env: [{ key: "YOUTUBE_REFRESH_TOKEN", present: true, required: true }],
+          gates: [{ key: "youtubeAutoPost", label: "YouTube auto-post", enabled: false }],
+        },
+        {
+          id: "google_search_console",
+          category: "Data & Research",
+          name: "Search Console",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, checkMode: "sync", children: [] },
+          env: [{ key: "GOOGLE_SERVICE_ACCOUNT_JSON", present: true, required: true }],
+          gates: [],
+        },
+        {
+          id: "bouncie",
+          category: "Fleet",
+          name: "Bouncie",
+          health: { status: "connected", label: "Connected", lastCheckedAt: twoHoursAgo, children: [] },
+          env: [{ key: "BOUNCIE_CLIENT_ID", present: true, required: true }],
+          gates: [],
+        },
+      ],
+    });
+    overrides["/admin/email/oauth/auth-url"] = () => jsonResp({ error: "Simulated Gmail pause" }, 400);
+    overrides["/bouncie/auth?format=json"] = () => jsonResp({ error: "Simulated Bouncie pause" }, 400);
+
+    mountHub();
+    expect(await screen.findByText("Google Ads")).toBeInTheDocument();
+    expect(screen.getByText("Local Services Ads")).toBeInTheDocument();
+    expect(screen.getByText("Bank feed")).toBeInTheDocument();
+    expect(screen.getByText("1 bank active")).toBeInTheDocument();
+    expect(screen.getByText("YouTube")).toBeInTheDocument();
+    expect(screen.getByText("Search Console")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("Local Services Ads"));
+    const lsaDialog = screen.getByRole("dialog", { name: "Local Services Ads details" });
+    expect(within(lsaDialog).getByText(/Last sync status only\. Local Services Ads has no live key check\./)).toBeInTheDocument();
+    expect(within(lsaDialog).queryByRole("button", { name: "Check now" })).not.toBeInTheDocument();
+    fireEvent.click(within(lsaDialog).getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByText("Bank feed"));
+    const bankDialog = screen.getByRole("dialog", { name: "Bank feed details" });
+    const bankLink = within(bankDialog).getByRole("link", { name: "Open Banking" });
+    expect(bankLink).toHaveAttribute("href", "/admin/tax?tab=bankimport");
+    fireEvent.click(within(bankDialog).getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByText("Gmail"));
+    const gmailDialog = screen.getByRole("dialog", { name: "Gmail details" });
+    fireEvent.click(within(gmailDialog).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === "/api/admin/email/oauth/auth-url")).toBe(true));
+    fireEvent.click(within(gmailDialog).getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByText("Bouncie"));
+    const bouncieDialog = screen.getByRole("dialog", { name: "Bouncie details" });
+    fireEvent.click(within(bouncieDialog).getByRole("button", { name: "Reconnect" }));
+    await waitFor(() => expect(fetch.mock.calls.some(([url]) => url === "/api/bouncie/auth?format=json")).toBe(true));
+  });
+
   it("redirects to /admin/login preserving ?next= on 401", async () => {
     const removeItem = vi.fn();
     vi.stubGlobal("localStorage", { getItem: () => "expired-jwt", removeItem, length: 0, key: () => null });
