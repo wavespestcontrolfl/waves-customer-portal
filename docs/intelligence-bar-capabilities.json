@@ -12284,30 +12284,6 @@
       "status": "unmapped"
     },
     {
-      "id": "498d76372a7dee80089d5812",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 305,
-        "handler": "submit"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "eEe5r6fRL_ai9yC4LTv4kav2u7MsacGxXFP4YMZE3g0",
-      "evidence": [
-        "client/src/components/admin/MobileServiceLibrary.test.jsx",
-        "server/tests/admin-discounts-validation.test.js"
-      ],
-      "exception": {
-        "review": "Phone discount editor: the same admin-only POST or PUT. An edit carries only the changed fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
-        "reason": "Admin-only edit of discount amounts. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "49eca77374346ec7d1508ea8",
       "module": "ReviewVelocityEngine.jsx",
       "ui": {
@@ -16411,30 +16387,6 @@
       },
       "baselineFingerprint": "aLQb2VkUKzfkETzpTSEnb8xYJsG3Zhb744InqDiog3Q",
       "status": "unmapped"
-    },
-    {
-      "id": "ed750287cf9de27b57323ce4",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 124,
-        "handler": "fetchDiscounts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/discounts",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "wP7M0rvNk8XSnOwZqE9_x7ZRl1ICJZOXKcEN9pxTxaM",
-      "evidence": [
-        "client/src/pages/admin/service-library/useRecords.test.jsx",
-        "client/src/components/admin/MobileServiceLibrary.test.jsx"
-      ],
-      "exception": {
-        "review": "Services -> Discounts on a phone: the same admin list read, moved out of the component so the shared useRecords hook can drop a reply that is not the newest.",
-        "reason": "Read-only admin list, request unchanged. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
     },
     {
       "id": "60bdf6ebfa3de0145c440d2b",
@@ -32623,22 +32575,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "PLT_SvSoT8k5ILwhQb6kqa7eK4ifT6NrMD6AAEUnPk0",
-      "status": "unmapped"
-    },
-    {
-      "id": "c0c16b125e02e8277442bc93",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 30,
-        "handler": "aFetch"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "hC3I1Gbyq8hVovWPqguxOj0uEFv01n66R62C9XAhPdI",
       "status": "unmapped"
     },
     {
