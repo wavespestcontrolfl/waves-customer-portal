@@ -110,8 +110,7 @@ function milestoneDeviceReady(sub, opts) {
   try {
     const { endpoint, keys } = JSON.parse(sub.subscription_data);
     return new URL(endpoint).protocol === 'https:' && Buffer.from(keys.auth, 'base64url').length === 16
-      && Buffer.from(keys.p256dh, 'base64url').length === 65
-      && Boolean(require('node:crypto').ECDH.convertKey(keys.p256dh, 'prime256v1', 'base64url'));
+      && Buffer.from(keys.p256dh, 'base64url').equals(require('node:crypto').ECDH.convertKey(keys.p256dh, 'prime256v1', 'base64url'));
   } catch { return false; }
 }
 

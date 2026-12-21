@@ -190,13 +190,10 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
     [seenIds, seenAt, replyStatesRef, setActive]);
   useEffect(() => {
     const pause = (e) => { if (e.type === 'offline' || document.hidden) { pollSeqRef.current++; hideWins(); } };
-    window.addEventListener('offline', pause);
-    document.addEventListener('visibilitychange', pause);
-    return () => {
-      clearTimeout(expiry.current);
-      window.removeEventListener('offline', pause);
-      document.removeEventListener('visibilitychange', pause);
-    };
+    const events = new AbortController();
+    window.addEventListener('offline', pause, { signal: events.signal });
+    document.addEventListener('visibilitychange', pause, { signal: events.signal });
+    return () => { clearTimeout(expiry.current); events.abort(); };
   }, [hideWins]);
   const poll = useCallback(async () => {
     const seq = ++pollSeqRef.current;
@@ -302,18 +299,14 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     // check" card into the hidden-count summary. Recency alone was the only
     // sort before this, and both buckets share MAX_VISIT_CARDS (codex P1).
     const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : WIN_TYPES.has(n.type) ? -1 : 0);
-    const visitsRanked = [...visitCards].sort((a, b) => {
-      const tierDiff = trackingTier(b) - trackingTier(a);
-      if (tierDiff !== 0) return tierDiff;
-      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-    });
+    const visitsRanked = visitCards.sort((a, b) => trackingTier(b) - trackingTier(a)
+      || new Date(b.created_at || 0) - new Date(a.created_at || 0));
     // Only one milestone at a time, even when every pending notice is a win.
-    const limit = WIN_TYPES.has(visitsRanked[0]?.type) ? 1 : MAX_VISIT_CARDS;
-    const shownVisits = visitsRanked.slice(0, limit);
+    const shownVisits = visitsRanked.slice(0, WIN_TYPES.has(visitsRanked[0]?.type) ? 1 : MAX_VISIT_CARDS);
     // A text card with an open Reply stays on screen beside the capped cards:
     // newer cards must not unmount its compose box and lose the draft or a
     // send in flight (pre-push audit P1).
-    const replying = visitsRanked.slice(limit).filter((n) => replyStates.has(n.id));
+    const replying = visitsRanked.slice(shownVisits.length).filter((n) => replyStates.has(n.id));
     // Order: storm warnings (on a timer that marks them read), then the
     // persistent visit cards — nothing that can expire unseen ever sits below
     // something that waits for a tap.
@@ -407,9 +400,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
           {TRACKING_TYPES.has(n.type) && (
             <TrackingCard n={n} onDismiss={() => dismissVisitCard(n.id)} resolveActions={resolveTrackingActions} />
           )}
-          {WIN_TYPES.has(n.type) && (
-            <WinCard n={n} busy={navigationBusy} onDismiss={() => dismissVisitCard(n.id)} />
-          )}
+          {WIN_TYPES.has(n.type) && <WinCard n={n} busy={navigationBusy} onDismiss={() => dismissVisitCard(n.id)} />}
           {NUDGE_TYPES.has(n.type) && (
             <OpenVisitsCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
           )}
