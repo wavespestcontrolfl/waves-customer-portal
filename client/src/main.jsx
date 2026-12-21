@@ -12,6 +12,7 @@ import { clearStaffDeviceData, getAdminAuthToken, handleExpiredStaffToken } from
 import { installStaffSessionGuard } from './lib/staffSessionGuard';
 import { installPortalVersionWatch } from './lib/portalVersion';
 import { handleVitePreloadError, stripNetworkOnlyParam, watchPageUse } from './lib/staleChunkReload';
+import { installHistoryGuard } from './lib/navigation-guard';
 
 // A heal reload marks its address so the service worker fetches the page
 // from the network (lib/staleChunkReload.js); drop the mark before the router
@@ -49,6 +50,11 @@ window.addEventListener('vite:preloadError', (event) => handleVitePreloadError(e
 // A staff tab used on the page in view since the last page move keeps the
 // tab at a missing page's code: its retry screen asks before it reloads.
 watchPageUse();
+
+// Before the app renders: React Router adds its own popstate listener when it
+// mounts, and only a listener added before it can keep a browser Back or
+// Forward from it when an unsaved editor is kept (lib/navigation-guard.js).
+installHistoryGuard();
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>

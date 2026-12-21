@@ -35,3 +35,48 @@ export function confirmLeaveIfGuarded() {
   }
   return true;
 }
+
+// The browser's Back and Forward. React Router adds its popstate listener when
+// <BrowserRouter> mounts. In Chrome a window's listeners run in the order they
+// were added, a capture listener added later too, so only a listener added
+// before the router's can keep a refused move from it. The app adds this one
+// before it renders (main.jsx), and an editor's guard registers with it. A
+// guard answers 0 to let the move through, or the history.go() step that
+// undoes it.
+const historyGuards = new Set();
+let installed = false;
+let restoring = false;
+
+function onPopState(event) {
+  // The step back after a refused move: the router never saw that move.
+  if (restoring) {
+    restoring = false;
+    event.stopImmediatePropagation();
+    return;
+  }
+  for (const guard of historyGuards) {
+    const back = guard(event);
+    if (back) {
+      event.stopImmediatePropagation();
+      restoring = true;
+      window.history.go(back);
+      return;
+    }
+  }
+}
+
+export function installHistoryGuard() {
+  if (installed) return;
+  installed = true;
+  window.addEventListener("popstate", onPopState, true);
+}
+
+// Where nothing added the listener first (a test, a preview page), the first
+// guard adds it.
+export function registerHistoryGuard(guard) {
+  installHistoryGuard();
+  historyGuards.add(guard);
+  return () => {
+    historyGuards.delete(guard);
+  };
+}
