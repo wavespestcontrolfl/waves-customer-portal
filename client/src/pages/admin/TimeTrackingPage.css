@@ -62,17 +62,20 @@ html.admin-app {
 /* Legacy inline-styled Staff tabs (Dashboard, Time, Roster, Legacy Docs).
    Scoped strictly to .staff-legacy so modern Tailwind components/ui tabs
    (Payroll, Controlled Documents, Protocol Audit, Scoreboard, Pay Stubs)
-   are never overridden by !important element rules. */
-.staff-legacy button {
+   are never overridden by !important element rules. A part already drawn with
+   components/ui inside a UiSurface keeps its own look inside a legacy tab, so a
+   tab can move to the new look one part at a time; :where() keeps each rule's
+   specificity as it was. */
+.staff-legacy button:where(:not(.staff-legacy .ui-surface *)) {
   min-height: 44px;
   border-radius: 10px;
   font-size: 14px !important;
   line-height: 1.3;
 }
 
-.staff-legacy input:not([type="checkbox"]):not([type="radio"]),
-.staff-legacy select,
-.staff-legacy textarea {
+.staff-legacy input:not([type="checkbox"]):not([type="radio"]):where(:not(.staff-legacy .ui-surface *)),
+.staff-legacy select:where(:not(.staff-legacy .ui-surface *)),
+.staff-legacy textarea:where(:not(.staff-legacy .ui-surface *)) {
   min-height: 44px;
   border-radius: 10px;
   font-size: 16px !important;
@@ -97,17 +100,17 @@ html.admin-app {
   }
 }
 
-.staff-legacy table {
+.staff-legacy table:where(:not(.staff-legacy .ui-surface *)) {
   font-size: 14px !important;
 }
 
-.staff-legacy th,
-.staff-legacy td {
+.staff-legacy th:where(:not(.staff-legacy .ui-surface *)),
+.staff-legacy td:where(:not(.staff-legacy .ui-surface *)) {
   font-size: 14px !important;
   line-height: 1.45;
 }
 
-.staff-legacy label {
+.staff-legacy label:where(:not(.staff-legacy .ui-surface *)) {
   font-size: 14px !important;
   line-height: 1.55;
 }
@@ -139,7 +142,7 @@ html.admin-app {
     max-width: 100%;
   }
 
-  .staff-legacy table {
+  .staff-legacy table:where(:not(.staff-legacy .ui-surface *)) {
     width: 100%;
   }
 }
