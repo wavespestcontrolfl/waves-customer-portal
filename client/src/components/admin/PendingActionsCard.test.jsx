@@ -401,3 +401,11 @@ it.each([
   expect(screen.queryByText(message)).not.toBeInTheDocument();
   expect(onResolved).toHaveBeenCalledTimes(1);
 });
+
+it.each(['dark', 'light'])('uses touch controls in the %s approval host without deciding on render', (variant) => {
+  const resolved = vi.fn();
+  render(<PendingActionsCard variant={variant} actions={[action]} onResolved={resolved} />);
+  expect(screen.getByRole('button', { name: 'Confirm' })).toHaveClass('ui-btn-primary', 'ui-control-comfortable');
+  expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('ui-control-comfortable', 'bg-transparent');
+  expect(resolved).not.toHaveBeenCalled();
+});
