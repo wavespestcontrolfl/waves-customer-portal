@@ -365,6 +365,22 @@ describe('prepared Inventory passages', () => {
     expect(findEpaLabel).not.toHaveBeenCalled();
   });
 
+  // Technicians see these quotes without the rest of the label, so an outdoor
+  // rate has to carry the water and crop limits printed on other pages.
+  test.each([
+    [0, 'Outdoor trails and structural entry points', /do not apply directly to water/i],
+    [0, 'Outdoor shaded pet resting areas', /do not apply directly to water/i],
+    [0, 'Nest or wall void', /do not apply directly to water/i],
+    [1, 'Florida, exterior foundation perimeter of listed structures', /do not apply within 15 feet of bodies of fresh water/i],
+    [2, 'Outdoor residential resting sites, non-agricultural', /do not apply by ground within 25 feet of lakes/i],
+    [2, 'Outdoor residential resting sites, non-agricultural', /do not use on edible crops/i],
+  ])('edition %i keeps the limit on %s: %s', async (index, useSite, limit) => {
+    existing(index);
+    const { directions } = (await read()).preparedDraft.facts;
+    const { context } = directions.find(d => d.useSite === useSite);
+    expect(context.some(c => c.kind === 'restriction' && limit.test(c.quote))).toBe(true);
+  });
+
   test('uses only confirmed indexes from the matching server packet and audits the unchanged original', async () => {
     const original = existing();
     const { preparedDraft } = await read();
