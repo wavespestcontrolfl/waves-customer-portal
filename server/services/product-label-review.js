@@ -14,7 +14,7 @@ const { findEpaLabel, labelError } = require('./epa-product-label');
 const { freshEpaSourceStatus } = require('./epa-label-check-keep');
 const { WEATHER_FIELDS, labelProductSnapshot, sameLabelProduct, reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
 const {
-  RATE_VERSION, selectedRateFacts, RATE_FACTS_SCHEMA, RATE_SYSTEM, rateProductSnapshot, sameRateProduct, rateFactsError, rateGateOn, reviewedRates, checkReviewedRateSources,
+  RATE_VERSION, selectedRateFacts, rateReviewForDisplay, RATE_FACTS_SCHEMA, RATE_SYSTEM, rateProductSnapshot, sameRateProduct, rateFactsError, rateGateOn, reviewedRates, checkReviewedRateSources,
 } = require('./product-label-rates');
 
 const REVIEW_MAX_AGE_MS = 7 * 86400000;
@@ -126,6 +126,10 @@ async function productById(id, handle = db, lock = false) {
   return product;
 }
 
+function reviewResponse(kind, review) {
+  return { enabled: true, review: kind === 'rates' ? rateReviewForDisplay(review) : review };
+}
+
 async function saveReview(trx, product, review, actorId, action, kind) {
   assertEnabled(kind);
   const spec = kindFor(kind);
@@ -135,7 +139,7 @@ async function saveReview(trx, product, review, actorId, action, kind) {
     resource_type: 'product', resource_id: product.id,
     metadata: { previous: product[spec.column] || null, review }, critical: true, trx,
   });
-  return { enabled: true, review };
+  return reviewResponse(kind, review);
 }
 
 async function getLabelReview(productId, kind = 'weather') {
@@ -143,7 +147,7 @@ async function getLabelReview(productId, kind = 'weather') {
   const spec = kindFor(kind);
   const product = await productById(productId);
   const state = await spec.activeState(product);
-  return { enabled: true, review: product[spec.column] || null, activeCurrent: state?.verified === true, activeReason: state?.reason || null };
+  return { ...reviewResponse(kind, product[spec.column] || null), activeCurrent: state?.verified === true, activeReason: state?.reason || null };
 }
 
 async function extractLabelReview(productId, actorId, kind = 'weather') {
@@ -154,7 +158,7 @@ async function extractLabelReview(productId, actorId, kind = 'weather') {
   const priorRevision = product[spec.column]?.revision || null;
   const existing = product[spec.column]?.draft;
   if (existing && spec.same(product, existing.productSnapshot) && Date.now() - Date.parse(existing.createdAt) < REVIEW_MAX_AGE_MS) {
-    return { enabled: true, review: product[spec.column] };
+    return reviewResponse(kind, product[spec.column]);
   }
   const document = await findEpaLabel(product.epa_reg_number);
   assertEnabled(kind);
