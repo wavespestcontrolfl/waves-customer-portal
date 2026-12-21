@@ -172,7 +172,7 @@ function CallSourceDetails({ call }) {
         <p className="m-0">{call.source_evidence?.basis || "No acquisition evidence was recorded for this call."}</p>
         {call.to_phone && <p className="m-0">Dialed line · {NUMBER_LABEL_MAP[call.to_phone] || call.to_phone}</p>}
         {call.related_lead?.id && (
-          <Link to={`/admin/leads?lead=${encodeURIComponent(call.related_lead.id)}`} className="block w-fit font-medium text-zinc-900 underline u-focus-ring">
+          <Link to={`/admin/leads?lead=${encodeURIComponent(call.related_lead.id)}`} className="flex min-h-11 w-fit items-center font-medium text-zinc-900 underline u-focus-ring sm:min-h-0">
             Open linked lead{call.related_lead.status ? ` · ${call.related_lead.status.replace(/_/g, " ")}` : ""}
           </Link>
         )}
@@ -528,7 +528,7 @@ export function SpokenNotesCard({ metadata }) {
     return `${formatETDateTime(at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET`;
   };
   return (
-    <div className="mt-1.5 ml-8 p-2 bg-zinc-50 border-hairline rounded-md flex flex-col gap-2" data-testid="spoken-notes-card">
+    <div className="mt-1.5 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md flex flex-col gap-2" data-testid="spoken-notes-card">
       {notes.length > 0 && (
         <div>
           <div className="text-14 text-ink-tertiary font-medium mb-1">Notes from the call</div>
@@ -576,7 +576,7 @@ export function SandyTransferCard({ handoff }) {
     </div>
   );
   return (
-    <div className="mt-1.5 ml-8 p-2 bg-zinc-50 border-hairline rounded-md" data-testid="sandy-transfer-card">
+    <div className="mt-1.5 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md" data-testid="sandy-transfer-card">
       <div className="flex items-center justify-between gap-2 mb-1">
         <span className="text-14 text-ink-tertiary font-medium">Jennifer transfer</span>
         <Badge tone="neutral">{tierLabel(handoff)}</Badge>
@@ -1219,7 +1219,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                       )}
                     </div>
                     {c.recording_available && (
-                      <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2">
+                      <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
                         <div className="text-14 text-ink-tertiary font-medium mb-1">
                           Recording
                           {c.recording_duration_seconds
@@ -1344,19 +1344,19 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                 </div>
               </div>
               <div className="flex gap-2 flex-wrap">
-                <div className="px-3 py-1 bg-zinc-50 border-hairline rounded-md">
+                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
                   <span className="text-14 text-ink-tertiary mr-2">Labels</span>
                   <span className="text-14 font-mono u-nums text-ink-primary">
                     {routeCalibration.total || 0}
                   </span>
                 </div>
-                <div className="px-3 py-1 bg-zinc-50 border-hairline rounded-md">
+                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
                   <span className="text-14 text-ink-tertiary mr-2">Wrong</span>
                   <span className="text-14 font-mono u-nums text-ink-primary">
                     {routeCalibration.denied || 0} ({percentLabel(routeCalibration.denyRate)})
                   </span>
                 </div>
-                <div className="px-3 py-1 bg-zinc-50 border-hairline rounded-md">
+                <div className="px-3 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
                   <span className="text-14 text-ink-tertiary mr-2">Right</span>
                   <span className="text-14 font-mono u-nums text-ink-primary">
                     {routeCalibration.accepted || 0}
@@ -1367,7 +1367,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
             {(routeCalibration.byAction || []).length > 0 && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {(routeCalibration.byAction || []).slice(0, 6).map((row) => (
-                  <div key={row.key} className="px-3 py-2 bg-white border-hairline rounded-md">
+                  <div key={row.key} className="px-3 py-2 bg-white border-hairline border-zinc-200 rounded-md">
                     <div className="text-14 text-ink-primary capitalize">
                       {routeActionLabel(row.key)}
                     </div>
@@ -1442,7 +1442,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                 )}
               />
               {callToResults.length > 0 && (
-                <div className="mt-1 bg-white border-hairline rounded-md max-h-[180px] overflow-y-auto">
+                <div className="mt-1 bg-white border-hairline border-zinc-200 rounded-md max-h-[180px] overflow-y-auto">
                   {renderWithDidYouMean(callToResults, (c) => {
                     const typedInput = callTo || callToSearch;
                     const matched = describeMatchedRecipient(c, typedInput);
@@ -1759,7 +1759,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                           )}
                     </>)}
                     {routeDecision && (
-                      <div className="mt-2 ml-8 bg-zinc-50 border-hairline rounded-md p-2">
+                      <div className="mt-2 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
                         <div className="flex items-center justify-between gap-3 flex-wrap">
                           <div className="min-w-0">
                             <div className="text-14 text-ink-primary font-medium capitalize">
@@ -1811,7 +1811,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                     {/* Recording — proxy through the admin audio endpoint so
                         the browser gets past Twilio's Basic-auth gate. */}
                     {c.recording_available && (
-                      <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline rounded-md">
+                      <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
                         {" "}
                         <div className="text-14 text-ink-tertiary font-medium mb-1">
                           Recording
@@ -1835,7 +1835,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                       const summary = callSummaryFor(c);
                       if (!summary) return null;
                       return (
-                        <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline rounded-md">
+                        <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
                           <div className="text-14 text-ink-tertiary font-medium mb-1">
                             {summary.early ? "Summary from the live call" : "Summary"}
                           </div>
@@ -1849,7 +1849,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                       const step = nextStepFor(c);
                       if (!step) return null;
                       return (
-                        <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline rounded-md">
+                        <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
                           {step.nextStep && (
                             <>
                               <div className="text-14 text-ink-tertiary font-medium mb-1">Next step · draft</div>
@@ -1886,7 +1886,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                             ? shown.slice(0, 120).trim() + "…"
                             : shown;
                         return (
-                          <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline rounded-md">
+                          <div className="mt-1.5 ml-8 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
                             {" "}
                             <button
                               type="button"
