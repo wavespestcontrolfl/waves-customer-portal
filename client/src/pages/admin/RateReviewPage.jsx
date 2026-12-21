@@ -533,7 +533,7 @@ function SettingsCard({ open, onToggle, draft, onDraft, saving, disabled = false
               </Field>
             ))}
           </div>
-          <Field label="Cost block text">
+          <Field label="Cost block text" help="This batch's letters use the cost block as soon as it is saved. The other settings apply from the next build.">
             <Textarea ref={costBlockRef} rows={6} disabled={saving || disabled} value={draft.cost_block} onChange={(e) => onDraft("cost_block", e.target.value)} />
           </Field>
           <Button className="w-full sm:w-auto" onClick={onSave} loading={saving} disabled={disabled}>Save settings</Button>

@@ -61,6 +61,18 @@ describe("Pricing admin new UI foundation", () => {
     });
   });
 
+  it("shows the 0 that a cleared size box sends, so a blank box never calculates unseen", async () => {
+    renderPricing("?section=margins");
+    await screen.findByRole("table", { name: "Service margins" });
+    fireEvent.change(screen.getByLabelText("Lawn sq ft"), { target: { value: "" } });
+    expect(screen.getByLabelText("Lawn sq ft")).toHaveValue(0);
+    fireEvent.click(screen.getByRole("button", { name: "Calculate" }));
+    await waitFor(() => {
+      const calls = fetch.mock.calls.filter(([url, options]) => url === "/api/admin/pricing-config/margin-check" && options?.method === "POST");
+      expect(JSON.parse(calls.at(-1)[1].body)).toMatchObject({ lawnSqFt: 0 });
+    });
+  });
+
   it("keeps nested pricing-config saves on the original config key", async () => {
     renderPricing("?service=global");
     // The only card of a service starts open.

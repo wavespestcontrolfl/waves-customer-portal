@@ -42,9 +42,7 @@ export const MARGIN_SAMPLE = { lotSqFt: 10000, homeSqFt: 2000, lawnSqFt: 5000, b
 const SIZES = [["lotSqFt", "Lot sq ft"], ["homeSqFt", "Home sq ft"], ["lawnSqFt", "Lawn sq ft"], ["bedArea", "Bed sq ft"]];
 
 export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
-  const { tier } = sample;
-  // Held as typed, so a box can be cleared and retyped; sent as numbers.
-  const [lotSqFt, homeSqFt, lawnSqFt, bedArea] = SIZES.map(([field]) => Number(sample[field]));
+  const { lotSqFt, homeSqFt, lawnSqFt, bedArea, tier } = sample;
   const change = (field, value) => onSampleChange({ ...sample, [field]: value });
   const [margins, setMargins] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -88,7 +86,7 @@ export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
       <CardBody className="space-y-4">
         {/* Locked while it calculates, so the numbers below always belong to these boxes. */}
         <fieldset disabled={loading} className="contents"><div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-          {SIZES.map(([field, label]) => <Field key={field} label={label}><Input type="number" inputMode="numeric" value={sample[field]} onChange={(event) => change(field, event.target.value)} className="u-nums" /></Field>)}
+          {SIZES.map(([field, label]) => <Field key={field} label={label}><Input type="number" inputMode="numeric" value={sample[field]} onChange={(event) => change(field, Number(event.target.value))} className="u-nums" /></Field>)}
           <Field label="WaveGuard"><Select value={tier} onChange={(event) => change("tier", event.target.value)}><option value="bronze">Bronze</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="platinum">Platinum</option></Select></Field>
         </div></fieldset>
         <Button className="w-full sm:w-auto" onClick={fetchMargins} loading={loading}>{loading ? "Calculating..." : "Calculate"}</Button>

@@ -658,6 +658,8 @@ describe("RateReviewPage", () => {
     expect(screen.queryByLabelText("Cap ($ per application)")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cost block" }));
     expect(screen.getByRole("button", { name: /^Settings/ })).toHaveAttribute("aria-expanded", "true");
+    // Before saving, the box says the cost block changes this batch's letters at once.
+    expect(screen.getByLabelText("Cost block text")).toHaveAccessibleDescription(/letters use the cost block as soon as it is saved/);
     expect(screen.getByLabelText("Cap ($ per application)")).toHaveValue(15);
     expect(screen.getByLabelText("Pass-through (%)")).toHaveValue(3.5);
 
