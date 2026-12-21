@@ -174,15 +174,6 @@ export const weekWords = (monday) =>
 
 export const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
-export const thStyle = {
-  padding: "8px 6px",
-  textAlign: "left",
-  color: D.muted,
-  fontSize: 14,
-  fontWeight: 500,
-  borderBottom: `1px solid ${D.border}`,
-};
-export const tdStyle = { padding: "8px 6px", color: D.text, fontSize: 14 };
 
 // The signed-in staff profile AdminLayoutV2 stores at login; role decides
 // which roster actions render (the server enforces it regardless).
