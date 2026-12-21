@@ -23880,7 +23880,7 @@
       "module": "PhotoAssessmentDetailSheet.jsx",
       "ui": {
         "file": "client/src/pages/admin/PhotoAssessmentDetailSheet.jsx",
-        "line": 73,
+        "line": 135,
         "handler": "send"
       },
       "operation": {
@@ -23889,7 +23889,17 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "hdKQPn7UImJEIz_70p8AHtSnyRGV6mcAWHHWg2d9voM",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "UQn1vzPaA_9mVqDfO15Yz3S5c2ZStk439PnADLTxt0E",
+      "evidence": [
+        "client/src/pages/admin/PhotoAssessmentDetailSheet.send-report.test.jsx",
+        "server/tests/admin-photo-assessments.test.js",
+        "server/tests/assessment-report-text.test.js"
+      ],
+      "exception": {
+        "review": "PR #10048, 2026-12-20. Send report dialog: the POST body gains method (email, sms or both) and phone, sent only while the server reports can_text_report (GATE_ASSESSMENT_ESTIMATE_PAGE). With the gate off the request is the email-only body it was.",
+        "reason": "Customer message. A report link is emailed or texted only on a staff member's explicit Send report click (owner-sends-all-comms rule), so no assistant tool may start it."
+      }
     },
     {
       "id": "8d74222a1e740a08e055464c",
