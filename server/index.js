@@ -1285,6 +1285,8 @@ app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));
 app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 // Technician estimate tool (GATE_TECH_ESTIMATES, dark): every path answers 404 {enabled:false} while the gate or the technician's switch is off.
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));
+// Scoped walk-up Quote QR -> full estimator flow (GATE_WALKUP_TECH_ESTIMATE, dark by default).
+app.use('/api/tech/walkup-estimates', require('./routes/tech-walkup-estimates'));
 app.use('/api/tech/lawn-diagnostic', require('./routes/tech-lawn-diagnostic'));
 app.use('/api/tech/pest-id', require('./routes/tech-pest-id'));
 app.use('/api/tech/social', require('./routes/tech-social'));
@@ -1971,6 +1973,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
           } catch (err) {
             logger.error(`[cron] recipient opt-in sweep failed: ${err.message}`);
           }
+          await require('./services/tech-walkup-alerts').runScheduledWalkupSweep(runExclusive);
         }, { timezone: 'America/New_York' });
 
         cron.schedule('0 4 * * 0', async () => {

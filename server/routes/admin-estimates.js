@@ -3640,6 +3640,19 @@ async function prepareProductDocsBeforeSend(estimate, sendMethod, productDocs, c
 
 const isManualEstimateSmsSend = (opts) => !opts?.movingAutoSend && !opts?.autoSend && !opts?.callerPreClaimed;
 
+function walkupEstimateSmsOverrides(options) {
+  if (!options?.walkupTechEstimateSend) return {};
+  return {
+    entryPoint: 'tech_walkup_estimate_send',
+    walkupConsentExemption: options.walkupTechEstimateSend.walkupConsentExemption || undefined,
+    consentBasis: {
+      status: 'transactional_allowed',
+      source: 'captured_on_tech_device',
+      capturedAt: options.walkupTechEstimateSend.consentAt,
+    },
+  };
+}
+
 async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaimToken) {
   if (!['sms', 'email', 'both'].includes(sendMethod)) {
     const err = new Error('Invalid sendMethod');
@@ -4096,6 +4109,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
               entryPoint: 'tech_estimate_send',
               ...(estimate.customer_id ? {} : { consentBasis: { status: 'transactional_allowed', source: 'tech_estimate_on_site_request', capturedAt: options.techEstimateSend.consentCapturedAt } }),
             } : {}),
+            ...walkupEstimateSmsOverrides(options),
             ...fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard),
             metadata: {
               original_message_type: smsTemplateKey, staff_action_confirmation: isManualEstimateSmsSend(options),

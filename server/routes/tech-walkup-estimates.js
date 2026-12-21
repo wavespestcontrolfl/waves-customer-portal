@@ -1,0 +1,211 @@
+/**
+ * Scoped tech walk-up intake + full estimator router (`/api/tech/walkup-estimates`).
+ * Leaves `routes/admin-estimates.js` (`requireAdmin`) untouched.
+ */
+const express = require('express');
+const router = express.Router();
+const db = require('../models/db');
+const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
+const featureGates = require('../config/feature-gates');
+const { getCachedLookup } = require('../services/property-lookup/lookup-cache');
+const walkup = require('../services/tech-walkup-estimates');
+
+function invokeEstimatorHandler(routePath, req, res, next) {
+  const estimatorRouter = require('./property-lookup-v2');
+  const layer = estimatorRouter.stack.find((l) => l.route?.path === routePath && l.route.methods.post);
+  if (!layer) return next(new Error(`Missing estimator handler for ${routePath}`));
+  return layer.route.stack[layer.route.stack.length - 1].handle(req, res, next);
+}
+
+const OFF = { enabled: false };
+const off = (req, res) => (req.method === 'GET' && req.path === '/setup' ? res.json(OFF) : res.status(404).json(OFF));
+
+router.use(adminAuthenticate, requireTechOrAdmin);
+
+// Gate check + per-request active & can_create_estimates recheck from DB.
+router.use(async (req, res, next) => {
+  try {
+    if (!featureGates.walkupTechEstimateLive()) return off(req, res);
+    const tech = await db('technicians')
+      .where({ id: req.technicianId })
+      .first('id', 'name', 'role', 'active', 'can_create_estimates', 'can_raise_estimate_prices');
+    if (!tech || tech.active !== true) return res.status(403).json({ error: 'Technician account is inactive.' });
+    if (req.techRole !== 'admin' && tech.can_create_estimates !== true) return off(req, res);
+    req.walkupTech = tech;
+    return next();
+  } catch (err) {
+    return next(err);
+  }
+});
+
+function safeError(err, req, label) {
+  const safe = new Error(`[tech-walkup] ${label} failed for ${req.technicianId} (${String(err?.code || err?.name || 'error').slice(0, 40)})`);
+  const frames = String(err?.stack || '').split('\n').filter((line) => /^\s+at /.test(line));
+  safe.stack = [safe.message, ...frames].join('\n');
+  return safe;
+}
+
+async function answer(req, res, next, label, work) {
+  try {
+    res.json(await work());
+  } catch (err) {
+    if (err instanceof walkup.WalkupError) {
+      return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...err.extra });
+    }
+    if (err?.statusCode >= 400 && err?.statusCode < 500) {
+      return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    }
+    return next(safeError(err, req, label));
+  }
+}
+
+router.get('/setup', (req, res) => {
+  res.json({
+    enabled: true,
+    consentVersion: walkup.WALKUP_CONSENT_VERSION,
+    consentText: walkup.WALKUP_CONSENT_TEXT,
+    canRaiseEstimatePrices: req.techRole === 'admin' || req.walkupTech?.can_raise_estimate_prices === true,
+    dailyLookupCap: walkup.dailyLookupCap(),
+    maxSendsPerIntake: walkup.WALKUP_MAX_SENDS,
+  });
+});
+
+router.get('/pricing-config/:key', (req, res, next) => answer(req, res, next, 'pricing-config', async () => {
+  const key = String(req.params.key || '');
+  if (!walkup.ALLOWLISTED_PRICING_CONFIG_KEYS.has(key)) {
+    throw new walkup.WalkupError(404, 'Pricing config key not available.', 'CONFIG_KEY_NOT_ALLOWED');
+  }
+  const payload = await require('./admin-pricing-config').readPricingConfigPayload(key);
+  if (!payload) throw new walkup.WalkupError(404, 'Config not found', 'CONFIG_NOT_FOUND');
+  return payload;
+}));
+
+router.post('/intakes', (req, res, next) => answer(req, res, next, 'create-intake', () => (
+  walkup.createWalkupIntake({ technician: req.walkupTech, body: req.body || {} })
+)));
+
+router.get('/intakes/:intakeId', (req, res, next) => answer(req, res, next, 'read-intake', async () => {
+  const intake = await walkup.loadScopedIntake({
+    intakeId: req.params.intakeId,
+    technicianId: req.walkupTech.id,
+    isAdmin: req.techRole === 'admin',
+  });
+  return walkup.presentScopedIntake(intake, {
+    canRaiseEstimatePrices: req.techRole === 'admin' || req.walkupTech.can_raise_estimate_prices === true,
+  });
+}));
+
+router.post('/intakes/:intakeId/property-lookup', async (req, res, next) => {
+  try {
+    const intake = await walkup.loadScopedIntake({
+      intakeId: req.params.intakeId,
+      technicianId: req.walkupTech.id,
+      isAdmin: req.techRole === 'admin',
+    });
+    const address = intake.submitted_address;
+    const forceRefresh = req.body?.refresh === true;
+    const cached = forceRefresh ? null : await getCachedLookup(address).catch(() => null);
+    if (!cached && req.techRole !== 'admin') {
+      await walkup.consumeDailyPropertyLookupSlot({ technicianId: req.walkupTech.id });
+    }
+    req.body = { ...req.body, address };
+    return invokeEstimatorHandler('/property-lookup', req, res, next);
+  } catch (err) {
+    if (err instanceof walkup.WalkupError) {
+      return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...err.extra });
+    }
+    return next(safeError(err, req, 'property-lookup'));
+  }
+});
+
+router.post('/intakes/:intakeId/turf-preview', async (req, res, next) => {
+  try {
+    await walkup.loadScopedIntake({
+      intakeId: req.params.intakeId,
+      technicianId: req.walkupTech.id,
+      isAdmin: req.techRole === 'admin',
+    });
+    return invokeEstimatorHandler('/turf-preview', req, res, next);
+  } catch (err) {
+    if (err instanceof walkup.WalkupError) {
+      return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    }
+    return next(safeError(err, req, 'turf-preview'));
+  }
+});
+
+router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
+  try {
+    const intake = await walkup.loadScopedIntake({
+      intakeId: req.params.intakeId,
+      technicianId: req.walkupTech.id,
+      isAdmin: req.techRole === 'admin',
+    });
+    if (req.techRole !== 'admin') walkup.assertNoForbiddenTechPricingAdjustments(req.body || {});
+    req.body = {
+      ...(req.body || {}),
+      options: {
+        ...(req.body?.options || {}),
+        address: intake.submitted_address,
+        existingCustomerId: undefined,
+        moveId: undefined,
+        moveEstimateId: undefined,
+      },
+      lead: undefined,
+      operatorFirstVisitDiscount: undefined,
+      operatorSetupFeeWaiver: undefined,
+    };
+    if (req.techRole !== 'admin') {
+      const origJson = res.json.bind(res);
+      res.json = (payload) => {
+        const { stripInternalMarginFieldsDeep } = require('./estimate-public');
+        return origJson(typeof stripInternalMarginFieldsDeep === 'function' ? stripInternalMarginFieldsDeep(payload) : payload);
+      };
+    }
+    return invokeEstimatorHandler('/calculate-estimate', req, res, next);
+  } catch (err) {
+    if (err instanceof walkup.WalkupError) {
+      return res.status(err.status).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    }
+    return next(safeError(err, req, 'calculate-estimate'));
+  }
+});
+
+router.post('/intakes/:intakeId/estimates', (req, res, next) => answer(req, res, next, 'create-estimate', () => (
+  walkup.saveWalkupEstimate({
+    intakeId: req.params.intakeId,
+    technician: req.walkupTech,
+    isAdmin: req.techRole === 'admin',
+    body: req.body || {},
+  })
+)));
+
+router.put('/intakes/:intakeId/estimates/:estimateId', (req, res, next) => answer(req, res, next, 'revise-estimate', () => (
+  walkup.saveWalkupEstimate({
+    intakeId: req.params.intakeId,
+    estimateId: req.params.estimateId,
+    technician: req.walkupTech,
+    isAdmin: req.techRole === 'admin',
+    body: req.body || {},
+  })
+)));
+
+router.get('/intakes/:intakeId/estimates/:estimateId/edit-source', (req, res, next) => answer(req, res, next, 'edit-source', () => (
+  walkup.loadScopedEditSource({
+    intakeId: req.params.intakeId,
+    estimateId: req.params.estimateId,
+    technician: req.walkupTech,
+    isAdmin: req.techRole === 'admin',
+  })
+)));
+
+router.post('/intakes/:intakeId/send', (req, res, next) => answer(req, res, next, 'send-estimate', () => (
+  walkup.sendWalkupEstimate({
+    intakeId: req.params.intakeId,
+    technician: req.walkupTech,
+    isAdmin: req.techRole === 'admin',
+    channel: String(req.body?.channel || 'sms').toLowerCase(),
+  })
+)));
+
+module.exports = router;
