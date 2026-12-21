@@ -2133,7 +2133,7 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
                 rows={12}
                 value={payload}
                 onChange={(e) => setPayload(e.target.value)}
-                className="font-mono text-12"
+                className="text-16 tabular-nums"
               />
               <div className="flex gap-2 flex-wrap items-center">
                 <Input
