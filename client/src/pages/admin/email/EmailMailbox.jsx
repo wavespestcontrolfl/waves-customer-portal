@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useRef } from "react";
-import { AlertTriangle, Archive, ArrowLeft, Ban, Check, Mail, Paperclip, Sparkles, Star, Trash2 } from "lucide-react";
+import { AlertTriangle, Check, Paperclip, Star } from "lucide-react";
 import { Button, buttonStyles } from "../../../components/ui/Button";
 import { SearchInput } from "../../../components/ui/SearchInput";
 import useIsMobile from "../../../hooks/useIsMobile";
@@ -79,7 +80,7 @@ export function BlockedSenders({ mailbox }) {
         onKeyDown={(event) => event.key === "Enter" && handleBlock()}
         aria-label="Domain or email to block" className="min-w-0 flex-1"
         placeholder="Block domain or email (e.g. spammer.com or bad@example.com)" />
-      <Button variant="danger" onClick={handleBlock} loading={pendingAction === "block"} disabled={Boolean(pendingAction) || !blockInput.trim()}>Block</Button>
+      <Button onClick={handleBlock} loading={pendingAction === "block"} disabled={Boolean(pendingAction) || !blockInput.trim()}>Block</Button>
     </div>
     <div className="overflow-hidden rounded-md border-hairline border-zinc-200 bg-white">
       {blockedState.loading ? <p className="m-0 min-h-40 p-6 text-ink-secondary" role="status">Loading blocked senders…</p>
@@ -88,9 +89,9 @@ export function BlockedSenders({ mailbox }) {
         : <ul className="m-0 list-none p-0">{blocked.map((entry) => <li key={entry.id} className="flex items-start justify-between gap-3 border-b-hairline border-zinc-200 p-4 last:border-b-0">
           <div className="min-w-0 break-words">
             <p className="m-0 font-medium">{entry.domain || entry.email_address}</p>
-            <p className="m-0 mt-1 text-ui-caption text-ink-secondary">{entry.reason}{entry.blocked_count > 0 && ` — ${entry.blocked_count} emails caught`} <span className="u-nums">{timeAgo(entry.created_at)}</span></p>
+            <p className="m-0 mt-1 text-ui-caption text-ink-secondary">{entry.reason}{entry.blocked_count > 0 && ` · ${entry.blocked_count} emails caught`} <span className="u-nums">{timeAgo(entry.created_at)}</span></p>
           </div>
-          <Button variant="secondary" onClick={() => handleUnblock(entry.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `unblock:${entry.id}`} className="shrink-0">Unblock</Button>
+          <Button onClick={() => handleUnblock(entry.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `unblock:${entry.id}`} className="shrink-0">Unblock</Button>
         </li>)}</ul>}
     </div>
   </section>;
@@ -161,8 +162,8 @@ function AskFirstEmailActions({ email, mailbox }) {
   };
   return <>
     {dialog}
-    <Button variant="secondary" onClick={trash} disabled={Boolean(pendingAction)} loading={pendingAction === `trash:${email.id}`} className="gap-2"><Trash2 size={16} aria-hidden />Trash</Button>
-    {email.from_address && handleBlockSender && <Button variant="secondary" onClick={block} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`} className="gap-2"><Ban size={16} aria-hidden />Block sender</Button>}
+    <Button variant="ghost" onClick={trash} disabled={Boolean(pendingAction)} loading={pendingAction === `trash:${email.id}`}>Trash</Button>
+    {email.from_address && handleBlockSender && <Button variant="ghost" onClick={block} disabled={Boolean(pendingAction)} loading={pendingAction === `block:${email.id}`}>Block sender</Button>}
   </>;
 }
 
@@ -182,22 +183,22 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
   const sender = email.from_name || email.from_address;
   return <section id={`email-conversation-${email.id}`} aria-label="Selected email" className="min-w-0 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white">
     <div className="space-y-3 border-b-hairline border-zinc-200 p-4">
-      <Button variant="ghost" onClick={onBack} className="gap-2 xl:hidden"><ArrowLeft size={16} aria-hidden />Back to inbox</Button>
+      <Button variant="ghost" onClick={onBack} className="xl:hidden">Back to inbox</Button>
       <h2 ref={headingRef} tabIndex={-1} className="m-0 u-focus-ring break-words text-18 font-medium leading-[1.35]">{email.subject || "(no subject)"}</h2>
       <p className="m-0 break-words text-ink-secondary">{sender}{email.from_name && ` · ${email.from_address}`}</p>
     </div>
     <div className="space-y-4 p-4">
-      <div className="flex flex-wrap gap-2">
-        {!email.is_archived && <Button variant="secondary" onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`} className="gap-2"><Archive size={16} aria-hidden />Archive</Button>}
+      <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+        {!email.is_archived && <Button onClick={() => removeEmail(email.id, "archive")} disabled={Boolean(pendingAction)} loading={pendingAction === `archive:${email.id}`}>Archive</Button>}
         {active && <AskFirstEmailActions key={email.id} email={email} mailbox={mailbox} />}
-        <Button variant="secondary" onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`} className="gap-2"><Sparkles size={16} aria-hidden />Reclassify</Button>
-        {reclassifyLabels?.length > 0 && <div className="w-full sm:w-48">
+        <Button onClick={() => handleReclassify(email.id)} disabled={Boolean(pendingAction)} loading={pendingAction === `reclassify:${email.id}`}>Reclassify</Button>
+      </div>
+      {reclassifyLabels?.length > 0 && <div className="w-full sm:w-48">
           <Select aria-label="Set email label" value="" onChange={(event) => { if (event.target.value) handleReclassify(email.id, event.target.value); }} disabled={Boolean(pendingAction)}>
             <option value="">Set label…</option>
             {reclassifyLabels.map((label) => <option key={label} value={label}>{CATEGORY_LABELS[label] || label}</option>)}
           </Select>
         </div>}
-      </div>
       {extractedData && (() => {
         const extracted = extractedData.extracted && typeof extractedData.extracted === "object" && !Array.isArray(extractedData.extracted) ? extractedData.extracted : {};
         const urgencyValue = extractedData.is_urgent === true
@@ -238,8 +239,8 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
         {message.attachments?.length > 0 && <div className="mt-3 flex flex-wrap gap-2">
           {message.attachments.map((attachment) => <button type="button" key={attachment.id}
             onClick={() => handleDownloadAttachment(message, attachment)}
-            className={buttonStyles({ variant: "secondary", density: "comfortable", className: "max-w-full gap-2 whitespace-normal break-words text-left" })}>
-            <Paperclip size={16} className="shrink-0" aria-hidden /><span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>
+            className={buttonStyles({ density: "comfortable", className: "max-w-full whitespace-normal break-words text-left" })}>
+            <span>{attachment.filename} ({Math.round((attachment.size_bytes || 0) / 1024)} KB)</span>
           </button>)}
         </div>}
       </article>)}
@@ -251,7 +252,7 @@ function EmailConversation({ active, mailbox, editor, onBack }) {
 
 function LinkedEmailError({ mailbox, onBack }) {
   return <div className="min-h-48 space-y-3 rounded-md border-hairline border-zinc-200 bg-white p-6">
-    {mailbox.selectedEmail && <Button variant="ghost" onClick={onBack} className="gap-2"><ArrowLeft size={16} aria-hidden />Back to inbox</Button>}
+    {mailbox.selectedEmail && <Button variant="ghost" onClick={onBack}>Back to inbox</Button>}
     <ActionFeedback error onRetry={mailbox.retrySelection}>The linked email is unavailable.</ActionFeedback>
   </div>;
 }
@@ -261,7 +262,6 @@ function EmailConversationPane({ active, mailbox, editor, selected, onBack }) {
   if (mailbox.messageState.loading && !selected) return <div role="status" className="min-h-48 rounded-md border-hairline border-zinc-200 bg-white p-6">Loading linked email…</div>;
   if (selected) return <EmailConversation active={active} mailbox={mailbox} editor={editor} onBack={onBack} />;
   return <div className="hidden min-h-80 flex-col items-center justify-center rounded-md border-hairline border-zinc-200 bg-white p-8 text-center xl:flex">
-    <Mail size={24} className="mb-3 text-ink-secondary" aria-hidden />
     <h2 className="m-0 mb-2 text-18 font-medium leading-[1.35]">Choose an email</h2>
     <p className="m-0 max-w-sm text-ink-secondary">Select a message from the inbox to read the conversation and reply.</p>
   </div>;
@@ -303,13 +303,13 @@ export function EmailInbox({ active, mailbox, editor }) {
   return <div className="space-y-4">
     {mobile && !selected && searchBox}
     <div role="group" aria-label="Email filters" className={cn("flex gap-2 overflow-x-auto pb-1", selected && "max-xl:hidden")}>
-      {filters.map((item) => <Button key={item.key} variant={filter === item.key ? "secondary" : "ghost"} aria-pressed={filter === item.key} className="shrink-0"
+      {filters.map((item) => <Button key={item.key} aria-pressed={filter === item.key} className="shrink-0"
         onClick={() => {
           setFilter(item.key);
           if (item.key === "quarantine") setShowArchived(false);
           setPage(1);
         }}>{item.label}{item.count != null ? ` (${item.count})` : ""}</Button>)}
-      <Button variant={showArchived ? "secondary" : "ghost"} aria-pressed={showArchived} className="shrink-0"
+      <Button aria-pressed={showArchived} className="shrink-0"
         onClick={() => {
           const next = !showArchived;
           setShowArchived(next);
@@ -336,16 +336,16 @@ export function EmailInbox({ active, mailbox, editor }) {
 function EmailInboxResults({ mailbox, editor, onOpen, conversationOpen }) {
   const { visibleEmails, total, page, setPage } = mailbox;
   return <>
-    <div className="max-h-[680px] overflow-y-auto overscroll-contain">
+    <div className="xl:max-h-[680px] xl:overflow-y-auto xl:overscroll-contain">
       {mailbox.inboxState.loading ? <p className="m-0 min-h-48 p-6 text-ink-secondary" role="status">Loading inbox…</p>
         : mailbox.inboxState.error ? <ActionFeedback error onRetry={mailbox.loadEmails} className="min-h-48 p-6">The email inbox is unavailable.</ActionFeedback>
         : visibleEmails.length === 0 ? <p className="m-0 p-8 text-center text-ink-secondary">No emails found</p>
         : visibleEmails.map((email) => <EmailMessageRow key={email.id} email={email} mailbox={mailbox} editor={editor} onOpen={onOpen} conversationOpen={conversationOpen} />)}
     </div>
-    {total > 50 && <div className="flex flex-wrap items-center justify-between gap-2 border-t-hairline border-zinc-200 p-3">
-      <span className="u-nums w-full text-center text-ui-caption text-ink-secondary">Page {page} of {Math.ceil(total / 50)}</span>
-      <Button variant="secondary" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1 || mailbox.inboxState.loading || mailbox.inboxState.error}>Previous</Button>
-      <Button variant="secondary" onClick={() => setPage((current) => current + 1)} disabled={page >= Math.ceil(total / 50) || mailbox.inboxState.loading || mailbox.inboxState.error}>Next</Button>
+    {total > 50 && <div className="grid grid-cols-2 gap-2 border-t-hairline border-zinc-200 p-3">
+      <span className="u-nums col-span-2 text-center text-ui-caption text-ink-secondary">Page {page} of {Math.ceil(total / 50)}</span>
+      <Button variant="ghost" onClick={() => setPage((current) => Math.max(1, current - 1))} disabled={page === 1 || mailbox.inboxState.loading || mailbox.inboxState.error}>Previous</Button>
+      <Button variant="ghost" onClick={() => setPage((current) => current + 1)} disabled={page >= Math.ceil(total / 50) || mailbox.inboxState.loading || mailbox.inboxState.error}>Next</Button>
     </div>}
   </>;
 }
