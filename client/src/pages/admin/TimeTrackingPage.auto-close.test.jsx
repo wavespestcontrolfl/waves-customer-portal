@@ -54,7 +54,7 @@ function stub({ weekly, entries, dailies = [] }) {
     calls.push([u, options]);
     if (u.includes("/confirm-auto-close")) return json({ success: true });
     if (u.includes("/week-detail")) return json({ dailies, entries });
-    return json({ techs: [weekly] });
+    return json({ techs: [weekly].flat() });
   }));
   return calls;
 }
@@ -178,5 +178,29 @@ describe("bulk approval selection", () => {
     const box = await screen.findByRole("checkbox", { name: "Select Field Tech for bulk approval" });
     fireEvent.click(box);
     expect(screen.getByRole("button", { name: "Approve 1 selected" })).toBeInTheDocument();
+  });
+
+  it("keeps the two week actions short and on one swipe row", async () => {
+    stub({ weekly: week({}), entries: [] });
+    render(<ApprovalsTab showToast={() => {}} />);
+    const row = (await screen.findByRole("button", { name: "Last week" })).parentElement;
+    expect(row).toHaveClass("u-scroll-strip");
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Last week", "Export CSV"]);
+  });
+
+  it("shows each tech's sign-off until the week is approved", async () => {
+    stub({
+      weekly: [
+        week({ technician_id: "tech-a", tech_name: "Tech Alpha", tech_signed_at: "2026-10-26T12:00:00Z", tech_signature: "Sample Signer" }),
+        week({ technician_id: "tech-b", tech_name: "Tech Beta" }),
+        week({ technician_id: "tech-c", tech_name: "Tech Gamma", status: "approved", tech_signed_at: "2026-10-26T12:00:00Z" }),
+      ],
+      entries: [],
+    });
+    render(<ApprovalsTab showToast={() => {}} />);
+    expect(await screen.findByText("Tech signed")).toHaveAttribute("title", "Signed by Sample Signer");
+    expect(screen.getAllByText("Tech signed")).toHaveLength(1);
+    expect(screen.getAllByText("Awaiting tech sign-off")).toHaveLength(1);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2);
   });
 });

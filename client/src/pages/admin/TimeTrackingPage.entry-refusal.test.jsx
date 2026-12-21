@@ -181,7 +181,7 @@ describe("entries the server refuses to change", () => {
     const dialog = await openEdit();
     fireEvent.click(within(dialog).getByRole("button", { name: WEEK_LINK }));
 
-    expect(await screen.findByText("Week of 2026-07-06")).toBeInTheDocument();
+    expect(await screen.findByText("Jul 6 to Jul 12, 2026")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Edit time entry" })).not.toBeInTheDocument();
     await waitFor(() => expect(calls.some(([u]) => u.includes("/admin/timesheets/pending?weekStart=2026-07-06"))).toBe(true));
   });
