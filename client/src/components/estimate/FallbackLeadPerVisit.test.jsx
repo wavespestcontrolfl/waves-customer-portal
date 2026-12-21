@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import PriceCard, { perApplicationNetForFrequency } from './PriceCard';
 import WhatYouPayBox from './WhatYouPayBox';
 import PaymentPreferenceButtons, { firstVisitTotalPreview } from './PaymentPreferenceButtons';
+import EstimateProposalDocument from '../../pages/EstimateProposalDocument';
 import { resolvePageMonthlyAverage, sectionAverageLine, singleServiceAverageContext } from '../../lib/estimateMonthlyAverage';
 import bundleUtils from '../../../../server/services/estimate-pricing-bundle-utils';
 
@@ -137,5 +138,75 @@ describe('Website lead fallback per-application price parity', () => {
       firstVisitFees: [setupFee],
       cardPerApplicationTotal: null,
     })).toBeNull();
+  });
+
+  it('customer document prints Protected 4× a year (never 12×) for quarterly pest and never turns a synthesized billing-month line into 12×', () => {
+    const baseDoc = {
+      estimate: {
+        estimateNumber: 'EST-2026-9999',
+        category: 'RESIDENTIAL',
+        customerName: 'Jordan Sample',
+        address: '100 Example Lane, Bradenton, FL 34205',
+        createdAt: '2026-12-21T16:00:00Z',
+        expiresAt: '2027-01-04T16:00:00Z',
+      },
+      cta: { commercialProposal: false, commercialAutoPriced: false, terminalState: null },
+    };
+
+    const quarterlyPerAppDoc = {
+      ...baseDoc,
+      proposal: {
+        enabled: false,
+        synthesized: true,
+        title: 'Service Proposal',
+        preparedFor: 'Jordan Sample',
+        propertyAddress: '100 Example Lane, Bradenton, FL 34205',
+        buildings: [{
+          name: '100 Example Lane, Bradenton, FL 34205',
+          note: null,
+          lineItems: [{
+            description: 'Pest Control — 4 applications/yr',
+            quantity: 1,
+            unitPrice: 135,
+            amount: 135,
+            frequency: 'per_application',
+            frequencyLabel: 'Per application',
+            visitsPerYear: 4,
+            taxable: false,
+          }],
+        }],
+        totals: { annualRecurring: 540, monthlyEquivalent: 45, oneTime: 0, totalTax: 0, firstYearTotal: 540, hasTax: false, isMultiBuilding: false },
+      },
+    };
+    const { container: c1, unmount } = render(<EstimateProposalDocument data={quarterlyPerAppDoc} token="tok-synth" />);
+    expect(c1.textContent).toContain('$135.00');
+    expect(c1.textContent).toContain('per application');
+    expect(c1.textContent).toContain('Protected 4× a year');
+    expect(c1.textContent).not.toContain('Protected 12× a year');
+    unmount();
+
+    // Defense in depth: even if a synthesized legacy document carries a billing-month line (no visitsPerYear),
+    // EstimateProposalDocument must NEVER print "Protected 12× a year".
+    const legacyMonthlyBillingDoc = {
+      ...baseDoc,
+      proposal: {
+        ...quarterlyPerAppDoc.proposal,
+        buildings: [{
+          name: '100 Example Lane, Bradenton, FL 34205',
+          note: null,
+          lineItems: [{
+            description: 'Recurring Pest Control',
+            quantity: 1,
+            unitPrice: 45,
+            amount: 45,
+            frequency: 'monthly',
+            frequencyLabel: 'Monthly',
+            taxable: false,
+          }],
+        }],
+      },
+    };
+    const { container: c2 } = render(<EstimateProposalDocument data={legacyMonthlyBillingDoc} token="tok-synth" />);
+    expect(c2.textContent).not.toContain('Protected 12× a year');
   });
 });

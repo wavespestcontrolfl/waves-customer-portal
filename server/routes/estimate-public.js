@@ -34941,6 +34941,7 @@ module.exports.refuseFrozenRestartMutation = refuseFrozenRestartMutation;
 module.exports.frozenOfferRefusal = frozenOfferRefusal;
 module.exports.frozenOfferFrequencyRefusal = frozenOfferFrequencyRefusal;
 module.exports.acceptVisitEstimatedPrice = acceptVisitEstimatedPrice;
+module.exports.repairFallbackPerApplicationBundle = repairFallbackPerApplicationBundle;
 // GATE_ESTIMATE_DUE_FIRST_VISIT: the accept invoice's later due date, on its own line for the unit test.
 module.exports.acceptInvoiceVisitDueDate = acceptInvoiceVisitDueDate;
 module.exports.selectTierCeiling = selectTierCeiling;

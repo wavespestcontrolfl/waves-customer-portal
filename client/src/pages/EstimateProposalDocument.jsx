@@ -158,6 +158,12 @@ const FREQUENCY_VISITS = {
   quarterly: 4, semi_annual: 2, annual: 1,
 };
 
+function inclusionVisitsForLine(item, isSynthesized) {
+  if (item.frequency === 'per_application') return Number(item.visitsPerYear) || null;
+  if (isSynthesized && item.frequency === 'monthly' && !(Number(item.visitsPerYear) > 0)) return null;
+  return FREQUENCY_VISITS[item.frequency] || null;
+}
+
 function InfoRow({ label, children }) {
   if (children == null || children === '') return null;
   return (
@@ -424,10 +430,7 @@ export default function EstimateProposalDocument({ data, token }) {
     const seen = new Map();
     for (const { item, slug } of recurringLines) {
       if (seen.has(slug)) continue;
-      const visits = item.frequency === 'per_application'
-        ? (Number(item.visitsPerYear) || null)
-        : (FREQUENCY_VISITS[item.frequency] || null);
-      const items = proposalInclusions(glassRowInclusions(slug, visits, false), slugScopes.get(slug));
+      const items = proposalInclusions(glassRowInclusions(slug, inclusionVisitsForLine(item, isSynthesized), false), slugScopes.get(slug));
       if (items) seen.set(slug, { key: slug, title: 'What this service includes', items });
     }
     return [...seen.values(), ...oneTimeStacks];

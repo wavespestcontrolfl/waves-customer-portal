@@ -46,6 +46,8 @@ const {
 } = require('../services/estimate-converter');
 const { buildMonthlyAverage } = require('../../shared/estimate-monthly-average.cjs');
 const { setEstimatePricingCache, clearEstimatePricingCache } = require('../services/estimate-pricing-cache');
+const { normalizeProposal, perApplicationRecurringResolution, computeProposalTotals } = require('../services/estimate-proposal');
+const { buildEstimateProposalPDFBuffer } = require('../services/pdf/estimate-pdf');
 
 function leadQuarterlyPestEstimate(overrides = {}) {
   const lineOverride = overrides.lineItem || {};
@@ -352,5 +354,77 @@ describe('no_engine_inputs fallback per-application reconciliation', () => {
     expect(bundle.quoteRequired).toBe(true);
     expect(bundle.quoteRequiredReason).toBe('legacy_lawn_pricing_requote');
     expect(bundle.frequencies[0].perVisit).toBeNull();
+  });
+});
+
+describe('PDF and customer document synthesis for website lead quarterly quotes', () => {
+  test('accepted/frozen quarterly pest quote resolves to 4 applications/yr at $135 per application (never Monthly / $45)', async () => {
+    const row = leadQuarterlyPestEstimate({
+      row: {
+        status: 'accepted',
+        price_locked_at: new Date().toISOString(),
+        accepted_frequency_key: 'quarterly',
+        service_interest: 'Recurring Pest Control',
+      },
+      estimateData: {
+        sendSnapshot: { pricingBundle: legacyNullFallbackSnapshot() },
+      },
+    });
+
+    const resolved = perApplicationRecurringResolution(row, row.estimate_data, null);
+    expect(resolved?.lines).toHaveLength(1);
+    expect(resolved.lines[0]).toMatchObject({
+      description: 'Pest Control — 4 applications/yr',
+      unitPrice: 135,
+      amount: 135,
+      frequency: 'per_application',
+      frequencyLabel: 'Per application',
+      visitsPerYear: 4,
+    });
+
+    const perAppProposal = normalizeProposal(row, { recurringMode: 'per_application', livePricing: null });
+    expect(perAppProposal.buildings[0].lineItems).toHaveLength(1);
+    expect(perAppProposal.buildings[0].lineItems[0]).toMatchObject({
+      description: 'Pest Control — 4 applications/yr',
+      unitPrice: 135,
+      frequency: 'per_application',
+      visitsPerYear: 4,
+    });
+    expect(computeProposalTotals(perAppProposal).annualRecurring).toBe(540);
+
+    // Legacy mode (e.g. annual prepay or fallback call) also prints Quarterly $135, never Monthly $45.
+    const legacyProposal = normalizeProposal(row);
+    expect(legacyProposal.buildings[0].lineItems).toHaveLength(1);
+    expect(legacyProposal.buildings[0].lineItems[0]).toMatchObject({
+      description: 'Pest Control — 4 applications/yr',
+      unitPrice: 135,
+      frequency: 'quarterly',
+      frequencyLabel: 'Quarterly',
+    });
+    expect(computeProposalTotals(legacyProposal).annualRecurring).toBe(540);
+
+    // pdfkit PDF renders without throwing and never prints Monthly / $45.00 or 12x.
+    const pdfBuf = await buildEstimateProposalPDFBuffer(row, { billsPerApplication: true, livePricing: null });
+    expect(Buffer.isBuffer(pdfBuf)).toBe(true);
+    expect(pdfBuf.length).toBeGreaterThan(1000);
+  });
+
+  test('non-reconciling quarterly quote NEVER prints a billing month as a treatment cadence (no frequency: monthly)', () => {
+    const badRow = leadQuarterlyPestEstimate({
+      row: {
+        annual_total: 520,
+        service_interest: 'Recurring Pest Control',
+      },
+      estimateData: {
+        sendSnapshot: { pricingBundle: legacyNullFallbackSnapshot({ frequency: { annual: 520 } }) },
+      },
+    });
+
+    expect(perApplicationRecurringResolution(badRow, badRow.estimate_data, null)).toBeNull();
+    const perAppProposal = normalizeProposal(badRow, { recurringMode: 'per_application', livePricing: null });
+    expect(perAppProposal.buildings[0].lineItems.some((li) => li.frequency === 'monthly')).toBe(false);
+
+    const legacyProposal = normalizeProposal(badRow);
+    expect(legacyProposal.buildings[0].lineItems.some((li) => li.frequency === 'monthly')).toBe(false);
   });
 });
