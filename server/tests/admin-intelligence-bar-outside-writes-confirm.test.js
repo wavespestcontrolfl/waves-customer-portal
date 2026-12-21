@@ -282,14 +282,18 @@ async function claimFor(toolName, input, previewFn) {
   });
 }
 
+const gateList = require('../services/gate-list');
+let blackoutSpy;
 beforeEach(() => {
   jest.clearAllMocks();
   drift = false;
   writes = [];
   denyWrites = false;
+  blackoutSpy = jest.spyOn(gateList, 'activeRestartBlackoutWindow').mockReturnValue(null);
 });
 
 afterEach(() => {
+  blackoutSpy?.mockRestore();
   global.fetch = realFetch;
   for (const [k, v] of Object.entries(savedEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
 });
@@ -438,4 +442,15 @@ test('set_railway_gate: a stored forged gate pin is stripped; the write uses the
   }));
   // audit_log.resource_id is a uuid column: a gate name there fails the insert.
   expect(recordAuditEvent.mock.calls.at(-1)[0].resource_id).toBeUndefined();
+});
+
+test('a Settings gate-flip card (context_mismatch) is refused by IB /confirm-action with 409', async () => {
+  mockClaimForConfirm.mockResolvedValueOnce({ error: 'context_mismatch' });
+  const { status, body } = await confirm();
+  expect(status).toBe(409);
+  expect(body.error).toMatch(/belongs to Settings/);
+  expect(mockClaimForConfirm).toHaveBeenCalledWith(PENDING_ID, expect.anything(), expect.objectContaining({
+    excludeContexts: ['settings_gate_flip'],
+  }));
+  expect(writes).toHaveLength(0);
 });

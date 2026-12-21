@@ -313,7 +313,10 @@ function jobPartCents(priceCents, planned, nth) {
 
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86400000);
 
-const shiftDays = (rows) => [...new Set(rows.map((row) => row.workDate))].sort();
+// Offer Letter v11: confirmed $0 stops (free assessments, own callbacks, non-performed) do not add stop days;
+// unreviewed stops (needsReview: true) remain conservatively counted until the owner resolves their credit.
+const isCreditedStop = (row) => Boolean(row) && (row.creditCents === undefined || Number(row.creditCents) > 0 || row.needsReview === true);
+const shiftDays = (rows) => [...new Set((rows || []).filter(isCreditedStop).map((row) => row.workDate))].sort();
 
 // ---------------------------------------------------------------- settings
 

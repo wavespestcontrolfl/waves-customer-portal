@@ -57,12 +57,52 @@ describe('buildSettingsRow (revenue settings merge)', () => {
     expect(row.overhead_entered_at).toBe(LATEST.overhead_entered_at);
   });
 
-  test('null clears an overhead figure; garbage rejects instead of coercing', () => {
+  test('null clears an overhead figure and clearing all six clears overhead_entered_at; garbage rejects instead of coercing', () => {
     const { row } = buildSettingsRow(LATEST, { ovhOfficePayroll: null }, '2026-07-04');
     expect(row.ovh_office_payroll).toBeNull();
+    // LATEST only had ovh_office_payroll populated; clearing it leaves 0 of 6 entered.
+    expect(row.overhead_entered_at).toBeNull();
+    // Keeping at least one ovh_* value keeps overhead_entered_at stamped.
+    const now = new Date('2026-07-04T08:00:00Z');
+    const partial = buildSettingsRow({ ...LATEST, ovh_rent: '500.00' }, { ovhOfficePayroll: null }, '2026-07-04', now);
+    expect(partial.row.ovh_office_payroll).toBeNull();
+    expect(partial.row.overhead_entered_at).toBe(now);
     expect(buildSettingsRow(LATEST, { ovhRent: 'abc' }, '2026-07-04').error).toMatch(/ovhRent/);
     expect(buildSettingsRow(LATEST, { ovhRent: -5 }, '2026-07-04').error).toMatch(/ovhRent/);
     expect(buildSettingsRow(LATEST, { loadedLaborRate: -1 }, '2026-07-04').error).toMatch(/loadedLaborRate/);
+  });
+
+  test.each([
+    ['a numeric prefix', 'ovhRent', '12oops'],
+    ['an exponent', 'ovhRent', '1e2'],
+    ['a third decimal', 'ovhInsurance', '21.295'],
+    ['a float with a long tail', 'ovhSoftware', 0.1 + 0.2],
+    ['a leading sign', 'ovhOfficePayroll', '+8'],
+    ['a negative number', 'ovhVehicleFixed', -1],
+    ['above numeric(10,2)', 'ovhOtherGa', 100000000],
+    ['a huge number', 'ovhRent', 1e21],
+    ['an empty string', 'ovhRent', ''],
+    ['a boolean', 'ovhRent', true],
+    ['an object', 'ovhRent', {}],
+    ['NaN', 'ovhRent', NaN],
+  ])('operating overhead refuses %s (400 message, nothing coerced)', (_n, key, value) => {
+    const { row, error } = buildSettingsRow(LATEST, { [key]: value }, '2026-07-04');
+    expect(row).toBeUndefined();
+    expect(error).toMatch(new RegExp(key));
+  });
+
+  test('operating overhead accepts numeric(10,2) max, padded two-decimal strings, and zero', () => {
+    const { row, error } = buildSettingsRow(LATEST, {
+      ovhOfficePayroll: 99999999.99,
+      ovhRent: ' 1250.50 ',
+      ovhInsurance: 0,
+      ovhSoftware: '0.00',
+    }, '2026-07-04');
+    expect(error).toBeUndefined();
+    expect(row.ovh_office_payroll).toBe(99999999.99);
+    expect(row.ovh_rent).toBe(1250.5);
+    expect(row.ovh_insurance).toBe(0);
+    expect(row.ovh_software).toBe(0);
   });
 
   test('the owner field wage overlays only itself, carries forward through other saves, and clears on null', () => {

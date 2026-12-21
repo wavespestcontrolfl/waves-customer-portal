@@ -227,7 +227,7 @@ export function W4HistoryDialog({ technician, onClose }) {
 // GATE_PAYROLL_TIME_OFF: the yearly paid time off hours. A number gives the employee a time-off bank:
 // a year of full weeks earns these hours, and the pay run pays paid time off only from the bank.
 // Empty = no bank; the pay run pays every recorded hour.
-function AllowanceCell({ technician, onSaved }) {
+function AllowanceSetting({ technician, onSaved }) {
   const current = technician.ptoHoursPerYear == null ? '' : String(technician.ptoHoursPerYear);
   const [value, setValue] = useState(current);
   const [busy, setBusy] = useState(false);
@@ -259,7 +259,7 @@ function AllowanceCell({ technician, onSaved }) {
 // GATE_PAYROLL_TIME_OFF: the minimum paid hours of a full workweek (offer letter). The pay run tops a week up to
 // it, less the hours of time off the bank could not pay. Empty = none. The last day is typed when the employee
 // leaves: its week pays the scheduled days up to it, and later weeks no minimum. The owner account sets both.
-function WeekMinimumCell({ technician, onSaved }) {
+function WeekMinimumSetting({ technician, onSaved }) {
   const current = technician.paidWeekMinimumHours == null ? '' : String(technician.paidWeekMinimumHours);
   const currentLast = technician.paidWeekMinimumLastDay || '';
   const [value, setValue] = useState(current);
@@ -309,7 +309,7 @@ function WeekMinimumCell({ technician, onSaved }) {
 const COVERAGE_VALUES = { true: 'yes', false: 'no' };
 const coverageOf = technician => COVERAGE_VALUES[String(technician.flsaOvertimeCovered)] || 'unset';
 
-function CoverageCell({ technician, onSaved }) {
+function CoverageSetting({ technician, onSaved }) {
   const current = coverageOf(technician);
   const [value, setValue] = useState(current);
   const [busy, setBusy] = useState(false);
@@ -343,8 +343,11 @@ function CoverageCell({ technician, onSaved }) {
 // unemployment tax on their pay. Present only when the server sends `familyEmployment`.
 const RELATIONSHIP_WORDS = { parent: 'Parent', spouse: 'Spouse' };
 const ENTITY_WORDS = { sole_proprietorship: 'sole proprietorship', single_member_llc: 'single-member LLC' };
+const familyWords = family => (family
+  ? `${RELATIONSHIP_WORDS[family.relationship]}, ${ENTITY_WORDS[family.entity]}, from ${dayLabel(family.exemptFrom)}`
+  : 'Not set');
 
-function FamilyCell({ technician, onSaved }) {
+function FamilySetting({ technician, onSaved }) {
   const current = technician.familyEmployment;
   const [editing, setEditing] = useState(false);
   const [relationship, setRelationship] = useState(current?.relationship || 'parent');
@@ -365,9 +368,7 @@ function FamilyCell({ technician, onSaved }) {
 
   if (!editing) {
     return <div className="flex flex-wrap items-center gap-2">
-      <span>{current
-        ? `${RELATIONSHIP_WORDS[current.relationship]}, ${ENTITY_WORDS[current.entity]}, from ${dayLabel(current.exemptFrom)}`
-        : 'Not set'}</span>
+      <span>{familyWords(current)}</span>
       <Button type="button" onClick={() => setEditing(true)}>Edit</Button>
     </div>;
   }
@@ -392,7 +393,7 @@ function FamilyCell({ technician, onSaved }) {
       Waves pays no federal or Florida unemployment tax on this person's pay; income tax, Social Security and Medicare stay.
       Clear it if Waves elects S corporation status or takes a partner.
     </p>
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       <Button type="submit" disabled={busy || !exemptFrom}>Save</Button>
       <Button
         type="button" variant="ghost" disabled={busy || !current}
@@ -415,7 +416,7 @@ function FamilyCell({ technician, onSaved }) {
 
 // GATE_PAYROLL_MERCURY_STATUS: the id Mercury gave this employee as a payee. Saving it reads the recipient from Mercury and
 // shows the name only, so the owner can tell it is the right person. No account number is ever shown or kept here.
-function MercuryRecipientCell({ technician, onSaved }) {
+function MercuryRecipientSetting({ technician, onSaved }) {
   const current = technician.mercuryRecipientId || '';
   const [value, setValue] = useState(current);
   const [busy, setBusy] = useState(false);
@@ -454,8 +455,50 @@ function payMethodLabel(technician) {
   return 'Paper check';
 }
 
-// A gated column shows only when the server sent its field (gate on).
+// A gated setting shows only when the server sent its field (gate on).
 const hasField = (technicians, field) => Boolean(technicians) && technicians.some(tech => field in tech);
+
+const COVERAGE_WORDS = { yes: 'Covered', no: 'Not covered', unset: 'Not set' };
+const minimumWords = tech => [
+  tech.paidWeekMinimumHours ?? 'None',
+  tech.paidWeekMinimumLastDay && `last day ${dayLabel(tech.paidWeekMinimumLastDay)}`,
+].filter(Boolean).join(' · ');
+
+// Every pay setting of an employee: the field the server sends when its gate is on (the minimum paid week comes
+// with the yearly hours), the label, the words on the employee card, and the editor in the Settings dialog. A
+// person who is not W-2 now is listed only to clear a minimum paid week: the one setting without `w2Only`.
+const SETTINGS = [
+  { field: 'ptoHoursPerYear', label: 'Paid time off hours per year', words: tech => tech.ptoHoursPerYear ?? 'None', Editor: AllowanceSetting, w2Only: true },
+  { field: 'ptoHoursPerYear', label: 'Minimum paid hours a week', words: minimumWords, Editor: WeekMinimumSetting },
+  { field: 'flsaOvertimeCovered', label: 'Federal overtime law covers', words: tech => COVERAGE_WORDS[coverageOf(tech)], Editor: CoverageSetting, w2Only: true },
+  { field: 'familyEmployment', label: 'Family employee', words: tech => familyWords(tech.familyEmployment), Editor: FamilySetting, w2Only: true },
+  { field: 'mercuryRecipientId', label: 'Mercury recipient id', words: tech => tech.mercuryRecipientId || 'Not set', Editor: MercuryRecipientSetting, w2Only: true },
+];
+const settingsFor = (settings, tech) => settings.filter(setting => !(setting.w2Only && tech.notW2));
+
+// One dialog holds every pay setting of an employee, so the card shows values only. Each setting keeps its own
+// Save and its own request. The dialog stays open after a save, so several settings take one visit: the saved
+// setting says so under its box, and a setting not saved yet keeps what was typed.
+function SettingsDialog({ technician, settings, onClose, onSaved }) {
+  const [done, setDone] = useState(null);
+  return <Dialog open onClose={onClose} size="lg">
+    <DialogHeader><DialogTitle>Pay settings for {technician.name}</DialogTitle></DialogHeader>
+    <DialogBody>
+      <div className="grid gap-4">
+        {settingsFor(settings, technician).map(({ label, words, Editor }) => <div key={label} className="grid gap-1">
+          <span className="font-medium">{label}</span>
+          {/* Keyed by the saved value: after a save the box starts again from what the server kept. */}
+          <Editor key={words(technician)} technician={technician} onSaved={text => { setDone({ label, text }); onSaved(text, true); }} />
+          {done?.label === label && <p role="status" className="m-0 text-ui-caption text-zinc-900">{done.text}</p>}
+        </div>)}
+      </div>
+    </DialogBody>
+    <DialogFooter><Button type="button" variant="ghost" onClick={onClose}>Close</Button></DialogFooter>
+  </Dialog>;
+}
+
+// The dialog each button of an employee card opens. Each takes what it needs of the same props.
+const DIALOGS = { w4: W4Dialog, pay: PayMethodDialog, history: W4HistoryDialog, settings: SettingsDialog };
 
 export default function PayrollSettings() {
   const [technicians, setTechnicians] = useState(null);
@@ -470,32 +513,38 @@ export default function PayrollSettings() {
   const load = useCallback(async () => {
     try {
       const data = await call('/technicians');
-      setTechnicians(data.technicians || []); setError('');
+      const list = data.technicians || [];
+      setTechnicians(list); setError('');
+      // An open dialog follows its person: it shows the values just loaded, and closes when the person left the
+      // list (a person who is not W-2 now, once the minimum is cleared).
+      setDialog(open => {
+        const tech = open && list.find(item => item.id === open.tech.id);
+        return tech ? { ...open, tech } : null;
+      });
     } catch (failure) { setError(failure.message); }
   }, []);
   useEffect(() => { load(); }, [load]);
 
   const close = () => setDialog(null);
-  const saved = async text => {
-    setDialog(null);
+  // Every dialog closes on its save, except Settings (keepDialog): it shows its own saved line, and the page shows
+  // the last message once no dialog covers it.
+  const saved = async (text, keepDialog = false) => {
+    if (!keepDialog) setDialog(null);
     setMessage(text);
     await load();
     setSettingsVersion(v => v + 1);
   };
-  // Present only when the server has GATE_PAYROLL_TIME_OFF on.
-  const showAllowance = hasField(technicians, 'ptoHoursPerYear');
+  // Each is present only when the server has its gate on: GATE_PAYROLL_TIME_OFF (yearly hours, minimum week),
+  // GATE_PAYROLL_PAY_LINES (overtime law), GATE_PAYROLL_FAMILY_EMPLOYEE, GATE_PAYROLL_MERCURY_STATUS.
+  const settings = SETTINGS.filter(setting => hasField(technicians, setting.field));
   // The yearly hours and the minimum paid week of every employee as one text: the open draft and the time-off
   // panel's banks reload when it changes, so a draft the setting changed shows as out of date.
   const bankKey = (technicians || []).map(tech => `${tech.id}:${tech.ptoHoursPerYear ?? ''}:${tech.paidWeekMinimumHours ?? ''}:${tech.paidWeekMinimumLastDay ?? ''}`).join('|');
-  // Present only when the server has GATE_PAYROLL_PAY_LINES on.
-  const showCoverage = hasField(technicians, 'flsaOvertimeCovered');
-  // Present only when the server has GATE_PAYROLL_FAMILY_EMPLOYEE on.
-  const showFamily = hasField(technicians, 'familyEmployment');
-  // Present only when the server has GATE_PAYROLL_MERCURY_STATUS on.
-  const showMercury = hasField(technicians, 'mercuryRecipientId');
+
+  const OpenDialog = dialog && DIALOGS[dialog.kind];
 
   return <UiSurface density="touch" className="grid grid-cols-[minmax(0,1fr)] gap-4">
-    {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
+    {message && !dialog && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
     {!technicians && !error && <p role="status">Loading payroll settings…</p>}
     {technicians && technicians.length === 0 && <p>No W-2 employees yet.</p>}
@@ -503,10 +552,7 @@ export default function PayrollSettings() {
       <Table aria-label="W-2 employees" layout="records" containerClassName="payroll-employee-records">
         <THead><TR>
           <TH>Employee</TH><TH>Pay rate</TH><TH>Pay method</TH><TH>Current W-4</TH><TH>SIMPLE IRA</TH>
-          {showAllowance && <><TH>Paid time off hours per year</TH><TH>Minimum paid hours a week</TH></>}
-          {showCoverage && <TH>Federal overtime law covers</TH>}
-          {showFamily && <TH>Family employee</TH>}
-          {showMercury && <TH>Mercury recipient id</TH>}
+          {settings.map(setting => <TH key={setting.label}>{setting.label}</TH>)}
           <TH aria-label="Actions" />
         </TR></THead>
         <TBody>
@@ -516,10 +562,10 @@ export default function PayrollSettings() {
               {tech.employmentStatus === 'prospective' && <span className="block text-ui-caption text-ink-secondary">Not started</span>}
               {/* Listed while a minimum paid week is set, so it can be cleared after the last week is paid. */}
               {tech.notW2
-                ? <span className="block text-ui-caption text-ink-secondary">Not W-2 now: clear the minimum</span>
+                ? <span className="block text-ui-caption text-ink-secondary">Not W-2 now: clear the minimum in Settings</span>
                 : tech.employmentStatus === 'inactive' && (
                   <span className="block text-ui-caption text-ink-secondary">
-                    {tech.paidWeekMinimumHours != null && !tech.paidWeekMinimumLastDay ? 'Left: type the last day' : 'Left'}
+                    {tech.paidWeekMinimumHours != null && !tech.paidWeekMinimumLastDay ? 'Left: type the last day in Settings' : 'Left'}
                   </span>
                 )}
             </TD>
@@ -527,21 +573,22 @@ export default function PayrollSettings() {
             <TD data-label="Pay method">{payMethodLabel(tech)}</TD>
             <TD data-label="Current W-4"><W4Summary w4={tech.currentW4} /></TD>
             <TD data-label="SIMPLE IRA"><SimpleSummary election={tech.currentSimple} /></TD>
-            {/* A person who is not W-2 now is listed only to clear a minimum: no W-2 setting or action on the row. */}
-            {showAllowance && <TD data-label="Paid time off hours per year">{!tech.notW2 && <AllowanceCell key={`${tech.id}:${tech.ptoHoursPerYear}`} technician={tech} onSaved={saved} />}</TD>}
-            {showAllowance && <TD data-label="Minimum paid hours a week"><WeekMinimumCell key={`${tech.id}:${tech.paidWeekMinimumHours}:${tech.paidWeekMinimumLastDay}`} technician={tech} onSaved={saved} /></TD>}
-            {showCoverage && <TD data-label="Federal overtime law covers">{!tech.notW2 && <CoverageCell key={`${tech.id}:${tech.flsaOvertimeCovered}`} technician={tech} onSaved={saved} />}</TD>}
-            {showFamily && <TD data-label="Family employee">{!tech.notW2 && <FamilyCell key={`${tech.id}:${JSON.stringify(tech.familyEmployment)}`} technician={tech} onSaved={saved} />}</TD>}
-            {showMercury && <TD data-label="Mercury recipient id">{!tech.notW2 && <MercuryRecipientCell key={`${tech.id}:${tech.mercuryRecipientId}`} technician={tech} onSaved={saved} />}</TD>}
+            {/* A person who is not W-2 now is listed only to clear a minimum: no other setting or action on the card. */}
+            {settings.map(setting => <TD key={setting.label} data-label={setting.label}>
+              {setting.w2Only && tech.notW2 ? null : setting.words(tech)}
+            </TD>)}
             <TD>
-              {/* Three or more buttons stay on one row and swipe sideways only when the row is too narrow for them. */}
-              {!tech.notW2 && <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-                <Button onClick={() => setDialog({ kind: 'w4', tech })}>Enter W-4</Button>
-                <Button onClick={() => setDialog({ kind: 'history', tech })}>History</Button>
-                <SimpleIraButton call={call} technician={tech} onSaved={saved} />
-                <RateStepsButton call={call} technician={tech} onSaved={saved} />
-                <Button onClick={() => setDialog({ kind: 'pay', tech })}>Pay method</Button>
-              </div>}
+              {/* Three or more buttons stay on one row and swipe sideways only when it is too narrow. Settings is first, so it stays in view on a phone. */}
+              <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+                {settingsFor(settings, tech).length > 0 && <Button aria-label={`Pay settings for ${tech.name}`} onClick={() => setDialog({ kind: 'settings', tech })}>Settings</Button>}
+                {!tech.notW2 && <>
+                  <Button onClick={() => setDialog({ kind: 'w4', tech })}>Enter W-4</Button>
+                  <Button onClick={() => setDialog({ kind: 'history', tech })}>History</Button>
+                  <SimpleIraButton call={call} technician={tech} onSaved={saved} />
+                  <RateStepsButton call={call} technician={tech} onSaved={saved} />
+                  <Button onClick={() => setDialog({ kind: 'pay', tech })}>Pay method</Button>
+                </>}
+              </div>
             </TD>
           </TR>)}
         </TBody>
@@ -551,8 +598,6 @@ export default function PayrollSettings() {
     <PrintSlotsPanel call={call} />
     <PayRuns call={call} bankKey={bankKey} settingsKey={settingsVersion} onRunsChanged={() => setFormsVersion(v => v + 1)} />
     <PayrollForms call={call} refreshKey={formsVersion} />
-    {dialog?.kind === 'w4' && <W4Dialog technician={dialog.tech} onClose={close} onSaved={saved} />}
-    {dialog?.kind === 'pay' && <PayMethodDialog technician={dialog.tech} onClose={close} onSaved={saved} />}
-    {dialog?.kind === 'history' && <W4HistoryDialog technician={dialog.tech} onClose={close} />}
+    {OpenDialog && <OpenDialog technician={dialog.tech} settings={settings} onClose={close} onSaved={saved} />}
   </UiSurface>;
 }

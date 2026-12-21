@@ -169,7 +169,7 @@ describe("Settings new UI foundation", () => {
     const payroll = await screen.findByLabelText("Office payroll");
     fireEvent.change(payroll, { target: { value: "1750.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
-    await screen.findByText(/Saved\. The dashboard's EBITDA bridge/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(call).toBeTruthy();
     expect(JSON.parse(call[1].body)).toEqual({ ovhOfficePayroll: 1750.5 });
@@ -181,7 +181,7 @@ describe("Settings new UI foundation", () => {
     fireEvent.change(screen.getByLabelText("Your office hourly rate"), { target: { value: "40" } });
     expect(screen.getByText("$500")).toBeInTheDocument(); // the allowance counted, 12.5 x 40
     fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
-    await screen.findByText(/Saved\. The dashboard's EBITDA bridge/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 12.5, ownerOfficeHourlyRate: 40 });
   });
@@ -205,7 +205,7 @@ describe("Settings new UI foundation", () => {
     expect(screen.getByText("$53.23")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Your field hourly wage"), { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
-    await screen.findByText(/Saved\. The dashboard's EBITDA bridge/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 2.5, ownerOfficeHourlyRate: 21.29, ownerFieldHourlyRate: 25 });
   });
@@ -425,12 +425,12 @@ describe("Settings audit fixes", () => {
       expect(await screen.findByText(/expires 11\/30\/2026/)).toBeInTheDocument();
     });
 
-    it("Operating Costs shows the Eastern day the figures were entered", async () => {
+    it("Operating Costs shows the Eastern day and n-of-6 count until all six are filled", async () => {
       override({
         "/admin/revenue/settings": () => response({ settings: { ovh_office_payroll: "1200", overhead_entered_at: "2026-10-01T02:30:00.000Z" } }),
       });
       mount("operating-costs");
-      expect(await screen.findByText("Last entered 9/30/2026.")).toBeInTheDocument();
+      expect(await screen.findByText(/1 of 6 entered\. Last entered 9\/30\/2026\. The dashboard keeps pricing estimates until all 6 are filled/)).toBeInTheDocument();
     });
   });
 
@@ -537,11 +537,19 @@ describe("Settings audit fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
     fireEvent.change(screen.getByLabelText("Rent / storage"), { target: { value: "900" } });
     put.resolve();
-    await screen.findByText(/Saved\. The dashboard's EBITDA bridge/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates until all 6 are filled/);
     expect(screen.getByLabelText("Rent / storage")).toHaveValue(900);
     expect(screen.getAllByText("Unsaved")).toHaveLength(1);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ovhOfficePayroll: 1750 });
+  });
+
+  it("refuses out-of-range or >2-decimal operating overhead on the client before calling PUT", async () => {
+    mount("operating-costs");
+    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "100000000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
+    expect(await screen.findByText(/"Office payroll" must be from 0 to 99999999\.99 with at most two decimals/)).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT")).toHaveLength(0);
   });
 
   it("keeps a KPI target typed while a save runs", async () => {

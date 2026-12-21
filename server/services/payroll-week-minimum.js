@@ -184,29 +184,29 @@ async function applyMinimum(conn, rows, { start, end, lock = false }) {
   const unpaidToLastDay = await unpaidOnDays(conn, lastWeekRows, start, end);
   // Explicit unpaid leave (kind 'unpaid') lowers the minimum for any technician inside their stay bounds.
   const explicitUnpaid = await explicitUnpaidOnDays(conn, stayBoundsRows(rows, techs, start, end), start, end);
+  const num = (v) => Number(v) || 0;
   const out = rows.map((row) => {
     const tech = techs.get(row.technician_id);
     if (!tech) return row;
     const bank = row.pto_bank || {};
-    const paidOff = Number(row.pto_minutes || 0) - Number(bank.payoutMinutes || 0);
-    const paidMinutes = Number(row.regular_minutes || 0) + Number(row.overtime_minutes || 0) + paidOff + Number(row.holiday_minutes || 0);
+    const paidMinutes = num(row.regular_minutes) + num(row.overtime_minutes) + num(row.pto_minutes) - num(bank.payoutMinutes) + num(row.holiday_minutes);
     // A check with no work and no time off on file in the week (a pay line alone, such as a bonus after leaving) is
-    // not a week on the job: no minimum. Every booked hour counts here, before any is set aside by date below.
-    if (paidMinutes + Number(bank.unpaidMinutes || 0) <= 0) return row;
+    // not a week on the job: no minimum. An owner-approved 0-hour timesheet (e.g., full-week storm closure) still
+    // qualifies inside the technician's stay bounds, less any explicit unpaid time off.
+    if (paidMinutes + num(bank.unpaidMinutes) <= 0 && !row.approved_zero_hours) return row;
     // The hire date first: it says which stay the week and a last day on file belong to.
     if (tech.stay === undefined) {
       holds.set(row.technician_id, NO_HIRE_DATE);
       return row;
     }
-    // A week before the hire date on file: no minimum.
-    if (tech.stay === null) return row;
+    // A week before the hire date on file, or after the last day of its stay: no minimum.
+    if (tech.stay === null || (tech.stay.lastDay && start > tech.stay.lastDay)) return row;
     // Unpaid time off lowers the minimum (rule a), less the hours the bank set aside as before the hire date. In the
     // week of the last day, only the hours up to it count. Explicit unpaid leave inside the stay also lowers it.
-    let unpaidMinutes = Math.max(0, Number(bank.unpaidMinutes || 0) - Number(bank.unpaidBeforeHireMinutes || 0));
-    if (inLastWeek(tech)) unpaidMinutes = unpaidToLastDay.get(row.technician_id) || 0;
-    unpaidMinutes = (hundredths(unpaidMinutes) + hundredths(explicitUnpaid.get(row.technician_id) || 0)) / 100;
-    // A week after the last day of its stay: no minimum.
-    if (tech.stay.lastDay && start > tech.stay.lastDay) return row;
+    const bankUnpaid = inLastWeek(tech)
+      ? (unpaidToLastDay.get(row.technician_id) || 0)
+      : Math.max(0, num(bank.unpaidMinutes) - num(bank.unpaidBeforeHireMinutes));
+    const unpaidMinutes = (hundredths(bankUnpaid) + hundredths(explicitUnpaid.get(row.technician_id) || 0)) / 100;
     const minimum = minimumWeekMinutes({
       minimumHours: tech.minimumHours, weekStart: start, ...tech.stay, paidMinutes, unpaidMinutes, workDays: tech.work_days,
     });

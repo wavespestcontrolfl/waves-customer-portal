@@ -42,14 +42,14 @@ describe('tech-scorecard-v2-calc', () => {
       callbacks: 100, arrival: 100, productUse: 100, truck: 100, closeout: 100, reviews: 100,
     };
 
-    test('computes exact weighted 6-part score with default weights', () => {
+    test('computes exact weighted 4-part score with default weights (truck and reviews excluded at 0 weight)', () => {
       const res = monthlyWeightedScore({
-        callbacks: 90, arrival: 80, productUse: 100, truck: 100, closeout: 90, reviews: 50,
+        callbacks: 90, arrival: 80, productUse: 100, truck: 0, closeout: 90, reviews: 0,
       });
-      // (90*25 + 80*20 + 100*20 + 100*15 + 90*10 + 50*10) / 100 = 8750 / 100 = 87.5
+      // (90*33 + 80*27 + 100*27 + 90*13) / 100 = 9000 / 100 = 90 (truck=0 and reviews=0 have 0 weight)
       expect(res.complete).toBe(true);
-      expect(res.score).toBe(87.5);
-      expect(res.tier).toBe('silver');
+      expect(res.score).toBe(90);
+      expect(res.tier).toBe('gold');
       expect(res.safetyCapped).toBe(false);
     });
 
@@ -62,8 +62,8 @@ describe('tech-scorecard-v2-calc', () => {
         closeout: 80,
         reviews: 80,
       });
-      // 80*(25+20+10+10) + 100*(20+15) = 5200 + 3500 = 8700 / 100 = 87
-      expect(res.score).toBe(87);
+      // 80*(33+27+13) + 100*27 = 5840 + 2700 = 8540 / 100 = 85.4
+      expect(res.score).toBe(85.4);
       expect(res.effectiveParts.arrival).toEqual({ status: 'owner_missing', score: 100 });
       expect(res.effectiveParts.truck).toEqual({ status: 'owner_missing', score: 100 });
     });
@@ -73,16 +73,15 @@ describe('tech-scorecard-v2-calc', () => {
         callbacks: 100,
         arrival: 80,
         productUse: { status: 'low_volume' },
-        truck: 100,
+        truck: 0,
         closeout: 100,
-        reviews: 50,
+        reviews: 0,
       });
-      // Active weight = 80 (25+20+15+10+10). Weighted = 2500 + 1600 + 1500 + 1000 + 500 = 7100.
-      // 7100 / 80 = 88.75
+      // Active weight = 73 (33+27+13). Weighted = 3300 + 2160 + 1300 = 6760. 6760 / 73 = 92.60
       expect(res.complete).toBe(true);
-      expect(res.activeWeightSum).toBe(80);
-      expect(res.score).toBe(88.75);
-      expect(res.tier).toBe('silver');
+      expect(res.activeWeightSum).toBe(73);
+      expect(res.score).toBe(92.6);
+      expect(res.tier).toBe('gold');
     });
 
     test('returns incomplete when all 6 parts are low_volume', () => {
@@ -191,7 +190,7 @@ describe('tech-scorecard-v2-calc', () => {
   });
 
   describe('seasonTopPrize', () => {
-    test('awards $500 flat or 2 paid days off for Gold in 5 of 6 months', () => {
+    test('awards $500 flat cash only (paid_days_off retired) for Gold in 5 of 6 months', () => {
       const win = seasonTopPrize({ monthlyScores: [92, 90, 88, 91, 95, 90] });
       expect(win).toEqual({
         qualified: true,
@@ -199,7 +198,7 @@ describe('tech-scorecard-v2-calc', () => {
         scoredMonths: 6,
         averageScore: 91,
         prizeCents: 50000,
-        altPaidDaysOff: 2,
+        altPaidDaysOff: 0,
       });
 
       const miss = seasonTopPrize({ monthlyScores: [92, 90, 88, 89, 95, 90] });
@@ -235,20 +234,11 @@ describe('tech-scorecard-v2-calc', () => {
       expect(seasonTopPrizePayDate(2028)).toBe('2028-09-29');
     });
 
-    test('stayBonusFlatSchedule and nextFlatStayBonus return flat $1,500 / $3,000 / $5,000 milestones', () => {
-      expect(stayBonusFlatSchedule('2027-01-12')).toEqual([
-        { years: 1, cents: 150000, dueDate: '2028-01-12' },
-        { years: 3, cents: 300000, dueDate: '2030-01-12' },
-        { years: 5, cents: 500000, dueDate: '2032-01-12' },
-      ]);
-      // Leap-day hire rolls to Mar 1 in non-leap milestone years (matching tech-rewards-calc.js)
-      expect(stayBonusFlatSchedule('2028-02-29')).toEqual([
-        { years: 1, cents: 150000, dueDate: '2029-03-01' },
-        { years: 3, cents: 300000, dueDate: '2031-03-01' },
-        { years: 5, cents: 500000, dueDate: '2033-03-01' },
-      ]);
-      expect(nextFlatStayBonus({ hireDate: '2027-01-12', asOf: '2027-06-01' })).toEqual({ years: 1, cents: 150000, dueDate: '2028-01-12' });
-      expect(nextFlatStayBonus({ hireDate: '2027-01-12', asOf: '2028-01-13' })).toEqual({ years: 3, cents: 300000, dueDate: '2030-01-12' });
+    test('stayBonusFlatSchedule and nextFlatStayBonus return empty / null (stay bonuses retired at $0)', () => {
+      expect(stayBonusFlatSchedule('2027-01-12')).toEqual([]);
+      expect(stayBonusFlatSchedule('2028-02-29')).toEqual([]);
+      expect(nextFlatStayBonus({ hireDate: '2027-01-12', asOf: '2027-06-01' })).toBeNull();
+      expect(nextFlatStayBonus({ hireDate: '2027-01-12', asOf: '2028-01-13' })).toBeNull();
       expect(nextFlatStayBonus({ hireDate: '2027-01-12', asOf: '2033-01-01' })).toBeNull();
     });
   });
