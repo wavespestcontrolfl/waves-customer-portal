@@ -3,20 +3,9 @@ import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming
 import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
-/*
- * AdminLayoutV2 — Square Dashboard-inspired light admin shell.
- *
- * The default admin shell for all users (V1 AdminLayout + AdminLayoutGate
- * were deleted in the V1→V2 migration). See DECISIONS.md entry dated
- * 2026-04-18 for the palette/typography rationale (warm stone, not
- * clinical zinc). The `admin-shell-v2` className below is kept as a
- * stable selector for theme-square.css — it is no longer a flag.
- *
- * Consumes only the CSS custom properties defined in theme-square.css —
- * no inline hex values. When the tech-portal dark variant lands, it can
- * remap the same tokens on a `[data-theme="tech-dark"]` scope without
- * touching this component.
- */
+// admin-ui-standard: v1
+// AdminLayoutV2 is the shared staff shell. The admin styles use
+// `admin-shell-v2` to scope theme and layout rules to this workspace.
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
