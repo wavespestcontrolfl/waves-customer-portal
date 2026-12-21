@@ -271,18 +271,45 @@ function checkWorktreeMatchesHead(headSha, currentHeadSha, porcelainOutput) {
   return { ok: true, reason: '' };
 }
 
+function supportsVitestSlot(slotBin, readFile = fs.readFileSync) {
+  try {
+    return String(readFile(slotBin, 'utf8')).includes('--vitest');
+  } catch {
+    return false;
+  }
+}
+
+function resolveVitestRunner(clientDir, opts = {}) {
+  const find = opts.findBin || findBin;
+  const repoRoot = opts.repoRoot || REPO_ROOT;
+  const homeDir = opts.homeDir || os.homedir();
+  const isCI = opts.isCI ?? Boolean(process.env.CI);
+  const disableSlot = opts.disableSlot ?? process.env.RELATED_TESTS_VITEST_SLOT === '0';
+  const vitest = find([
+    path.join(repoRoot, 'node_modules', '.bin', 'vitest'),
+    path.join(clientDir, 'node_modules', '.bin', 'vitest'),
+  ]);
+  if (!vitest) return null;
+  if (!isCI && !disableSlot) {
+    const jestSlot = find([path.join(homeDir, '.claude', 'bin', 'jest-slot')]);
+    if (jestSlot && supportsVitestSlot(jestSlot, opts.readFile)) {
+      return { bin: jestSlot, prefixArgs: ['--vitest'], label: 'jest-slot --vitest' };
+    }
+  }
+  return { bin: vitest, prefixArgs: [], label: path.basename(vitest) };
+}
+
 function runClientRelated(clientSide) {
   if (clientSide.length === 0) return 0;
   const clientDir = path.join(REPO_ROOT, 'client');
-  const vitest = findBin([
-    path.join(REPO_ROOT, 'node_modules', '.bin', 'vitest'),
-    path.join(clientDir, 'node_modules', '.bin', 'vitest'),
-  ]);
-  if (!vitest) {
+  const runner = resolveVitestRunner(clientDir);
+  if (!runner) {
     console.error('[related-tests] vitest missing — skipping client related tests.');
     return 0;
   }
-  const runVitest = (args) => (spawnSync(vitest, args, { cwd: clientDir, stdio: 'inherit' }).status === 0 ? 0 : 1);
+  const runVitest = (args) => (
+    spawnSync(runner.bin, [...runner.prefixArgs, ...args], { cwd: clientDir, stdio: 'inherit' }).status === 0 ? 0 : 1
+  );
   const clientChangedRel = clientSide.map((f) => f.slice('client/'.length));
   const byGrep = findBasenameMatches(extractSearchBasenames(clientSide), walkFiles(path.join(clientDir, 'src'), TEST_FILE));
   const maxWorkers = parsePositiveInt(
@@ -295,11 +322,11 @@ function runClientRelated(clientSide) {
   });
   if (truncated) {
     console.error(
-      `[related-tests] ${totalMatched} client test files matched (local cap: ${maxSuites}); running ${suites.length} direct/changed file(s) locally (full suite runs in CI; override with RELATED_TESTS_MAX_CLIENT_SUITES=0).`,
+      `[related-tests] ${totalMatched} client test files matched (local cap: ${maxSuites}); running ${suites.length} direct/changed file(s) locally via ${runner.label} (full suite runs in CI; override with RELATED_TESTS_MAX_CLIENT_SUITES=0).`,
     );
     return runVitest(buildVitestRunArgs(suites, maxWorkers));
   }
-  console.error(`[related-tests] running client Vitest related check for ${clientChangedRel.length} file(s) (maxWorkers=${maxWorkers})...`);
+  console.error(`[related-tests] running client Vitest related check via ${runner.label} for ${clientChangedRel.length} file(s) (maxWorkers=${maxWorkers})...`);
   if (runVitest(buildVitestRelatedArgs(clientChangedRel, maxWorkers)) !== 0) return 1;
   return byGrep.length > 0 ? runVitest(buildVitestRunArgs(normalizeClientTests(byGrep), maxWorkers)) : 0;
 }
@@ -378,5 +405,7 @@ module.exports = {
   selectLocalServerSuites,
   buildVitestRelatedArgs,
   buildVitestRunArgs,
+  supportsVitestSlot,
+  resolveVitestRunner,
   checkWorktreeMatchesHead,
 };
