@@ -480,15 +480,23 @@ function movedSharedHoursSummary(simGroups, movedIds) {
   return { hasSharedClash, touchedHours: [...touched] };
 }
 
-function verifyPlannedDestRoute({
-  order, slots, groups, candidateRow, origin, departureMin, returnByMin, blocks = [], sharedWindowsLive = false, movedIds = null,
-}) {
+function sharedStopsForHorizon(flatRows, numbered, destDate, runNow) {
+  const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon');
+  if (destDate && isBeyondRouteOrderHorizon(destDate, runNow || new Date())) {
+    return flatRows.map((r) => ({ ...r, route_order: null }));
+  }
+  return numbered;
+}
+
+function verifyPlannedDestRoute(opts) {
+  const { order, slots, groups, candidateRow, origin, departureMin, returnByMin, movedIds, destDate, runNow } = opts;
+  const blocks = opts.blocks || [];
   const { flatRows, finalStarts, simGroups } = expandFinalRoute(order, slots, groups, candidateRow);
   const numbered = flatRows.map((r, idx) => ({ ...r, route_order: idx + 1 }));
   if (staleOrderReasons(numbered, numbered, { futureDay: true }).length > 0) {
     return { ok: false, reason: 'stale_order' };
   }
-  const hasLocated = (blocks || []).some(hasBlockCoords);
+  const hasLocated = blocks.some(hasBlockCoords);
   const sim = appSimCheck({
     groups: simGroups,
     baselineOrder: order,
@@ -502,11 +510,12 @@ function verifyPlannedDestRoute({
   if (returnByMin != null && sim.current.endMin > returnByMin) {
     return { ok: false, reason: 'return_cutoff' };
   }
-  if (sharedWindowsLive) {
+  if (opts.sharedWindowsLive === true) {
     const { hasSharedClash, touchedHours } = movedSharedHoursSummary(simGroups, movedIds);
     if (hasSharedClash || returnByMin != null) {
       const sharedCheck = verifyPlannedSharedDay({
-        stops: numbered, origin, departureMin, blockedIntervals: blocks, returnByMin, touchedHours,
+        stops: sharedStopsForHorizon(flatRows, numbered, destDate, runNow),
+        origin, departureMin, blockedIntervals: blocks, returnByMin, touchedHours,
       });
       if (!sharedCheck.ok) return { ok: false, reason: sharedCheck.reason };
     }
@@ -853,6 +862,8 @@ async function evaluateDestOption({
     blocks: destWith.blocks,
     sharedWindowsLive: env.sharedWindowsMode === 'true',
     movedIds,
+    destDate,
+    runNow: env.runNow,
   });
   if (!cert.ok || !neighborMovesRespectPackageHalfDay(neighborMoves, destBase.allRows)) return null;
   if (movedRowsSplitSameHouse(destBase.techRows, cert.flatRows, movedIds)) return null;

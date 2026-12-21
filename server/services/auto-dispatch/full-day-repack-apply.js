@@ -40,6 +40,8 @@ const { isBeyondRouteOrderHorizon } = require('../scheduling/route-order-horizon
 const { blocksFingerprint } = require('../scheduling/day-blocks');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { packingPolicyForTech } = require('../scheduling/shared-arrival-windows');
+const techStartPoint = require('../scheduling/tech-start-point');
+const departureTime = require('../scheduling/departure-time');
 const techEligibility = require('../technician-eligibility');
 
 const REPACK_INITIATOR = 'day_replan';
@@ -69,7 +71,7 @@ async function lockRepackDays(trx, deps, { techId, origDate, destDate }) {
   for (const date of dates) await deps.acquireOccupancyLock(trx, date);
   const techDays = dates.flatMap((date) => [{ techId, date }, { techId: null, date }]);
   await deps.lockTechDays(trx, techDays);
-  for (const date of dates) await deps.lockDayRows(trx, date);
+  for (const date of dates) await deps.lockDayRows(trx, date, true);
 }
 
 function assertDestStopsMatch(destRows, plan, deps) {
@@ -189,18 +191,41 @@ async function tidyOriginRouteOrder(trx, deps, { origDate, techId, runNow }) {
   }
 }
 
-async function loadLiveDestReturnByMin(trx, deps, { techId, destDate }) {
-  if (typeof deps.loadLiveReturnByMin === 'function') {
-    return deps.loadLiveReturnByMin(trx, { techId, destDate });
+async function loadLiveDestMeta(trx, deps, { techId, destDate, fallbackOrigin = null }) {
+  if (typeof deps.loadLiveDestMeta === 'function') {
+    return deps.loadLiveDestMeta(trx, { techId, destDate, fallbackOrigin });
   }
   try {
     const techRow = await trx('technicians').where({ id: techId }).first('role');
     if (!techRow) throw new Error(`technician ${techId} not found`);
     const shiftOf = await techEligibility.loadTechShifts(trx, { technicianIds: [techId] });
-    return packingPolicyForTech({ role: techRow.role, shift: shiftOf(techId, destDate) }).returnByMin;
+    const departureMin = await departureTime.dayDepartureMinutes(trx);
+    const techHomes = await techStartPoint.loadTechStartPoints(trx, [techId]);
+    return {
+      origin: techStartPoint.homeFromMap(techHomes, techId) || fallbackOrigin,
+      departureMin,
+      returnByMin: packingPolicyForTech({ role: techRow.role, shift: shiftOf(techId, destDate) }).returnByMin,
+    };
   } catch (err) {
-    throw coded('SLOT_TAKEN', `live technician shift/role unreadable during repack commit (${err.message})`);
+    throw coded('SLOT_TAKEN', `live technician day settings unreadable during repack commit (${err.message})`);
   }
+}
+
+async function verifyRepackDestPostWrite(trx, deps, { destDate, techId, written, plan, env, runNow }) {
+  const liveMeta = await loadLiveDestMeta(trx, deps, {
+    techId, destDate, fallbackOrigin: plan.destFreshMeta?.origin ?? null,
+  });
+  await dayReplanApply._internals.assertNoClash(trx, deps, {
+    dateStr: destDate,
+    techId,
+    written,
+    route: plan.destRoute,
+    fresh: { ...(plan.destFreshMeta || {}), origin: liveMeta.origin, returnByMin: liveMeta.returnByMin },
+    env: { ...(env || {}), departureMin: liveMeta.departureMin },
+    now: runNow,
+    verifyReturnCutoff: true,
+    includeBookedExpiredHolds: true,
+  });
 }
 
 async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNow, rainTermState = null }) {
@@ -262,17 +287,8 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
     start: best.start_time,
     end: best.end_time,
   };
-  const liveReturnByMin = await loadLiveDestReturnByMin(trx, deps, { techId, destDate });
-  const liveFreshMeta = { ...(plan.destFreshMeta || {}), returnByMin: liveReturnByMin };
-  await dayReplanApply._internals.assertNoClash(trx, deps, {
-    dateStr: destDate,
-    techId,
-    written: [...writtenNeighbors, movedEntry],
-    route: plan.destRoute,
-    fresh: liveFreshMeta,
-    env,
-    verifyReturnCutoff: true,
-    includeBookedExpiredHolds: true,
+  await verifyRepackDestPostWrite(trx, deps, {
+    destDate, techId, written: [...writtenNeighbors, movedEntry], plan, env, runNow,
   });
 
   await persistDestRouteOrder(trx, deps, { destDate, techId, destRoute: plan.destRoute, runNow });
@@ -361,7 +377,7 @@ module.exports = {
     recheckNeighborTimePrefs,
     persistDestRouteOrder,
     tidyOriginRouteOrder,
-    loadLiveDestReturnByMin,
+    loadLiveDestMeta,
     sharesCustomerOrSeries,
   },
 };
