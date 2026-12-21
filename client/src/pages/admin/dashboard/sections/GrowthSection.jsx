@@ -60,18 +60,19 @@ function heroTiles(data, compare) {
       sub: `+${fmtInt(k.newCustomersThisMonth)} new this month`,
     },
     {
-      label: "MRR",
-      value: fmtMoney(mrr),
-      // Paused-autopay and overdue accounts will not bill, so name the part of MRR at risk.
-      sub: atRisk > 0
-        ? `${fmtMoneyCompact(committed)} committed · ${fmtMoneyCompact(atRisk)} at risk`
-        : `ARR ${fmtMoneyCompact(mrr * 12)}`,
+      // Every WaveGuard plan member, whatever the billing type: the scorecard's headline number.
+      label: "Recurring revenue a month",
+      value: plans ? fmtMoney(plans.monthly) : "—",
+      sub: plans ? `${fmtInt(plans.customers)} plan customers` : undefined,
     },
     {
-      // Every WaveGuard plan member whatever the billing type. MRR counts the monthly-dues lane only.
-      label: "Recurring plans",
-      value: plans ? fmtMoney(plans.monthly) : "—",
-      sub: plans ? `${fmtInt(plans.customers)} members · every billing type` : "every billing type",
+      // The monthly-dues billing lane only (#3669). Paused-autopay and overdue accounts will not bill,
+      // so name the part at risk.
+      label: "Monthly dues",
+      value: fmtMoney(mrr),
+      sub: atRisk > 0
+        ? `${fmtMoneyCompact(committed)} committed · ${fmtMoneyCompact(atRisk)} at risk`
+        : `${fmtMoneyCompact(mrr * 12)} a year`,
     },
     googleReviewsHero(k),
   ];

@@ -598,6 +598,27 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.queryByText("Failed to load KPIs for this period")).not.toBeInTheDocument();
   });
 
+  it("puts what callbacks cost beside their count, and the count alone when the feed has no cost", async () => {
+    const fetchFixture = adminFetch.getMockImplementation();
+    const service = { ...CORE_KPIS.service, callbackRate: 3.6, callbacks: 4, callbackCost: 58.25, callbacksCosted: 3 };
+    adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
+      ? Promise.resolve({ ...CORE_KPIS, service }) : fetchFixture(path, options));
+    renderPage();
+    expect(await screen.findByText("4 callbacks · $58 cost")).toBeInTheDocument();
+    expect(screen.getByText("1 not costed")).toBeInTheDocument();
+    cleanup();
+    adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
+      ? Promise.resolve({ ...CORE_KPIS, service: { ...service, callbacksCosted: 0, callbackCost: 0 } }) : fetchFixture(path, options));
+    renderPage();
+    expect(await screen.findByText("4 callbacks")).toBeInTheDocument();
+    expect(screen.getByText("cost not recorded")).toBeInTheDocument();
+    cleanup();
+    adminFetch.mockImplementation((path, options) => path.includes("/core-kpis")
+      ? Promise.resolve({ ...CORE_KPIS, service: { ...CORE_KPIS.service, callbacks: 1 } }) : fetchFixture(path, options));
+    renderPage();
+    expect(await screen.findByText("1 callback")).toBeInTheDocument();
+  });
+
   it("renders KPI history sparklines from the history response and removes them outside MTD", async () => {
     const fetchFixture = adminFetch.getMockImplementation();
     adminFetch.mockImplementation((path, options) => path.includes("/kpi-history")
