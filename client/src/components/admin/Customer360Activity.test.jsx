@@ -7,6 +7,8 @@ import Customer360Activity from "./Customer360Activity";
 
 afterEach(cleanup);
 
+const show = (kind) => fireEvent.click(within(screen.getByRole("group", { name: "Show" })).getByRole("button", { name: kind }));
+
 function History({ timeline }) {
   const [filter, onFilter] = useState("all");
   const [search, onSearch] = useState("");
@@ -22,10 +24,10 @@ describe("Customer 360 activity", () => {
     const history = within(screen.getByRole("region", { name: "Customer activity history" }));
     expect(history.getByText("Account created")).toBeInTheDocument();
     expect(history.getByText("Message 45")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter activity" }), { target: { value: "activity" } });
+    show("Account activity");
     expect(history.getByText("Account created")).toBeInTheDocument();
     expect(history.queryByText("Message 1")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter activity" }), { target: { value: "all" } });
+    show("All");
     expect(history.getByText("Message 45")).toBeInTheDocument();
   });
 
@@ -38,13 +40,13 @@ describe("Customer 360 activity", () => {
     const history = within(screen.getByRole("region", { name: "Customer activity history" }));
     fireEvent.change(screen.getByRole("searchbox", { name: "Search activity" }), { target: { value: "GATE side" } });
     expect(history.getAllByRole("group")).toHaveLength(2);
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter activity" }), { target: { value: "sms" } });
+    show("Texts");
     expect(history.getByText("Customer message")).toBeInTheDocument();
     expect(history.queryByText("Internal note")).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search activity" }), { target: { value: "missing" } });
     expect(screen.getByText("No matching activity.")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search activity" }), { target: { value: "" } });
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter activity" }), { target: { value: "all" } });
+    show("All");
     expect(history.getByText("Application completed")).toBeInTheDocument();
   });
 

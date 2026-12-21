@@ -72,7 +72,7 @@ const eyebrow = { fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, colo
 // The white sub-boxes the standard lead card uses inside its tan card.
 function LeadBox({ label, testId, children }) {
   return (
-    <div data-testid={testId} style={{ padding: '11px 13px', background: COLORS.white, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+    <div data-testid={testId} className="lawn-glass-inner" style={{ padding: '11px 13px', background: COLORS.white, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
       <div data-gt="eyebrow" style={eyebrow}>{label}</div>
       <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{children}</div>
     </div>
@@ -221,6 +221,8 @@ function StoryWhatWeDid({ data, slots }) {
   );
 }
 
+const isBaselineLawnPhotos = (v2) => !v2.beforeAfter && !(v2.progression?.length >= 2);
+
 // ── (d) photos + findings ───────────────────────────────────────────────────
 function PhotosAndFindings({ data, slots, nowMs, printing }) {
   const v2 = data.reportV2;
@@ -229,7 +231,8 @@ function PhotosAndFindings({ data, slots, nowMs, printing }) {
   const insights = insightsWithoutRepeats(v2.insights, { banner: v2.banner, aftercare: v2.aftercare, nowMs, printing });
   return (
     <>
-      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead /> : null}
+      {hasPhotos ? <LawnPhotoStrip photos={v2.photos} photoSet={v2.photoSet} summary={v2.photoSummary} lead baselineNote={isBaselineLawnPhotos(v2)} /> : null}
+      <LawnProgressionSlider frames={v2.progression} note={v2.progressionNote} />
       {v2.photoSet?.length && v2.photoFindings?.length ? <LawnPhotoFindings findings={v2.photoFindings} /> : null}
       {v2.followUp?.scheduled && v2.followUp.reason && !lead.next ? <LawnFollowUpCard followUp={v2.followUp} showYourPart={false} /> : null}
       {insights.length ? <LawnInsightCards insights={insights} lead={lead} /> : null}
@@ -266,7 +269,6 @@ function ScoreSection({ data }) {
   return (
     <Collapsible summary={summary} className="lawn-layout-score">
       {lead.why ? <Card><p style={{ margin: 0, fontSize: 16, color: BODY, lineHeight: 1.5 }}>{lead.why}</p></Card> : null}
-      {v2.progression?.length >= 2 ? <LawnProgressionSlider frames={v2.progression} note={v2.progressionNote} /> : null}
       {v2.diagnosis?.length ? <VisualDiagnosisCards categories={v2.diagnosis} lead scoreExplanation={explanation} /> : null}
       {v2.trends ? <LawnTrends trends={v2.trends} baselineScore={snapshot.overallScore} hasNextVisit={hasNext} /> : null}
     </Collapsible>
@@ -329,18 +331,19 @@ function WaterAndMowing({ data }) {
 //   Your part, new sod
 //   what we did with each product explained, the program line, the Visit Summary (collapsed)
 //   photos and findings, recap, treatment map
-//   score (collapsed), what to expect, water this week, Ask Waves
+//   score (collapsed), cross-sell (middle ask — owner 2026-12-20 segmented front/middle/last)
+//   what to expect, water this week, Ask Waves
 //   plan, upcoming visits, the next lawn visit, re-service
-//   when to call, near you, the blog post, cross-sell, referral
+//   when to call, near you, the blog post, referral (last ask)
 export const LAYOUT_ORDER = [
   'status', 'personal',
   'yourPart', 'newSod',
   'whatWeDidStory',
   'photos', 'recap', 'treatmentMap',
-  'score',
+  'score', 'crossSell',
   'expect', 'water', 'ask',
   'plan', 'upcoming', 'nextVisit', 'reservice',
-  'whenToCall', 'nearYou', 'blog', 'crossSell', 'referral',
+  'whenToCall', 'nearYou', 'blog', 'referral',
 ];
 
 const SECTIONS = {

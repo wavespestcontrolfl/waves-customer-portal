@@ -2191,7 +2191,7 @@ async function alertUnlinkedPaidCalls({ days = 7, now = new Date(), conn = db, a
       subject: { type: 'check', id: 'google-call-bridge-unlinked-paid' },
       doneWhen: 'review_ads_calls',
       who: 'person',
-      link: '/admin/ads',
+      link: '/admin/ppc?tab=call-bridge',
     }, { dedupeKey: `google-call-bridge:unlinked-paid:${todayEt}`, fyiRow: true });
     const alerted = Boolean(res && !res.suppressed && !res.deduped);
     return { unlinkedCount, alerted };

@@ -613,7 +613,7 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
     min-height: 44px;
     max-width: 100%;
   }
-  html.admin-app:has(.admin-shell-v2) [data-modal-panel="true"] button.ui-control:not(.tech-field *) { min-height: 44px; }
+  html.admin-app:has(.admin-shell-v2) [data-modal-panel="true"] button.ui-control:not(.tech-field *) { min-height: max(44px, var(--ui-control-height, 44px)); }
   html.admin-app:has(.admin-shell-v2) :is([aria-labelledby="new-appointment-title"], [aria-labelledby="edit-appointment-title"]) select:not([multiple]) {
     height: 44px;
   }
