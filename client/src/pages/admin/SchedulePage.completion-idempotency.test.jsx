@@ -343,8 +343,7 @@ describe("review state under a backdated quiet closeout (Codex P2, PR #2897 fix 
     const src = readFileSync(new URL("./SchedulePage.jsx", import.meta.url), "utf8");
     expect(src).toMatch(/setRequestReview\(false\);\s*\n\s*setLateCloseSuppressedByFailure\(true\);/);
     expect(src).toMatch(/reviewFirstAsk && !requestReview && !reviewOptOutReason && !lateCloseSuppressedByFailure\) setRequestReview\(true\);/);
-    const toggle = src.slice(src.indexOf("const handleReviewToggle = async (checked) => {")).split("\n  };")[0];
-    expect(toggle).toMatch(/if \(reason === undefined \|\| completionPanelClosedRef\.current\) return;\s*\}\s*\/\/[^\n]*\s*setLateCloseSuppressedByFailure\(false\);/);
+    expect(src).toMatch(/const handleReviewToggle = async \(checked\) => \{[^}]*if \(reason === undefined \|\| completionPanelClosedRef\.current\) return;\s*\}\s*\/\/[^\n]*\s*setLateCloseSuppressedByFailure\(false\);/);
   });
 
   it("both submit-time preview reads are bounded by a timeout (source contract)", () => {
