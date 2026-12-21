@@ -83,7 +83,7 @@ it("keeps the photo analysis, score adjustment, and confirmation payload intact"
     }),
   );
 
-  const view = render(<LawnAssessmentPanel embedded />);
+  const view = render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByText("Test Customer"));
   const fileInput = view.container.querySelector('input[type="file"]');
   const file = new File(["photo"], "lawn.jpg", { type: "image/jpeg" });
@@ -174,7 +174,7 @@ it("score scale 2: a Condition the AI left blank is filled here and posted; an A
         throw new Error(`Unexpected request: ${options.method || "GET"} ${url}`);
       }),
     );
-    const view = render(<LawnAssessmentPanel embedded />);
+    const view = render(<LawnAssessmentPanel />);
     fireEvent.click(await screen.findByText("Test Customer"));
     fireEvent.change(view.container.querySelector('input[type="file"]'), {
       target: { files: [new File(["photo"], "lawn.jpg", { type: "image/jpeg" })] },
@@ -219,7 +219,7 @@ it("uses comfortable shared controls for turf profile editing and preserves save
     }),
   );
 
-  const view = render(<LawnAssessmentPanel embedded />);
+  const view = render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   expect(
     await screen.findByRole("heading", { name: /Turf Profile/ }),
@@ -287,7 +287,7 @@ const bermudaProfileFetch = ({ available, grass, bermuda = false }) =>
 
 it.each(["st_augustine", "zoysia"])("shows the bermuda removal switch for %s and saves it on its own", async (grass) => {
   vi.stubGlobal("fetch", bermudaProfileFetch({ available: true, grass }));
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   const box = await screen.findByLabelText(/Bermuda removal add-on/);
   expect(box.checked).toBe(false);
@@ -308,7 +308,7 @@ it.each([
   ["gate off with the switch already on", { available: false, grass: "zoysia", bermuda: true }],
 ])("hides the bermuda removal switch: %s", async (_label, options) => {
   vi.stubGlobal("fetch", bermudaProfileFetch(options));
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   await screen.findByRole("heading", { name: /Turf Profile/ });
   expect(screen.queryByLabelText(/Bermuda removal add-on/)).toBeNull();
@@ -316,7 +316,7 @@ it.each([
 
 it.each(["bermuda", "bahia"])("an already-enabled bermuda removal switch stays visible on %s so an admin can turn it off; it cannot be turned on there", async (grass) => {
   vi.stubGlobal("fetch", bermudaProfileFetch({ available: true, grass, bermuda: true }));
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   const box = await screen.findByLabelText(/Bermuda removal add-on/);
   expect(box.checked).toBe(true);
@@ -343,7 +343,7 @@ it("opens directly to customer selection on a fresh device and keeps photo tips 
     }),
   );
 
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   expect(screen.queryByText("Lawn Assessment Guide")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Got It/i })).not.toBeInTheDocument();
 
@@ -377,7 +377,7 @@ it("renders native keyboard-accessible visit buttons without nested Profile/Hist
     }),
   );
 
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   const amBtn = await screen.findByRole("button", { name: /8:00 AM\s+Test Customer/ });
   const pmBtn = screen.getByRole("button", { name: /1:00 PM\s+Test Customer/ });
   expect(amBtn.querySelector("button")).toBeNull();

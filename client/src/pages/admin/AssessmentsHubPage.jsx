@@ -103,7 +103,7 @@ export default function AssessmentsHubPage() {
             </div>
           }
         >
-          <LawnAssessmentPanel embedded onSecondaryNav={setSecondary} />
+          <LawnAssessmentPanel onSecondaryNav={setSecondary} />
         </Suspense>
       ) : (
         <PhotoAssessmentsPage embedded onSecondaryNav={setSecondary} />
