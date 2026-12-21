@@ -9737,7 +9737,7 @@ function EstimateToolViewV2({
                     </fieldset>
                   )}
                   <p className="text-14 text-zinc-600 mb-4">Service cadence, per-application amounts and payment choices appear in the saved customer preview.</p>
-                  <div>
+                  <OfficeOnly hide={isWalkupScope}><div>
                     <details className="border-hairline border-zinc-300 rounded-sm bg-white mb-2">
                       <summary className="cursor-pointer px-4 py-3 text-14 font-medium text-zinc-900 list-none border-b-hairline border-zinc-200">
                         Estimator engine details
@@ -10920,7 +10920,7 @@ function EstimateToolViewV2({
                     )}
                       </div>
                     </details>
-                  </div>{" "}
+                  </div></OfficeOnly>{" "}
                 </Card>{" "}
               </EstimateErrorBoundary>
             )}

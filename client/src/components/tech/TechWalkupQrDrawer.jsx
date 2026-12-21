@@ -82,7 +82,7 @@ function QrDrawerCard({ qrSrc, hasValidTechId, firstName, canHandPhone, copied, 
       aria-label="Walk-up Quote QR"
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className="tf-drawer rounded-[14px] bg-[var(--surface-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
+      <div className="tf-drawer mb-[84px] md:mb-0 rounded-[14px] bg-[var(--surface-primary)] border border-[var(--border-subtle)] text-[var(--text-primary)]">
         <div className="tf-drawer-head border-b border-[var(--border-subtle)]">
           <strong className="text-16 font-semibold text-[var(--text-primary)]">Walk-up Quote QR</strong>
           <Button type="button" variant="ghost" className="min-h-[44px]" onClick={onClose}>
