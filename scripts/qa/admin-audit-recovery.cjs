@@ -143,17 +143,11 @@ async function main() {
         await capture(`schedule-${label.toLowerCase().replaceAll(' ', '-')}`);
       }
       await page.goto(`${server.baseUrl}/qa-services`);
-      if (width < 768) await page.getByRole('button', { name: /Services/ }).click();
       await page.getByText('Fixture Pest Service', { exact: true }).first().click();
-      const nameField = width < 768 ? page.getByLabel('Name', { exact: true }) : page.getByRole('textbox', { name: 'Name', exact: true });
-      await nameField.fill('Fixture renamed service');
+      await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture renamed service');
       await capture('service-editor');
-      if (width < 768) {
-        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-        await page.goto(`${server.baseUrl}/qa-services`);
-        await page.getByRole('button', { name: /Categories/ }).click();
-        await capture('service-categories');
-      } else {
+      page.once('dialog', dialog => dialog.accept());
+      if (width >= 768) {
         await page.goto(`${server.baseUrl}/qa-services?tab=discounts`);
         await page.getByRole('button', { name: '+ New Discount', exact: true }).click();
         await capture('discount-editor');
