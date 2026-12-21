@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { BadgeCheck, Camera, ClipboardList, FileText, Gauge, ShieldCheck } from "lucide-react";
+import { ShieldCheck } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
@@ -515,12 +515,12 @@ function LicensesTab({ token }) {
 }
 
 const COMPLIANCE_TABS = [
-  { key: "dashboard", label: "Dashboard", Icon: Gauge },
-  { key: "log", label: "Applications", Icon: ClipboardList },
-  { key: "limits", label: "Limits", Icon: ShieldCheck },
-  { key: "licenses", label: "Licenses", Icon: FileText },
-  { key: "credentials", label: "Credentials", Icon: BadgeCheck, adminOnly: true },
-  { key: "field-ai", label: "Field AI", Icon: Camera, adminOnly: true },
+  { key: "dashboard", label: "Dashboard" },
+  { key: "log", label: "Applications" },
+  { key: "limits", label: "Limits" },
+  { key: "licenses", label: "Licenses" },
+  { key: "credentials", label: "Credentials", adminOnly: true },
+  { key: "field-ai", label: "Field AI", adminOnly: true },
 ];
 
 export default function CompliancePage() {

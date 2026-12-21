@@ -114,15 +114,15 @@ export const ADMIN_NAV_ITEMS = {
     id: "services",
     path: "/admin/service-library",
     label: "Services",
-    keywords: ["operations", "catalog", "treatments"],
+    keywords: ["operations", "catalog", "treatments", "discounts", "mixing", "mix safety", "truck cards"],
     icon: BookOpen,
     adminOnly: true,
   },
   jobs: {
     id: "jobs",
-    keywords: ["service reports", "operations"],
+    keywords: ["forms", "state forms", "wdo", "pre-treat", "certificates", "reports", "service reports", "fdacs", "operations"],
     path: "/admin/projects",
-    label: "Reports",
+    label: "Forms",
     icon: FileText,
   },
   contracts: {

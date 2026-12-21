@@ -35,6 +35,7 @@ import {
   DialogBody,
   DialogFooter,
   Input,
+  SearchInput,
   Select,
   Textarea,
   Tabs,
@@ -42,6 +43,9 @@ import {
   Tab,
 } from "../../components/ui";
 import { adminFetch } from "../../lib/adminFetch";
+import { formatPhone } from "../../lib/formatPhone";
+import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
+import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 
@@ -154,9 +158,63 @@ function FunnelTiles({ funnel }) {
   );
 }
 
+const customerName = (c) => [c.firstName, c.lastName].filter(Boolean).join(" ") || c.companyName || "Customer";
+const customerDetail = (c) => [formatPhone(c.phone) || c.email, c.address || c.city].filter(Boolean).join(" · ");
+const LABEL = "block text-[14px] font-medium text-zinc-500 mb-1";
+
+// Who the assessment is for. Picking an existing customer ties the assessment
+// to their record from the start, and the server uses the customer's own
+// contact details. Otherwise the contact is typed in for a prospect.
+function AssessmentContact({ customer, onCustomer, contact, onContact }) {
+  const [query, setQuery] = useState("");
+  const { results, failed } = useCustomerSuggestions(query, !customer);
+  const field = (key) => ({ value: contact[key], onChange: (e) => onContact((c) => ({ ...c, [key]: e.target.value })) });
+
+  if (customer) {
+    return (
+      <div>
+        <label className={LABEL}>Customer</label>
+        <div className="flex items-center justify-between gap-2 rounded-[14px] border border-hairline border-zinc-200 px-3 py-2">
+          <div className="min-w-0 text-[14px]">
+            <div className="text-zinc-900 break-words">{customerName(customer)}</div>
+            <div className="text-zinc-500 break-words">{customerDetail(customer)}</div>
+          </div>
+          <Button variant="ghost" size="sm" className="shrink-0" onClick={() => onCustomer(null)}>Change</Button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <>
+      <div>
+        <label className={LABEL}>Existing customer</label>
+        <SearchInput aria-label="Search customers by name, phone, email…" value={query} onChange={(e) => setQuery(e.target.value)} />
+        {failed ? <div role="status" className="mt-1 text-[14px] text-zinc-500">Couldn&rsquo;t search customers. Try again.</div> : null}
+        {results.length ? (
+          <div className="mt-2 border border-hairline border-zinc-200 rounded-[14px] overflow-hidden divide-y divide-zinc-100">
+            {renderWithDidYouMean(results, (r) => (
+              <button key={r.id} type="button" onClick={() => onCustomer(r)} className="w-full min-h-[44px] text-left px-3 py-2.5 text-[14px] text-zinc-900 hover:bg-zinc-50">
+                {customerName(r)}
+                <span className="text-zinc-500"> {customerDetail(r)}</span>
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <Input placeholder="First name" {...field("first_name")} />
+        <Input placeholder="Last name" {...field("last_name")} />
+        <Input placeholder="Email" type="email" {...field("email")} />
+        <Input placeholder="Phone" type="tel" {...field("phone")} />
+      </div>
+    </>
+  );
+}
+
 function NewAssessmentDialog({ open, onClose, onCreated }) {
   const [type, setType] = useState("lawn");
   const [files, setFiles] = useState([]);
+  const [customer, setCustomer] = useState(null);
   const [contact, setContact] = useState({ first_name: "", last_name: "", email: "", phone: "" });
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -166,6 +224,7 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
     if (open) {
       setType("lawn");
       setFiles([]);
+      setCustomer(null);
       setContact({ first_name: "", last_name: "", email: "", phone: "" });
       setNote("");
       setError("");
@@ -182,7 +241,8 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
       const photos = await Promise.all(files.slice(0, 5).map(fileToResizedBase64));
       const r = await adminFetch(`/admin/photo-assessments/${type}`, {
         method: "POST",
-        body: { photos, note: note.trim() || undefined, contact },
+        // A picked customer goes by id: the server reads their contact details itself.
+        body: { photos, note: note.trim() || undefined, ...(customer ? { customer_id: customer.id } : { contact }) },
       });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.error || `Create failed (${r.status})`);
@@ -222,12 +282,7 @@ function NewAssessmentDialog({ open, onClose, onCreated }) {
           />
           {files.length ? <div className="mt-1 text-[14px] text-zinc-500">{files.length} photo{files.length > 1 ? "s" : ""} selected</div> : null}
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-          <Input placeholder="First name" value={contact.first_name} onChange={(e) => setContact((c) => ({ ...c, first_name: e.target.value }))} />
-          <Input placeholder="Last name" value={contact.last_name} onChange={(e) => setContact((c) => ({ ...c, last_name: e.target.value }))} />
-          <Input placeholder="Email" type="email" value={contact.email} onChange={(e) => setContact((c) => ({ ...c, email: e.target.value }))} />
-          <Input placeholder="Phone" type="tel" value={contact.phone} onChange={(e) => setContact((c) => ({ ...c, phone: e.target.value }))} />
-        </div>
+        <AssessmentContact customer={customer} onCustomer={setCustomer} contact={contact} onContact={setContact} />
         <div>
           <label className="block text-[14px] font-medium text-zinc-500 mb-1">What are they seeing? (optional)</label>
           <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} />

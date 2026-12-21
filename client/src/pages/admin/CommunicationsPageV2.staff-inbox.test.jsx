@@ -175,7 +175,7 @@ it("loads messages immediately but waits for typing to stop before searching", a
   expect(screen.getByText("Alice Lane")).toBeInTheDocument();
   const requests = () => fetch.mock.calls.filter(([url]) => String(url).includes("/log?")).length;
   const count = requests();
-  fireEvent.change(screen.getByPlaceholderText(/Search all SMS/), { target: { value: "Alice" } });
+  fireEvent.change(screen.getByLabelText("Search texts by name, phone, or message"), { target: { value: "Alice" } });
   await tick(299);
   expect(requests()).toBe(count);
   await tick(1);

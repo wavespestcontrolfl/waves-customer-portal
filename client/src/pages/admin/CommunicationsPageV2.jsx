@@ -169,6 +169,7 @@ import {
   Textarea,
   Select,
   cn,
+  SearchInput,
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -1555,8 +1556,7 @@ function inboxLayout({ outlet, customer, smsView, threads, search, ...options })
   return {
     toolbar: { phone, filters, search },
     search: !phone && <div className="mb-3">
-      <input {...search} type="text" placeholder="Search all SMS by name, phone, or message text…"
-        className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-13 text-zinc-900 min-h-[44px] md:min-h-0 focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900" />
+      <SearchInput {...search} aria-label="Search texts by name, phone, or message" />
     </div>,
     listClass: phone ? "phone-inbox-list" : "p-5",
     filters: phone ? !threads.length && sections[0] : <ConversationFilters {...filters} />,
@@ -2797,8 +2797,7 @@ export function SmsTab({
         if (sent.recruiting) applicantContext = replyContext;
         else partnerHeadsUp.recordAcceptedSend(msgBody, sent);
       }
-      // the text the translation card answered has now been answered
-      setTranslationAssist(null);
+      smsDict.markSubmitted(msgBody.trim()); setTranslationAssist(null);
       notifyUnreadChanged();
       const { cleared, persisted } = clearDraft(draftRevision);
       if (cleared && persisted) resetComposer(applicantContext);
@@ -2824,7 +2823,7 @@ export function SmsTab({
     approvalDraftRequestRef.current += 1;
     const { cleared, persisted } = clearDraft(draftRevision);
     if (!cleared) return;
-    for (const attachment of attachments) {
+    smsDict.markDiscarded(msgBody); for (const attachment of attachments) {
       if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
     }
     const url = new URL(window.location.href);
@@ -2840,7 +2839,7 @@ export function SmsTab({
   };
 
   const discardAgentDraft = () => {
-    setMsgBody("");
+    smsDict.markDiscarded(); setMsgBody("");
     setSelectedAgentDraft(null);
     setSendResult({ ok: true, text: "Agent draft discarded." });
   };
@@ -4073,7 +4072,7 @@ export function SmsTab({
         <Field label="To">
         <Input
           type="text"
-          placeholder="Search by name or enter phone number…"
+          aria-label="Search by name or enter phone number"
           disabled={sending || uploading || hearing}
           value={toSearch || toNumber}
           onChange={async (e) => {
@@ -4769,7 +4768,7 @@ export function SmsTab({
                           {!t.waitLabel && <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
                         <InboxRowActions thread={t} displayName={displayName} booking={booking}>
-                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} />
+                          <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} onLiked={handleLiked} onLikeError={setListReadError} />
                         </InboxRowActions>
                       </div>
                       <div className="w-2 flex-shrink-0 flex justify-center">

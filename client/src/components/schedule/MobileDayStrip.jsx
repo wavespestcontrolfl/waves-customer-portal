@@ -205,7 +205,7 @@ export default function MobileDayStrip({ date, onSelect, compact }) {
   return (
     <div className={compact ? undefined : 'mb-4'}>
       <div
-        className={cn('px-1 pb-1.5 text-14 uppercase tracking-label font-medium text-zinc-900 u-nums',
+        className={cn('px-1 pb-1.5 text-14 font-medium text-[color:var(--waves-navy)] u-nums',
           compact && visibleMonth === monthLabel(date) && 'sr-only')} aria-live="polite"
       >
         {visibleMonth}
@@ -231,38 +231,33 @@ export default function MobileDayStrip({ date, onSelect, compact }) {
               data-iso={iso}
               onClick={() => onSelect(iso)}
               className={cn(
-                'relative snap-start flex-shrink-0 w-[46px] h-14 rounded-sm border-hairline u-focus-ring transition-colors flex flex-col items-center justify-center gap-0.5',
-                selected
-                  ? 'bg-zinc-900 text-white border-zinc-900'
-                  : 'bg-white text-zinc-900 border-zinc-300 hover:bg-zinc-50',
+                'relative snap-start flex-shrink-0 w-[46px] h-14 rounded-[9px] u-focus-ring transition-colors flex flex-col items-center justify-center gap-0.5',
+                selected ? 'waves-pill-selected' : 'waves-seg-btn',
                 // 16px month gap: the 14px sideways month label fits
                 // between the two days without touching either border.
                 firstOfMonth &&
                   !selected &&
-                  'ml-4 border-l-[1.5px] border-l-zinc-500',
+                  'ml-4 border-l-[1.5px] border-l-[var(--border-strong)]',
                 firstOfMonth && selected && 'ml-4',
               )}
             >
               {firstOfMonth && (
                 <span
                   aria-hidden="true"
-                  className="absolute -left-4 top-1/2 -translate-y-1/2 rotate-180 [writing-mode:vertical-rl] text-14 uppercase tracking-label font-medium text-zinc-400 leading-none"
+                  className="absolute -left-4 top-1/2 -translate-y-1/2 rotate-180 [writing-mode:vertical-rl] text-14 font-medium text-[color:var(--text-secondary)] leading-none"
                 >
                   {monthShort}
                 </span>
               )}
               <span
-                className={cn(
-                  'text-14 uppercase tracking-label font-medium leading-none',
-                  selected ? 'text-white' : 'text-zinc-400',
-                )}
+                className="text-14 font-medium leading-none"
               >
                 {weekday}
               </span>
               <span
                 className={cn(
                   'u-nums text-16 font-medium leading-none',
-                  !selected && weekend && 'text-zinc-600',
+                  !selected && !weekend && 'text-[color:var(--text-primary)]',
                 )}
               >
                 {dayNum}
@@ -270,10 +265,7 @@ export default function MobileDayStrip({ date, onSelect, compact }) {
               {iso === today && (
                 <span
                   aria-hidden="true"
-                  className={cn(
-                    'absolute bottom-1.5 w-1 h-1 rounded-full',
-                    selected ? 'bg-white' : 'bg-zinc-900',
-                  )}
+                  className="absolute bottom-1.5 w-1 h-1 rounded-full bg-current"
                 />
               )}
             </button>

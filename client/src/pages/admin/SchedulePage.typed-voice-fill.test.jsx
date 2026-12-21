@@ -309,7 +309,7 @@ describe('the termite treatment record (step 5)', () => {
     await waitFor(() => expect(document.querySelector('textarea')).toBeTruthy(), { timeout: 10000 });
   }
   async function pick(product) {
-    fireEvent.change(screen.getByPlaceholderText('Search products...'), { target: { value: product.name } });
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: product.name } });
     fireEvent.click(await screen.findByText(product.name));
   }
   const gallonsInput = () => document.querySelector('input[placeholder="Gal"]');

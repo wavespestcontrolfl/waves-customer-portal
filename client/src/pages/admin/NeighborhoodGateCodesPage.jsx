@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -580,7 +582,15 @@ function GateCodesTabBody({ tab, found, unplacedProps, onRetry, onMore, onSave, 
   return children;
 }
 
+function undoMergeMessage(name, r) {
+  const kept = (r?.homesKept || 0) + (r?.entriesKept || 0);
+  return kept
+    ? `Undid the merge of ${name}. ${plural(kept, "item", "items")} changed since ${kept === 1 ? "stays" : "stay"} here.`
+    : `Undid the merge of ${name}`;
+}
+
 export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
+  const { ask, dialog } = useAdminDialogs();
   // A link (a conflict bell, a customer's neighborhood) can open one neighborhood.
   const [searchParams, setSearchParams] = useSearchParams();
   const { onlyNeighborhood, requestedView } = readGateCodeParams(searchParams);
@@ -765,8 +775,8 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
     }
   };
 
-  const onAction = (entry, action) => {
-    if (action === "retire" && !window.confirm("Retire this gate entry? It stops showing to staff; it is kept for history.")) return;
+  const onAction = async (entry, action) => {
+    if (action === "retire" && !(await ask("Retire this gate entry? It stops showing to staff; it is kept for history.", { confirmLabel: "Retire entry" }))) return;
     mutate({
       key: `${entry.id}:${action}`,
       path: `/admin/neighborhood-access/entries/${entry.id}`,
@@ -809,19 +819,14 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
     successText: `Merged ${neighborhood.name} into ${target.name}`,
     onError: setFormError,
   });
-  const onUndoMerge = (merge) => {
-    if (!window.confirm(`Undo the merge of ${merge.name}? Its homes and gate entries go back to it.`)) return;
+  const onUndoMerge = async (merge) => {
+    if (!(await ask(`Undo the merge of ${merge.name}? Its homes and gate entries go back to it.`, { confirmLabel: "Undo changes" }))) return;
     mutate({
       key: `${merge.mergeId}:undo`,
       path: `/admin/neighborhood-access/merges/${merge.mergeId}/undo`,
       method: "POST",
       body: {},
-      successText: (r) => {
-        const kept = (r?.homesKept || 0) + (r?.entriesKept || 0);
-        return kept
-          ? `Undid the merge of ${merge.name}. ${plural(kept, "item", "items")} changed since ${kept === 1 ? "stays" : "stay"} here.`
-          : `Undid the merge of ${merge.name}`;
-      },
+      successText: (r) => undoMergeMessage(merge.name, r),
     });
   };
   const onDismissSuggestion = (s) => mutate({
@@ -834,8 +839,11 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
   });
   // The office pick on the county's community (the Customer 360 picker's own
   // route): it finds that community under any spelling, or adds it.
-  const linkHome = (h, name, body) => {
-    if (!window.confirm(`Link ${h.address || "this home"} to ${name}? That neighborhood's gate codes will show at this home.`)) return;
+  const linkHome = async (h, name, body) => {
+    if (!(await ask(
+      `Link ${h.address || "this home"} to ${name}? That neighborhood's gate codes will show at this home.`,
+      { confirmLabel: "Link home" },
+    ))) return;
     mutate({
       key: `${h.propertyId}:link`,
       path: `/admin/neighborhood-access/properties/${h.propertyId}/neighborhood`,
@@ -852,6 +860,7 @@ export default function NeighborhoodGateCodesPage({ renderHubHeader }) {
 
   return (
     <>
+      {dialog}
       {/* A Schedule tab: its views are the second row of the Schedule header. */}
       {renderHubHeader({
         secondarySections: sections,

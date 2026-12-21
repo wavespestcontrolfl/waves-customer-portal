@@ -1,20 +1,17 @@
+// admin-ui-standard: v1
 import React from "react";
-import { Link } from "react-router-dom";
-import { ArrowRight } from "lucide-react";
 import { Badge, Card, cn } from "../../../components/ui";
-import { CONTINUITY } from "./LaneModelCard";
-import LaneSparkline from "./LaneSparkline";
-import { Metric, MetricDash, ms, nf, pct, shortWhen } from "./Metric";
+import { ms, nf, pct, usd } from "./Metric";
 
-// One AI lane on the Control center: what it is, whether it needs a look,
-// and its numbers for the window. Every number is the server's; a metric
-// with nothing behind it renders a dash with the reason. The only red on
-// the card is the attention stripe + badge, and only when the server says
-// the lane needs attention.
+// One AI lane on the Control center, as a compact tappable card: its name,
+// whether it needs a look, and three numbers for the window. Everything else
+// (the full metrics, the model and the actions) opens in LaneDetailSheet.
+// Every number is the server's. The only red on the card is the attention
+// stripe, badge and reason, and only when the server says so.
 
-const STATUS = {
+export const STATUS = {
   attention: { label: "Needs attention", tone: "alert" },
-  active: { label: "Active", tone: "strong" },
+  active: { label: "Active", tone: "accent" },
   idle: { label: "Idle", tone: "neutral" },
 };
 
@@ -27,11 +24,6 @@ const UNRECORDABLE = {
   search: "search probe — no per-call row",
   direct_sdk: "calls the SDK directly — not in the ledger yet",
   no_call_site: "no call site",
-};
-
-const NOT_YET = {
-  cost: "arrives with cost tracking",
-  verification: "arrives with verification",
 };
 
 // No single total: providers disagree on what input / output contain
@@ -49,17 +41,16 @@ function tokensLine(tokens) {
 
 // Estimated spend (GATE_LLM_COST_TRACKING): the ledger's tokens times the
 // weekly-pulled list prices. Calls on a model with no price, or with no
-// usage recorded, are counted, never guessed.
+// usage recorded, are counted, never guessed. No cell at all while cost
+// tracking is off.
 function costCell(lane, basis) {
+  if (!basis?.cost) return null;
   if (lane.estCostUsd == null) {
-    if (!basis?.cost) return { label: "Cost", reason: NOT_YET.cost };
     if (lane.ledger === "unrecordable") return { label: "Cost", reason: "not in the ledger" };
     return { label: "Cost", reason: basis.cost.priced ? "no cost recorded" : "waiting for the first price pull" };
   }
-  const usd = lane.estCostUsd;
-  const value = usd > 0 && usd < 0.01 ? "< $0.01" : `$${usd.toFixed(2)}`;
   const sub = lane.unpricedCalls > 0 ? `est. · ${nf.format(lane.unpricedCalls)} unpriced` : "estimate";
-  return { label: "Cost", value, sub };
+  return { label: "Cost", value: usd(lane.estCostUsd), sub };
 }
 
 function deltaLine(delta) {
@@ -67,9 +58,8 @@ function deltaLine(delta) {
   return `${delta.calls > 0 ? "+" : ""}${nf.format(delta.calls)} vs prior`;
 }
 
-// The 3×2 grid, as data: { label, value, sub } renders a Metric, { label,
-// reason } a MetricDash. Order is the spec's: Calls, Cost, Duration,
-// Errors, Corrections, Verified.
+// The detail sheet's metrics, as data: { label, value, sub } renders a
+// Metric, { label, reason } a MetricDash.
 export function metricCells(lane, basis) {
   const unrecordable = lane.ledger === "unrecordable";
   const noCalls = !unrecordable && lane.calls === 0;
@@ -80,65 +70,54 @@ export function metricCells(lane, basis) {
     unrecordable
       ? { label: "Calls", reason: UNRECORDABLE[lane.unrecordableReason] || "no per-call row" }
       : { label: "Calls", value: nf.format(lane.calls), sub: deltaLine(lane.deltaVsPrior) || tokensLine(lane.tokens) },
-    costCell(lane, basis),
     lane.p50LatencyMs == null ? { label: "Duration", reason: notRecorded } : { label: "Duration", value: ms(lane.p50LatencyMs), sub: `p95 ${ms(lane.p95LatencyMs)}` },
     lane.okRate == null
       ? { label: "Errors", reason: noCalls || unrecordable ? notRecorded : "no outcome recorded" }
       : { label: "Errors", value: pct(1 - lane.okRate), sub: fallback },
-    { label: "Corrections", reason: NOT_YET.verification },
-    { label: "Verified", reason: NOT_YET.verification },
-  ];
+    costCell(lane, basis),
+  ].filter(Boolean);
 }
 
-export default function LaneCard({ lane, basis, runsHref }) {
+function Stat({ label, value }) {
+  return (
+    <span className="block min-w-0">
+      <span className="block truncate text-16 font-semibold leading-tight text-zinc-900 u-nums">{value ?? "—"}</span>
+      <span className="block text-14 text-ink-secondary">{label}</span>
+    </span>
+  );
+}
+
+export default function LaneCard({ lane, onOpen }) {
   const status = STATUS[lane.status] || STATUS.idle;
   const attention = lane.status === "attention";
-  const cont = CONTINUITY[lane.continuity] || CONTINUITY.unchecked;
-  const cells = metricCells(lane, basis);
+  const recorded = lane.ledger !== "unrecordable";
 
   return (
-    <Card className={cn("relative flex flex-col", attention && "border-l-[3px] border-l-alert-fg")} data-lane={lane.id} data-status={lane.status}>
-      <div className="flex flex-col gap-3 p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h4 className="m-0 text-14 font-medium text-zinc-900 truncate">{lane.name}</h4>
-              <Badge tone={status.tone} dot>
-                {status.label}
-              </Badge>
-            </div>
-            {lane.describe ? <p className="m-0 mt-0.5 text-13 text-ink-secondary">{lane.describe}</p> : null}
-          </div>
-          {runsHref ? (
-            <Link to={runsHref} className="inline-flex shrink-0 items-center gap-1 text-13 text-ink-secondary no-underline hover:text-zinc-900 u-focus-ring rounded-sm">
-              Runs <ArrowRight size={13} strokeWidth={2} aria-hidden />
-            </Link>
-          ) : null}
-        </div>
-
+    <Card className={cn("overflow-hidden", attention && "border-l-[3px] border-l-alert-fg")} data-lane={lane.id} data-status={lane.status}>
+      <button
+        type="button"
+        // WebKit does not always focus a clicked button; the sheet restores focus to whatever was active when it opened.
+        onClick={(event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onOpen(lane.id);
+        }}
+        className="flex w-full cursor-pointer flex-col gap-3 border-0 bg-transparent p-4 text-left u-focus-ring">
+        <span className="flex w-full items-start justify-between gap-2">
+          <span className="min-w-0 break-words text-16 font-semibold text-zinc-900">{lane.name}</span>
+          <Badge tone={status.tone} dot className="shrink-0 whitespace-nowrap">
+            {status.label}
+          </Badge>
+        </span>
         {attention && lane.attentionReasons?.length > 0 ? (
-          <ul className="m-0 list-none p-0 text-13 text-alert-fg" aria-label="Attention reasons">
-            {lane.attentionReasons.map((r, i) => (
-              <li key={`${r.kind}-${i}`}>{r.detail}</li>
-            ))}
-          </ul>
+          <span className="block text-14 text-alert-fg">{lane.attentionReasons.map((r) => r.detail).join(" · ")}</span>
         ) : null}
-
-        <div className="grid grid-cols-3 gap-x-3 gap-y-3">
-          {cells.map((c) => (c.reason ? <MetricDash key={c.label} label={c.label} reason={c.reason} /> : <Metric key={c.label} label={c.label} value={c.value} sub={c.sub} />))}
-        </div>
-
-        <div className="flex items-end justify-between gap-3">
-          <LaneSparkline spark={lane.spark} />
-          <div className="text-12 text-ink-tertiary whitespace-nowrap">{lane.lastActiveAt ? `Last active ${shortWhen(lane.lastActiveAt)}` : "No activity in this window"}</div>
-        </div>
-      </div>
-      <div className="border-t border-hairline border-zinc-200 px-4 py-2 text-12 text-ink-secondary truncate">
-        Runs on <span className="text-zinc-900">{lane.modelNow || "—"}</span>
-        {" · "}Backup <span className="text-zinc-900">{lane.backup || "none"}</span>
-        {" · "}
-        <span title={cont.help}>{cont.label}</span>
-      </div>
+        <span className="grid w-full grid-cols-3 gap-3">
+          <Stat label="Calls" value={recorded ? nf.format(lane.calls) : null} />
+          <Stat label="Speed" value={ms(lane.p50LatencyMs)} />
+          <Stat label="Errors" value={lane.okRate == null ? null : pct(1 - lane.okRate)} />
+        </span>
+        <span className="block w-full truncate text-14 text-ink-secondary">{lane.modelNow || "No model recorded"}</span>
+      </button>
     </Card>
   );
 }

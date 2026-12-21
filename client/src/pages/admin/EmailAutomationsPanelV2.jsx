@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/pages/admin/EmailAutomationsPanelV2.jsx
 // Automations v2 — in-house SendGrid-backed automation sequences.
 // Endpoints:
@@ -29,6 +30,7 @@
 //   from a JSON payload. Watch for any unescaped HTML rendering on
 //   the preview side that could XSS the operator from a malformed
 //   template body.
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { SearchInput } from "../../components/ui/SearchInput";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -815,14 +817,8 @@ function EditorSteps({ steps, templateKey, onChanged }) {
 
 // ── Step editor ───────────────────────────────────────────────────────
 
-function StepEditor({
-  step,
-  stepIndex,
-  totalSteps,
-  templateKey,
-  onSaved,
-  onDeleted,
-}) {
+function StepEditor({ step, stepIndex, totalSteps, templateKey, onSaved, onDeleted }) {
+  const { ask, dialog } = useAdminDialogs(step.id);
   const [delayHours, setDelayHours] = useState(step.delay_hours || 0);
   const [subject, setSubject] = useState(step.subject || "");
   const [previewText, setPreviewText] = useState(step.preview_text || "");
@@ -845,7 +841,7 @@ function StepEditor({
     } catch {
       // Clipboard API may be unavailable (insecure context, etc.) — fall back
       // to a simple prompt so operator can copy manually.
-      window.prompt("Copy this link:", url);
+      await ask("Copy the preview link manually.", { confirmLabel: "Done", input: "Preview link", value: url, cancelLabel: null });
     }
   };
 
@@ -874,7 +870,7 @@ function StepEditor({
   };
 
   const remove = async () => {
-    if (!confirm("Delete this step?")) return;
+    if (!(await ask("Delete this step?", { confirmLabel: "Delete step" }))) return;
     try {
       await adminFetch(`/admin/automations/steps/${step.id}`, {
         method: "DELETE",
@@ -908,6 +904,7 @@ function StepEditor({
 
   return (
     <Card className="p-4">
+      {dialog}
       {" "}
       <div className="flex items-center justify-between mb-3">
         {" "}

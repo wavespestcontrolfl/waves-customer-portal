@@ -81,13 +81,13 @@ describe("PricingLogicPanel load errors", () => {
     expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
   });
 
-  it("shows a lawn brackets failure instead of the migration text", async () => {
+  it("shows a lawn prices failure instead of the migration text", async () => {
     stubStorage();
     stubFetch({ "/api/admin/pricing-config/lawn-brackets": response({ error: "Synthetic lawn failure" }, 500) });
 
     renderPanel("lawn");
-    expect(await screen.findByText("Could not load lawn brackets: Synthetic lawn failure")).toBeInTheDocument();
-    expect(screen.queryByText("No bracket data found. Run the pricing_config migration first.")).not.toBeInTheDocument();
+    expect(await screen.findByText("Could not load lawn prices: Synthetic lawn failure")).toBeInTheDocument();
+    expect(screen.queryByText("No lawn prices found.")).not.toBeInTheDocument();
   });
 
   it("shows a discount rules failure instead of the migration text", async () => {
@@ -109,7 +109,7 @@ describe("PricingLogicPanel load errors", () => {
     renderPanel("pest");
     expect(await screen.findByText("No prices saved for this service.")).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "70" } });
-    expect(screen.getByText("Could not load lawn brackets: Synthetic lawn failure")).toBeInTheDocument();
+    expect(screen.getByText("Could not load lawn prices: Synthetic lawn failure")).toBeInTheDocument();
     expect(screen.queryByText("No prices match.")).not.toBeInTheDocument();
   });
 

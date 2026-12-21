@@ -93,6 +93,7 @@ describe('AdsHealthCard', () => {
     expect(screen.queryByText(/partly refused/)).not.toBeInTheDocument();
     expect(screen.getByText(/Google accepted 25 in the last 7 upload days/)).toBeInTheDocument();
     expect(screen.getByText('Change number 1')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /Show all/ })).not.toBeInTheDocument();
   });
 

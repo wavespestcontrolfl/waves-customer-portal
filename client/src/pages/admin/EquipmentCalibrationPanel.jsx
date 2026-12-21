@@ -16,7 +16,9 @@ function adminFetch(path, options = {}) {
     ...options
   }).then(async r => {
     const body = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(body.error || `HTTP ${r.status}`);
+    // A refused entry names the number that is wrong in `details`: show it.
+    const details = Array.isArray(body.details) ? body.details.join("; ") : "";
+    if (!r.ok) throw new Error([body.error || `HTTP ${r.status}`, details].filter(Boolean).join(": "));
     return body;
   });
 }

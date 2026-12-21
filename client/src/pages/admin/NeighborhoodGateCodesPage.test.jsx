@@ -45,7 +45,6 @@ function renderPage(url = "/") {
 
 beforeEach(() => {
   rawAdminFetch.mockReset();
-  vi.spyOn(window, "confirm").mockReturnValue(true);
 });
 afterEach(() => {
   cleanup();
@@ -584,7 +583,8 @@ it("Undo merge asks first, posts the undo and says what stayed", async () => {
   renderPage();
   expect(await screen.findByText("Synthetic Oaks Lwr")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Undo merge" }));
-  expect(window.confirm).toHaveBeenCalledWith("Undo the merge of Synthetic Oaks Lwr? Its homes and gate entries go back to it.");
+  expect(screen.getByRole("dialog", { name: "Confirmation" })).toHaveTextContent("Undo the merge of Synthetic Oaks Lwr? Its homes and gate entries go back to it.");
+  fireEvent.click(screen.getByRole("button", { name: "Undo changes" }));
   expect(await screen.findByText("Undid the merge of Synthetic Oaks Lwr. 1 item changed since stays here.")).toBeInTheDocument();
   const post = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "POST");
   expect(post[0]).toBe("/admin/neighborhood-access/merges/m1/undo");
@@ -660,9 +660,8 @@ it("Homes not placed lists each home with why; Link asks first, then links it to
   expect(screen.getByRole("link", { name: "Other Owner" })).toHaveAttribute("href", "/admin/customers?customerId=c2");
   expect(screen.getAllByRole("button", { name: /^Link to / })).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Link to Heron Pointe at Sample Place" }));
-  expect(window.confirm).toHaveBeenCalledWith(
-    "Link 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place? That neighborhood's gate codes will show at this home.",
-  );
+  expect(screen.getByRole("dialog", { name: "Confirmation" })).toHaveTextContent("Link 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place? That neighborhood's gate codes will show at this home.");
+  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
   expect(await screen.findByText("Linked 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place")).toBeInTheDocument();
   const put = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "PUT");
   expect(put[0]).toBe("/admin/neighborhood-access/properties/p1/neighborhood");
@@ -683,9 +682,8 @@ it("Homes not placed lets staff manually pick a neighborhood for any uncertain h
   fireEvent.click(screen.getAllByRole("button", { name: "Pick neighborhood" })[1]);
   fireEvent.change(screen.getByLabelText("Search neighborhoods"), { target: { value: "oaks" } });
   fireEvent.click(await screen.findByRole("button", { name: "Synthetic Oaks Estates · Manatee · 5 properties" }));
-  expect(window.confirm).toHaveBeenCalledWith(
-    "Link 200 Synthetic Way, Lakewood Ranch to Synthetic Oaks Estates? That neighborhood's gate codes will show at this home.",
-  );
+  expect(screen.getByRole("dialog", { name: "Confirmation" })).toHaveTextContent("Link 200 Synthetic Way, Lakewood Ranch to Synthetic Oaks Estates? That neighborhood's gate codes will show at this home.");
+  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
   expect(await screen.findByText("Linked 200 Synthetic Way, Lakewood Ranch to Synthetic Oaks Estates")).toBeInTheDocument();
   const put = rawAdminFetch.mock.calls.find(([, o]) => o?.method === "PUT");
   expect(put[0]).toBe("/admin/neighborhood-access/properties/p2/neighborhood");
@@ -874,11 +872,13 @@ it("a refused home link shows the server's message in that home's row, and a ret
   fireEvent.click(await screen.findByRole("button", { name: "Homes not placed (2)" }));
   const link = await screen.findByRole("button", { name: "Link to Heron Pointe at Sample Place" });
   fireEvent.click(link);
+  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
   // Beside the button that failed, once: not under the directory filters.
   expect(await within(rowOf(link)).findByRole("alert")).toHaveTextContent("That neighborhood is switched off");
   expect(screen.getAllByText("That neighborhood is switched off")).toHaveLength(1);
   refuse = false;
   fireEvent.click(link);
+  fireEvent.click(screen.getByRole("button", { name: "Link home" }));
   expect(await screen.findByText("Linked 100 Synthetic Way, Lakewood Ranch to Heron Pointe at Sample Place")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Homes not placed (1)" })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Link to Heron Pointe at Sample Place" })).toBeNull();

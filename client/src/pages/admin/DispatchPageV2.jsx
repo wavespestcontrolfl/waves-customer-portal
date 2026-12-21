@@ -659,7 +659,11 @@ function useScheduleCustomer(isAdminRole) {
       setSelectedScheduleService({ ...svc, customerId });
     }
   }, [isAdminRole, navigate]);
-  return { selectedScheduleService: isAdminRole ? null : sidebarService, setSelectedScheduleService, openScheduleCustomer };
+  return {
+    selectedScheduleService: isAdminRole ? null : sidebarService,
+    setSelectedScheduleService, openScheduleCustomer,
+    openListCustomer: isAdminRole ? openScheduleCustomer : undefined,
+  };
 }
 
 export default function DispatchPageV2({
@@ -937,7 +941,7 @@ export default function DispatchPageV2({
     setProtocolService(svc);
   };
   const [auditContext, setAuditContext] = useState(null);
-  const { selectedScheduleService, setSelectedScheduleService, openScheduleCustomer } = useScheduleCustomer(isAdminRole);
+  const { selectedScheduleService, setSelectedScheduleService, openScheduleCustomer, openListCustomer } = useScheduleCustomer(isAdminRole);
   const ibSelectedService = detailService || selectedScheduleService || editingService || rescheduleService || completingService || treeShrubFastService || lawnReserviceFastService || lawnFastService || pestFastService || continueProjectService;
   usePublishIntelligenceBarPageData({
     viewed_date: date,
@@ -1395,7 +1399,7 @@ export default function DispatchPageV2({
 
   const handleEnRoute = useCallback(
     async (service) => {
-      if (blockOfflineEnRoute()) return false;
+      if (blockOfflineEnRoute(confirm)) return false;
       if (!(await confirmEnRouteWithOpenOnSiteStop(data, service, confirm))) return false;
       try {
         await adminFetch(`/admin/schedule/${service.id}/status`, {
@@ -1952,7 +1956,7 @@ export default function DispatchPageV2({
       )}
       {viewMode === "list" && (
         <ScheduleListView
-          technicians={data?.technicians || []}
+          technicians={data?.technicians || []} onViewCustomer={openListCustomer}
           onEdit={(svc) => {
             if (isMobile) {
               setDetailService(svc);
@@ -2555,7 +2559,6 @@ export default function DispatchPageV2({
           onClose={() => setDetailService(null)}
           onMessage={(svc) => { closeFastSheetsBehindDetails(); openCustomerMessages(svc); }}
           onMessageOnSite={(svc, contact) => { closeFastSheetsBehindDetails(); openOnSiteMessages(svc, contact); }}
-          onReschedule={leaveVisitDetails(setRescheduleService)}
           onEdit={leaveVisitDetails(setEditingService)}
           onTreatmentPlan={leaveVisitDetails(openTreatmentPlan)}
           onReviewCheckout={leaveVisitDetails(setCheckoutService)}

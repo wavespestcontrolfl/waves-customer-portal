@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { MemoryRouter, useNavigate } from "react-router-dom";
+import { MemoryRouter, useNavigate, useSearchParams } from "react-router-dom";
 import {
   act,
   cleanup,
@@ -47,9 +47,19 @@ function FeedbackToggle() {
   return (
     <button
       type="button"
-      onClick={() => navigate("/admin/pipeline?feedback=1")}
+      onClick={() => navigate("/admin/pipeline?leadsTab=sources&feedback=1")}
     >
       Enable feedback
+    </button>
+  );
+}
+
+// The tab row sits in the page header. It writes the choice to the address, as this does.
+function SourcesTab() {
+  const [, setParams] = useSearchParams();
+  return (
+    <button type="button" onClick={() => setParams((params) => { params.set("leadsTab", "sources"); return params; })}>
+      Sources
     </button>
   );
 }
@@ -58,6 +68,7 @@ function mount(query = "?feedback=1") {
   return render(
     <MemoryRouter initialEntries={[`/admin/pipeline${query}`]}>
       <FeedbackToggle />
+      <SourcesTab />
       <LeadsSection />
     </MemoryRouter>,
   );

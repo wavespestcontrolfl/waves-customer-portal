@@ -419,4 +419,71 @@ jest.mock('../services/service-report/application-conditions', () => ({ fetchRec
     expect(frontRow.is_best_photo).toBe(true);
     expect(out.assessment.best_photo_id).toBe(frontRow.id);
   });
+
+  test('lawn-report-photo-check SQL flags unexplained hidden photos and missing/unusable heroes in Postgres', async () => {
+    const { _private } = require('../services/lawn-report-photo-check');
+    const customerId = await customer();
+    const now = new Date();
+    const since = new Date(now.getTime() - 7 * 86400 * 1000);
+
+    // 1. Complete run with a passed-quality photo that became hidden -> MUST flag hidden.
+    const [hiddenPassed] = await mockKnex('lawn_assessments').insert({
+      customer_id: customerId, service_date: '2026-12-19', confirmed_by_tech: true, confirmed_at: now,
+    }).returning('*');
+    await mockKnex('lawn_assessment_runs').insert({
+      assessment_id: hiddenPassed.id, customer_id: customerId, status: 'complete', prompt_version: 'v1', context_hash: 'h1',
+    });
+    await mockKnex('lawn_assessment_photos').insert({
+      assessment_id: hiddenPassed.id, customer_id: customerId, s3_key: 'lawn/passed-hidden.jpg',
+      filename: 'a.jpg', mime_type: 'image/jpeg', photo_order: 0,
+      quality_score: 80, quality_gate_passed: true, quality_issues: '[]', customer_visible: false, is_best_photo: false,
+    });
+
+    // 2. Legacy assessment where every photo was explicitly rejected as poor -> MUST NOT flag.
+    const [legacyPoor] = await mockKnex('lawn_assessments').insert({
+      customer_id: customerId, service_date: '2026-12-19', confirmed_by_tech: true, confirmed_at: now,
+    }).returning('*');
+    await mockKnex('lawn_assessment_photos').insert({
+      assessment_id: legacyPoor.id, customer_id: customerId, s3_key: 'lawn/poor-only.jpg',
+      filename: 'b.jpg', mime_type: 'image/jpeg', photo_order: 0,
+      quality_score: 20, quality_gate_passed: false, quality_issues: JSON.stringify(['blurry']), customer_visible: false, is_best_photo: false,
+    });
+
+    // 3. Confirmed assessment with usable visible photo but pending/ hero -> MUST flag missing hero.
+    const [staleHero] = await mockKnex('lawn_assessments').insert({
+      customer_id: customerId, service_date: '2026-12-19', confirmed_by_tech: true, confirmed_at: now,
+    }).returning('*');
+    const [pendingHeroPhoto] = await mockKnex('lawn_assessment_photos').insert({
+      assessment_id: staleHero.id, customer_id: customerId, s3_key: 'pending/stale/front.jpg',
+      filename: 'p.jpg', mime_type: 'image/jpeg', photo_order: 0,
+      quality_score: 80, quality_gate_passed: true, quality_issues: '[]', customer_visible: true, is_best_photo: true,
+    }).returning('*');
+    await mockKnex('lawn_assessment_photos').insert({
+      assessment_id: staleHero.id, customer_id: customerId, s3_key: 'lawn/usable-back.jpg',
+      filename: 'u.jpg', mime_type: 'image/jpeg', photo_order: 1,
+      quality_score: 80, quality_gate_passed: true, quality_issues: '[]', customer_visible: true, is_best_photo: false,
+    });
+    await mockKnex('lawn_assessments').where({ id: staleHero.id }).update({ best_photo_id: pendingHeroPhoto.id });
+
+    // 4. Healthy confirmed assessment with valid visible hero -> MUST NOT flag either check.
+    const [healthy] = await mockKnex('lawn_assessments').insert({
+      customer_id: customerId, service_date: '2026-12-19', confirmed_by_tech: true, confirmed_at: now,
+    }).returning('*');
+    const [healthyPhoto] = await mockKnex('lawn_assessment_photos').insert({
+      assessment_id: healthy.id, customer_id: customerId, s3_key: 'lawn/healthy-front.jpg',
+      filename: 'h.jpg', mime_type: 'image/jpeg', photo_order: 0,
+      quality_score: 80, quality_gate_passed: true, quality_issues: '[]', customer_visible: true, is_best_photo: true,
+    }).returning('*');
+    await mockKnex('lawn_assessments').where({ id: healthy.id }).update({ best_photo_id: healthyPhoto.id });
+
+    const [hiddenRows, heroRows] = await Promise.all([
+      _private.readHiddenPhotoAssessments(mockKnex, since),
+      _private.readMissingHeroAssessments(mockKnex, since),
+    ]);
+    expect(hiddenRows.map((r) => r.id)).toContain(hiddenPassed.id);
+    expect(hiddenRows.map((r) => r.id)).not.toContain(legacyPoor.id);
+    expect(hiddenRows.map((r) => r.id)).not.toContain(healthy.id);
+    expect(heroRows.map((r) => r.id)).toContain(staleHero.id);
+    expect(heroRows.map((r) => r.id)).not.toContain(healthy.id);
+  });
 });
