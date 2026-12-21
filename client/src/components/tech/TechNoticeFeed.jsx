@@ -109,6 +109,12 @@ const timedNoticeKey = (n) => {
   return cats ? `${base}:${cats}` : base;
 };
 const WIN_TYPES = new Set(['tech_win', 'scoreboard_win']);
+const newestFirst = (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0);
+// Arrival checks lead. A milestone never displaces a route or customer notice.
+const noticeRank = (n) => {
+  if (TRACKING_TYPES.has(n.type)) return n.payload?.stage === 2 ? 2 : 1;
+  return WIN_TYPES.has(n.type) ? -1 : 0;
+};
 const KEPT_TYPES = new Set([...WIN_TYPES, ...VISIT_TYPES, ...TEXT_TYPES, ...TRACKING_TYPES, ...NUDGE_TYPES, ...PHOTO_TYPES, ...WATERING_NOTE_TYPES]);
 // Waves Admin look: ink and stone, amber for a warning, red only where the
 // notice is a genuine alert (a cancelled visit, a late arrival check).
@@ -264,9 +270,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
         stormByJob.set(jobKey, n);
       }
     }
-    const stormAlerts = [...stormByJob.values()].sort(
-      (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0),
-    );
+    const stormAlerts = [...stormByJob.values()].sort(newestFirst);
     // Away from Today nothing renders; every card is counted for the
     // "notices on Today" line and left unread.
     if (elsewhere) {
@@ -282,21 +286,14 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     // routine visit/text cards can never push a stage-2 "needs an arrival
     // check" card into the hidden-count summary. Recency alone was the only
     // sort before this, and both buckets share MAX_VISIT_CARDS (codex P1).
-    const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : 0);
-    const visitsRanked = [...visitCards].sort((a, b) => {
-      // A win never displaces a customer text, route change or safety warning.
-      if (WIN_TYPES.has(a.type) !== WIN_TYPES.has(b.type)) return WIN_TYPES.has(a.type) ? 1 : -1;
-      const tierDiff = trackingTier(b) - trackingTier(a);
-      if (tierDiff !== 0) return tierDiff;
-      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
-    });
-    // One milestone at a time keeps the route in view on small screens.
-    const shownVisits = visitsRanked.slice(0, MAX_VISIT_CARDS)
-      .filter((n, i) => i === 0 || !WIN_TYPES.has(n.type) || !WIN_TYPES.has(visitsRanked[i - 1].type));
+    const visitsRanked = visitCards.sort((a, b) => noticeRank(b) - noticeRank(a) || newestFirst(a, b));
+    // Only one milestone at a time, even when every pending notice is a win.
+    const limit = WIN_TYPES.has(visitsRanked[0]?.type) ? 1 : MAX_VISIT_CARDS;
+    const shownVisits = visitsRanked.slice(0, limit);
     // A text card with an open Reply stays on screen beside the capped cards:
     // newer cards must not unmount its compose box and lose the draft or a
     // send in flight (pre-push audit P1).
-    const replying = visitsRanked.slice(MAX_VISIT_CARDS).filter((n) => replyStates.has(n.id));
+    const replying = visitsRanked.slice(limit).filter((n) => replyStates.has(n.id));
     // Order: storm warnings (on a timer that marks them read), then the
     // persistent visit cards — nothing that can expire unseen ever sits below
     // something that waits for a tap.
