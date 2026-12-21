@@ -118,7 +118,7 @@ export default function EmailPage({ navigation, active }) {
       secondaryAriaLabel="Email section" secondaryNavGridClassName={NAV_GRID[sections.length]} action={action} />
     {actionFeedback && <ActionFeedback error={actionFeedback.error} className="mb-4">{actionFeedback.message}</ActionFeedback>}
     <OtherReplyWarning replies={editor.sendFeedback.replies} connected={connected} pane={pane} mailbox={mailbox} />
-    {editor.sendFeedback.compose && !editor.showCompose && <ActionFeedback error={editor.sendFeedback.compose.error} className="mb-4">{editor.sendFeedback.compose.message}</ActionFeedback>}
+    {editor.sendFeedback.compose && (!connected || !editor.showCompose) && <ActionFeedback error={editor.sendFeedback.compose.error} className="mb-4">{editor.sendFeedback.compose.message}</ActionFeedback>}
     {statusState.error ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6">
       <ActionFeedback error onRetry={mailbox.retryStatus}>Email connection status is unavailable.</ActionFeedback>
     </div> : !status ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6" role="status">Loading email…</div>

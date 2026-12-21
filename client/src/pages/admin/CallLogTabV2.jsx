@@ -624,12 +624,12 @@ function callDialogIdentity(call, action) {
   return JSON.stringify([call.id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
 }
 
-function useCallDialogs(active, history, voicemails, recentCalls) {
+function useCallDialogs(active, { filteredCalls, historyRows, recentVoicemails, calls }) {
   // Sorted history and recent voicemails refresh independently, even for the same call.
   const agreesWith = (other) => (call, action) => other.every((row) =>
     row.id !== call.id || callDialogIdentity(row, action) === callDialogIdentity(call, action));
-  const { ask, dialog } = useRowDialogs(active === false ? [] : history, callDialogIdentity, agreesWith(recentCalls));
-  const voicemail = useRowDialogs(active === false ? [] : voicemails, callDialogIdentity, agreesWith(history));
+  const { ask, dialog } = useRowDialogs(active === false ? [] : filteredCalls, callDialogIdentity, agreesWith(calls));
+  const voicemail = useRowDialogs(active === false ? [] : recentVoicemails, callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
     `Call ${getCallDisplayName(call)} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
     { confirmLabel: "Call" },
@@ -1119,7 +1119,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     if (callFilter === "missed") return isReallyMissed(c);
     return true;
   });
-  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, filteredCalls, recentVoicemails, calls);
+  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, { filteredCalls, historyRows, recentVoicemails, calls });
   if (loading)
     return (
       <div className="p-10 text-center text-ink-tertiary text-13">

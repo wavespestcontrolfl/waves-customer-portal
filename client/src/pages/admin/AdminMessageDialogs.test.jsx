@@ -61,16 +61,17 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   expect(JSON.parse(writes()[0][1].body)).toMatchObject({ verdict: "deny", wrongFields: ["routing"] });
 });
 
-it.each([["voicemail", 0], ["history", 1]])("dismisses a %s approval when the two feeds disagree on the number", async (_, index) => {
+it.each([["voicemail", 0], ["history", 1], ["filtered voicemail", 0]])("dismisses a %s approval when the two feeds disagree on the number", async (source, index) => {
   const now = new Date().toISOString();
   const call = {
     id: "fixture", direction: "inbound", from_phone: "+15555550101", answered_by: "voicemail",
     created_at: now, customer_id: "sample", metadata: { live_transcription: { stopped_at: now } },
   };
   let recent = call;
+  let history = call;
   fetch.mockImplementation(async (url) => {
     if (!String(url).includes("/ai/admin/calls?")) return reply({});
-    return reply({ calls: [String(url).includes("sort=source") ? call : recent] });
+    return reply({ calls: [String(url).includes("sort=source") ? history : recent] });
   });
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   try {
@@ -78,11 +79,15 @@ it.each([["voicemail", 0], ["history", 1]])("dismisses a %s approval when the tw
     await act(async () => {
       fireEvent.change(screen.getByLabelText("Sort call history"), { target: { value: "source_asc" } });
     });
+    const filtered = source === "filtered voicemail";
+    if (filtered) fireEvent.click(within(screen.getByRole("group", { name: "Filter recent calls" })).getByRole("button", { name: /Answered/ }));
     const buttons = screen.getAllByRole("button", { name: "Call back" });
-    expect(buttons).toHaveLength(2);
+    expect(buttons).toHaveLength(filtered ? 1 : 2);
     fireEvent.click(buttons[index]);
     expect(screen.getByRole("dialog")).toHaveTextContent("5555550101");
-    recent = { ...call, from_phone: "+15555550102" };
+    const changed = { ...call, from_phone: "+15555550102" };
+    if (filtered) history = changed;
+    else recent = changed;
     await act(async () => { await vi.advanceTimersByTimeAsync(SUMMARY_POLL_MS); });
     expect(fetch.mock.calls.filter(([url]) => String(url).includes("sort=source"))).toHaveLength(2);
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

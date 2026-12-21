@@ -690,6 +690,22 @@ describe("Email draft and navigation preservation", () => {
   });
 });
 
+it("shows a failed send on the page when Gmail disconnects with a draft open", async () => {
+  let finish;
+  sendResponse = () => new Promise((resolve) => { finish = resolve; });
+  const view = mount();
+  const dialog = await compose();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
+  view.rerender(emailRoute(false));
+  await act(async () => finish(response({ status: "failed", error: "Fixture rejected" }, 502)));
+  loadResponses.status = () => response({ connected: false });
+  view.rerender(emailRoute());
+  await screen.findByRole("button", { name: "Connect Gmail account" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(within(view.container).getByText(/Fixture rejected/)).toBeVisible();
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(1);
+});
+
 it("keeps a failed reply visible when a different conversation sends successfully", async () => {
   let finish;
   sendResponse = () => new Promise((resolve) => { finish = resolve; });
