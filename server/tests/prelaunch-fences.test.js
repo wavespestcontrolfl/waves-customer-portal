@@ -27,6 +27,7 @@ describe('scripts/lib/prelaunch-fences (Rules 22–24)', () => {
       ['onConflict().merge() with status', `await db('scheduled_services').insert(row).onConflict('id').merge({ status: 'scheduled' });`, ['direct-status-update']],
       ['raw SQL UPDATE scheduled_services SET status', `await db.raw("UPDATE scheduled_services SET status = 'completed' WHERE id = ?", [id]);`, ['raw-sql-status-update']],
       ['raw SQL multi-col SET (status, notes)', `await db.raw("UPDATE scheduled_services SET (status, internal_notes) = (?, ?) WHERE id = ?", [s, n, id]);`, ['raw-sql-status-update']],
+      ['uppercase raw SQL UPDATE SCHEDULED_SERVICES SET STATUS', `await db.raw("UPDATE SCHEDULED_SERVICES SET STATUS = 'completed' WHERE id = ?", [id]);`, ['raw-sql-status-update']],
       ['unparseable syntax fails closed', `await db('scheduled_services').update({ status: ;`, ['parse-error']],
     ])('flags %s', (_name, src, expected) => {
       expect(statusKinds(src)).toEqual(expected);
@@ -48,6 +49,7 @@ describe('scripts/lib/prelaunch-fences (Rules 22–24)', () => {
       ['duplicate PLANNING_MINUTES literal', `const PLANNING_MINUTES = { recurringPest: 25, recurringLawn: 20 };`, ['duplicate-duration-table']],
       ['duplicate Object.freeze SERVICE_TIME_STANDARDS', `const SERVICE_TIME_STANDARDS = Object.freeze({ quarterlyPest: { planMinutes: 25, workMinutes: 25 } });`, ['duplicate-duration-table']],
       ['renamed duplicate recurring pest/lawn map', `const STOP_MINS = { recurringPest: 25, recurringLawn: 20 };`, ['duplicate-duration-table']],
+      ['duplicate map using lawnSpot and oneTimePest', `const durations = { lawnSpot: 15, oneTimePest: 40 };`, ['duplicate-duration-table']],
       ['admin-only pest floor constant', `const ADMIN_RECURRING_PEST_MINUTES = 33;`, ['admin-duration-floor']],
       ['admin-only lawn floor constant', `const ADMIN_LAWN_MINUTES = 32;`, ['admin-duration-floor']],
     ])('flags %s', (_name, src, expected) => {
@@ -70,6 +72,7 @@ describe('scripts/lib/prelaunch-fences (Rules 22–24)', () => {
       ['window.alert', `window.alert('Failed');`, 'client/src/components/tech/X.jsx', ['browser-popup']],
       ['window.prompt', `const v = window.prompt('Why?');`, 'client/src/lib/x.js', ['browser-popup']],
       ['globalThis.confirm', `globalThis.confirm('Sure?');`, 'client/src/pages/tech/X.jsx', ['browser-popup']],
+      ['computed window["confirm"] bracket call', `window['confirm']('Delete?'); globalThis["alert"]('Failed');`, 'client/src/pages/admin/X.jsx', ['browser-popup', 'browser-popup']],
       ['unshadowed bare confirm()', `if (!confirm('Remove?')) return;`, 'client/src/pages/admin/X.jsx', ['browser-popup']],
       ['raw hex in admin JSX', `const s = { color: '#18181b', bg: '#fff' };`, 'client/src/pages/admin/X.jsx', ['raw-hex-color', 'raw-hex-color']],
       ['raw hex in tech template literal', 'const s = `1px solid #a32d2d`;', 'client/src/components/tech/X.jsx', ['raw-hex-color']],

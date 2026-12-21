@@ -39,11 +39,13 @@ const DURATION_TABLE_KEYS = new Set([
   'lawnSpot', 'oneTimePest', 'semiannualPest',
 ]);
 const ADMIN_FLOOR_CONST_RX = /^ADMIN_(?:RECURRING_)?(?:PEST|LAWN|STOP|MIN|FLOOR)_[A-Z0-9_]*MINUTES$/;
-const DURATION_PRECHECK_RX = /\b(?:PLANNING_MINUTES|SERVICE_TIME_STANDARDS|recurringPest|recurringLawn|quarterlyPest|biMonthlyPest|monthlyPest|monthlyLawn|lawnRound|pestReService|ADMIN_(?:RECURRING_)?(?:PEST|LAWN|STOP|MIN|FLOOR)_[A-Z0-9_]*MINUTES)\b/;
+const DURATION_PRECHECK_RX = new RegExp(
+  `\\b(?:${[...DURATION_TABLE_NAMES, ...DURATION_TABLE_KEYS].join('|')}|ADMIN_(?:RECURRING_)?(?:PEST|LAWN|STOP|MIN|FLOOR)_[A-Z0-9_]*MINUTES)\\b`,
+);
 
 const POPUP_GLOBALS = new Set(['window', 'globalThis', 'self']);
 const POPUP_METHODS = new Set(['confirm', 'alert', 'prompt']);
-const POPUP_PRECHECK_RX = /\b(?:confirm|alert|prompt)\s*(?:\?\.)?\(/;
+const POPUP_PRECHECK_RX = /\b(?:confirm|alert|prompt)\s*(?:\?\.)?\(|\[\s*['"`](?:confirm|alert|prompt)['"`]\s*\]/;
 const ADMIN_FIELD_HEX_SCOPE_RX = /^client\/src\/(?:pages\/(?:admin|tech)|components\/(?:admin|tech|schedule|dispatch|dashboard))\//;
 const RAW_HEX_RX = /(?<![0-9a-zA-Z_-])#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![0-9a-zA-Z_-])/g;
 const HEX_SKIP_STRING_RX = /^(?:https?:\/\/|data:image\/svg)/i;
@@ -146,7 +148,7 @@ function countDurationTableKeys(objNode) {
 }
 
 function checkDirectVisitStatusInSource(relPath, src) {
-  if (!src.includes('scheduled_services') || !src.includes('status')) return [];
+  if (!/scheduled_services/i.test(src) || !/status/i.test(src)) return [];
   return scanScheduledServicesColumns(relPath, src, STATUS_SCAN_OPTS);
 }
 
