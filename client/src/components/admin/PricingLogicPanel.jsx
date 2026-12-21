@@ -85,6 +85,17 @@ const rowText = (...words) => {
   return [text, ...(text.match(/\b0\.\d+/g) || []).map((share) => `${Number((share * 100).toFixed(2))}%`)].join(" ");
 };
 const LAWN_NAMES = { st_augustine: "St. Augustine", bermuda: "Bermuda", zoysia: "Zoysia", bahia: "Bahia" };
+const LAWN_TIERS = [["standard", 6], ["enhanced", 9], ["premium", 12]]; // tier, visits a year
+// "9 times a year" names the 9-visit lawn price: a lawn price row matches by having that price, never
+// by a price that starts with 9. Rows with no price table (settings, also the lawn ones, and discount
+// rules) and dollar searches ("$9") read the words as before.
+const VISITS = /(?<![$\d.])\b(6|9|12)\s+(?:times|applications)\b/i;
+const inSearch = (row, query) => {
+  const visits = row.prices && query.match(VISITS);
+  if (!visits) return matchesSearch(row.text, query);
+  const [tier] = LAWN_TIERS.find(([, times]) => times === Number(visits[1]));
+  return row.prices[tier] != null && matchesSearch(row.text, query.replace(VISITS, (phrase, count) => phrase.slice(count.length)));
+};
 const settingRows = (data) => (data.configs || []).filter((config) => SERVICE_LABELS[config.category]).map((config) => ({
   ...config, id: config.config_key, text: rowText(config.name, config.config_key, config.description, SERVICE_LABELS[config.category], JSON.stringify(config.data)),
 }));
@@ -101,8 +112,23 @@ const formatDate = (value, includeSeconds = false) => value ? formatETDateTime(v
   year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit",
   second: includeSeconds ? "2-digit" : undefined,
 }) : "—";
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+// A typed month and day ("dec 1", "Dec 1, 2026") is a date: it must be the Eastern day the page
+// shows, so "dec 1" is not Dec 10 to 19. The other words match as before.
+const typedDate = (query) => [...query.matchAll(/\b([a-z]{3,9})\.?\s+(\d{1,2})\b(?:,?\s+(\d{4})\b)?/gi)]
+  .map((found) => ({ text: found[0], month: MONTHS.findIndex((name) => name.startsWith(found[1].toLowerCase())), day: Number(found[2]), year: found[3] }))
+  .find((date) => date.month >= 0);
+const onDay = (shown, { month, day, year }) => {
+  const [, shownMonth, shownDay, shownYear] = shown.match(/^([A-Za-z]{3}) (\d{1,2}), (\d{4})/) || [];
+  return Boolean(shownMonth) && MONTHS[month].startsWith(shownMonth.toLowerCase()) && Number(shownDay) === day && (!year || shownYear === year);
+};
 // Search reads a history entry as the page shows it, with its Eastern date.
-const inHistory = (entry, query) => matchesSearch(JSON.stringify({ ...entry, changed_at: formatDate(entry.changed_at, true) }), query);
+const inHistory = (entry, query) => {
+  const shown = formatDate(entry.changed_at, true);
+  const date = typedDate(query);
+  if (date && !onDay(shown, date)) return false;
+  return matchesSearch(JSON.stringify({ ...entry, changed_at: shown }), date ? query.replace(date.text, " ") : query);
+};
 
 const formatValue = (value) => {
   if (value == null) return "—";
@@ -261,7 +287,6 @@ function ConfigCard({ config, locked, onSave, draft, onDraft, only }) {
 
 function LawnBracketsTab({ rows, save, locked }) {
   const [picked, setPicked] = useState("st_augustine");
-  const tiers = [["standard", 6], ["enhanced", 9], ["premium", 12]];
   const trackKeys = [...new Set(rows.map((row) => row.track))];
   // A search can leave out the grass that was open.
   const activeTrack = trackKeys.includes(picked) ? picked : trackKeys[0];
@@ -275,7 +300,7 @@ function LawnBracketsTab({ rows, save, locked }) {
   return <Card><CardHeader><CardTitle className="text-16">Monthly lawn prices</CardTitle></CardHeader><CardBody className="space-y-4">
     <div className="u-scroll-strip flex gap-2" role="group" aria-label="Lawn type">{trackKeys.map((track) => <Button key={track} className="shrink-0" aria-pressed={activeTrack === track} onClick={() => setPicked(track)}>{LAWN_NAMES[track] || track}</Button>)}</div>
     {LAWN_TABLES_FOR_OLD_QUOTES.includes(activeTrack) && <p className="text-ui-body text-ink-secondary">This table prices only quotes made before the one-price lawn rule. New {LAWN_NAMES[activeTrack]} quotes use the St. Augustine table.</p>}
-    <Table key={activeTrack} aria-label="Monthly lawn prices"><THead><TR><TH className="!px-1">Sq ft</TH>{tiers.map(([tier, times]) => <TH key={tier} align="right" className="!px-1">{times} times a year</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums className="!px-1 !py-1 !align-middle">{row.sqft.toLocaleString()}</TD>{tiers.map(([tier]) => <TD key={tier} align="right" className="!px-1 !py-1">{row.prices[tier] != null && <span className="text-ink-secondary">$</span>}<ValueCell value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
+    <Table key={activeTrack} aria-label="Monthly lawn prices"><THead><TR><TH className="!px-1">Sq ft</TH>{LAWN_TIERS.map(([tier, times]) => <TH key={tier} align="right" className="!px-1">{times} times a year</TH>)}</TR></THead><TBody>{rows.filter((row) => row.track === activeTrack).map((row) => <TR key={row.id}><TD nums className="!px-1 !py-1 !align-middle">{row.sqft.toLocaleString()}</TD>{LAWN_TIERS.map(([tier]) => <TD key={tier} align="right" className="!px-1 !py-1">{row.prices[tier] != null && <span className="text-ink-secondary">$</span>}<ValueCell value={numberOrNull(row.prices[tier])} locked={locked} onSave={(value) => handleCellUpdate(row.sqft, tier, value)} /></TD>)}</TR>)}</TBody></Table>
   </CardBody></Card>;
 }
 
@@ -435,7 +460,7 @@ export default function PricingLogicPanel({ open = true, lastRequest }) {
     setSearchParams(nextParams);
   };
 
-  const inView = (row) => searching ? matchesSearch(row.text, query) : row.category === service;
+  const inView = (row) => searching ? inSearch(row, query) : row.category === service;
 
   return <><SaveFailures failures={failures} />{linkedService === "history" ? open && <PricingHistory read={saves.read} onBack={() => openService(null)} /> : <div hidden={!open} className="space-y-5 text-ui-body text-ink-primary">
     <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} />
