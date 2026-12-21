@@ -1395,7 +1395,7 @@ export default function DispatchPageV2({
 
   const handleEnRoute = useCallback(
     async (service) => {
-      if (blockOfflineEnRoute()) return false;
+      if (blockOfflineEnRoute(confirm)) return false;
       if (!(await confirmEnRouteWithOpenOnSiteStop(data, service, confirm))) return false;
       try {
         await adminFetch(`/admin/schedule/${service.id}/status`, {
