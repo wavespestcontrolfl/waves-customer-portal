@@ -1,40 +1,29 @@
-# Customer workspace reference implementation
+# Customer workspace
 
-The workspace is the default at `/admin/customers`. A selected record adds `?customerId=<id>`. Existing `customer360=workspace` links still work; `customer360=overlay` restores the previous directory/profile presentation. The standalone profile used by other screens is unchanged.
+[Customers](../../client/src/pages/admin/CustomersPageV2.jsx) opens the directory at `/admin/customers`. Selecting a record sets `customerId`. Preserve the list search and filters when returning through All customers. Keep `customer360=workspace` links working and `customer360=overlay` available for the overlay presentation.
 
-## Design direction
+## Opening and leaving a record
 
-[Square Dashboard](https://developer.squareup.com/docs/devtools/seller-dashboard) and [Square customer profiles](https://squareup.com/help/us/en/article/8401-edit-merge-or-delete-customer-profiles) are the sole visual and interaction reference for this iteration. The proof applies their compact hierarchy, explicit editing, overflow actions, readable directory, and connection between customer information and everyday work. Waves retains its own terminology, relationships, permissions, business rules, Roboto typography, and semantic colors.
+- Open a filtered list with `?healthRisk=at_risk` or `?homeNotes=missing`. Keep the filter when adding or removing `customerId`. A fresh link to the bare directory must clear the previous link’s filter.
+- Read the selected ID from the URL on refresh and Back/Forward. Guard unsaved work before leaving its owner, including a change to another customer. Cancel obsolete questions and ignore late responses. A saved URL restores selection only.
+- Use the [admin UI contract](admin-ui-consistency-contract.md) for headers, sliders, search, actions and role checks. Use the [shared catalog](../../client/src/pages/admin/_DesignSystemPage.jsx) for working control examples.
 
-The directory uses the existing Waves Table controls. Columns show customer name with a circular numeric health score, property, WaveGuard Tier, next service, and overdue invoice exceptions. WaveGuard Tier displays the customer's stored tier as Bronze, Silver, Gold, or Platinum; customers without one of those tiers have a blank cell. Email is not shown beneath the customer name. Row actions move into one native disclosure, which supports keyboard access, Escape, and dismissal when focus or a pointer moves outside it. Mobile presents the same rows with visible field labels.
+## Profile and actions
 
-The profile occupies the admin shell's full content width. All customers returns to the directory with its search and filters retained. The compact header contains contact details and Message, Create estimate, Edit, and More actions. Create estimate preserves the customer ID and contact/address prefill so the existing estimate workspace keeps the account relationship. Actions use the existing semantic button styles. Actual warnings and customer status signals remain visible.
+The [profile header](../../client/src/components/admin/Customer360ProfileV2.jsx) keeps the customer name, status, contact details and one scrollable row of customer actions. Message needs a phone number. Admins can book an appointment, create an estimate, open invoices or edit the customer. Call and Send link require a phone number. Show Ask when available. Preserve the customer ID and contact and address prefill on Create estimate.
 
-| Section | Existing capabilities available here |
+Use [Customer360Sections](../../client/src/components/admin/Customer360Sections.jsx) for the ordered, scrollable section row. Omit restricted sections and their data for technician logins.
+
+| Section | What belongs here |
 | --- | --- |
-| Summary | Next appointment, latest communication and service, recorded attention items, access notes, account details, and owed commitments |
-| Activity | Full searchable account timeline with expandable text, invoice and estimate lifecycle events, payments, call-record links, notes, service records/photos, and scheduled services |
-| Billing (admin only) | Existing billing controls, saved methods, payments, invoices, account credit/prepay/pause actions where eligible, and historical estimates |
-| Details | Contact and recipient settings, billing routing, property information, compliance records, contracts, and authorization forms/history |
+| Summary | Next appointment, latest communication and service, attention items, access notes and commitments |
+| Activity | Searchable timeline, messages, permitted calls, notes, service history and photos |
+| Billing (admin only) | Invoices, payments, saved methods, account credit and historical estimates |
+| Property | Property details, service information and site notes |
+| Contacts | Contact information and permitted reminder, recipient and billing routing controls |
+| Documents (admin only) | Contracts, authorizations, supporting documents and history |
 
-The full account timeline has one home in Activity. Financial actions are grouped in Billing. Less frequent actions remain in More or the relevant section. Existing eligibility and role checks still govern actions. Earlier owner-requested omission of notification preference switches in this workspace remains in place; saved preferences and recipient routing remain authoritative.
-
-## UI inventory and component foundation
-
-The application already uses React 18, Vite 5, Tailwind 3, and JSX. This change adds no dependencies or build-system migration.
-
-| Layer | Existing source of truth | Decision for this proof |
-| --- | --- | --- |
-| Semantic styles | `client/tailwind.config.js`, `client/src/styles/ui-workspace.css`, admin Roboto override in `client/src/index.css` | Shared comfortable density, sentence-case controls, and semantic type tokens; only customer layout and domain indicators remain local |
-| Shared controls | `client/src/components/ui/`: UiSurface, Field, ActionFeedback, Button, Input, Select, Checkbox, Radio, Switch, Textarea, Badge, Card, Table, Dialog, Sheet, Tabs | Reuse the Waves controls and the explicit density/section/table patterns in the admin contract |
-| Component catalog | `client/src/pages/admin/_DesignSystemPage.jsx`, at `/admin/_design-system` in development | Keep this as the single control catalog; do not create a competing Storybook/catalog in the pilot |
-| Page patterns | AdminLayoutV2, AdminCommandHeader, Customer360Sections, Customer360Activity, existing customer forms | Extend existing patterns, with CustomerDirectoryTable as the directory composition |
-| Accessible primitives | Existing native controls and Waves Dialog/Sheet/Tabs behavior | No Base UI, Radix, or shadcn package is currently installed; no new primitive is required for this proof |
-| Types | Existing JavaScript/JSX application | TypeScript remains an incremental follow-up: establish tooling first, then type shared props and response boundaries as components are touched |
-
-The user's proposed shadcn/Base UI foundation is a possible later addition for a demonstrated control gap. Working controls do not need replacement to apply this layout. [shadcn's Base UI announcement](https://ui.shadcn.com/docs/changelog/2026-07-base-ui-default) also retains Radix support; the default change does not require migrating an existing system. Estimate creation and technician job layouts remain subsequent reference implementations after the Customers proof is accepted.
-
-The [admin consistency contract](admin-ui-consistency-contract.md) now governs the reusable presentation; a new page does not need customer-specific CSS for controls. The [September 8 acceptance record](https://github.com/wavespestcontrolfl/waves-customer-portal/blob/459285f2c89e62cbeefbafc86bd7650bfa879284/docs/design/admin-foundation-acceptance-2026-09-08.md) separates the local foundation checks, existing refactor dependency, and the subsequent Estimate/Tech workflow proofs. Catalog form compositions demonstrate primitive reuse; they do not establish pricing, offline completion, sync, or production readiness for those workflows.
+Keep the full timeline in Activity. Respect saved recipient preferences and the existing permission checks on each action.
 
 ## Messaging and unread count
 
@@ -50,23 +39,26 @@ Historical estimates display stored monthly, annual recurring, and one-time quot
 
 Contract history cards retain statuses, dates, audit events, and existing actions. Auto Pay setup, document creation, full terms/signature preview, and authorization history remain expandable. Collapsing a section preserves its draft inputs.
 
-`AdminInvoicesPage.jsx` still owns invoice creation/editing, send/resend, PDFs, attachments, payment/delivery history, saved-method charges, recorded payments, account credit, payment plans, and void/reverse workflows. More and Billing link to that existing workflow, and invoice references select the individual invoice. Stripe and pricing decisions remain in their authoritative services.
+`AdminInvoicesPage.jsx` still owns invoice creation/editing, send/resend, PDFs, attachments, payment/delivery history, saved-method charges, recorded payments, account credit, payment plans, and void/reverse workflows. The Invoices action and Billing section link to that workflow. Invoice references select the individual invoice. Stripe and pricing decisions remain in their authoritative services.
 
 ## Directory health and retention
 
-Directory, Map, and Opportunities share a lightly outlined toolbar with their existing icons. Search and Filter sit on one row at desktop and mobile widths. Previous `?view=health` links resolve to Directory. Each name carries the recorded numeric score in a circle, using the existing green/amber/red score bands. A recorded zero remains zero; missing scores display a dash. Stored letter grades remain available as a filter. The filter sheet combines grade, health score range, risk, 30-day churn probability, and recorded retention outcomes with the existing customer search and filters. List and count queries apply the same predicates before pagination. Retention filters use the existing 30-day creation cohort and return each customer once.
+Only Directory appears in the Customers header. Preserve the admin bookmarks for Map (`?view=map`) and Opportunities (`?view=intelligence`). Keep search and filters together below the header. Previous `?view=health` links resolve to Directory. Each name carries the recorded numeric score in a circle, using the existing green/amber/red score bands. A recorded zero remains zero; missing scores display a dash. Stored letter grades remain available as a filter. The filter sheet combines grade, health score range, risk, 30-day churn probability, and recorded retention outcomes with the existing customer search and filters. List and count queries apply the same predicates before pagination. Retention filters use the existing 30-day creation cohort and return each customer once.
 
 The directory replaces health and retention charts, aggregate cards, and the separate Health tab. Opportunities retains prepared outreach approval/skip and service opportunity actions. Technician list responses and membership filtering continue to exclude private health, retention, and billing information.
 
 ## Verification
 
-Focused client checks cover section navigation, directory/filter/edit state, profile roles and customer changes, account history, historical quote values, composer behavior, and unread-count refresh races. Server regressions cover query bindings, health and retention filter composition, technician redaction, recorded timeline events, and complete self-pay balance summaries. Exact final-commit test and development PostgreSQL results are recorded in the PR.
+Use the [admin UI checks](../development.md#admin-ui-checks) for shared controls. Exercise the customer workflow separately with fictional records and intercepted requests.
 
-Browser verification uses synthetic fixtures with backend/provider requests intercepted. Desktop Chromium and mobile/tablet WebKit checks exercise the directory, menus, editing, four sections, billing links, contract expansion and draft retention, messaging tools, history search, filters, and overflow. Desktop and mobile screenshots accompany the PR. The shared static preview contains fictional records and is separate from the portal deployment.
+1. Open each linked filter, select a record, reload, navigate Back and Forward, then return to the directory. Check the selected record, filters and list state.
+2. Check all six admin sections and the four permitted technician sections. Check restricted responses as well as visible actions. Verify the estimate prefill and individual invoice links.
+3. Switch sections with an edit or message draft. Cancel a change of customer and verify the draft stays with its owner. Check successful changes, stale responses, errors and retries.
+4. Check focus after closing the message drawer, keyboard navigation, phone scrolling, both themes and page overflow. Check device dictation and the installed iPhone app separately.
 
-No customer messages, provider AI calls, or charges are performed during verification. Device speech recognition and the installed iPhone home-screen experience still require an on-device check. The layout is the default at `/admin/customers`, including existing customer deep links. `customer360=workspace` links remain valid; use `customer360=overlay` to return to the existing profile presentation. Read-side additions and directory health consolidation apply to the existing Customers route.
+The [September foundation acceptance record](admin-foundation-acceptance-2026-09-08.md) and the results below describe earlier builds.
 
-### Shared foundation browser runner
+## Shared foundation browser runner
 
 Provision Chromium and WebKit once with `npx playwright install --with-deps chromium webkit`; installing the npm dependencies does not install browser binaries.
 
