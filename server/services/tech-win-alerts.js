@@ -1,6 +1,7 @@
 'use strict';
 const db = require('../models/db');
 const logger = require('./logger');
+const { whereFieldIdle } = require('./tech-field-activity');
 const { applyAssignable } = require('./technician-eligibility');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { techRewardsScoreboardLive } = require('../config/feature-gates');
@@ -27,14 +28,9 @@ const fieldStaff = (conn) => applyAssignable(conn('technicians').where({ role: '
 async function ready(conn, id, now, delivering = null, sub) {
   const { hour } = etParts(now);
   if (hour < 7 || hour >= 19) return null;
-  const cutoff = new Date(now.getTime() - 10 * 60 * 1000);
-  const active = () => conn('time_entries').where({ technician_id: id, status: 'active' });
-  const stop = conn('scheduled_services').where({ technician_id: id })
-    .where((q) => q.whereIn('status', ['en_route', 'on_site']).orWhereIn('track_state', ['en_route', 'on_property']))
-    .where((q) => q.whereNull('status').orWhereNotIn('status', ['completed', 'cancelled', 'skipped', 'no_show']));
   return fieldStaff(conn).where('technicians.id', id)
-    .whereExists(active().where('entry_type', 'shift')).whereNotExists(active().whereIn('entry_type', ['break', 'drive', 'job']))
-    .whereNotExists(stop).modify((q) => {
+    .whereExists(conn('time_entries').where({ technician_id: id, status: 'active', entry_type: 'shift' }))
+    .modify(whereFieldIdle, conn, id, now).modify((q) => {
       if (!delivering) return;
       if (sub && sub.platform !== 'ios') q.whereExists(pushService.staffMfaPushFilter(conn('push_subscriptions as ps')
         .join('technicians as t', 'ps.admin_user_id', 't.id')
@@ -53,11 +49,6 @@ async function ready(conn, id, now, delivering = null, sub) {
           'COUNT(*) >= ? OR COUNT(*) FILTER (WHERE type = ANY(?::text[])) >= 2 OR BOOL_OR(type = ANY(?::text[]))',
           [FEED_LIMIT, kept, VISIT_CARD_TYPES]));
     })
-    .whereNotExists(conn('tech_status').where('tech_id', id).whereIn('status', ['driving', 'en_route'])
-      .where('location_updated_at', '>=', cutoff))
-    .whereNotExists(conn('vehicle_locations as v').whereColumn('v.bouncie_imei', 'technicians.bouncie_imei')
-      .where('v.speed_mph', '>', 5).whereRaw('v.ignition IS NOT FALSE').where('v.reported_at', '>=', cutoff)
-      .whereRaw('(technicians.bouncie_imei_changed_at IS NULL OR (v.updated_at > technicians.bouncie_imei_changed_at AND v.reported_at > technicians.bouncie_imei_changed_at))'))
     .leftJoin('notification_preferences as prefs', function () {
       this.on('prefs.admin_user_id', 'technicians.id').andOnVal('prefs.trigger_key', 'tech_wins');
     })

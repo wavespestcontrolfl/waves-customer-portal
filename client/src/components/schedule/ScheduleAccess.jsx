@@ -231,10 +231,10 @@ function AddGateCode({ actions }) {
         className="bg-white border-hairline border-zinc-300 rounded-sm px-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900"
         style={{ fontSize: 16, flex: '1 1 140px', minWidth: 0, height: 44 }}
       />
-      <button type="submit" className={darkButton} style={{ padding: '0 18px', fontSize: 14, height: 44 }} disabled={actions.busy || !typed}>
+      <button type="submit" className={darkButton} style={{ padding: '0 14px', minWidth: 88, fontSize: 14, height: 44 }} disabled={actions.busy || !typed}>
         {actions.busy ? 'Saving…' : 'Save'}
       </button>
-      <button type="button" className={sheetButton} style={{ padding: '0 14px', fontSize: 14, height: 44 }} disabled={actions.busy} onClick={() => { close(); actions.clearNote(); }}>
+      <button type="button" className={sheetButton} style={{ padding: '0 14px', minWidth: 88, fontSize: 14, height: 44 }} disabled={actions.busy} onClick={() => { close(); actions.clearNote(); }}>
         Cancel
       </button>
     </form>

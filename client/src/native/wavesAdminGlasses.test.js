@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { describe, test, expect, beforeEach, afterEach } from 'vitest';
+import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   checkGlassesCapability,
   getGlassesStatus,
@@ -13,6 +13,7 @@ import {
   speakOnGlasses,
   consumePendingGlassesVoiceCommand,
   startNativeGlassesRecorder,
+  startGlassesDictationSession,
 } from './wavesAdminGlasses';
 
 describe('wavesAdminGlasses native bridge', () => {
@@ -78,6 +79,29 @@ describe('wavesAdminGlasses native bridge', () => {
 
   afterEach(() => {
     delete window.webkit;
+  });
+
+  test('a failed recording releases the mic and reports the error once without uploading', async () => {
+    const onMicError = vi.fn();
+    const uploadClip = vi.fn();
+    const slot = { cancelled: () => false, release: vi.fn() };
+    const recorderRef = { current: null };
+    const setListening = vi.fn();
+    const started = await startGlassesDictationSession({
+      clip: { token: 'sample' }, slot, clipMaxMs: 30000, readToken: () => 'sample',
+      mountedRef: { current: true }, recorderRef, unguardRef: { current: null },
+      setNativeRecording: vi.fn(), setListening, uploadClip, onMicError, doneStarting: vi.fn(),
+      guardRecording: () => vi.fn(), stopOnLoginChange: () => vi.fn(), stopQuietly: vi.fn(),
+    });
+    expect(started).toBe(true);
+    const detail = { event: 'voiceFinished', status: 'failed', message: 'Audio route changed' };
+    window.dispatchEvent(new CustomEvent('wavesadmin:glasses', { detail }));
+    window.dispatchEvent(new CustomEvent('wavesadmin:glasses', { detail }));
+    expect(recorderRef.current).toBeNull();
+    expect(slot.release).toHaveBeenCalledTimes(1);
+    expect(setListening).toHaveBeenLastCalledWith(false);
+    expect(uploadClip).not.toHaveBeenCalled();
+    expect(onMicError).toHaveBeenCalledExactlyOnceWith('Dictation error: Audio route changed');
   });
 
   test('detects glasses capability and preserves 0% battery status', async () => {

@@ -15,6 +15,7 @@ const fixtureMail = [
   { id: '00000000-0000-4000-8000-000000000004', gmail_thread_id: 'thread-d', from_address: 'supplier@example.invalid', from_name: 'Sample Supply', subject: 'September supplies', snippet: 'Your requested invoice is ready for review.', body_text: 'Your requested invoice is ready for review.', classification: 'vendor_invoice', is_read: true, received_at: stamp(95), extracted_data: { vendor_name: 'Sample Supply', invoice_amount: '125.00' } },
 ];
 const a = fixtureMail[0], b = fixtureMail[1];
+const template = { template_key: 'sample_template', name: 'Sample service notice', mode: 'service', status: 'draft', allowed_variables: [] };
 const channel = (page, name) => page.getByRole('navigation', { name: 'Messages section', exact: true }).getByRole('button', { name, exact: true });
 
 async function main() {
@@ -23,7 +24,7 @@ async function main() {
   let server, browser, safari;
   let stage = 'startup';
   const states = [];
-  async function openPage(width, { engine = browser, role = 'admin', coarse = width < 1100, timezone = 'America/New_York' } = {}) {
+  async function openPage(width, { engine = browser, role = 'admin', theme = 'light', coarse = width < 1100, timezone = 'America/New_York' } = {}) {
     const state = { emails: structuredClone(fixtureMail), role, connected: true, fail: new Set(), sends: [], blocked: [{ id: 'fixture-block', domain: 'unwanted.example.invalid', reason: 'Manual block from admin portal', blocked_count: 3, created_at: stamp(200) }] };
     states.push(state);
     // The top-frame fixture below disables registration. Playwright's blanket
@@ -31,15 +32,16 @@ async function main() {
     const page = await engine.newPage({ viewport: { width, height: width < 600 ? 844 : 1000 }, hasTouch: coarse, timezoneId: timezone });
     page.setDefaultTimeout(15000);
     page.setDefaultNavigationTimeout(60000);
-    await page.addInitScript(() => {
+    await page.addInitScript((darkMode) => {
       if (window !== window.top) return;
       localStorage.setItem('waves_admin_token', 'fixture-token');
       localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'fixture-owner', role: 'admin' }));
+      localStorage.setItem('waves_admin_navigation:fixture-owner', JSON.stringify({ version: 2, pins: [], groups: {}, darkMode, fieldView: false }));
       const realFetch = window.fetch.bind(window);
       window.fetch = (url, options) => String(url).endsWith('/admin/usage/track') ? Promise.resolve(new Response('{}', { headers: { 'Content-Type': 'application/json' } })) : realFetch(url, options);
       navigator.sendBeacon = () => true;
       if (navigator.serviceWorker) navigator.serviceWorker.register = async () => ({ scope: 'fixture' });
-    });
+    }, theme === 'dark');
     page.on('pageerror', (error) => report.pageErrors.push({ stage, message: error.message }));
     page.on('dialog', (dialog) => dialog.accept());
     await page.route('**/*', async (route) => {
@@ -89,7 +91,24 @@ async function main() {
       else if (api === '/admin/communications/link-library') body = { links: [{ key: 'fixture-quote', name: 'Request a quote', category: 'booking', url: 'https://www.wavespestcontrol.com/quote/' }] };
       else if (api === '/admin/customers') body = { customers: [{ id: 'fixture-customer', firstName: 'Avery', lastName: 'Sample', first_name: 'Avery', last_name: 'Sample', email: a.from_address, phone: '9415550111' }] };
       else if (api === '/admin/communications/send-prep') { record.payload = request.postDataJSON(); body = { success: true, message: 'Synthetic guide delivered by email.' }; }
-      else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
+      else if (api === '/admin/email-templates') body = { templates: [template] };
+      else if (api === '/admin/email-templates/preference-groups') body = { groups: [{ key: 'service', name: 'Service' }] };
+      else if (api === '/admin/email-templates/sample_template') body = { template, versions: [], fixtures: [] };
+      else if (api === '/admin/email-templates/issues') body = { issues: state.empty ? [] : [
+        { id: 'issue-1', created_at: stamp(12), template_key: template.template_key, event_type: 'render_failed', workflow: 'Service notice', reason: 'Missing scheduled date' },
+      ] };
+      else if (api === '/admin/email-templates/suppressions') body = { suppressions: state.empty ? [] : [
+        { id: 'entry-1', email: a.from_address, group_key: 'service', group_name: 'Service', suppression_type: 'manual', status: 'active', suppressed_at: stamp(15), customer: { id: 'fixture-customer', first_name: 'Jo', last_name: 'Li', phone: '+19415550100' } },
+      ], stats: [] };
+      else if (api === '/admin/communications/log') body = { messages: !state.empty && url.searchParams.get('needsResponse') === 'true' ? [
+        { id: 'message-1', twilioSid: 'SM111', customerName: 'Avery Sample', body: a.snippet, responseNeedsResponse: true, createdAt: stamp(6) },
+      ] : [], page: 1, hasMore: false };
+      else if (api === '/admin/leads/followup-queue') body = { hotClicks: state.empty ? [] : [
+        { bucket: 'hot_click', leadId: 'lead-1', name: 'Dana Click', serviceLabel: 'Pest control', city: 'Sarasota', clickedAt: stamp(2) },
+      ], staleDrafts: [], quietCallers: [] };
+      else if (api === '/ai/admin/calls') body = { calls: state.empty ? [] : [
+        { id: 'call-1', direction: 'inbound', answered_by: 'missed', duration_seconds: 0, first_name: 'Gail', last_name: 'Caller', from_phone: '+19415550100', created_at: stamp(20) },
+      ] };
       else if (api === '/admin/communications/blocked-numbers') body = { blocked: [] };
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
       // The Communications page reads the Portal and Messenger tab counts.
@@ -132,9 +151,102 @@ async function main() {
     }
     report.geometry.push({ label, measurements });
   }
+  async function checkTarget(locator, label) {
+    await locator.waitFor();
+    await locator.evaluate((node) => node.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }));
+    const size = await locator.evaluate((node) => {
+      const { height, width } = node.getBoundingClientRect();
+      return { name: node.textContent.trim(), height, width, fontSize: parseFloat(getComputedStyle(node).fontSize) };
+    });
+    report.geometry.push({ label, measurements: [size] });
+    return size;
+  }
+
+  async function checkMessages(width, theme) {
+    const { page, state } = await openPage(width, { coarse: width === 390, theme });
+    const label = `${width}-${theme}`;
+    const view = (name) => page.getByRole('navigation', { name: 'Email template views' }).getByRole('button', { name, exact: true });
+    const retry = page.getByRole('button', { name: 'Try again', exact: true });
+    const error = page.getByText('Synthetic service unavailable', { exact: true });
+    await page.goto(`${server.baseUrl}/admin/communications#tab=email_templates`);
+    await view('Issues').waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.adminTheme || 'light'), theme);
+    state.fail.add('/admin/email-templates/issues');
+    await view('Issues').click();
+    await error.waitFor();
+    await shot(page, `issues-error-${label}`);
+    state.fail.clear();
+    await retry.click();
+    const issue = page.getByRole('button', { name: template.template_key, exact: true });
+    const targets = [await checkTarget(issue, `issues-${label}`)];
+    assert.equal(await error.count(), 0);
+    await shot(page, `issues-${label}`);
+    await issue.press('Enter');
+    await page.locator('#email-template-row-sample_template').waitFor();
+
+    await view('Suppressions').click();
+    const customer = page.getByRole('link', { name: 'Jo Li', exact: true });
+    targets.push(await checkTarget(customer, `suppressions-${label}`));
+    assert.equal(await customer.getAttribute('href'), '/admin/customers?customerId=fixture-customer');
+    const phone = page.getByRole('link', { name: '+19415550100', exact: true });
+    targets.push(await checkTarget(phone, `phone-${label}`));
+    assert.equal(await phone.getAttribute('href'), 'tel:+19415550100');
+    await shot(page, `suppressions-${label}`);
+    // The form shares the tablet viewport with the admin sidebar.
+    const fields = [page.getByPlaceholder('customer@example.com'), page.getByRole('combobox').filter({ hasText: 'Global suppression' })];
+    for (const field of fields) {
+      const fit = await field.evaluate((node) => {
+        const style = getComputedStyle(node);
+        const context = document.createElement('canvas').getContext('2d');
+        context.font = style.font;
+        const text = node.placeholder || node.selectedOptions[0].text;
+        const space = node.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        return { text, space, required: context.measureText(text).width };
+      });
+      report.geometry.push({ label: `form-${label}`, measurements: [fit] });
+      assert.ok(fit.space + 1 >= fit.required, `${label}: ${JSON.stringify(fit)}`);
+    }
+
+    state.empty = true;
+    await view('Issues').click();
+    await page.getByText('No recent template issues.').waitFor();
+    await shot(page, `issues-empty-${label}`);
+    await view('Suppressions').click();
+    await page.getByText('No suppressions match the current filters.').waitFor();
+    await shot(page, `suppressions-empty-${label}`);
+
+    await channel(page, 'Queue').click();
+    for (const text of ['No unresolved texts right now.', 'No lead follow-ups waiting right now.', 'No missed calls in recent activity.']) {
+      await page.getByText(text).waitFor();
+    }
+    await shot(page, `queue-empty-${label}`);
+    state.empty = false;
+    state.fail.add('/admin/leads/followup-queue');
+    await page.reload();
+    await error.waitFor();
+    for (const name of [/Avery Sample/, /Gail Caller/]) await page.getByRole('link', { name }).waitFor();
+    await shot(page, `queue-error-${label}`);
+    state.fail.clear();
+    await retry.click();
+    for (const name of [/Avery Sample/, /Dana Click/, /Gail Caller/]) {
+      targets.push(await checkTarget(page.getByRole('link', { name }), `queue-${label}`));
+    }
+    assert.equal(await error.count(), 0);
+    await shot(page, `queue-${label}`);
+    assert.deepEqual(targets.filter(({ height, width, fontSize }) => height < 43.5 || width < 43.5 || fontSize < 14), [], label);
+    await page.close();
+  }
+
   try {
     server = await previewServer(root);
     browser = await launchBrowser();
+    if (!baseline) {
+      for (const width of [820, 390, 1440]) {
+        for (const theme of ['light', 'dark']) {
+          await scenario(`Email templates and Queue at ${width} in ${theme}`, () => checkMessages(width, theme));
+        }
+      }
+    }
     for (const width of [1440, 390]) {
       await scenario(`Email inbox, conversation and compose at ${width}`, async () => {
         const { page } = await openPage(width);
@@ -452,14 +564,20 @@ async function main() {
         assert.equal(await history.evaluate((node) => node.scrollTop), 0);
         await page.close();
       });
-      await scenario('CSR role cannot open Email or make Email requests', async () => {
-        const { page } = await openPage(390, { role: 'csr' });
-        await page.goto(`${server.baseUrl}/admin/communications?id=${a.id}#tab=email`);
-        await channel(page, 'SMS').waitFor();
-        assert.equal(await channel(page, 'Email').count(), 0);
-        assert.equal(report.requests.filter((request) => request.stage === stage && request.path.startsWith('/admin/email/')).length, 0);
-        await page.close();
-      });
+      for (const role of ['csr', 'technician']) {
+        await scenario(`${role} cannot open office tabs or request their records`, async () => {
+          for (const tab of ['email', 'email_templates', 'queue']) {
+            const { page } = await openPage(390, { role });
+            await page.goto(`${server.baseUrl}/admin/communications?id=${a.id}#tab=${tab}`);
+            await channel(page, 'SMS').waitFor();
+            for (const name of ['Email', 'Email templates', 'Queue']) assert.equal(await channel(page, name).count(), 0);
+            await page.close();
+          }
+          const requests = report.requests.filter((r) => r.stage === stage);
+          assert.deepEqual(requests.filter((r) => r.path.startsWith('/admin/email') || r.path === '/admin/leads/followup-queue'
+            || r.path === '/ai/admin/calls' || new URLSearchParams(r.search).has('needsResponse')), []);
+        });
+      }
       safari = await require('playwright').webkit.launch();
       for (const [width, engine, coarse, label] of [[700, browser, true, '700 coarse'], [820, browser, true, '820 coarse'], [1024, browser, false, '1024 fine'], [1440, browser, false, '1440 fine'], [720, browser, false, '200 percent layout equivalent'], [390, safari, true, 'WebKit 390']]) {
         await scenario(`Responsive controls and draft return: ${label}`, async () => {

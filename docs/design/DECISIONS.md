@@ -3719,3 +3719,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The old Overview drew for an instant on every load and sent a wasted read. Its switch was retired on 2026-12-01 (#9024), so no login could stay on it. The Queue and Hygiene panels were retired to the Mac terminal on 2026-12-01 and had no importer. This supersedes the 2026-09-05 note that a dark gate keeps `AgentOpsPage`.
 **Retained** The hub read, the area strip, every tab's URL, the retired-tab fallback to Overview, and the server routes behind the removed pages.
 **Revisit if** the owner wants the old task list for leads and reviews back on a screen.
+
+## 2026-12-21 — Schedule day cards: tags leave the name line
+
+**Decision** On the phone day list, En route, On site and Done lead the card, across from the arrival window. Tier, Closeout owed, Paid report not sent and Prepaid sit at the right of the rain line. On the blue next-visit card those tags are white. A visit that is under way, owes its closeout or has no technician now uses the same rounded card and top-right time as the rest of the day; before, it fell back to the square week row.
+**Why** Prepaid shared the name line and pushed the time out of its corner, so times did not line up from card to card. On the blue card the dark tag text could not be read. The owner picked this over one tag line under the name.
+**Retained** Tag words, tones and the live ring, each card's buttons, the folded finished visit, and the week list.
+**Revisit if** the owner wants the name first on a visit in progress, or the week list to match.
