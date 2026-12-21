@@ -87,6 +87,89 @@ describe('ProductLabelReview rates', () => {
   });
   const mountRates = () => render(<UiSurface density="comfortable"><ProductLabelReview product={product} kind="rates" /></UiSurface>);
 
+  const preparedDraft = {
+    ...rateDraft,
+    id: 'rate-prepared-1',
+    facts: { directions: [
+      { ...rateDraft.facts.directions[0], useSite: 'Prepared perimeter', quote: 'Synthetic prepared passage: 1/3 fl oz per 1,000 board feet.' },
+    ] },
+  };
+
+  it('defaults to prepared passages, resets confirmation on toggle without posting, and approves by prepared id', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => ({
+      ok: true,
+      json: async () => (options.method === 'POST' ? {} : { review: { draft: rateDraft, preparedDraft } }),
+    })));
+    const { container } = mountRates();
+    const toOriginal = await screen.findByRole('button', { name: 'Show original draft' });
+    expect(screen.queryByRole('button', { name: 'Reject candidate' })).toBeNull();
+    fireEvent.click(container.querySelector('details summary'));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include passage 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I verified/ }));
+    expect(screen.getByRole('button', { name: 'Approve selected' })).toBeEnabled();
+
+    fireEvent.click(toOriginal);
+    expect(posts()).toHaveLength(0);
+    const toPrepared = screen.getByRole('button', { name: 'Show prepared passages' });
+    expect(screen.getByRole('button', { name: 'Reject candidate' })).toBeEnabled();
+    expect(screen.getByRole('checkbox', { name: 'Include passage 1' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /I verified/ })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: /I verified/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Approve selected' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Include passage 1' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: /I verified/ }));
+
+    fireEvent.click(toPrepared);
+    expect(posts()).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Show original draft' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Reject candidate' })).toBeNull();
+    fireEvent.click(container.querySelector('details summary'));
+    const include = screen.getByRole('checkbox', { name: 'Include passage 1' });
+    const confirm = screen.getByRole('checkbox', { name: /I verified/ });
+    const approve = screen.getByRole('button', { name: 'Approve selected' });
+    expect(include).not.toBeChecked();
+    expect(confirm).not.toBeChecked();
+    expect(confirm).toBeDisabled();
+    expect(approve).toBeDisabled();
+
+    fireEvent.click(include);
+    fireEvent.click(confirm);
+    fireEvent.click(approve);
+    await screen.findByText('Review saved.');
+    expect(posts()).toHaveLength(1);
+    expect(posts()[0][0]).toBe('/api/admin/inventory/fixture-product/label-rate-review/decision');
+    expect(JSON.parse(posts()[0][1].body)).toEqual({
+      candidateId: 'rate-prepared-1',
+      decision: 'approve',
+      identityConfirmed: true,
+      selectedDirections: [0],
+    });
+  });
+
+  it('keeps legacy original drafts unapprovable when toggled and still rejects them by original id', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url, options) => ({
+      ok: true,
+      json: async () => (options.method === 'POST' ? {} : {
+        review: { draft: { ...rateDraft, promptVersion: 'epa_rates_v1' }, preparedDraft },
+      }),
+    })));
+    mountRates();
+    fireEvent.click(await screen.findByRole('button', { name: 'Show original draft' }));
+    expect(posts()).toHaveLength(0);
+    expect(screen.getByRole('button', { name: 'Show prepared passages' })).toBeVisible();
+    expect(screen.getByText(/earlier draft/)).toBeVisible();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Approve/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Reject candidate' }));
+    await waitFor(() => expect(posts()).toHaveLength(1));
+    expect(posts()[0][0]).toBe('/api/admin/inventory/fixture-product/label-rate-review/decision');
+    expect(JSON.parse(posts()[0][1].body)).toEqual({
+      candidateId: 'rate-candidate-1',
+      decision: 'reject',
+    });
+  });
+
   it('shows each label passage as quoted, with its site, pests and source page', async () => {
     mountRates();
     expect(await screen.findByText('Synthetic label: 1/3 to 2/3 fl oz per 1,000 board feet.')).toBeInTheDocument();

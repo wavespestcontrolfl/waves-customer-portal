@@ -43,6 +43,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/schedule/ServiceSearchResults.jsx',
   'components/schedule/TimePromiseChoice.jsx',
   'components/tech/DictationButton.jsx',
+  'components/tech/DictationTalkBar.jsx',
   'components/tech/FastCompleteVoiceFill.jsx',
   'components/tech/NoteDictationAssist.jsx',
   'components/techRewards/Scoreboard.jsx',
@@ -129,12 +130,15 @@ describe('Waves Admin V2 theme & dark-mode guard (2026-12-19)', () => {
     expect(WAVES_CSS).toContain(':not(.tech-field, .tech-field *');
   });
 
-  it('keeps the shared yellow/ice talk-to-text mic and body-portaled FocusedBoxMic theme contract', () => {
+  it('keeps the shared yellow/ice talk-to-text mic, talk bar, and body-portaled FocusedBoxMic theme contract', () => {
     expect(WORKSPACE_CSS).toMatch(/button\.ui-mic\s*\{[^}]*background-color:\s*var\(--waves-gold,[^}]*color:\s*var\(--waves-gold-ink,/);
     expect(WORKSPACE_CSS).toMatch(/button\.ui-mic\[aria-pressed="true"\]\s*\{[^}]*background-color:\s*var\(--waves-ice,[^}]*color:\s*var\(--waves-ocean,/);
+    expect(WORKSPACE_CSS).toContain('.ui-talk-bar');
+    expect(WORKSPACE_CSS).toContain('.ui-talk-composer');
     expect(WORKSPACE_CSS).toContain('.waves-dictation-card');
     expect(WORKSPACE_CSS).toContain('.waves-dictation-warn');
     expect(WORKSPACE_CSS).toContain('.waves-dictation-choice');
+    expect(WAVES_CSS).toContain('--waves-talk-bg');
     expect(WAVES_CSS).toContain('html.admin-app:has(.admin-shell-v2) [data-focused-box-mic="true"]');
     expect(WAVES_CSS).toContain('html.admin-app[data-admin-theme="dark"]:has(.admin-shell-v2) [data-focused-box-mic="true"]');
   });

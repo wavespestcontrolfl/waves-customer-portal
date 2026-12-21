@@ -1,12 +1,12 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { tidyDictationText } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
 import { useDictationOutcome } from "../../lib/dictationOutcome";
-import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble, MicGlyph } from "../tech/DictationButton";
+import { dictationButtonLabel, MicGlyph } from "../tech/DictationButton";
+import DictationTalkBar, { talkBarPhase } from "../tech/DictationTalkBar";
 
 function spliceComposerWithCaret(base, start, end, snippet) {
   const text = String(base || "");
@@ -255,7 +255,8 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     if (!String(msgBody || "").trim()) { setUndo(null); setMoney(null); setSuggestions([]); }
     else setUndo((cur) => (cur && String(msgBody || "") !== cur.afterBody ? null : cur));
   }, [msgBody]);
-  const rawDictation = useSpeechDictation(lock.deliverTranscript, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" }, inlineRetry: true });
+  const finishBtnRef = useRef(null);
+  const rawDictation = useSpeechDictation(lock.deliverTranscript, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" }, inlineRetry: true, micRef: finishBtnRef });
   const dictation = {
     ...rawDictation,
     toggle: useCallback((event) => { if (!rawDictation.listening && !rawDictation.starting) lock.captureSnapshot(); rawDictation.toggle(event); }, [lock, rawDictation]),
@@ -283,7 +284,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     autoTrack.syncBody(after); outcome.onMachineWrite(before, after, "machine"); lock.markEdited(); setUndo(null); setMsgBody((prev) => fn(String(prev || ""))); clear();
   };
   return {
-    dictation, undo, tidying, busy, hearing: Boolean(dictation.listening || dictation.starting || busy), pendingInsert: lock.pendingInsert, money, suggestions,
+    dictation, finishBtnRef, undo, tidying, busy, hearing: Boolean(dictation.listening || dictation.starting || busy), pendingInsert: lock.pendingInsert, money, suggestions,
     insertParagraphBreak, breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
     applyPendingInsert: lock.applyPendingInsert, discardPendingInsert: lock.discardPendingInsert,
     markSubmitted: outcome.markSubmitted, markDiscarded: outcome.markDiscarded, recordMachineWrite: (b, a) => { autoTrack.syncBody(a); outcome.onMachineWrite(b, a, "machine"); },
@@ -390,53 +391,77 @@ export function SmsMicButton({ dictation, listening, disabled, onClick }) {
   const starting = Boolean(dictation?.starting);
   const uploading = Boolean(dictation?.uploading);
   const label = dictationButtonLabel({ starting, uploading, listening, title: "Start voice dictation" });
-  const busyIcon = starting || uploading;
   return (
     <button
       type="button"
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       disabled={disabled || uploading}
-      aria-busy={busyIcon || undefined}
+      aria-busy={starting || uploading || undefined}
       aria-label={label}
       title={label}
       aria-pressed={listening}
       className="sms-writing-tool ui-mic u-focus-ring"
     >
-      {busyIcon ? <Loader2 size={20} strokeWidth={2.2} className="animate-spin" /> : <MicGlyph />}
+      <MicGlyph />
     </button>
   );
 }
 
-const SMS_CAPTURE_BAR = {
-  starting: { testId: "sms-dictation-starting-bar", text: "Starting microphone… tap × or Esc to cancel" },
-  recording: { testId: "sms-dictation-recording-bar", text: "Recording… tap mic to finish or Esc to cancel" },
-};
+function activeSmsCancel(dictation) {
+  if (!dictation) return undefined;
+  const useCancel = Boolean((dictation.starting && !dictation.listening) || dictation.mode === "speech");
+  return useCancel && typeof dictation.cancel === "function" ? dictation.cancel : dictation.abandon;
+}
 
-function SmsLivePreviewBar({ dictation }) {
-  const state = dictation?.recording ? "recording" : dictation?.starting ? "starting" : null;
-  const bar = state ? SMS_CAPTURE_BAR[state] : null;
-  const liveText = String(dictation?.liveText || "");
-  useSmsEscapeAbandon(Boolean(bar), dictation?.abandon);
+/** Bordered SMS message box with the yellow mic bottom-right and talk bar overlay while dictating. */
+export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = false, disabled = false, onToggle, children }) {
+  const hearing = Boolean(dict?.hearing);
+  const docked = hearing && hasDraft;
   return (
-    <>
-      {bar && (
-        <div className="mt-2 flex flex-wrap items-center gap-2.5" data-testid={bar.testId}>
-          <DictationStatusPill
-            starting={state === "starting"}
-            recording={state === "recording"}
-            elapsedSeconds={dictation.elapsedSeconds}
-            audioLevel={dictation.audioLevel}
-            onCancel={dictation.abandon}
+    <div className="ui-field">
+      <label className="ui-label" htmlFor="sms-composer-message">Message</label>
+      <div className={`ui-talk-composer${docked ? " ui-talk-composer--docked" : ""}`}>
+        {children}
+        {dictationSupported && !hearing && (
+          <SmsMicButton
+            dictation={dict.dictation}
+            listening={Boolean(dict.dictation?.listening)}
+            disabled={disabled}
+            onClick={onToggle}
           />
-          <span className="text-ui-body text-ink-secondary">{bar.text}</span>
-        </div>
-      )}
-      {liveText && (
-        <div className="mt-2" data-testid="sms-dictation-live-strip">
-          <LiveWordsBubble text={liveText} fullWidth />
-        </div>
-      )}
-    </>
+        )}
+        <SmsTalkBarOverlay dict={dict} hasDraft={hasDraft} onFinish={onToggle} />
+      </div>
+    </div>
+  );
+}
+
+/** Talk bar overlay inside the bordered SMS composer: full-box when empty, docked along the bottom when a draft exists. */
+export function SmsTalkBarOverlay({ dict, hasDraft = false, onFinish }) {
+  const dictation = dict?.dictation;
+  const phase = talkBarPhase(dictation);
+  if (!phase) return null;
+  return (
+    <div
+      className={hasDraft ? "ui-talk-composer__overlay--docked" : "ui-talk-composer__overlay"}
+      data-testid="sms-talk-bar-overlay"
+      data-docked={hasDraft ? "true" : "false"}
+    >
+      <DictationTalkBar
+        phase={phase}
+        size={hasDraft ? "slim" : "default"}
+        docked={hasDraft}
+        preserveFocus
+        elapsedSeconds={dictation.elapsedSeconds}
+        audioLevel={dictation.audioLevel}
+        liveText={dictation.liveText}
+        onCancel={activeSmsCancel(dictation)}
+        onFinish={onFinish || dictation.toggle}
+        finishRef={dict?.finishBtnRef}
+      />
+    </div>
   );
 }
 
@@ -504,15 +529,16 @@ function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo })
   );
 }
 
-/** Spoken-money warning, live preview strip, recording status, inline retry, draft-edit hold, tap-to-fix chips, and optional 1-tap Tidy / Undo links for SMS dictation. */
+/** Spoken-money warning, inline retry, draft-edit hold, tap-to-fix chips, Escape-to-cancel, and optional 1-tap Tidy / Undo for SMS dictation. */
 export default function SmsDictationAssist({ dict, busyFlags }) {
   const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
   const { dictation, money, suggestions, undo, tidying, pendingInsert, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, tidyLast, applyPendingInsert, discardPendingInsert, useRaw, undoLast } = dict;
+  const phase = talkBarPhase(dictation);
+  useSmsEscapeAbandon(phase === "starting" || phase === "recording", activeSmsCancel(dictation));
   const showTidy = Boolean(dictation?.tidyAvailable && undo && !undo.tidied);
 
   return (
     <>
-      <SmsLivePreviewBar dictation={dictation} />
       <DictationRetryBar failedClip={dictation?.failedClip} busy={busy} onRetry={dictation?.retryFailedClip} onDiscard={dictation?.discardFailedClip} />
       {pendingInsert && <PendingInsertBar busy={busy} onInsert={applyPendingInsert} onDiscard={discardPendingInsert} />}
       <MoneyWarningBanner money={money} busy={busy} onDismiss={dismissMoney} onApply={applyMoneyChange} />
