@@ -77,7 +77,7 @@ export function HireStaffDialog({ tech, error, submitting, onCancel, onConfirm }
           </Field>
           {problem && <p ref={problemRef} role="alert" className="m-0 text-ui-body text-alert-fg">{problem}</p>}
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="max-md:portrait:pb-[140px]">
           <Button variant="ghost" onClick={close} disabled={submitting}>Cancel</Button>
           <Button onClick={submit} disabled={submitting} aria-busy={submitting || undefined}>
             {submitting ? "Hiring…" : "Hire"}

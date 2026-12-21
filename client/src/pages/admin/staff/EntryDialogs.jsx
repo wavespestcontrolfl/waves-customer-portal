@@ -95,7 +95,7 @@ export function EditEntryDialog({ entry, onClose, onSave, onOpenApprovals }) {
               </div>
             )}
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className="max-md:portrait:pb-[140px]">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!form.edit_reason || saving}>{saving ? "Saving…" : "Save changes"}</Button>
           </DialogFooter>
@@ -171,7 +171,7 @@ export function AddShiftDialog({ techs, defaultTechId, onClose, onSave }) {
             </Field>
             {error && <p role="alert" className="col-span-2 text-ui-caption text-alert-fg">{error}</p>}
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className="max-md:portrait:pb-[140px]">
             <Button type="button" variant="ghost" onClick={onClose}>Cancel</Button>
             <Button type="submit" disabled={!complete || saving}>{saving ? "Adding…" : "Add shift"}</Button>
           </DialogFooter>
