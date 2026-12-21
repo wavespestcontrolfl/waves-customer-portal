@@ -76,46 +76,6 @@ export function adminFetch(path, opts = {}) {
   });
 }
 
-export const sCard = {
-  background: D.card,
-  border: `1px solid ${D.border}`,
-  borderRadius: 14,
-  padding: 16,
-  marginBottom: 12,
-  boxShadow: "var(--waves-shadow-panel, none)",
-};
-export const sBtn = (bg, color) => {
-  const isPrimary = color === D.white || (bg === D.card && color === D.teal);
-  const isQuiet = bg === "transparent" || (bg === D.card && (color === D.muted || color === D.red));
-  const resolvedBg = isPrimary ? D.gold : isQuiet ? "transparent" : bg;
-  const resolvedColor = isPrimary ? D.goldInk : color;
-  const resolvedBorder = isPrimary ? D.goldBorder : isQuiet ? "transparent" : bg === D.card ? D.inputBorder : bg;
-  return {
-    minHeight: 44,
-    padding: "0 16px",
-    background: resolvedBg,
-    color: resolvedColor,
-    border: `1px solid ${resolvedBorder}`,
-    borderRadius: 10,
-    fontSize: 14,
-    fontWeight: isPrimary ? 600 : 500,
-    cursor: "pointer",
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    lineHeight: 1.3,
-  };
-};
-export const sBadge = (bg, color) => ({
-  fontSize: 14,
-  lineHeight: 1.35,
-  padding: "3px 8px",
-  borderRadius: 6,
-  background: bg,
-  color,
-  fontWeight: 500,
-  display: "inline-block",
-});
 export const sInput = {
   width: "100%",
   minHeight: 44,
@@ -202,30 +162,6 @@ export function StatList({ stats }) {
         </div>
       ))}
     </dl>
-  );
-}
-
-// A read that failed, said plainly with a Retry that reads it again, so a
-// failure never looks like an empty list.
-export function LoadFailedNotice({ children, onRetry }) {
-  return (
-    <div
-      role="alert"
-      style={{
-        ...sCard,
-        display: "flex",
-        alignItems: "center",
-        gap: 12,
-        flexWrap: "wrap",
-        color: D.red,
-        fontSize: 14,
-      }}
-    >
-      <span style={{ flex: 1, minWidth: 200 }}>{children}</span>
-      <button type="button" onClick={onRetry} style={sBtn(D.teal, D.white)}>
-        Retry
-      </button>
-    </div>
   );
 }
 

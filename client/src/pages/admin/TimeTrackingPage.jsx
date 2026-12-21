@@ -140,7 +140,7 @@ function DocumentsTabView({ available, legacyDocsOpened, onOpenLegacyDocs, showT
   return (
     <>
       {!legacyDocsOpened && (
-        <AdminMobileAction target={mobileActionTarget} label="Upload Document" onClick={openLegacyForUpload} />
+        <AdminMobileAction target={mobileActionTarget} label="Upload document" onClick={openLegacyForUpload} />
       )}
       <StaffDocumentLibrary manage />
       <details
