@@ -21,7 +21,6 @@ const INACTIVE_OBSOLETE_KINDS = new Set([
   'schedule_visit',
   'send_appointment_confirmation',
   'send_reschedule_link',
-  'technician_follow_up',
 ]);
 // 'rescheduled' is a pending rebooking request in Waves — never terminal, even past-dated.
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'completed', 'no_show', 'skipped'];
@@ -37,8 +36,25 @@ const DECLINE_BLOCK_PATTERNS = [
   /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ (?:wrote|escribió):|From:\s|-----Original Message-----|Begin forwarded message|Sent from\b)/im,
   /\?/,
 ];
-const RAW_QUOTE_HEADER_RE = /\bOn\s.{0,150}?\swrote:|-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}|_{10,}\s*From:|^[ \t]*>/im;
-const AMBIGUOUS_SIG_CUT_RE = /^[ \t]*(?:--+|__+)[ \t]*$|^[ \t]*Sent from\b/im;
+const RAW_QUOTE_HEADER_LINE_RE = /^(?:On\s.{0,150}?\s(?:wrote|escribió):|-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}|_{10,}\s*From:|Begin forwarded message)\s*$/i;
+const AMBIGUOUS_SIG_CUT_RE = /^[ \t]*(?:--+|__+|>)[ \t]*$|^[ \t]*>|^[ \t]*Sent from\b/im;
+const ENTITY_MAP = { '&lt;': '<', '&gt;': '>', '&amp;': '&', '&quot;': '"', '&#39;': "'", '&nbsp;': ' ', '&#45;': '-', '&#x2d;': '-', '&#95;': '_' };
+
+function decodeSimpleEntities(text) {
+  return String(text || '').replace(/&(?:lt|gt|amp|quot|#39|nbsp|#45|#x2d|#95);/gi, (m) => ENTITY_MAP[m.toLowerCase()] || m);
+}
+
+function hasAmbiguousRawTail(rawSourceText) {
+  if (!rawSourceText) return false;
+  const lines = decodeSimpleEntities(rawSourceText).replace(/\r\n/g, '\n').split('\n');
+  const qIdx = lines.findIndex((line) => RAW_QUOTE_HEADER_LINE_RE.test(line.trim()));
+  const preLines = qIdx >= 0 ? lines.slice(0, qIdx) : lines;
+  if (AMBIGUOUS_SIG_CUT_RE.test(preLines.join('\n'))) return true;
+  if (qIdx < 0) return false;
+  // After a quote header, every non-empty line must stay `>`-quoted so
+  // bottom-posted sender requests cannot hide behind quote stripping.
+  return lines.slice(qIdx + 1).some((line) => line.trim() && !/^[ \t]*>/.test(line));
+}
 
 function hasTruncatedTail(fullText, rawSourceText) {
   const norm = fullText
@@ -50,11 +66,7 @@ function hasTruncatedTail(fullText, rawSourceText) {
     .replace(/\s+/g, ' ')
     .trim();
   if (extractSenderProse(fullText) !== norm) return true;
-  if (!rawSourceText) return false;
-  const raw = String(rawSourceText).replace(/\r\n/g, '\n');
-  const qMatch = RAW_QUOTE_HEADER_RE.exec(raw);
-  const preQuote = qMatch ? raw.slice(0, qMatch.index) : raw;
-  return AMBIGUOUS_SIG_CUT_RE.test(preQuote);
+  return hasAmbiguousRawTail(rawSourceText);
 }
 
 function sourceDateOf(row) {
@@ -141,14 +153,15 @@ async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, ro
   if (openEstimate) return false;
 
   // Require an estimate owned by this customer with a real delivery handoff on
-  // or before the reply (not bare sent_at) that matches the resolved property
-  // scope and was explicitly marked declined on or after the reply.
+  // or before the reply (not bare sent_at) that strictly matches the resolved
+  // property scope (never NULL property_id when a property exists, since
+  // deleting another property nulls its FK) and was explicitly marked declined
+  // on or after the reply.
   const settledQ = handedOffWithin(
     whereEstimateCustomerOwnership(conn('estimates'), customerId)
       .where({ status: 'declined' })
       .modify((q) => {
-        if (scope.strict) q.where({ property_id: scope.propertyId });
-        else if (scope.propertyId) q.where((pq) => pq.where({ property_id: scope.propertyId }).orWhereNull('property_id'));
+        if (scope.propertyId) q.where({ property_id: scope.propertyId });
         else q.whereNull('property_id');
       })
       .where('declined_at', '>=', sourceDate),

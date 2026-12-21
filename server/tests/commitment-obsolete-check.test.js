@@ -136,9 +136,10 @@ describe('commitment obsolete guard', () => {
       customer: { id: 'c-1', active: true, churned_at: '2026-11-17' },
     })).toBeNull();
 
-    // Same-day/post-churn asks, win-back quotes, and staff promises are never dismissed.
+    // Same-day/post-churn asks, technician follow-ups (e.g. spill cleanup), win-back quotes, and staff promises are never dismissed.
     for (const row of [
       { kind: 'schedule_visit', description: 'start back up today', sms_context: { source_at: '2026-11-17T22:00:00Z', basis: 'request' } },
+      { kind: 'technician_follow_up', description: 'tech left spray on patio please clean up', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
       { kind: 'send_estimate', description: 'please send me a new quote', sms_context: { source_at: '2026-12-01T15:00:00Z', basis: 'request' } },
       { kind: 'schedule_visit', description: 'can we start back up next week', sms_context: { source_at: '2026-12-01T15:00:00Z', basis: 'request' } },
       { kind: 'schedule_visit', description: 'we will reschedule you', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'promise' } },
@@ -255,6 +256,9 @@ describe('commitment obsolete guard', () => {
       { sourceText: 'We went with another company.\nSent from iPhone\nPlease change my address.', channel: 'sms' },
       { sourceText: 'We went with another company.\nSent from an iPhone\nPlease send my receipt.', channel: 'sms' },
       { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\n--\nPlease refund my invoice.', channel: 'email' },
+      { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\n&#45;&#45;\nPlease refund my invoice.', channel: 'email' },
+      { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\nOn Tue, Dec 8 Waves wrote:\n> Quote\nPlease refund my invoice.', channel: 'email' },
+      { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\n> Quoted line\nPlease refund my invoice.', channel: 'email' },
       { sourceText: 'We went with another company.\n--\nPlease send a new quote.', channel: 'sms' },
       { sourceText: 'We went with another company. STOP texting me.', channel: 'sms' },
       { sourceText: 'We went with another company. STOPALL', channel: 'sms' },
