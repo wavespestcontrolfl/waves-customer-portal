@@ -34,6 +34,7 @@
 //   tied to the week boundary (not just a per-render call).
 // - Lead-quality breakdown: at scale, /lead-quality?days=30 may
 //   return many records. Confirm reasonable bounded response size.
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useState, useEffect, useRef } from "react";
 import { Trash2 } from "lucide-react";
 import {
@@ -132,6 +133,7 @@ export function SmsTemplatesTabV2() {
   const [saveErrors, setSaveErrors] = useState({});
   const setSaveError = (id, message) => setSaveErrors((prev) => ({ ...prev, [id]: message }));
   const [variantsByKey, setVariantsByKey] = useState({});
+  const { ask, dialog } = useRowDialogs(templates.flatMap((t) => [t, ...(variantsByKey[t.template_key] || [])]));
   const [loadingVariants, setLoadingVariants] = useState(null);
   const [variantDrafts, setVariantDrafts] = useState({});
   const [variantEditing, setVariantEditing] = useState({});
@@ -320,8 +322,9 @@ export function SmsTemplatesTabV2() {
     setVariantSaving(null);
   };
 
-  const deleteVariant = async (templateKey, variantKey) => {
-    if (!window.confirm("Delete this SMS variant? This can't be undone.")) return;
+  const deleteVariant = async (templateKey, variant) => {
+    const variantKey = variant.variant_key;
+    if (!(await ask(variant, "Delete this SMS variant? This can't be undone.", { confirmLabel: "Delete variant" }))) return;
     const draftId = variantDraftId(templateKey, variantKey);
     setVariantSaving(draftId);
     setVariantErrors((prev) => ({ ...prev, [draftId]: "" }));
@@ -342,8 +345,9 @@ export function SmsTemplatesTabV2() {
     setVariantSaving(null);
   };
 
-  const handleDelete = async ({ id, name }) => {
-    if (!window.confirm("Delete this SMS template? This can't be undone.")) return;
+  const handleDelete = async (template) => {
+    const { id, name } = template;
+    if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
     setDeleting(id);
     setToggleError("");
     try {
@@ -417,6 +421,7 @@ export function SmsTemplatesTabV2() {
 
   return (
     <div className="flex flex-col gap-4">
+      {dialog}
       {loadError ? (
         <ActionFeedback error onRetry={retryTemplates}>
           SMS templates could not refresh. Showing the last loaded list.
@@ -585,9 +590,7 @@ export function SmsTemplatesTabV2() {
                   )}
                   {canDeleteSmsTemplate(t) ? (
                     <Button
-                      variant="ghost"
-                      size="sm"
-                      className="px-2"
+                      variant="ghost" size="sm" className="px-2"
                       aria-label={`Delete ${t.name}`}
                       onClick={() => handleDelete(t)}
                       disabled={deleting === t.id}
@@ -804,11 +807,9 @@ export function SmsTemplatesTabV2() {
                                     Edit
                                   </Button>
                                   <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="px-2"
+                                    variant="ghost" size="sm" className="px-2"
                                     aria-label={`Delete ${variant.name || variant.variant_key}`}
-                                    onClick={() => deleteVariant(t.template_key, variant.variant_key)}
+                                    onClick={() => deleteVariant(t.template_key, variant)}
                                     disabled={Boolean(variantSaving)}
                                   >
                                     <Trash2 size={14} />

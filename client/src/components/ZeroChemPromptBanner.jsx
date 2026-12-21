@@ -1,4 +1,5 @@
 import React from "react";
+import { Button } from "./ui/Button";
 import { ZERO_CHEM_BYPASS_LABEL, ZERO_CHEM_PROMPT_MESSAGE } from "../lib/closeout-zero-chem-prompt";
 
 export default function ZeroChemPromptBanner({ open, onConfirmNoneUsed, disabled = false, compact = false }) {
@@ -8,45 +9,22 @@ export default function ZeroChemPromptBanner({ open, onConfirmNoneUsed, disabled
       role="alert"
       data-testid="zero-chem-closeout-prompt"
       style={{
-        boxSizing: "border-box",
-        width: "100%",
-        maxWidth: "100%",
-        background: "#f4f4f5",
-        border: "1px solid #d4d4d8",
-        borderRadius: 10,
-        padding: compact ? "10px 12px" : "12px 14px",
-        marginBottom: compact ? 0 : 8,
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
+        background: "var(--tech-warn-bg, var(--waves-tint-warn-bg, transparent))",
+        borderColor: "var(--tech-warn-line, var(--waves-tint-warn-border, currentColor))",
+        color: "var(--tech-warn-text, var(--waves-tint-warn-ink, inherit))",
       }}
+      className={`box-border flex w-full max-w-full flex-col gap-2 rounded-md border border-solid text-14 font-medium ${compact ? "px-3 py-2" : "mb-2 p-3"}`}
     >
-      <div style={{ fontSize: 14, color: "#18181b", lineHeight: 1.4, fontWeight: 500, overflowWrap: "break-word" }}>
-        {ZERO_CHEM_PROMPT_MESSAGE}
-      </div>
-      <div>
-        <button
-          type="button"
-          onClick={onConfirmNoneUsed}
-          disabled={disabled}
-          style={{
-            boxSizing: "border-box",
-            maxWidth: "100%",
-            background: "#ffffff",
-            color: "#18181b",
-            border: "1px solid #a1a1aa",
-            borderRadius: 999,
-            minHeight: 44,
-            padding: "8px 16px",
-            fontSize: 14,
-            fontWeight: 500,
-            cursor: disabled ? "not-allowed" : "pointer",
-            opacity: disabled ? 0.5 : 1,
-          }}
-        >
-          {ZERO_CHEM_BYPASS_LABEL}
-        </button>
-      </div>
+      <div className="[overflow-wrap:anywhere]">{ZERO_CHEM_PROMPT_MESSAGE}</div>
+      <Button
+        variant="ghost"
+        density="touch"
+        className="w-full whitespace-normal !text-inherit hover:!bg-transparent hover:underline [overflow-wrap:anywhere]"
+        onClick={onConfirmNoneUsed}
+        disabled={disabled}
+      >
+        {ZERO_CHEM_BYPASS_LABEL}
+      </Button>
     </div>
   );
 }

@@ -45,7 +45,6 @@ const stopOf = (services) => ({
 
 describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c)', () => {
   it('routes Call, Text, Set Texts, and Replies through /tech/line/* with target="onsite" and leaks zero phone digits', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const request = vi.fn(async (path) => {
       if (path.includes('target=onsite')) {
         return {
@@ -77,8 +76,9 @@ describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c
     expect(card.querySelector('a[href^="tel:"], a[href^="sms:"]')).toBeNull();
 
     // Call on-site
+    fireEvent.click(screen.getByRole('button', { name: /Call on-site/i }));
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: /Call on-site/i }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Call now' }));
     });
     expect(request).toHaveBeenCalledWith('/tech/line/call', {
       method: 'POST',
@@ -97,8 +97,9 @@ describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c
     });
 
     // Set text to on-site + reply display
+    fireEvent.click(screen.getByTestId('onsite-set-text-row').querySelector('button'));
     await act(async () => {
-      fireEvent.click(screen.getByTestId('onsite-set-text-row').querySelector('button'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Send text' }));
     });
     expect(request).toHaveBeenCalledWith('/tech/line/set-text', {
       method: 'POST',
@@ -125,7 +126,6 @@ describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c
   });
 
   it('prefers an active grouped-stop member for on-site actions when an earlier shared member is already completed', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const completedMember = { ...SERVICE, id: 'svc-completed', status: 'completed', serviceTypeDisplay: 'Lawn Care' };
     const activeMember = { ...SERVICE, id: 'svc-active', status: 'confirmed', serviceTypeDisplay: 'General Pest' };
     const request = vi.fn(async (url) => {
@@ -140,8 +140,9 @@ describe('VisitBriefPanel — Tech-line on-site Call, Text, and Set Texts (PR 1c
         request={request}
       />,
     );
+    fireEvent.click(screen.getByTestId('onsite-set-text-row').querySelector('button'));
     await act(async () => {
-      fireEvent.click(screen.getByTestId('onsite-set-text-row').querySelector('button'));
+      fireEvent.click(await screen.findByRole('button', { name: 'Send text' }));
     });
     expect(request).toHaveBeenCalledWith('/tech/line/set-text', {
       method: 'POST',

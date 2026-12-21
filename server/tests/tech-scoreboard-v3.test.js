@@ -195,15 +195,8 @@ describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
       },
     });
     expect(notice.body).not.toMatch(/\$/);
-    expect(notice.body).toMatch(/88% of your weekly pace bar\. 5% current origination rate/);
-    const liveNotice = buildThursdayPaceRecap({
-      monthly: { complete: true, score: 91 },
-      leanV3: {
-        weeklyPace: { configured: true, barType: 'weekly', aboveBar: false, pacePct: 88 },
-        salesLadder: { gateEnabled: true, effectivePlans90d: 4, effectiveRateBps: 750, tierLabel: 'Builder', tierRateBps: 750 },
-      },
-    });
-    expect(liveNotice.body).toMatch(/4 active 90d plans \(7\.5% current rate\)/);
+    expect(notice.body).toContain('88% of your weekly pace bar.');
+    expect(notice.body).not.toMatch(/rate|origination|5%|10%/);
 
     delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
     const darkConn = makePushConn();

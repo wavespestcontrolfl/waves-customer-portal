@@ -2201,17 +2201,21 @@ describe('header and customer block, as on the full form\'s Complete service pag
 
   test('tapping the phone asks Waves to ring the caller first, never dials from the handset', async () => {
     await openSheet({ props: { service: { ...SERVICE, customerId: 'cust-1', customerPhone: '+19415550100' } } });
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => ({ success: true }) });
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Call Pat Jones' }));
+      const phone = screen.getByRole('button', { name: 'Call Pat Jones' });
+      const question = () => screen.getByRole('dialog', { name: 'Confirmation' });
+      fireEvent.click(phone);
+      expect(question().textContent).toMatch(/Waves will call your phone first/);
+      await act(async () => { fireEvent.click(within(question()).getByRole('button', { name: 'Cancel' })); });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      fireEvent.click(phone);
+      fireEvent.click(within(question()).getByRole('button', { name: 'Call' }));
       await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
       const [url, init] = fetchSpy.mock.calls[0];
       expect(url).toMatch(/\/admin\/communications\/call$/);
       expect(JSON.parse(init.body)).toMatchObject({ to: '+19415550100', customerIdHint: 'cust-1' });
-      expect(confirmSpy.mock.calls[0][0]).toMatch(/Waves will call your phone first/);
     } finally {
-      confirmSpy.mockRestore();
       fetchSpy.mockRestore();
     }
   });

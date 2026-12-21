@@ -102,6 +102,7 @@ describe('FastCompleteSheet visit note', () => {
       clipHandler: undefined,
       dictationContext: undefined,
       resendWanted: expect.any(Function),
+      micRef: expect.any(Object),
     });
     expect(dictation.options.resendWanted()).toBe(true);
     React.act(() => dictation.onTranscript('Ghost ants at the kitchen window.'));
@@ -127,11 +128,12 @@ describe('FastCompleteSheet recorded dictation', () => {
     expect(screen.getByText('Finish dictating before you complete.')).toBeTruthy();
   });
 
-  test('a clip being transcribed holds the completion and the mic', async () => {
+  test('a clip being transcribed holds the completion and shows Writing your words…', async () => {
     dictation.state = { listening: false, mode: 'upload', uploading: true };
     const submit = await fillRequired(makeRequest());
     expect(submit.disabled).toBe(true);
-    expect(screen.getByRole('button', { name: 'Transcribing' }).disabled).toBe(true);
+    expect(screen.getByTestId('dictation-uploading-status').textContent).toContain('Writing your words…');
+    expect(screen.queryByRole('button', { name: 'Talk about the visit' })).toBeNull();
   });
 
   test('the completion and photos wait from the mic tap, while the phone is still asking for the mic', async () => {

@@ -4070,25 +4070,25 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
     }
 
     try {
-      const NotificationService = require('../services/notification-service');
-      await NotificationService.notifyAdmin(
+      const safeBellAddress = require('../services/notification-triggers').__private.redactStructuredAddress({ city: quoteCity, state: quoteState, zip: quoteZip }, '[address]');
+      await require('../services/notification-service').notifyAdmin(
         'new_lead',
         quoteRequired
           ? (quoteIsPricedByTeam ? `Estimate requested: ${contactFirstName} ${contactLastName}` : `Manual quote needed: ${contactFirstName} ${contactLastName}`)
           : `Calculator quote: ${contactFirstName} ${contactLastName}`,
         `${quoteRequired
           ? (quoteIsPricedByTeam
-            ? `${serviceInterest} · quote on request (website product pick) · ${quoteFullAddress}`
+            ? `${serviceInterest} · quote on request (website product pick) · ${safeBellAddress}`
             : quoteRequiredReason === PLUGGING_AREA_REQUIRED_REASON
-              ? `${serviceInterest} · needs the area to plug (sq ft) · ${quoteFullAddress}`
+              ? `${serviceInterest} · needs the area to plug (sq ft) · ${safeBellAddress}`
             : quoteRequiredReason === 'mosquito_lot_above_2_acres'
-              ? `${serviceInterest} · ${manualQuoteLine?.mosquitoLotAtRecordCap === true ? MOSQUITO_LOT_AT_RECORD_CAP_TEXT : 'Lot above 2 acres: set the mosquito price by hand'} · ${quoteFullAddress}`
+              ? `${serviceInterest} · ${manualQuoteLine?.mosquitoLotAtRecordCap === true ? MOSQUITO_LOT_AT_RECORD_CAP_TEXT : 'Lot above 2 acres: set the mosquito price by hand'} · ${safeBellAddress}`
             : isResidentialVerificationHold(quoteRequiredReason, manualQuoteLine)
-              ? `${serviceInterest} · needs property confirmation (${residentialVerificationLabel(quoteRequiredReason)}) · ${quoteFullAddress}`
-              : `${serviceInterest} · commercial manual quote · ${quoteFullAddress}`)
+              ? `${serviceInterest} · needs property confirmation (${residentialVerificationLabel(quoteRequiredReason)}) · ${safeBellAddress}`
+              : `${serviceInterest} · commercial manual quote · ${safeBellAddress}`)
           : isOneTimeOnly
-            ? `${serviceInterest} · $${Math.round(oneTimeTotal)} one-time · ${quoteFullAddress}`
-            : `${serviceInterest} · $${monthly.toFixed(2)}/mo · ${quoteFullAddress}`}${duplicateOfLeadId ? ' · repeat of an open lead (filed as duplicate)' : ''}`,
+            ? `${serviceInterest} · $${Math.round(oneTimeTotal)} one-time · ${safeBellAddress}`
+            : `${serviceInterest} · $${monthly.toFixed(2)}/mo · ${safeBellAddress}`}${duplicateOfLeadId ? ' · repeat of an open lead (filed as duplicate)' : ''}`,
         // createdLead: the lead is this wizard run's own row (lead_type quote_wizard: inserted above, or minted by its
         // property-lookup stage), not a repeat filed as a duplicate, nor a voicemail or inbound-call lead the prefill
         // token attached this form to. The new-lead re-alert (new-lead-reminder.js intakeMarked) then counts a person's

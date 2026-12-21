@@ -1488,7 +1488,13 @@ function replayWeekPlanForCustomer(snapshot, current) {
   if (!replay.shouldSend || !replay.weekPlan) return null;
   // Premise identity was checked above with homesDiffer's street/unit/ZIP
   // rules. Postal-city spelling and formatting must not invalidate that match.
-  const replayInputs = { ...JSON.parse(JSON.stringify(replay.decisionInputs)), home: inputs.home };
+  // In unrestricted mode, county changes do not alter the policy or copy.
+  const unrestrictedReplay = snapshot.restriction?.unrestricted === true && replay.restriction?.unrestricted === true;
+  const replayInputs = {
+    ...JSON.parse(JSON.stringify(replay.decisionInputs)),
+    home: inputs.home,
+    ...(unrestrictedReplay ? { county: inputs.county } : {}),
+  };
   if (!isDeepStrictEqual(replay.weekPlan, snapshot.plan)
     || !isDeepStrictEqual(replayInputs, inputs)) return null;
   return replay;

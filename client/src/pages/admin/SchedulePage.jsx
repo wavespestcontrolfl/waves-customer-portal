@@ -872,6 +872,18 @@ function adminFetch(path, options = {}) {
   });
 }
 
+const extractedOfficeText = (v) => (typeof v === "string" ? v.trim() : "");
+const extractedOfficeBodyField = (v) => (extractedOfficeText(v) ? { extractedOfficeNote: extractedOfficeText(v) } : {});
+function mergeExtractedOfficeNotes(prev, next) {
+  const lines = extractedOfficeText(prev).split("\n").map((l) => l.trim()).filter(Boolean);
+  const seen = new Set(lines.map((l) => l.toLowerCase()));
+  for (const line of extractedOfficeText(next).split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const key = line.toLowerCase();
+    if (!seen.has(key)) { seen.add(key); lines.push(line); }
+  }
+  return lines.join("\n");
+}
+
 async function generateAiReport(payload) {
   const r = await fetch(`${API_BASE}/admin/schedule/generate-report`, {
     method: "POST",
@@ -7040,13 +7052,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
 // /admin/protocols/job-card/:serviceId (services/job-card.js).
 
 const JOB_CARD_CHIP = {
-  ok: { label: "OK", bg: "#F4F4F5", fg: "#3F3F46" },
-  // Rain likely but the dose stays on the card; neutral, as red is for a hold.
-  caution: { label: "Caution", bg: "#F4F4F5", fg: "#3F3F46" },
-  // Rain very likely (owner 2026-10-29, step 2): the dose still shows. Dark, not red: the admin stays monochrome.
-  warning: { label: "Warning", bg: "#18181B", fg: "#FFFFFF" },
+  ok: { label: "OK", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
+  // Rain warnings still show a dose. Reserve red for an actual hold.
+  caution: { label: "Caution", bg: "var(--waves-tint-warn-bg, #fff7df)", fg: "var(--waves-tint-warn-ink, #754500)" },
+  warning: { label: "Warning", bg: "var(--waves-navy, #1b2c5b)", fg: "var(--surface-primary, #fff)" },
   hold: { label: "Hold", bg: "#C8312F", fg: "#FFFFFF" },
-  unknown: { label: "Unknown", bg: "#F4F4F5", fg: "#71717A" },
+  unknown: { label: "Unknown", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
 };
 
 function JobCardChip({ tone = "unknown", label, D }) {
@@ -7056,10 +7067,10 @@ function JobCardChip({ tone = "unknown", label, D }) {
       style={{
         display: "inline-block",
         padding: "2px 8px",
-        borderRadius: 2,
+        borderRadius: 6,
         background: c.bg,
         color: c.fg,
-        fontSize: 11,
+        fontSize: 14,
         fontWeight: 500,
         textTransform: "uppercase",
         letterSpacing: "0.06em",
@@ -7083,12 +7094,14 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
         aria-expanded={open}
         style={{
           width: "100%",
+          minWidth: 0,
           display: "flex",
+          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
           padding: "12px 14px",
-          minHeight: 44,
+          minHeight: 48,
           background: "transparent",
           border: "none",
           cursor: "pointer",
@@ -7100,13 +7113,13 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
       >
         <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <span style={{ color: D.muted, fontSize: 12, width: 10, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</span>
+          <span style={{ overflowWrap: "anywhere" }}>{title}</span>
         </span>
-        {right && <span style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>{right}</span>}
+        {right && <span style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>{right}</span>}
       </button>
   );
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, background: D.card, marginBottom: 8 }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 14, background: D.card, marginBottom: 8 }}>
       {aside ? <div style={{ display: "flex", alignItems: "center" }}>{header}{aside}</div> : header}
       {open && <div style={{ padding: "0 14px 14px", borderTop: `1px solid ${D.border}` }}>{children}</div>}
     </div>
@@ -7116,23 +7129,7 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
 function JobCardStrip({ strip, D }) {
   const [shown, setShown] = useState({});
   const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = {
-    flex: 1,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 44,
-    padding: "0 12px",
-    borderRadius: 2,
-    border: `1px solid ${D.heading}`,
-    background: D.heading,
-    color: D.white,
-    fontSize: 12,
-    fontWeight: 500,
-    textTransform: "uppercase",
-    letterSpacing: "0.06em",
-    textDecoration: "none",
-  };
+  const btn = { ...D.action, flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ fontSize: 16, fontWeight: 500, color: D.heading }}>{strip?.name || "Customer"}</div>
@@ -7140,7 +7137,7 @@ function JobCardStrip({ strip, D }) {
       {phoneHref && (
         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
           <a href={`tel:${phoneHref}`} style={btn}>Call</a>
-          <a href={`sms:${phoneHref}`} style={{ ...btn, background: D.card, color: D.heading }}>Text</a>
+          <a href={`sms:${phoneHref}`} style={btn}>Text</a>
         </div>
       )}
       {(strip?.access?.codes || []).length > 0 && (
@@ -7151,9 +7148,9 @@ function JobCardStrip({ strip, D }) {
               type="button"
               onClick={() => setShown((s) => ({ ...s, [c.label]: !s[c.label] }))}
               style={{
-                minHeight: 36,
+                minHeight: 48,
                 padding: "0 10px",
-                borderRadius: 2,
+                borderRadius: 8,
                 border: `1px solid ${D.inputBorder}`,
                 background: D.card,
                 color: D.text,
@@ -7198,16 +7195,16 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
         )}
         {sprayCheck?.heatSafety?.text && (
           // Tech safety line (owner 2026-10-31): a warning beside the weather, never a verdict, hold or chip.
-          <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: "#B45309", fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
+          <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: D.amber, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
         )}
         {products.length > 0 && (
           <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
             {products.map((p) => (
-              <div key={jobCardRowId(p)} style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{jobCardProductTitle(p)}</span>
-                <span style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
+              <div key={jobCardRowId(p)} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                <span style={{ overflowWrap: "anywhere" }}>{jobCardProductTitle(p)}</span>
+                <span style={{ display: "flex", gap: 6, alignItems: "center", marginLeft: "auto", minWidth: 0 }}>
                   {p.verdict !== "ok" && p.verdictReason && (
-                    <span style={{ fontSize: 12, color: p.verdict === "hold" ? "#C8312F" : D.muted }}>{p.verdictReason}</span>
+                    <span style={{ fontSize: 14, color: p.verdict === "hold" ? D.red : D.muted }}>{p.verdictReason}</span>
                   )}
                   <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
                 </span>
@@ -7289,7 +7286,7 @@ export function JobCardGoverned({ governed, D, pending = false }) {
   const rate = (
     <>
       <div>Rate: {governed.rate}</div>
-      {governed.rateNote && <div role="alert" style={{ color: "#C8312F" }}>Warning: {governed.rateNote}</div>}
+      {governed.rateNote && <div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div>}
     </>
   );
   return (
@@ -7324,7 +7321,7 @@ function JobCardMixNotes({ mix, D }) {
   return (
     <>
       {notes.length > 0 && (
-        <div role="alert" style={{ fontSize: 14, color: "#C8312F", display: "grid", gap: 4 }}>
+        <div role="alert" style={{ fontSize: 14, color: D.red, display: "grid", gap: 4 }}>
           {notes.map((warning, i) => <div key={i}>Warning: {warning}</div>)}
         </div>
       )}
@@ -7402,7 +7399,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
       <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
       {amount && <span style={{ fontSize: 13, color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ fontSize: 12, color: "#C8312F", maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {p.amountNote && !pending && <span role="alert" style={{ fontSize: 14, color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
       {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
     </>
   );
@@ -7413,13 +7410,13 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
         {p.verdict !== "ok" && p.verdictReason && (
-          <div style={{ color: p.verdict === "hold" ? "#C8312F" : D.muted }}>Spray check: {p.verdictReason}</div>
+          <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {short && (
-          <div style={{ color: "#C8312F" }}>
+          <div style={{ color: D.red }}>
             {demand
               ? `On hand ${fmtAmount(p.onHand, p.onHandUnit)} vs ${demand} planned.`
               : `On hand ${fmtAmount(p.onHand, p.onHandUnit)} — short of the planned amount.`}
@@ -7500,12 +7497,12 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
 
   const pill = (selected) => ({
     flex: 1,
-    minHeight: 44,
-    borderRadius: 2,
-    border: `1px solid ${selected ? D.heading : D.inputBorder}`,
-    background: selected ? D.heading : D.card,
-    color: selected ? D.white : D.text,
-    fontSize: 12,
+    minHeight: 48,
+    borderRadius: 8,
+    border: `1px solid ${selected ? D.teal : D.inputBorder}`,
+    background: selected ? "var(--waves-ice, #e3f5fd)" : D.card,
+    color: selected ? D.teal : D.text,
+    fontSize: 14,
     fontWeight: 500,
     textTransform: "uppercase",
     letterSpacing: "0.06em",
@@ -7534,7 +7531,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
     >
       <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
         {tank && !tank.calibrated && (
-          <div style={{ fontSize: 13, color: "#C8312F" }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
+          <div style={{ fontSize: 13, color: D.red }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
         )}
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" style={pill(!rig && gallons === primaryGallons)} onClick={() => { setGallons(primaryGallons); setRigId(null); }}>{primaryGallons} gal</button>
@@ -7600,7 +7597,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
               {mix?.sprayCheck && <JobCardChip tone={mix.sprayCheck.level === "warning" ? "warning" : mix.sprayCheck.verdict} D={D} />}
             </div>
             {mix?.sprayCheck && mix.sprayCheck.verdict !== "ok" && mix.sprayCheck.reason && (
-              <div style={{ fontSize: 12, color: mix.sprayCheck.verdict === "hold" ? "#C8312F" : D.muted }}>Spray check: {mix.sprayCheck.reason}</div>
+              <div style={{ fontSize: 12, color: mix.sprayCheck.verdict === "hold" ? D.red : D.muted }}>Spray check: {mix.sprayCheck.reason}</div>
             )}
             {mix?.sprayCheck?.action && <div style={{ fontSize: 14, color: D.text }}>{mix.sprayCheck.action}</div>}
             {mix?.context?.line && <div style={{ fontSize: 12, color: D.muted }}>Under add-on: {mix.context.line}{mix.context.conditional ? " · if needed" : ""}</div>}
@@ -7616,7 +7613,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 {mix.serviceAmounts.map((row) => <JobCardServiceAmount key={row.service} row={row} gallons={mix.gallons ?? gallons} rigName={mix.rig?.name} D={D} />)}
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: "#C8312F" }}>{mix?.reason || "No mix available"}</div>
+              <div style={{ fontSize: 13, color: D.red }}>{mix?.reason || "No mix available"}</div>
             )}
             {/* A card's label rate holds only at its own spray volume (Tekko Pro on cockroaches: 1 gal per 1,000 sq ft). */}
             {!busy && mix?.amount != null && mix.sprayVolumeGalPer1000 > 0 && (
@@ -7758,7 +7755,7 @@ function JobCardWeatherSection({ card, products, D }) {
         padding: "10px 12px",
         marginBottom: 10,
         fontSize: 13,
-        color: "#B45309",
+        color: D.amber,
         fontWeight: heat.level === "extreme" ? 600 : 500,
       }}
     >
@@ -7829,8 +7826,8 @@ export function JobCardTab({ card, loading, error, D, lawn = null, visitTextsReq
       <JobCardWeatherSection card={card} products={products} D={D} />
       <JobCardMixSection card={card} lawn={lawn} D={D} />
       {!lawn?.pending && card.planBlocks?.length > 0 && (
-        <div style={{ border: "1px solid #C8312F", borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
-          <div style={{ fontWeight: 500, color: "#C8312F", marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
+        <div style={{ border: `1px solid ${D.red}`, borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
+          <div style={{ fontWeight: 500, color: D.red, marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
           {card.planBlocks.map((b, i) => <div key={b.code || i}>{b.message}</div>)}
           {lawn?.onOpenPlan && (
             <button
@@ -7890,33 +7887,39 @@ function currentETMonthNumber() {
 
 const NO_TICKS = [];
 
+const PROTOCOL_THEME = {
+  bg: "var(--surface-page, #f3f7fa)",
+  card: "var(--surface-primary, #fff)",
+  border: "var(--border-default, #dce5ef)",
+  input: "var(--surface-primary, #fff)",
+  teal: "var(--waves-ocean, #065a8c)",
+  green: "var(--waves-tint-success-ink, #176542)",
+  amber: "var(--waves-tint-warn-ink, #754500)",
+  red: "var(--waves-ring-alert, #c8312f)",
+  blue: "var(--waves-ocean, #065a8c)",
+  purple: "var(--waves-navy, #1b2c5b)",
+  gray: "var(--text-tertiary, #64748b)",
+  text: "var(--text-primary, #1b2c5b)",
+  muted: "var(--text-secondary, #43546a)",
+  heading: "var(--text-primary, #1b2c5b)",
+  white: "var(--surface-primary, #fff)",
+  action: {
+    minHeight: 48, padding: "8px 12px", borderRadius: 10, border: "none",
+    background: "var(--waves-gold, #ffd700)", color: "var(--waves-gold-ink, #04395e)",
+    fontSize: 16, fontWeight: 500, cursor: "pointer",
+  },
+  inputBorder: "var(--border-strong, #a6baca)",
+};
+
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
 export function ProtocolPanel({ service, onClose, initialSection = null }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const panelRef = useModalFocus(true, onClose);
   useLockBodyScroll();
-  // Monochrome admin V2 palette — shadows the module-level D inside this panel
-  // so the Service Protocol flyout matches the zinc admin shell instead of the
-  // warmer legacy slate/teal/amber accents.
-  const D = {
-    bg: "#F4F4F5",
-    card: "#FFFFFF",
-    border: "#E4E4E7",
-    input: "#FFFFFF",
-    teal: "#18181B",
-    green: "#52525B",
-    amber: "#52525B",
-    red: "#C8312F",
-    blue: "#18181B",
-    purple: "#52525B",
-    gray: "#A1A1AA",
-    text: "#3F3F46",
-    muted: "#71717A",
-    white: "#FFFFFF",
-    heading: "#18181B",
-    inputBorder: "#D4D4D8",
-  };
+  const adminShellClass = useAdminPortalShellClass();
+  const fieldClass = useFieldPortalClass();
+  const D = PROTOCOL_THEME;
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
   const [lawnContext, setLawnContext] = useState({
@@ -8206,6 +8209,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 
   return createPortal(
     <div
+      className={[adminShellClass, fieldClass].filter(Boolean).join(" ")}
       onClick={(event) => {
         event.stopPropagation();
         if (event.target === event.currentTarget) onClose();
@@ -8231,6 +8235,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           minWidth: isMobile ? 0 : 380,
           height: "100%",
           background: D.card,
+          color: D.text,
+          overflowWrap: "anywhere",
           borderLeft: isMobile ? "none" : `1px solid ${D.border}`,
           display: "flex",
           flexDirection: "column",
@@ -8262,16 +8268,16 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
         {" "}
         <div>
           {" "}
-          <h2 id="service-protocol-title" style={{ fontSize: 16, fontWeight: 500, color: D.heading, margin: 0 }}>
+          <h2 id="service-protocol-title" style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
             Service Protocol
           </h2>{" "}
           {!jobCardEnabled && service && (
-            <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
+            <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
               {service.serviceType} — {service.customerName}
             </div>
           )}
           {!jobCardEnabled && jobCardError && (
-            <div style={{ fontSize: 12, color: "#C8312F", marginTop: 2 }}>
+            <div style={{ fontSize: 14, color: D.red, marginTop: 2 }}>
               Job card unavailable right now — safety facts, precautions and plan checks did not load.
             </div>
           )}
@@ -8286,8 +8292,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             color: D.muted,
             fontSize: 20,
             cursor: "pointer",
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
+            flexShrink: 0,
           }}
         >
           <span aria-hidden="true">×</span>
@@ -8310,13 +8317,14 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           />
         </div>
       )}
-      {/* Section tabs — equal pills, same look as the mobile Schedule/More
-          row on Dispatch (h-11, uppercase label, zinc-900 active). */}
       <div
+        role="group"
+        aria-label="Service sections"
         style={{
           display: "flex",
+          flexShrink: 0,
           gap: 8,
-          padding: "0 16px 12px",
+          padding: "0 16px",
           borderBottom: `1px solid ${D.border}`,
           overflowX: "auto",
           WebkitOverflowScrolling: "touch",
@@ -8329,22 +8337,22 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           return (
             <button
               key={s.id}
+              aria-pressed={active}
+              type="button"
+              aria-current={active ? "page" : undefined}
               onClick={() => selectSection(s.id)}
               style={{
                 flex: "1 0 auto",
-                minWidth: 96,
-                height: 44,
+                minHeight: 48,
                 padding: "0 12px",
-                borderRadius: 2,
-                border: `1px solid ${active ? D.heading : D.inputBorder}`,
-                background: active ? D.heading : D.card,
-                color: active ? D.white : D.muted,
+                border: "none",
+                borderBottom: `3px solid ${active ? D.teal : "transparent"}`,
+                background: "transparent",
+                color: active ? D.teal : D.muted,
                 cursor: "pointer",
                 whiteSpace: "nowrap",
-                fontSize: 14,
-                fontWeight: 500,
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
+                fontSize: 16,
+                fontWeight: active ? 600 : 500,
               }}
             >
               {s.label.trim()}
@@ -8362,7 +8370,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             <button
               type="button"
               onClick={() => setLoadAttempt((attempt) => attempt + 1)}
-              style={{ marginTop: 8, minHeight: 44, padding: "8px 12px", border: `1px solid ${D.inputBorder}`, borderRadius: 4, background: D.card, color: D.heading, fontSize: 14, cursor: "pointer" }}
+              style={{ ...D.action, marginTop: 8 }}
             >
               Retry loading
             </button>
@@ -8425,7 +8433,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                 >
                   {lawnProtocol?.name || "Lawn Protocol"}
                 </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}>
                   Current month products, mix math, tank calibration, and full
                   annual calendar
                 </div>
@@ -8433,7 +8441,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                   <div
                     style={{
                       color: D.muted,
-                      fontSize: 13,
+                      fontSize: 14,
                       padding: 20,
                       textAlign: "center",
                     }}
@@ -8448,7 +8456,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       <div
                         style={{
                           color: D.muted,
-                          fontSize: 13,
+                          fontSize: 14,
                           padding: 20,
                           textAlign: "center",
                         }}
@@ -8468,7 +8476,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         {" "}
                         <div
                           style={{
-                            fontSize: 13,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.heading,
                             marginBottom: 6,
@@ -8480,7 +8488,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             key={i}
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               color: note.startsWith("") ? D.red : D.text,
                               lineHeight: 1.45,
                               marginBottom: 4,
@@ -8499,7 +8507,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           padding: 12,
                           border: `1px solid ${D.border}`,
                           color: D.text,
-                          fontSize: 12,
+                          fontSize: 14,
                           lineHeight: 1.45,
                           marginBottom: 12,
                         }}
@@ -8540,7 +8548,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.teal,
                                 textTransform: "uppercase",
@@ -8551,7 +8559,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.muted,
                                 marginTop: 2,
                               }}
@@ -8569,7 +8577,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             style={{
                               textAlign: "right",
-                              fontSize: 11,
+                              fontSize: 14,
                               color: D.muted,
                             }}
                           >
@@ -8585,7 +8593,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             key={`${w.code}-${index}`}
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               // A standing sprayer number is a note, not an alert.
                               color: w.severity === "note" ? D.muted : D.red,
                               marginBottom: 6,
@@ -8624,7 +8632,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                                   {" "}
                                   <div
                                     style={{
-                                      fontSize: 12,
+                                      fontSize: 14,
                                       fontWeight: 500,
                                       color: D.heading,
                                     }}
@@ -8648,7 +8656,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                                 </div>{" "}
                                 <div
                                   style={{
-                                    fontSize: 11,
+                                    fontSize: 14,
                                     color: plannedOnly ? D.muted : D.text,
                                     textAlign: "right",
                                     flexShrink: 0,
@@ -8676,7 +8684,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
                                 textTransform: "uppercase",
@@ -8690,7 +8698,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                               <div
                                 key={`${step.step}-${step.productId}`}
                                 style={{
-                                  fontSize: 11,
+                                  fontSize: 14,
                                   color: D.text,
                                   marginBottom: 3,
                                 }}
@@ -8761,7 +8769,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       <>
                         <div
                           style={{
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.heading,
                             marginBottom: 8,
@@ -8792,20 +8800,20 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                               {" "}
                               <div
                                 style={{
-                                  fontSize: 12,
+                                  fontSize: 14,
                                   fontWeight: 500,
                                   color: D.heading,
                                 }}
                               >
                                 Visit {v.visit} · {v.month}
                               </div>{" "}
-                              <div style={{ fontSize: 11, color: D.muted }}>
+                              <div style={{ fontSize: 14, color: D.muted }}>
                                 Legacy mat: ${v.material_cost || "—"}
                               </div>{" "}
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.text,
                                 whiteSpace: "pre-wrap",
                                 lineHeight: 1.45,
@@ -8816,7 +8824,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {v.secondary && (
                               <div
                                 style={{
-                                  fontSize: 11,
+                                  fontSize: 14,
                                   color: D.muted,
                                   whiteSpace: "pre-wrap",
                                   lineHeight: 1.45,
@@ -8866,7 +8874,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                     {serviceProtocol.name}
                   </div>{" "}
                   <div
-                    style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}
+                    style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}
                   >
                     Best matching template first, with the full service-line
                     protocol available below.
@@ -8880,7 +8888,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         padding: 10,
                         border: `1px solid ${D.border}`,
                         color: D.text,
-                        fontSize: 11,
+                        fontSize: 14,
                         lineHeight: 1.45,
                         marginBottom: 8,
                       }}
@@ -8924,7 +8932,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 12,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.heading,
                             }}
@@ -8965,7 +8973,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       </div>{" "}
                       <div
                         style={{
-                          fontSize: 11,
+                          fontSize: 14,
                           fontWeight: 500,
                           color: D.teal,
                           textTransform: "uppercase",
@@ -8977,7 +8985,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       </div>{" "}
                       <div
                         style={{
-                          fontSize: 11,
+                          fontSize: 14,
                           color: D.text,
                           whiteSpace: "pre-wrap",
                           lineHeight: 1.45,
@@ -8990,7 +8998,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           {" "}
                           <div
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.muted,
                               textTransform: "uppercase",
@@ -9003,7 +9011,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               color: D.muted,
                               whiteSpace: "pre-wrap",
                               lineHeight: 1.45,
@@ -9017,7 +9025,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                   )}
                   <div
                     style={{
-                      fontSize: 11,
+                      fontSize: 14,
                       fontWeight: 500,
                       color: D.muted,
                       textTransform: "uppercase",
@@ -9057,7 +9065,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.heading,
                               }}
@@ -9091,7 +9099,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         </div>{" "}
                         <div
                           style={{
-                            fontSize: 11,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.teal,
                             textTransform: "uppercase",
@@ -9103,7 +9111,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         </div>{" "}
                         <div
                           style={{
-                            fontSize: 11,
+                            fontSize: 14,
                             color: D.text,
                             whiteSpace: "pre-wrap",
                             lineHeight: 1.45,
@@ -9116,7 +9124,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
                                 textTransform: "uppercase",
@@ -9129,7 +9137,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.muted,
                                 whiteSpace: "pre-wrap",
                                 lineHeight: 1.45,
@@ -9145,7 +9153,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
               )}
 
             {!isLawn && !serviceProtocol && (
-              <div style={{ color: D.muted, fontSize: 13, padding: 20, textAlign: "center" }}>
+              <div style={{ color: D.muted, fontSize: 14, padding: 20, textAlign: "center" }}>
                 {loadErrors.includes("Service protocol") ? "Service protocol unavailable" : "No protocol matched this visit."}
               </div>
             )}
@@ -13332,7 +13340,7 @@ export function CompletionPanel({
   // ground in these, not in the previously installed AI prose (feeding a
   // draft back as "technician-confirmed" serviceNotes would entrench the
   // first model's claims — codex r43).
-  const preGenerationNotesRef = useRef(null);
+  const preGenerationNotesRef = useRef(null); const extractedOfficeNoteRef = useRef("");
   // The chip-line ownership state that goes WITH those notes: restoring
   // marker-bearing notes while the labels stay detached would let
   // completion submit an action the tech deleted from the restored notes
@@ -15788,7 +15796,7 @@ export function CompletionPanel({
         // prose generated from the old scores (codex r82).
         generationLawnAssessmentId: lawnAssessmentId ?? null,
         generationLawnAssessmentRevision: lawnAssessmentRevision ?? null,
-        preGenerationNotes: preGenerationNotesRef.current,
+        preGenerationNotes: preGenerationNotesRef.current, extractedOfficeNote: extractedOfficeNoteRef.current,
         // ... and the chip-ownership state those notes carry (codex r77).
         preGenerationChipDetached: preGenerationChipDetachedRef.current,
         // The station auto-count baseline restores with it — otherwise the
@@ -15839,7 +15847,7 @@ export function CompletionPanel({
     reviewTiming,
     reviewCustomAt,
     visitComposer.reviewCustomNote,
-    visitComposer.reviewDelayDays, visitComposer.reviewChannel, visitComposer.reviewFollowupCount,
+    visitComposer.reviewDelayDays, visitComposer.reviewFollowupCount,
     visitComposer.followups,
     oneTimeRecapOnly,
     offerInspectionCredit,
@@ -16228,7 +16236,7 @@ export function CompletionPanel({
     preGenerationNotesRef.current = typeof savedDraft.preGenerationNotes === "string"
       ? savedDraft.preGenerationNotes
       : null;
-    preGenerationChipDetachedRef.current = savedDraft.preGenerationChipDetached === true;
+    preGenerationChipDetachedRef.current = savedDraft.preGenerationChipDetached === true; extractedOfficeNoteRef.current = extractedOfficeText(savedDraft.extractedOfficeNote);
     stationAutoCountsRef.current = savedDraft.stationAutoCounts
       && typeof savedDraft.stationAutoCounts === "object"
       ? { ...savedDraft.stationAutoCounts }
@@ -16418,7 +16426,7 @@ export function CompletionPanel({
         // Detachment restores with the notes (codex r77) — same contract
         // as the invalidation path.
         setChipLinesDetached(preGenerationChipDetachedRef.current === true);
-        preGenerationNotesRef.current = null;
+        preGenerationNotesRef.current = null; extractedOfficeNoteRef.current = "";
         preGenerationChipDetachedRef.current = false;
         installedReportDraftRef.current = null;
         setGeneratedReportCleared(true);
@@ -16664,7 +16672,7 @@ export function CompletionPanel({
   // record (and interior-treatment safety scopes) survive drafting, and the
   // pills UI takes over as the deselect handle. (notes still holds the
   // pre-draft text here; setNotes(report) hasn't applied yet.)
-  function applyGeneratedReport(reportText, { deterministic = false, photoGroundingUsed = false } = {}) {
+  function applyGeneratedReport(reportText, { deterministic = false, photoGroundingUsed = false, extractedOfficeNote = "" } = {}) {
     // Telemetry (specialty completion contract): an installed AI report is
     // an AI-assisted completion — persisted as ai_draft_used (codex r14).
     // A double-provider miss returns deterministic template copy, which is
@@ -16693,7 +16701,7 @@ export function CompletionPanel({
       preGenerationNotesRef.current = notes;
       preGenerationChipDetachedRef.current = chipLinesDetached;
     }
-    generatedReportTextRef.current = String(reportText || "").trim();
+    generatedReportTextRef.current = String(reportText || "").trim(); extractedOfficeNoteRef.current = mergeExtractedOfficeNotes(extractedOfficeNoteRef.current, extractedOfficeNote);
     installedReportDraftRef.current = generatedReportTextRef.current || null;
     setGeneratedReportCleared(false);
     if (!chipLinesDetached) {
@@ -17027,7 +17035,7 @@ export function CompletionPanel({
     setGenerating(true);
     try {
       const r = await generateAiReport(payload);
-      if (r.report) applyGeneratedReport(r.report, { deterministic: r.deterministic === true, photoGroundingUsed: r.photoGroundingUsed === true });
+      if (r.report) applyGeneratedReport(r.report, { deterministic: r.deterministic === true, photoGroundingUsed: r.photoGroundingUsed === true, extractedOfficeNote: r.extractedOfficeNote || "" });
     } catch (e) {
       await inform("AI report failed: " + e.message);
     }
@@ -18788,7 +18796,7 @@ export function CompletionPanel({
       const body = {
         ...(reviewedPricing ? { pricingReview: reviewedPricing.review } : {}),
         idempotencyKey: completionIdempotencyKeyRef.current,
-        technicianNotes: reportTechnicianNotes,
+        technicianNotes: reportTechnicianNotes, ...extractedOfficeBodyField(extractedOfficeNoteRef.current),
         ...(currentPropertyAreas && propertyAreaKey && propertyTreatedArea !== "" && propertyTreatedArea != null
           ? { propertyServiceArea: { propertyId: currentPropertyAreas.propertyId, version: currentPropertyAreas.version, kind: propertyAreaKey, treatedSqft: Number(propertyTreatedArea),
             // The tech set this visit's coverage; absent means the reviewed property default.
@@ -19662,7 +19670,7 @@ export function CompletionPanel({
       // described (codex r77).
       const restoredDetached = preGenerationChipDetachedRef.current === true;
       setChipLinesDetached(restoredDetached);
-      preGenerationNotesRef.current = null;
+      preGenerationNotesRef.current = null; extractedOfficeNoteRef.current = "";
       preGenerationChipDetachedRef.current = false;
       installedReportDraftRef.current = null;
       setAiReportUsed(false);

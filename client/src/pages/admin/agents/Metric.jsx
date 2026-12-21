@@ -36,6 +36,14 @@ export function pct(rate) {
   return rate == null ? null : `${Math.round(rate * 100)}%`;
 }
 
+const usdFormat = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+// An estimated cost: "$3.46", or "< $0.01" for a real cost under a cent.
+export function usd(value) {
+  if (value == null) return null;
+  return value > 0 && value < 0.01 ? "< $0.01" : usdFormat.format(value);
+}
+
 export function ms(value) {
   if (value == null) return null;
   if (value >= 60_000) return `${(value / 60_000).toFixed(1)} min`;

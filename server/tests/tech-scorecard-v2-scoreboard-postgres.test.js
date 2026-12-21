@@ -245,9 +245,9 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       monthlyBonusEligible: true, monthlyBonusCents: 30000, monthlyBonusPaid: false, reviewBonusCents: 16000, totalCents: 46000,
     });
     expect(board.busySeason).toMatchObject({
-      year: 2027, goldMonths: 5, qualified: true, choice: 'cash', prizeCents: 50000, altPaidDaysOff: 2,
+      year: 2027, goldMonths: 5, qualified: true, choice: 'cash', prizeCents: 50000, altPaidDaysOff: 0,
     });
-    expect(board.stayBonus).toMatchObject({ years: 1, amountCents: 150000, dueDate: '2027-08-15', status: 'upcoming' });
+    expect(board.stayBonus).toMatchObject({ reason: 'retired', settledYears: [] });
     // Zero customer PII leaks from review notes
     expect(JSON.stringify(board)).not.toMatch(/Jane Private|123 Secret/i);
 
@@ -390,7 +390,7 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       reusedDetected: true,
       disagreedSlots: ['cab'],
     });
-    expect(waiting.topPrizeChoices.some((item) => item.technicianId === techId && item.choice === 'cash')).toBe(true);
+    expect(waiting.topPrizeChoices).toEqual([]);
     expect(waiting.missingHireDates.some((item) => item.technicianId === noHireId && item.reason === 'missing')).toBe(true);
 
     // 2. Admin resolves flagged truck photo check via route -> disappears from waiting queue
@@ -401,13 +401,17 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     const afterResolve = await scoreboardV2.getWaitingOnYou({ now: new Date('2027-08-20T16:00:00Z') });
     expect(afterResolve.truckPhotoChecks).toHaveLength(0);
 
-    // 3. Admin updates busy-season top prize choice to paid_days_off via route -> persists and reflects in scoreboard
-    const saved = await api('PUT', `/api/admin/tech-rewards-scoreboard/${techId}/season-prize-choice`, {
+    // 3. Retired paid_days_off choice is rejected with 400; cash stays valid
+    const rejected = await api('PUT', `/api/admin/tech-rewards-scoreboard/${techId}/season-prize-choice`, {
       body: { seasonYear: 2027, choice: 'paid_days_off' },
     });
-    expect([saved.status, saved.body.choice]).toEqual([200, { technicianId: techId, seasonYear: 2027, choice: 'paid_days_off' }]);
+    expect(rejected.status).toBe(400);
+    const saved = await api('PUT', `/api/admin/tech-rewards-scoreboard/${techId}/season-prize-choice`, {
+      body: { seasonYear: 2027, choice: 'cash' },
+    });
+    expect([saved.status, saved.body.choice]).toEqual([200, { technicianId: techId, seasonYear: 2027, choice: 'cash' }]);
     const board = await scoreboardV2.getScoreboardV2(techId, { month: '2027-08', now: new Date('2027-08-20T16:00:00Z') });
-    expect(board.busySeason.choice).toBe('paid_days_off');
+    expect(board.busySeason.choice).toBe('cash');
 
     // 4. Tech route serves own board and blocks another tech's id
     const ownResp = await api('GET', '/api/tech/rewards-scoreboard', { role: 'technician', actor: techId });

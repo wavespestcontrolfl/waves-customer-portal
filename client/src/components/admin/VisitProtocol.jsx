@@ -1,5 +1,7 @@
+// admin-ui-standard: v1
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useAdminPortalShellClass, useFieldPortalClass } from '../tech/fieldPortal';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import ProtocolMixTable from './ProtocolMixTable';
@@ -41,6 +43,8 @@ function ProcedureText({ procedure, D, full = false, products = null }) {
 function SopSheet({ procedure, onClose, D }) {
   const panelRef = useModalFocus(true, onClose);
   useLockBodyScroll();
+  const adminClass = useAdminPortalShellClass();
+  const fieldClass = useFieldPortalClass();
   function download() {
     const content = [procedure.name, procedure.source, procedure.title, procedure.objective, ...procedure.visitNotes,
       'Steps', ...procedure.steps.map((step, i) => `${i + 1}. ${step}`),
@@ -56,19 +60,19 @@ function SopSheet({ procedure, onClose, D }) {
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  return createPortal(<div style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(24,24,27,0.35)' }}>
+  return createPortal(<div className={adminClass || fieldClass} style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(24,24,27,0.35)' }}>
     <section ref={panelRef} tabIndex={-1} role="dialog" aria-modal="true" aria-label="Service SOP"
       style={{ position: 'absolute', right: 0, top: 0, height: '100%', width: '100%', maxWidth: 600, background: D.card, color: D.heading, display: 'flex', flexDirection: 'column', outline: 'none', boxSizing: 'border-box', fontSize: 14, lineHeight: 1.6 }}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: 'calc(16px + env(safe-area-inset-top, 0px)) 20px 16px', borderBottom: `1px solid ${D.border}` }}>
         <h2 style={{ fontSize: 18, fontWeight: 500, margin: 0 }}>Service SOP</h2>
-        <button type="button" onClick={onClose} style={{ minHeight: 44, padding: '8px 12px', border: `1px solid ${D.border}`, background: D.card, color: D.heading }}>Close</button>
+        <button type="button" onClick={onClose} style={{ minHeight: 48, padding: '8px 12px', border: 'none', background: 'transparent', color: D.heading, cursor: 'pointer' }}>Close</button>
       </header>
       <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', padding: 20, overflowWrap: 'anywhere' }}>
         <p style={{ color: D.muted }}>Check the Job Card for current product weather clearance and verified mixing amounts.</p>
         <ProcedureText procedure={procedure} D={D} full />
       </div>
       <footer style={{ padding: '12px 20px calc(12px + env(safe-area-inset-bottom, 0px))', borderTop: `1px solid ${D.border}` }}>
-        <button type="button" onClick={download} style={{ minHeight: 44, padding: '8px 12px', border: `1px solid ${D.border}`, background: D.card, color: D.heading }}>Download text</button>
+        <button type="button" onClick={download} style={{ ...D.action, width: '100%' }}>Download text</button>
       </footer>
     </section>
   </div>, document.body);
@@ -109,7 +113,7 @@ export default function VisitProtocol({ card, D, onJobCard }) {
   const hideProductChecksButton = Boolean(card.hideTank && card.hideSprayCheck && !(Array.isArray(card.products) && card.products.length > 0));
   return <div style={{ fontSize: 14, lineHeight: 1.6, color: D.heading, overflowWrap: 'anywhere' }}>
     {!hideProductChecksButton && (
-      <button type="button" onClick={onJobCard} style={{ minHeight: 44, padding: '8px 12px', border: `1px solid ${D.border}`, background: D.card, color: D.heading }}>View product checks and mixing amounts</button>
+      <button type="button" onClick={onJobCard} style={{ ...D.action, width: '100%' }}>View product checks and mixing amounts</button>
     )}
     {card.planBlocks.length > 0 && <div role="alert" style={{ color: D.red, padding: '12px 0' }}>
       <p>Check these warnings before application.</p>
@@ -125,11 +129,11 @@ export default function VisitProtocol({ card, D, onJobCard }) {
             : <ProcedureText procedure={line.procedure} D={D} products={Array.isArray(card.products) ? card.products : []} />}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 8 }}>
             {cardHref && (
-              <a href={cardHref} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 48, padding: '8px 16px', borderRadius: 4, background: '#065A8C', color: '#FFFFFF', fontWeight: 700, textDecoration: 'none' }}>
+              <a href={cardHref} style={{ ...D.action, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 1, textAlign: 'center', textDecoration: 'none' }}>
                 {line.serviceKey ? 'Open service SOP' : 'Open protocol card'}
               </a>
             )}
-            <button type="button" onClick={() => setSheet(line.procedure)} style={{ minHeight: 48, padding: '8px 16px', borderRadius: 4, background: D.heading, color: D.white, border: `1px solid ${D.heading}` }}>Read SOP</button>
+            <button type="button" onClick={() => setSheet(line.procedure)} style={{ ...D.action, flex: 1 }}>Read SOP</button>
           </div>
         </> : <p>{line.note || 'No published procedure is available for this booked service.'}</p>}
       </section>;

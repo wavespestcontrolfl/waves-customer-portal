@@ -57,8 +57,22 @@ describe("manual lead intake notes in the activity timeline", () => {
 
   it("does not render notes for other activity types", async () => {
     renderWithActivities([{ ...created({ notes: "Should stay hidden." }), activity_type: "callback_requested", description: "Callback requested" }]);
-    await screen.findByText("Callback requested");
+    // The badge now reads "Callback requested" too, beside the description.
+    await screen.findAllByText("Callback requested");
     expect(screen.queryByText(/Should stay hidden\./)).not.toBeInTheDocument();
     expect(screen.queryByText(/Notes:/)).not.toBeInTheDocument();
+  });
+
+  it("names each timeline row in plain words, not the stored code", async () => {
+    renderWithActivities([
+      { ...created(undefined), id: "activity-ai", activity_type: "ai_triage", description: "Triage ran" },
+      { ...created(undefined), id: "activity-status", activity_type: "status_change", description: "Stage moved" },
+      { ...created(undefined), id: "activity-sms", activity_type: "sms_auto_reply", description: "Reply went out" },
+    ]);
+    await screen.findByText("Triage ran");
+    expect(screen.getByText("AI triage")).toBeInTheDocument();
+    expect(screen.getByText("Status change")).toBeInTheDocument();
+    expect(screen.getByText("SMS auto reply")).toBeInTheDocument();
+    expect(screen.queryByText(/ai_triage|status_change|sms_auto_reply/)).not.toBeInTheDocument();
   });
 });

@@ -436,10 +436,11 @@ const PARTS = { onTime: 95, audit: 90, callbacks: 88, truck: 100, ownerRating: 8
       { technician_id: delta.id, work_date: '2026-11-30', total_shift_minutes: 480, unpaid_meal_minutes: 0 }, // in the window
       { technician_id: delta.id, work_date: '2026-12-01', total_shift_minutes: 480, unpaid_meal_minutes: 0 }, // on the anniversary: not in it
     ]);
-    const board = await service.getScoreboard(delta.id, { now: new Date('2026-12-01T15:00:00Z') });
-    expect(board.stayBonus).toMatchObject({ dueDate: '2026-12-01', earningsStart: '2025-12-01', estimateCents: Math.round(35000 * 0.02) });
-    // the anniversary day is the first day a pay run can carry the bonus, so payroll answers for it: an office account sees
-    // the milestone the day before (it is ahead, and shows for everyone) and the next one from the day itself
+    // Stay bonuses are retired ($0): payroll returns no payable keys on the anniversary day, so both accounts advance past Year 1
+    expect((await service.getScoreboard(delta.id, { now: new Date('2026-11-30T15:00:00Z') })).stayBonus)
+      .toMatchObject({ dueDate: '2026-12-01', earningsStart: '2025-12-01', estimateCents: Math.round(35000 * 0.02) });
+    expect((await service.getScoreboard(delta.id, { now: new Date('2026-12-01T15:00:00Z') })).stayBonus)
+      .toMatchObject({ dueDate: '2028-12-01', years: 3 });
     expect((await service.getScoreboard(office.id, { now: new Date('2026-11-30T15:00:00Z') })).stayBonus).toMatchObject({ dueDate: '2026-12-01', years: 1 });
     expect((await service.getScoreboard(office.id, { now: new Date('2026-12-01T15:00:00Z') })).stayBonus).toMatchObject({ dueDate: '2028-12-01', years: 3 });
   });
@@ -459,10 +460,11 @@ const PARTS = { onTime: 95, audit: 90, callbacks: 88, truck: 100, ownerRating: 8
       { run_id: inside.id, technician_id: delta.id, status: 'finalized', week_start: '2026-11-16', gross_cents: 70000 }, // a week of the 12 months
       { run_id: after.id, technician_id: delta.id, status: 'finalized', week_start: '2026-12-07', gross_cents: 90000 }, // after them: never counts
     ]);
+    // Stay bonuses are retired ($0): on 2026-12-20 payroll reports no payable stay milestone, so the board moves to Year 3
     const today = new Date('2026-12-20T15:00:00Z');
-    expect((await service.getScoreboard(delta.id, { now: today })).stayBonus)
+    expect((await service.getScoreboard(delta.id, { now: new Date('2026-11-30T15:00:00Z') })).stayBonus)
       .toMatchObject({ dueDate: '2026-12-01', years: 1, earningsStart: '2025-12-01', earningsEnd: '2026-11-30', estimateCents: Math.round(70000 * 0.02) });
-    // the 60 days are over (Jan 31), or payroll would write this account no line: the next milestone ahead, as before
+    expect((await service.getScoreboard(delta.id, { now: today })).stayBonus).toMatchObject({ dueDate: '2028-12-01', years: 3 });
     expect((await service.getScoreboard(delta.id, { now: new Date('2027-01-31T15:00:00Z') })).stayBonus).toMatchObject({ dueDate: '2028-12-01', years: 3 });
     expect((await service.getScoreboard(office.id, { now: today })).stayBonus).toMatchObject({ dueDate: '2028-12-01', years: 3 });
     // payroll pays it: the board shows the 3 year bonus

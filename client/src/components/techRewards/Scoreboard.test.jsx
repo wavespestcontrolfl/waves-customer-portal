@@ -155,7 +155,7 @@ describe('Personal scoreboard', () => {
     expect(screen.getByText(/\$200.00 paid/)).toBeInTheDocument();
     press('Reviews');
     expect(document.body.textContent).not.toMatch(/\$/);
-    expect(screen.getByText('4 reviews earn full quality points.')).toBeInTheDocument();
+    expect(screen.getByText('Google reviews pay separately and do not change your monthly quality score.')).toBeInTheDocument();
     reveal();
     fireEvent.blur(window);
     expect(document.body.textContent).not.toMatch(/\$/);
@@ -350,9 +350,9 @@ describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
     expect(await screen.findByText('Truck photo check overridden to pass.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Truck 2 WPC-02', { exact: false })).not.toBeInTheDocument());
 
-    // Switch busy-season prize choice to 2 paid days off
-    fireEvent.click(screen.getByRole('button', { name: '2 paid days off' }));
-    expect(await screen.findByText(/2 paid days off selected/i)).toBeInTheDocument();
+    // 2 paid days off option is retired; only cash option renders
+    expect(screen.queryByRole('button', { name: '2 paid days off' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '$500 cash' })).toBeDisabled();
 
     // Pick technician and verify board + year statement + zero owner rating controls
     const select = screen.getByLabelText('Technician');

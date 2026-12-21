@@ -52,6 +52,26 @@ describe('Payroll tab table', () => {
     expect(beta.getByText('No W-4 on file')).toBeInTheDocument();
     expect(beta.getByText(/Written OK Sep 15, 2026/)).toBeInTheDocument();
   });
+
+  // A hidden (sr-only) label is placed absolutely. In a table that scrolls sideways it sat past the right edge of
+  // a phone and made the whole page 99 px wider than the screen. The header carries its name as a label instead.
+  it('names the actions column without a hidden label that can widen a phone page', async () => {
+    render(<PayrollSettings />);
+    await screen.findByText('Sample Alpha');
+    expect(screen.getAllByRole('columnheader', { name: 'Actions' }).length).toBeGreaterThan(0);
+    expect(document.querySelector('table .sr-only')).toBeNull();
+  });
+
+  // Owner 2026-12-20: buttons never drop to a second row; a row slides sideways only when it does not fit.
+  it('keeps the five actions of an employee on one swipe row', async () => {
+    render(<PayrollSettings />);
+    await screen.findByText('Sample Alpha');
+    const actions = within(rowFor('Sample Alpha')).getByRole('button', { name: 'Enter W-4' }).parentElement;
+    expect(actions).toHaveClass('u-scroll-strip', 'flex');
+    expect(actions).not.toHaveClass('flex-wrap');
+    expect(within(actions).getAllByRole('button').map(button => button.textContent))
+      .toEqual(['Enter W-4', 'History', 'SIMPLE IRA', 'Pay rate change', 'Pay method']);
+  });
 });
 
 const SIMPLE_ROW = {

@@ -348,6 +348,31 @@ postgres('payroll SIMPLE IRA elections and pay runs', () => {
       const csv = await api('GET', `/runs/${run.id}/export.csv`, { raw: true });
       expect(csv.text.split('\n')[0]).not.toMatch(/SIMPLE/);
     });
+
+    it('pays the 2% employer nonelective contribution at 0% employee deferral (both explicit 0% and null deferral) and checks W-2 Box 13', async () => {
+      const explicitZero = await technician({ name: 'Sample ZeroPct' });
+      const nullDeferral = await technician({ name: 'Sample NullDef' });
+      await election(explicitZero, { participant: true, deferral_bp: 0, effective_on: '2026-01-02' });
+      await election(nullDeferral, { participant: true, deferral_bp: null, deferral_cents: null, effective_on: '2026-01-02' });
+      await approvedWeek(explicitZero, W1);
+      await approvedWeek(nullDeferral, W1);
+
+      const done = await draftAndFinalize(W1);
+      for (const name of ['Sample ZeroPct', 'Sample NullDef']) {
+        const check = done.checks.find((c) => c.name === name);
+        expect(check).toMatchObject({ grossCents: 88000, simpleDeferralCents: 0, simpleEmployerCents: 1760 });
+      }
+      const ytd = await payrollSimple.simpleYtdBefore(trx, [explicitZero, nullDeferral], '2026-10-02', W2);
+      expect(ytd.get(explicitZero)).toEqual({ deferral: 0, compensation: 88000 });
+      expect(ytd.get(nullDeferral)).toEqual({ deferral: 0, compensation: 88000 });
+
+      const figures = await readFormFigures({ year: 2026, quarter: 3, conn: trx });
+      const w2 = Object.fromEntries(figures.w2.map((f) => [f.name, f]));
+      for (const name of ['Sample ZeroPct', 'Sample NullDef']) {
+        expect(w2[name]).toMatchObject({ box1: 88000, box3: 88000, box5: 88000, box13RetirementPlan: true });
+        expect(w2[name]).not.toHaveProperty('box12S');
+      }
+    });
   });
 
   describe('form figures from the stored checks', () => {

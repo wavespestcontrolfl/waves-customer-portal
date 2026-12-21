@@ -13,6 +13,20 @@
   "upstreamBaselineCommit": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
   "splitBaselineCommit": "4322d6203563083feac3d4980bddba313f6c38de",
   "actions": [
+    {"id":"09aa9996cb2892970dc2f5bc","module":"shared admin","ui":{"file":"client/src/pages/tech/TechWalkupEstimatePage.jsx","line":318,"handler":"TechWalkupEstimatePage"},"operation":{"method":"GET","endpoint":"/admin/today","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lgG5RST81iri7KCi9sT5zxSZBCbrS8lZKNjYAe_Fqbk","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
+    {"id":"38484356479e3ff5e430bf62","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4572,"handler":"fetchRow"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"pdVjcloAlbmL0Azle1yDfANnRbut0pDiVXgQRZLY9FE","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"3fb7cb0ce230a705ec28828d","module":"shared admin","ui":{"file":"client/src/components/tech/TechWalkupQrDrawer.jsx","line":180,"handler":"TechWalkupQrDrawer"},"operation":{"method":"GET","endpoint":"/admin/walkup-estimate/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"hZ7q-pRr3aO_0lTYpp8lmU9AIhvxFGiM0IJEZOtu3eI","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
+    {"id":"6447951f80645ba1a2f0bcfd","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4639,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"hzmQNfTp8bAvG7pQehcdEK3B82E67izsFxGQMfKi1-8","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"78ee2edb614df53312961646","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4545,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"3sUKaLm7v1DcZAkJKi5uzZKsstLc2yrWu3JndEru4VU","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"90059fca1f2662af78b82546","module":"shared admin","ui":{"file":"client/src/pages/tech/TechWalkupEstimatePage.jsx","line":296,"handler":"TechWalkupEstimatePage"},"operation":{"method":"GET","endpoint":"/admin/today","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"lgG5RST81iri7KCi9sT5zxSZBCbrS8lZKNjYAe_Fqbk","exception":{"review":"PR #10038 Quote QR hand-phone walk-up navigation between /admin/today and /admin/walkup-estimate/:intakeId.","reason":"Client-side React Router navigation for technician walk-up flow; not an Intelligence Bar server tool."}},
+    {"id":"9b05873cc651fceae3572253","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4459,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"6T8p7Mm3H88nKeQeVmY54t9z1HHcRofEtVhw3NFuBzs","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"abb83b954a76fdb2bcdf6481","module":"shared admin","ui":{"file":"client/src/pages/tech/walkupEstimateHelpers.js","line":78,"handler":"rewriteWalkupInit"},"operation":{"method":"GET","endpoint":"/admin/estimates/","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ne-gpy701KU9e9BrnLfi0SMhorudSsq_04yZVJ0KXuI","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"d9bba2ef79671cb58831fa59","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4618,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"Djf7uN-M24506TcC_JXj_eM-LCMNVM1StK3qW84JHI8","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"edfe5a8f56317a13dcc3ba80","module":"EstimateToolViewV2.jsx","ui":{"file":"client/src/pages/admin/EstimateToolViewV2.jsx","line":4656,"handler":"EstimateToolViewV2"},"operation":{"method":"GET","endpoint":null,"resolution":"unresolved"},"status":"reviewed_unmapped","reviewedFingerprint":"L9ijksweejbqrSKeAq-oP-ushggkWBEburDrHloS8WI","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"fbe3f31e6e7489130d380356","module":"shared admin","ui":{"file":"client/src/pages/tech/walkupEstimateHelpers.js","line":69,"handler":"rewriteWalkupUrl"},"operation":{"method":"GET","endpoint":"/admin/estimates/","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"ne-gpy701KU9e9BrnLfi0SMhorudSsq_04yZVJ0KXuI","exception":{"review":"PR #10038 routes EstimateToolViewV2 estimator requests through walkupScope transport when opened for a tech walk-up intake; admin path is unchanged.","reason":"Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."}},
+    {"id":"a5d67970bb6922a2e393a8f1","module":"AdsRouteFillTab.jsx","ui":{"file":"client/src/components/admin/AdsRouteFillTab.jsx","line":252,"handler":"AdsRouteFillTab"},"operation":{"method":"GET","endpoint":"/admin/ads/route-fill","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IhWCZqkpeAcEOZDWNGg6EbHBc-iJavoL5dzAiyfblbA","tools":[],"evidence":["client/src/components/admin/AdsRouteFillTab.test.jsx","server/tests/admin-ads-route-fill-status.test.js"],"exception":{"review":"Read-only Ad Route Fill tab (owner 2026-12-20 build): source review, server Jest (#10004) + client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Read-only GET /admin/ads/route-fill status snapshot (requireAdmin); zero mutations, zero Google/Meta writes, and no Intelligence Bar chat parity claim."}},
+    {"id":"03db26d59bec7a43b378a402","module":"AdsFunnelAttributionCard.jsx","ui":{"file":"client/src/components/admin/AdsFunnelAttributionCard.jsx","line":108,"handler":"AdsFunnelAttributionCard"},"operation":{"method":"GET","endpoint":"/admin/ads/funnel","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BWZUEPRf42Nz1iINhxHjzjuH5NB_BLq712SXs3VcVY0","tools":[],"evidence":["client/src/components/admin/AdsFunnelAttributionCard.test.jsx"],"exception":{"review":"PPC Dashboard Waves Admin V2 redesign (owner 2026-12-20 build): source review, client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Reuses existing read-only GET /admin/ads/funnel and /admin/ads/revenue-attribution endpoints moved into the collapsed Funnel & sources card; zero mutations and no new Intelligence Bar action."}},
+    {"id":"97240b797e6181b09b609b8a","module":"AdsFunnelAttributionCard.jsx","ui":{"file":"client/src/components/admin/AdsFunnelAttributionCard.jsx","line":111,"handler":"AdsFunnelAttributionCard"},"operation":{"method":"GET","endpoint":"/admin/ads/revenue-attribution","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RjTc1qFNtmvJhRwGiS5hmaIIbWOc9jOwODB7wsdogj8","tools":[],"evidence":["client/src/components/admin/AdsFunnelAttributionCard.test.jsx"],"exception":{"review":"PPC Dashboard Waves Admin V2 redesign (owner 2026-12-20 build): source review, client Vitest RTL tests, and 390px/1440px light/dark visual check.","reason":"Reuses existing read-only GET /admin/ads/funnel and /admin/ads/revenue-attribution endpoints moved into the collapsed Funnel & sources card; zero mutations and no new Intelligence Bar action."}},
     {"id":"172edae55e60253dbf63806d","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":169,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/dashboard/alerts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"dYsDo9pPyRYvtNKG14Stvb31mq4Vgw5D62CbK6OeAr0","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
     {"id":"291af4647d4bcf1177dc507c","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":171,"handler":"useAlertsOverview"},"operation":{"method":"GET","endpoint":"/admin/dashboard/today-completion","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"WcX15RRicIRfKD_6YgDhFrIOQ7rTSIyhx5Y_xuD4rLQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
     {"id":"2dae32e41c0b090c622a54d0","module":"AdminAlertsPage.jsx","ui":{"file":"client/src/pages/admin/AdminAlertsPage.jsx","line":251,"handler":"AdminAlertsPage"},"operation":{"method":"GET","endpoint":"/admin/alerts","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"RngWN_U8UEMqzBhSSFYOxnM5WdyslzoLN_XxeS6uGjQ","tools":[],"evidence":["client/src/pages/admin/AdminAlertsPage.test.jsx"],"exception":{"review":"Consolidated office Alerts hub (/admin/alerts, owner 2026-12-19 build now): reuses existing Dashboard alerts, Stale visits, Board dispatch alerts, and Bell notifications reads/closes in one phone-first admin screen.","reason":"Reuses existing admin notification/dashboard/dispatch read and dismiss surfaces inside the consolidated Alerts screen; adds no new backend API endpoint or Intelligence Bar capability."}},
@@ -754,22 +768,6 @@
       "status": "unmapped"
     },
     {
-      "id": "0466e73b6a22c7e342425cac",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 428,
-        "handler": "updateProtocolProduct"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/products/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "LosxYHB1pWijO143vg3USt4bNmu5WGMnk16ofMwd-hE",
-      "status": "unmapped"
-    },
-    {
       "id": "046faa7302a5a31c4c38e601",
       "module": "DuplicateCustomersPage.jsx",
       "ui": {
@@ -971,22 +969,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "cqm_5i-IzskYPnqiwQDhAimRDyQnDl3Odq89a_1zKi0",
-      "status": "unmapped"
-    },
-    {
-      "id": "056bfe0ed024dbbbc5812c3d",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 60,
-        "handler": "adminPost"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "LYLVWHBSvz9nb5wz3SNjRCDGTWIfrxcG53RYDOql1Aw",
       "status": "unmapped"
     },
     {
@@ -2137,22 +2119,6 @@
       "status": "unmapped"
     },
     {
-      "id": "0c4507fd92deb2e11f009b92",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 529,
-        "handler": "bulkAssignReadyAppointments"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/bulk-assign",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "W5zrfou7hctSwQxlOyqPFDjKjP6nDghytAdfbU8BQpQ",
-      "status": "unmapped"
-    },
-    {
       "id": "0c6ebe108d84a3d373b98529",
       "module": "LeadsTabs.jsx",
       "ui": {
@@ -2328,12 +2294,12 @@
       }
     },
     {
-      "id": "0cee3eb65a032f29ec9fb368",
+      "id": "486cb9a0ff611ae8d69a53ac",
       "module": "LeadsTabs.jsx",
       "ui": {
         "file": "client/src/pages/admin/LeadsTabs.jsx",
-        "line": 2913,
-        "handler": "submitAppt"
+        "line": 1830,
+        "handler": "saveAppointment"
       },
       "operation": {
         "method": "POST",
@@ -2341,11 +2307,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "hW8q8TmrJlqEjmGIKY2qA0LKZVbYZhb2Mk9CBPZZriM",
+      "reviewedFingerprint": "zpnJa6QMeXUYRjf5xN5ybUPk1RLhn3Sl6PR2FUjTtwA",
       "exception": {
-        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-19, Quotes lane: the request is built from the lead as it was when the popup opened, so a booking someone else made meanwhile is refused and never sent as a repeat visit. Covered by client/src/pages/admin/LeadsTabs.saves.test.jsx.",
+        "review": "#5477: Add Appt now also sends seen_status + seen_updated_at, so schedule-appointment refuses (409, before any visit insert) a lead the customer's /book booking closed as handled after the form opened. Covered by server/tests/lead-statuses-handled.test.js. 2026-12-19, Quotes lane: the request is built from the lead as it was when the popup opened, so a booking someone else made meanwhile is refused and never sent as a repeat visit. Covered by client/src/pages/admin/LeadsTabs.saves.test.jsx. 2026-12-20: the same request, sent by saveAppointment; the questions about an existing customer moved to bookLeadAppointment in client/src/lib/leadAppointmentDraft.js and are covered by its test.",
         "reason": "Booking an appointment from a lead is a staff form with slot, tech and service inputs; the only change here is the stale-view guard fields, no new capability."
-      }
+      },
+      "evidence": [
+        "client/src/lib/leadAppointmentDraft.test.js"
+      ]
     },
     {
       "id": "0d044e36c152d5554e617dd4",
@@ -2996,22 +2965,6 @@
       "status": "unmapped"
     },
     {
-      "id": "112737a3b7736887cb83b5db",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 460,
-        "handler": "saveRequiredTasks"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/windows/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "TZbQU1Xn-pZ8obexpuYzr_Y3PblOwk4hod-lJyNzUTw",
-      "status": "unmapped"
-    },
-    {
       "id": "1131ab884c887cb208fc9f79",
       "module": "shared admin",
       "ui": {
@@ -3068,20 +3021,28 @@
       "status": "unmapped"
     },
     {
-      "id": "121c1f4627fc9d32c66820f8",
-      "module": "ServiceLibraryPage.jsx",
+      "id": "1c7acf88356074b40541b57a",
+      "module": "service-library",
       "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 38,
-        "handler": "aFetch"
+        "file": "client/src/pages/admin/service-library/request.js",
+        "line": 5,
+        "handler": "request"
       },
       "operation": {
         "method": "GET",
         "endpoint": null,
         "resolution": "unresolved"
       },
-      "baselineFingerprint": "hC3I1Gbyq8hVovWPqguxOj0uEFv01n66R62C9XAhPdI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "_e2jEX1-60NKE1i-ty1UVlDL9EzG11f4XJTRtgv6_DA",
+      "evidence": [
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
+        "client/src/pages/admin/service-library/CatalogTab.test.jsx"
+      ],
+      "exception": {
+        "review": "Services request helper: the shared adminFetch call under the catalog read, Add Service, save and archive, each of which has its own row. It takes the place of the page's own copy; a refusal still carries the server's reason and code.",
+        "reason": "A transport helper that sends what its callers pass, not an action. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "121f27609a94ddffdc6d7114",
@@ -3563,7 +3524,7 @@
       },
       "baselineFingerprint": "5Oo2p_wRu_6rjeKDBX8_7NB7REpM-RwCx_a6e4uAB2U",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Yh16yB7NPl9G_Dk05r3Mdlvyb_XF06dGs2lbEqIWxmo",
+      "reviewedFingerprint": "P-EONSybTXqH3czNZQ78OP8PYMcDqd1LlS9PD4hyMaQ",
       "tools": [],
       "evidence": [
         "client/src/pages/admin/EstimateToolViewV2.move-estimate.test.jsx",
@@ -6224,7 +6185,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 740,
+        "line": 505,
         "handler": "write"
       },
       "operation": {
@@ -6233,14 +6194,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "huXLYgNSoT9c50cfUhZEyACmUvTdwAEK8yTTeMk23wM",
+      "reviewedFingerprint": "0v77XH0byAlC1KV6Ptjn1bvpWmiqOdySBEF-F30YEeQ",
       "evidence": [
         "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
         "server/tests/service-library-guardrails.test.js",
         "server/tests/service-library-stale-save-postgres.test.js"
       ],
       "exception": {
-        "review": "Services -> Catalog: the form save, the Active switch and Restore share one admin-only PUT (three rows before), sent one at a time. The body carries only the edited fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
+        "review": "Services -> Catalog: the form save, the Active switch and Restore share one admin-only PUT, sent one at a time. The phone edits with this same form (its short editor and that row are gone). The body carries only the edited fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since. Sent through service-library/request.js; the request is unchanged.",
         "reason": "Admin-only catalog edit that can change prices and booking rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -7831,22 +7792,6 @@
       }
     },
     {
-      "id": "2c4fe673baf79cf45c31276f",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 623,
-        "handler": "createRestockRequest"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/restock-requests",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "P0ktGHLx4gThbsQM08Fy5DLGfQiVzhFuh2maZdOkyvg",
-      "status": "unmapped"
-    },
-    {
       "id": "2c9f5bafa4d00c9d7d91593f",
       "module": "shared admin",
       "ui": {
@@ -8231,22 +8176,6 @@
       },
       "baselineFingerprint": "5QfsvHKF8WsQR23daASxZNA-j62SQf9PRIrjFdJuV-o",
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2",
-      "status": "unmapped"
-    },
-    {
-      "id": "2f3b1e6927275cef6ae8b67b",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 419,
-        "handler": "searchCatalogProducts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/inventory",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "BNg-O_yOjg8v1cKUsxlBkucsAPZysfyTbVK_86Ks7Ms",
       "status": "unmapped"
     },
     {"id":"2f5ce0ea6bbbb79da4906df9","module":"shared admin","ui":{"file":"client/src/components/schedule/CreateAppointmentModal.jsx","line":3719,"handler":"CreateAppointmentModal"},"operation":{"method":"GET","endpoint":"/admin/customers","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"TBPb6H5Zy_br8cI8SHbqi68SvRi9nEzB-YdzWQtWwjg","exception":{"review":"Step 4 compact customer autocomplete (owner 2026-12-18 speed/UI mandate): source review plus Postgres route tests and client Vitest suites.","reason":"Read-only customer autocomplete lookup using slim ?view=compact (same filters, ordering, propertyCount, and technician redaction); zero mutations and no Intelligence Bar parity claim."},"evidence":["server/tests/admin-customers-compact-view.test.js","client/src/utils/admin-fetch.test.js"]},
@@ -8990,7 +8919,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 748,
+        "line": 513,
         "handler": "archive"
       },
       "operation": {
@@ -8999,14 +8928,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "8GW0cBRgPHsoPuoVlcG-tRt5x-TqgYmDMG1h7Vr5Qrc",
+      "reviewedFingerprint": "-OR5NxqrqpggP4QQBMSezEBfMFgUGeV3dkPzYv-44Jc",
       "evidence": [
         "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
         "server/tests/service-library-guardrails.test.js",
         "server/tests/service-library-stale-save-postgres.test.js"
       ],
       "exception": {
-        "review": "Services -> Catalog -> Archive service: one admin-only DELETE after a confirm, sent in turn with the saves of the same service. The body carries expected_updated_at, and the server answers 409 record_changed when the service changed since it was opened, or 409 with references while it is still in use.",
+        "review": "Services -> Catalog -> Archive service: one admin-only DELETE after a confirm, sent in turn with the saves of the same service. The phone shows the same record, so it has the same button (it had none). The body carries expected_updated_at: the version that was on the screen when the archive question was asked, so a newer copy that arrives behind the question is refused. The server answers 409 record_changed when the service changed since then, or 409 with references while it is still in use. Sent through service-library/request.js; same route and body field as before.",
         "reason": "Admin-only archive of a catalog service. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -10450,22 +10379,6 @@
         }
       ],
       "reviewedFingerprint": "P1FVUdzYEYb9RXwRY5GxQOAgo5hJx2Guw2XX_uMXqYs"
-    },
-    {
-      "id": "3d5fd33a78b428d62c0b1115",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 324,
-        "handler": "LawnProtocolCommandCenterPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/service-library",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "iyJIL8YGt88-699PFTslTjQnVdeEoJfEFtaWrGUPCHA",
-      "status": "unmapped"
     },
     {
       "id": "3d851ebabc4f7ba3d770633b",
@@ -12367,7 +12280,7 @@
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 517,
+        "line": 305,
         "handler": "submit"
       },
       "operation": {
@@ -12468,7 +12381,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1516,
+        "line": 797,
         "handler": "ServiceLibraryPage"
       },
       "operation": {
@@ -12477,7 +12390,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "YRblbvLpJIzW7D0Qe4uk9Zuq_GlizcHY8BEAclsSaLQ",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "L9H55cKyFzhpRLEB7eW67OzQk0PHg7588VfoSow8RpA",
+      "exception": {
+        "review": "audit/services-tabs-1219 (services audit PR 2, five direct tabs); ServiceLibraryPage.test.jsx (reports that screen as viewed); useRenderedTabBeacon.js",
+        "reason": "Existing rendered-tab navigation/usage beacon, not an API capability. The page now reports each of its five direct tabs by its fixed key (catalog, mixing, mix-safety, truck-cards, discounts); before, it skipped the retired Treatments tab, whose own screen reported its sub-tabs. No record id is reported. This changes no business request, auth, approval or Intelligence Bar parity."
+      }
     },
     {
       "id": "4a5fd85cbab93883bc651dc0",
@@ -12619,22 +12537,6 @@
         "review": "Estimates pipeline audit PR #8714: GET /admin/customers/:id/estimates-summary now passes AbortController signal so stale customer loads cancel cleanly.",
         "reason": "Same read-only estimates summary load inside CustomerEstimatesPanel; already reviewed in admin-read-reviewed.json with no new IB write capability."
       }
-    },
-    {
-      "id": "4b30e51883a993f24cb35104",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 552,
-        "handler": "assignReadinessAppointment"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/assign",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "83MLQtnLGSkJ1aGndg9fJg3NrjUmWDYjGQbynPGt_hY",
-      "status": "unmapped"
     },
     {
       "id": "4b4b387072a5b7975ac35ef0",
@@ -12877,31 +12779,6 @@
       },
       "baselineFingerprint": "lzYW8f2-hJ49T3fMiq21mjjxUjDjuBjkXXTo8pc_8iM",
       "status": "unmapped"
-    },
-    {
-      "id": "d1a91d2cf8f19a58f6d1713b",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 887,
-        "handler": "send"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "PT2mOZTswAFw9c6lmd3Xsdre3hurIgRXuSkxfVgOmW4",
-      "evidence": [
-        "client/src/components/admin/MobileServiceLibrary.test.jsx",
-        "client/src/lib/serviceLibraryPayload.test.js",
-        "server/tests/service-library-guardrails.test.js"
-      ],
-      "exception": {
-        "review": "Phone service editor: create, quick edit and Restore share one admin-only POST or PUT (two rows before). An edit carries only the changed fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
-        "reason": "Admin-only catalog edit that can change prices. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
     },
     {
       "id": "4d11791564b9f7935bf670c7",
@@ -13578,12 +13455,12 @@
       }
     },
     {
-      "id": "50b297b2ca16dbbfaccb1ba7",
+      "id": "cb113c5e23cb0c577171034a",
       "module": "AgentActivityTab.jsx",
       "ui": {
         "file": "client/src/pages/admin/AgentActivityTab.jsx",
-        "line": 256,
-        "handler": "AgentActivityTab"
+        "line": 244,
+        "handler": "useActivityFeed"
       },
       "operation": {
         "method": "GET",
@@ -13593,9 +13470,12 @@
       "status": "reviewed_unmapped",
       "reviewedFingerprint": "xUl3gQW9E9bMZrOsXgS7mSst6cRLcBddexzDKOwAlZ4",
       "exception": {
-        "review": "PR #5236 admin alerts brevity: the activity feed read gains an optional focus query so the bell deep link can load its one digest row even when read and outside the window. Server path covered by agent-activity tests; Codex round 4 clean on 9f71257f91.",
+        "review": "PR #5236 admin alerts brevity: the activity feed read gains an optional focus query so the bell deep link can load its one digest row even when read and outside the window. Server path covered by agent-activity tests; Codex round 4 clean on 9f71257f91. PR #10000 Runs phone-first restyle: the same call moved into the useActivityFeed hook with the same endpoint, method and body; source review and AgentActivityTab Vitest tests.",
         "reason": "Existing admin-only GET /admin/agents/activity read; the optional focus parameter only adds one already-visible ops-digest row to the response. Read-only, no mutation or customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
+      },
+      "evidence": [
+        "client/src/pages/admin/AgentActivityTab.test.jsx"
+      ]
     },
     {
       "id": "50c3899512ba81f7c9c5c2c5",
@@ -14306,22 +14186,6 @@
         "review": "GATE_IN_PERSON_CARD (dark, admin only, owner 2026-11-02): the Booked sheet \"Text the link\" button posts the existing office card-request text route, the same action as the Cards on file panel. Covered by InPersonCardSheet.test.jsx.",
         "reason": "The existing authenticated admin POST that sends the one secure card link text when staff tap the button, under the same funnel rules (one text ever, payer exemption, saved-card auto-secure). No new text path, no charge. Intelligence Bar parity remains unsupported and unverified."
       }
-    },
-    {
-      "id": "54b58b5bfbde5ed1f7fb93c1",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 512,
-        "handler": "publishDraft"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/drafts/:param/publish",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "sJhz3rwqS7ryaO6EFl3-ETll2h501xAZu1E7bAJg3qY",
-      "status": "unmapped"
     },
     {
       "id": "54c46cd5d34c2f7f3fb2d082",
@@ -15335,22 +15199,6 @@
       }
     },
     {
-      "id": "595c616f6c1b0131b5fe2f44",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 698,
-        "handler": "saveGate"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/gates/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "n1USvtU23jeJ9QBxkrAXi5_hjaBCAglJVMumvwkNHNE",
-      "status": "unmapped"
-    },
-    {
       "id": "597c0d318d2e7a8849522cca",
       "module": "DashboardPageV2.jsx",
       "ui": {
@@ -15673,7 +15521,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 3010,
+        "line": 3339,
         "handler": "handleInsertCustomerLink"
       },
       "operation": {
@@ -15685,7 +15533,7 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "BV6pKwsUYXbTO9mkNL8nVgoFCmQJ2B-yCGwgujy1qSU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "lzAoDzleTL_pHJ_30w6lv_8-0OkuZTYil0f-deMv2Iw",
+      "reviewedFingerprint": "-04spXohkL0lro7inpp5kvOM3shFM3d-vAeGfxQjoZ4",
       "tools": [
         "create_customer_link"
       ],
@@ -15744,7 +15592,7 @@
       "module": "shared admin",
       "ui": {
         "file": "client/src/components/schedule/useStopQuickLinks.js",
-        "line": 34,
+        "line": 30,
         "handler": "useStopQuickLinks"
       },
       "operation": {
@@ -15753,13 +15601,13 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "WY7j4rEO8r3kfKR4A-c90YfscBweYsdOzAI8rPwkoXQ",
+      "reviewedFingerprint": "IGoRG6yvbq7FlN1xC8sz7_sSgRPLApIOxtQTnEVHH14",
       "tools": [
         "create_customer_link"
       ],
       "permission": "admin; the schedule stop menu shows Quick links only to a verified admin login, the route is requireAdmin, and the IB executor refuses technician tokens.",
-      "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send. The one exception is Review request by Email, a second tap labeled \"Sends the review email now\", which sends the review email at once, as in Communications. IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
-      "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), the review channel (sms, email or both) and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write or review email. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row, and channel email sends the review email.",
+      "approval": "Portal: a tap mints the link into the message sheet draft; nothing is sent until the person presses Send (email review requests were turned off by owner ruling 2026-12-21, so review_request is 1-tap SMS only). IB uses the existing ui_confirm card for the mint; the tool sends nothing.",
+      "inputsAndEffects": "The stop customer UUID and phone, the kind (pay_balance, review_request, service_report or prep_guide), channel sms for review_request, and the tapped visit serviceId. The route refuses a visit that is not that customer (409) and a prep guide for another visit, before any token write. Effects are the per-kind builder, as in Communications: review_request mints or reuses the inline review row for SMS only.",
       "authoritativeOperation": "server/routes/admin-communications.js customerLinkHandler (exported as customerLinkInsert)",
       "evidence": [
         "client/src/pages/admin/DispatchPageV2.stop-menu.test.jsx",
@@ -15775,7 +15623,7 @@
       "remainingScopes": [
         {
           "scope": "review_request",
-          "reason": "The IB review ask is trigger_review_request (its own gated row and send). The stop menu Text or Both link rides the person own send from the message sheet, which names the inline review row; the Email channel sends the review email at once, which create_customer_link never does."
+          "reason": "The IB review ask is trigger_review_request (its own gated row and send). The stop menu SMS link rides the person own send from the message sheet, which names the inline review row."
         }
       ]
     },
@@ -15926,7 +15774,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "qryBhCHS2LULZVuvC55W87fUdsbb2pem8Q5kKZnUsBI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "hffDwt32zBhaB8RZpONWO3FcSRjC2O58dZzdLl-1SEM",
+      "exception": {
+        "review": "PR #10038 routes EstimateToolViewV2 estimator requests through transport.fetch for tech walk-up scope; admin path is unchanged.",
+        "reason": "Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."
+      }
     },
     {
       "id": "5cb0d1d4ab98dfb3f15c8f8f",
@@ -16556,7 +16409,7 @@
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 328,
+        "line": 124,
         "handler": "fetchDiscounts"
       },
       "operation": {
@@ -18130,22 +17983,6 @@
       }
     },
     {
-      "id": "69e83734c612834641136403",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 1215,
-        "handler": "LawnProtocolCommandCenterPage"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "vx1xkV3nqqNXnEmHPZ819i-iXOb8luWwHPB8claIwS0",
-      "status": "unmapped"
-    },
-    {
       "id": "6a09fbf13e21b1b439d2aa6c",
       "module": "CommunicationsPageV2.jsx",
       "ui": {
@@ -18335,22 +18172,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "GvMp9Xg_S9X3VFU0YGYeruKD9BgKFm32DTXKK28yZYU",
-      "status": "unmapped"
-    },
-    {
-      "id": "6b25489fc7c2b49e55abffa7",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 42,
-        "handler": "fetchAllServices"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/services",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "_UB1cLUr-lhXVQrgKgPfj2ctrKjWtUiWDbxMs9eI8Ds",
       "status": "unmapped"
     },
     {
@@ -18935,7 +18756,7 @@
       },
       "baselineFingerprint": "bs5u9JfPHfkLaavxZMFRo1oyydKmJpuXIBMZ0As7kMM",
       "status": "partially_verified",
-      "reviewedFingerprint": "bs5u9JfPHfkLaavxZMFRo1oyydKmJpuXIBMZ0As7kMM",
+      "reviewedFingerprint": "cJ6Pi05hXDc6b7k_ySaS1cFlguDL-Gdgl-tEv8AgIns",
       "tools": [
         "get_customer_estimate_context",
         "save_customer_estimate"
@@ -25061,7 +24882,7 @@
       "module": "CommunicationsPageV2.jsx",
       "ui": {
         "file": "client/src/pages/admin/CommunicationsPageV2.jsx",
-        "line": 2800,
+        "line": 2669,
         "handler": "handleSend"
       },
       "operation": {
@@ -25070,7 +24891,7 @@
         "resolution": "literal_or_template"
       },
       "status": "partially_verified",
-      "reviewedFingerprint": "mafKpG3pki8CablKRQWK9MXGO0DWrFHGdAPYuoUJ-7U",
+      "reviewedFingerprint": "yTAo7I2CDzkoWj4TphxfLZfuH9pOfQvOpZuZ6WWV6VE",
       "tools": [
         "approve_agent_review_draft",
         "revise_agent_review_draft"
@@ -25748,22 +25569,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "pMY2TRFt--weLaOWuM6uS6-ksZdPp2LO0SxmthRLZmI",
-      "status": "unmapped"
-    },
-    {
-      "id": "9807c2759436be45982768f4",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 41,
-        "handler": "adminPut"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "LYNmbM9HlNnf3oWq3uRdelsOtLs3aeTvBEO1oYjWp_0",
       "status": "unmapped"
     },
     {
@@ -29486,22 +29291,6 @@
       }
     },
     {
-      "id": "af011f1a4ad0cb63e0a791d6",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 369,
-        "handler": "load"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/protocols/lawn/command-center:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "NVDxEVU5ugzFICUyzsUMY-r4Y-M-DE4NZ7a_2yFrAmE",
-      "status": "unmapped"
-    },
-    {
       "id": "af03771e36e298cd75e72f22",
       "module": "RecruitingPage.jsx",
       "ui": {
@@ -29905,22 +29694,6 @@
       "status": "unmapped"
     },
     {
-      "id": "b11c73a4230a27cd69dda0f1",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 590,
-        "handler": "approveProductSubstitution"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/:param/substitutions",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "2hgeqEwFwVGrYsiVMAIguaTdOTmZtd-h1UCg_3sORsM",
-      "status": "unmapped"
-    },
-    {
       "id": "b16126acebdae9a1f7f8ed17",
       "module": "ReviewsPage.jsx",
       "ui": {
@@ -30268,7 +30041,7 @@
       },
       "baselineFingerprint": "MltIGr06GsEWiVkLlTi23M8f-T03rjO9CUi7E9p1sBk",
       "status": "partially_verified",
-      "reviewedFingerprint": "MltIGr06GsEWiVkLlTi23M8f-T03rjO9CUi7E9p1sBk",
+      "reviewedFingerprint": "FzpLALEhAjnmb9FCm0uzTH78RnCvId8G9t5WeRCihXI",
       "tools": [
         "get_customer_estimate_context",
         "save_customer_estimate"
@@ -32873,7 +32646,7 @@
       "module": "MobileServiceLibrary.jsx",
       "ui": {
         "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 20,
+        "line": 30,
         "handler": "aFetch"
       },
       "operation": {
@@ -32889,7 +32662,7 @@
       "module": "CallBridgeLink.jsx",
       "ui": {
         "file": "client/src/components/admin/CallBridgeLink.jsx",
-        "line": 31,
+        "line": 43,
         "handler": "callViaBridge"
       },
       "operation": {
@@ -32899,10 +32672,10 @@
       },
       "baselineFingerprint": "PN2FwWFi2ujFrOT3A3WKRsYfFeIXHooA8K8Q32NJyhE",
       "status": "reviewed_exception",
-      "reviewedFingerprint": "0u4lohcPEmmEUvgRrFPLazVWik9_-hG8f5ypDM0a0d8",
+      "reviewedFingerprint": "iivOUrs5R4K7NVHnVrPn5IHuxVknXkmKtFc2fk2Ckvo",
       "exception": {
-        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js.",
-        "reason": "Staff click-to-call through the existing /admin/communications/call bridge; the only change is that the request now carries a soft customerIdHint so the call links to that customer, when the number is theirs, and presents their home line under GATE_HOME_LINE. Existing reviewed staff workflow; not a new calling capability."
+        "review": "PR #5614 (home line 2/4) 2026-10-02: request traced against POST /admin/communications/call (admin-communications.js), which validates customerId against the customer known-caller numbers and picks the caller ID server-side; route tests in admin-communications-call.test.js. Single-visit on-site contact (owner 2026-12-15, PR #9514 + PR 1b): optional onSiteVisitId passthrough routes standalone on-site bridge calls through onSiteCallMiddleware (admin-only, customer=null, server-owned source, press-1 revalidation, no voicemail SMS). Covered by OnSiteContactRow.test.jsx and server/tests/onsite-contact-routes.test.js. Dec 20 admin dialogs: verified requireAdmin, onSiteCallMiddleware and callHandler in admin-communications.js. CallBridgeLink.dialogs.test.jsx covers explicit approval, cancellation, changed contacts and timeout without automatic retry.",
+        "reason": "The existing staff call request now uses a 30-second abort signal. The method, endpoint, authentication and body are unchanged. A timeout leaves the outcome uncertain, so the dialog asks staff to check their phone before trying again."
       }
     },
     {
@@ -33707,12 +33480,12 @@
       "status": "unmapped"
     },
     {
-      "id": "c5819f633ac3368475665d97",
+      "id": "71c4d8a8f0c9b96a3c916d9d",
       "module": "AgentActivityTab.jsx",
       "ui": {
         "file": "client/src/pages/admin/AgentActivityTab.jsx",
-        "line": 295,
-        "handler": "AgentActivityTab"
+        "line": 265,
+        "handler": "useActivityFeed"
       },
       "operation": {
         "method": "PUT",
@@ -33720,11 +33493,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "iObzX2HvCx5HcCh2mutNePdr7KC7aNHStHlh42LNYQQ",
+      "reviewedFingerprint": "DvB34KFdRdcWJ60lczfNHYg3NBOUYl3V-AJMIlmBmCw",
       "exception": {
-        "review": "PR #5462 admin alert done state: the Agents Activity feed gains a Done button for ops digests that never reach the bell (Activity-only), calling the same version-fenced PUT /admin/notifications/:id/done the bell uses. Covered by agent-activity and AgentActivityTab tests; local pre-push audit clean.",
+        "review": "PR #5462 admin alert done state: the Agents Activity feed gains a Done button for ops digests that never reach the bell (Activity-only), calling the same version-fenced PUT /admin/notifications/:id/done the bell uses. Covered by agent-activity and AgentActivityTab tests; local pre-push audit clean. PR #10000 Runs phone-first restyle: the same call moved into the useActivityFeed hook with the same endpoint, method and body; source review and AgentActivityTab Vitest tests.",
         "reason": "Admin-only internal notification state (done_at/done_by/resolution) on an ops digest; no customer send, money movement or business record change. The write is fenced on the row's content version (409 if it changed) and recoverable from Recently done (Reopen). Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
+      },
+      "evidence": [
+        "client/src/pages/admin/AgentActivityTab.test.jsx"
+      ]
     },
     {
       "id": "c59a1fecf7a3b4866fe4cc81",
@@ -34641,7 +34417,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "qDCfnqXAXYl-YgiZQMsYs9utF4jbP-dN1PbgsjmKvKQ",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "3EQy16qTl61nEHuCcE5T663XN_Huqpdf16QErSZAeqI",
+      "exception": {
+        "review": "PR #10038 routes EstimateToolViewV2 estimator requests through transport.fetch for tech walk-up scope; admin path is unchanged.",
+        "reason": "Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."
+      }
     },
     {
       "id": "cb163a6c7a76fcbf3ed32b43",
@@ -35422,7 +35203,7 @@
       "status": "reviewed_exception",
       "previousBaselineFingerprint": "BHFb7Lv5wqs-ypTKLWt7IUejN1PgTmrGIrrwr7OFbt4",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "Iz_zl5RVyDyRDaNKJb2wDJJLIOC3D6pKGkjbus61bpQ",
+      "reviewedFingerprint": "bg0MgO-F2x4S5sEMcQ8pL8ldxG3Pgn6TvEzxwl9zr3w",
       "exception": {
         "review": "PR #4840 commercial suite sizing, 2026-09-26: request and route traced in-session; commercial-suite-size-pricing-e2e route test plus 1,246 lookup/commercial server tests. Address-match PR 5, 2026-10-03: occupancy body field traced to property-lookup-v2.js POST /property-lookup (occupancyOption) and the estimate tool scope-question test.",
         "reason": "Existing staff property lookup adds an optional wholeProperty flag, sent only for an HOA or multifamily business type or subtype, so the admin lookup sizes the whole property instead of one suite, and an optional occupancy flag (suite or building), sent only after the CSR answers the dark GATE_LOOKUP_BUSINESS_IDENTITY scope question, so the lookup decides one suite or the whole building. Read-only lookup; no new side effect, write, or customer contact. Not an Intelligence Bar capability."
@@ -35898,22 +35679,6 @@
       }
     },
     {
-      "id": "d35523935da0a2e01b624a01",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 24,
-        "handler": "adminFetch"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "HCTeVHa3mQ2AvFqtkk4SiSegMSDG485M_VjFQgHM8_E",
-      "status": "unmapped"
-    },
-    {
       "id": "d36f4a4f30e2315251702802",
       "module": "ContentCalendar.jsx",
       "ui": {
@@ -36205,20 +35970,28 @@
       "status": "unmapped"
     },
     {
-      "id": "d5b2d06277ee398c7e677bc7",
-      "module": "ServiceLibraryPage.jsx",
+      "id": "1af4119e931dd538b998d9d9",
+      "module": "service-library",
       "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 1664,
-        "handler": "handleCreate"
+        "file": "client/src/pages/admin/service-library/CatalogTab.jsx",
+        "line": 56,
+        "handler": "create"
       },
       "operation": {
         "method": "POST",
         "endpoint": "/admin/services",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "0EXAL5GWcju6DGXJsFOOVltXh1zAK00GT974zrRq2Is",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "w9atSPZU-XjXhX5hpaa6CVJSi6Bto6zIZWO3wmzIdLU",
+      "evidence": [
+        "client/src/pages/admin/service-library/CatalogTab.test.jsx",
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx"
+      ],
+      "exception": {
+        "review": "Services -> Catalog -> Add Service: the same admin-only POST with the same body, moved from the page into the catalog tab beside its form. The phone creates with this form too (its short editor is gone). The new service opens after the list is read again.",
+        "reason": "Admin-only catalog edit that can set prices and booking rules. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "d5b8101f451c5ab7b9890f70",
@@ -36476,22 +36249,6 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "h9gNTP0v8sAQm57otIeZORgZNnk9HTs_t5crapLLxqI",
-      "status": "unmapped"
-    },
-    {
-      "id": "d7286826e6b960d1f34b8ebe",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 494,
-        "handler": "createDraft"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/drafts",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Bple0XNt0fUSRy1UChqLiqsKdS3GJF8BgyvNiso4Gnw",
       "status": "unmapped"
     },
     {
@@ -37090,22 +36847,6 @@
       },
       "baselineFingerprint": "NYuU7wmgK1aUbxubVkU91S7S1bcAx32qs_TiNc3MLIU",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "status": "unmapped"
-    },
-    {
-      "id": "d995a473d7a67b7267c60e50",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 444,
-        "handler": "saveWikiRefs"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/protocols/lawn/windows/:param",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "j8TqRPP9uY8_bRL4hDrL1Vp1JPJbwvrgDlc2vnENTJw",
       "status": "unmapped"
     },
     {
@@ -38194,20 +37935,28 @@
       "status": "unmapped"
     },
     {
-      "id": "df1db69183d893ba48f14bb0",
-      "module": "ServiceLibraryPage.jsx",
+      "id": "8bd3a3517e0c71acf41c01fd",
+      "module": "service-library",
       "ui": {
-        "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 58,
-        "handler": "fetchAllServices"
+        "file": "client/src/pages/admin/service-library/request.js",
+        "line": 15,
+        "handler": "fetchCatalog"
       },
       "operation": {
         "method": "GET",
         "endpoint": "/admin/services",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "WXnPQ6wKy8c6kY_OfnaTCP__R7BnM0sW16dAH524dAg",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "ynD7oByd1iS9T6OxW2Elx0Mm9c-y8tHLIk2PVCgpuio",
+      "evidence": [
+        "client/src/pages/admin/service-library/CatalogTab.test.jsx",
+        "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx"
+      ],
+      "exception": {
+        "review": "Services -> Catalog: the one read of the whole catalog, archived services included, 500 at a time. It takes the place of the desktop page's read and of the phone list's read per status (two rows before).",
+        "reason": "Read-only admin list. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "df3860a2e2a0fcb42f7f08a8",
@@ -39909,22 +39658,6 @@
       "status": "unmapped"
     },
     {
-      "id": "e96112dc3a1865c1a18af0d6",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 476,
-        "handler": "syncWindowSop"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/windows/:param/wiki-sync",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "nQVd4c48wzIm1fNj1ldtB4IuBe3T_NHLemZH-mbIi8g",
-      "status": "unmapped"
-    },
-    {
       "id": "e9928b8aba962121eb11034e",
       "module": "EmailTemplatesPanelV2.jsx",
       "ui": {
@@ -40138,7 +39871,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "c64TGQwPtxCuSF7Cs3wG6YjcDO06noN2QnI1evD0Ja0",
-      "status": "unmapped",
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "rcY6D6yrc-3_5QjSqnQZiWftBefc5SgExjFXqprqlOI",
+      "exception": {
+        "review": "PR #10038 routes EstimateToolViewV2 estimator requests through transport.fetch for tech walk-up scope; admin path is unchanged.",
+        "reason": "Scoped walk-up tech estimator runs under intake-bound /api/tech/walkup-estimates endpoints; Intelligence Bar does not author technician walk-up estimates."
+      },
       "baselineSource": "801b4fbf303ece9fc58f7340f10b33a29b5cfcf2"
     },
     {
@@ -40299,22 +40037,6 @@
         "review": "Owner-approved #4270 replacement; original PDFs inspected locally",
         "reason": "Browser object-URL creation is the local download half of the same reviewed upload/export workflow. It has no independent Intelligence Bar operation; the file remains on the requesting device and is not submitted or sent."
       }
-    },
-    {
-      "id": "eb8d7985d56ca4d7c4821b96",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 655,
-        "handler": "saveReadinessSnapshot"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/protocols/lawn/readiness/snapshot",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "VGKjfe0cbrT8EzoXBooouJjfE0MRZAdCgmaeRv639S4",
-      "status": "unmapped"
     },
     {
       "id": "eb957bf0f38ff15e4db82b15",
@@ -41721,22 +41443,6 @@
       }
     },
     {
-      "id": "f36872de74f36d12c6618613",
-      "module": "LawnProtocolCommandCenterPage.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/LawnProtocolCommandCenterPage.jsx",
-        "line": 574,
-        "handler": "searchSubstitutionProducts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/protocols/lawn/substitution-products",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "sh8AiUsvaJM11uuLPHuI2cL25UKn5-Bm5xaaO_8Jj3c",
-      "status": "unmapped"
-    },
-    {
       "id": "f3799315fe0b0dbbc0c08b5f",
       "module": "shared admin",
       "ui": {
@@ -42168,7 +41874,7 @@
       "module": "PhotoAssessmentsPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/PhotoAssessmentsPage.jsx",
-        "line": 183,
+        "line": 242,
         "handler": "runAnalysis"
       },
       "operation": {
@@ -42177,10 +41883,18 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "VbkuRgrYrCG9vKE_2eMFOe4kC88P3tJ5qILHr2RN-cc",
-      "status": "unmapped",
+      "status": "reviewed_unmapped",
       "baselineSource": "eddaec47e1dca289b4d951a430b5e9594c6b81de",
       "relocatedFrom": "1c5be0beb88be31493ab0835",
-      "relocationReview": "Tab reload PR (feat/tab-reload-next-move, 2026-11-20): the unchanged call moved from submit into runAnalysis; submit now runs it inside the photo-assessment reload hold (lib/reloadHolds.js). Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+      "relocationReview": "Tab reload PR (feat/tab-reload-next-move, 2026-11-20): the unchanged call moved from submit into runAnalysis; submit now runs it inside the photo-assessment reload hold (lib/reloadHolds.js). Existing unsupported IB status is preserved; no endpoint, payload or permission change.",
+      "reviewedFingerprint": "2i7yXp6Blyy_KZGco-OrfbUClAtfLITHo-UCbr2Odss",
+      "evidence": [
+        "client/src/pages/admin/PhotoAssessmentsPage.customer-picker.test.jsx"
+      ],
+      "exception": {
+        "review": "PR #10047, 2026-12-20. New assessment dialog: a customer picked in the new search is sent as customer_id in place of the typed contact. Endpoint and method are unchanged; the create route already accepted customer_id and checks it before any analysis runs.",
+        "reason": "Existing New assessment POST to /admin/photo-assessments/:type (requireAdmin). It runs a paid photo analysis, so it starts only on a staff member's Run analysis click. No assistant tool is added."
+      }
     },
     {
       "id": "f5af6e8ab1ad9d42888076dd",
@@ -44432,7 +44146,15 @@
     {"id":"903d9a162d45af466ff73565","module":"CommunicationsPageV2.jsx","ui":{"file":"client/src/pages/admin/CommunicationsPageV2.jsx","line":3904,"handler":"readChatPage"},"operation":{"method":"GET","endpoint":"/admin/communications/log","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"8dijs1NJInn2HlwEtr0n3ahiVwExRzho_hdKvLV6a_E","exception":{"review":"Admin audit program, 2026-12-19, Communications: traced from the search result and from Load older to GET /admin/communications/log?phone=.","reason":"Read-only request. Opening a search result reads the whole chat of that phone number, and Load older reads its next page. A later read cancels it. No text is sent and nothing is stored."}},
     {"id":"bd52c1934ec7cc32088469b2","module":"ReportArchivePanel.jsx","ui":{"file":"client/src/pages/admin/ReportArchivePanel.jsx","line":11,"handler":"fetchReports"},"operation":{"method":"GET","endpoint":"/admin/report-archive","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"IO1whhB82Mi8GD9Wpc5U8P0Pcsm3TQSedSMTTzQiizw","evidence":["server/tests/admin-report-archive-route.test.js","server/tests/admin-report-archive.db.test.js","client/src/pages/admin/ReportArchivePanel.test.jsx"],"exception":{"review":"PR #9962, 2026-12-20. Schedule Reports tab: traced from the search box and Show more to the read-only GET /admin/report-archive?search=&offset=.","reason":"Read-only request. It lists completed visits that have a service report so staff can open the existing report page. Nothing is sent or stored, and no assistant tool is added."}},
     {"id":"4e311dfbed7de2091aad4d2a","module":"agents","ui":{"file":"client/src/pages/admin/agents/LaneDetailSheet.jsx","line":68,"handler":"LaneDetailSheet"},"operation":{"method":"GET","endpoint":"/admin/agents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"QvTLYrHYHaeQSqrtd3YwVmLJGBYOYYmciTb8SG8V__g","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview compact lane cards and detail sheet (PR #9999): source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check.","reason":"Client-side React Router navigation from the lane detail sheet to the Agents Models tab with that lane preselected (Change model); not an HTTP API call or Intelligence Bar capability."}},
-    {"id":"9325fffac8e1c0f6b9892216","module":"agents","ui":{"file":"client/src/pages/admin/agents/LaneDetailSheet.jsx","line":67,"handler":"LaneDetailSheet"},"operation":{"method":"GET","endpoint":"/admin/agents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"u5PWcD4pZFQmcj3BnJeRFieZ2jWmv7L9Y4QF3M_64Nk","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview compact lane cards and detail sheet (PR #9999): source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check.","reason":"Client-side React Router navigation from the lane detail sheet to the Agents Runs tab (Runs); not an HTTP API call or Intelligence Bar capability."}}
+    {"id":"9325fffac8e1c0f6b9892216","module":"agents","ui":{"file":"client/src/pages/admin/agents/LaneDetailSheet.jsx","line":67,"handler":"LaneDetailSheet"},"operation":{"method":"GET","endpoint":"/admin/agents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"u5PWcD4pZFQmcj3BnJeRFieZ2jWmv7L9Y4QF3M_64Nk","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview compact lane cards and detail sheet (PR #9999): source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check.","reason":"Client-side React Router navigation from the lane detail sheet to the Agents Runs tab (Runs); not an HTTP API call or Intelligence Bar capability."}},
+    {"id":"67f452275941838af1cbdb41","module":"agents","ui":{"file":"client/src/pages/admin/agents/AgentControlCenterTab.jsx","line":61,"handler":"useControlRead"},"operation":{"method":"GET","endpoint":"/admin/agents/control/lanes","resolution":"literal_or_template"},"baselineFingerprint":"Mh0CB7A7WHiuaqxg3pe_X-fL0juuwO7_P5LRA1JOGvo","status":"unmapped","baselineSource":"e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8","relocatedFrom":"046518981041a63d5c47c873","relocationReview":"Unchanged lanes GET moved from the AgentControlCenterTab component into its useControlRead hook, which now also makes the areas read. Existing unsupported IB status is preserved; no endpoint, payload or permission change."},
+    {"id":"c1057763686c40a99d77c1fe","module":"agents","ui":{"file":"client/src/pages/admin/agents/AgentControlCenterTab.jsx","line":62,"handler":"useControlRead"},"operation":{"method":"GET","endpoint":"/admin/agents/control/areas","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"aTYYeRL1vhqWrc9vtCydDwUkPaUMzHZHXCzBSB9fYwM","evidence":["client/src/pages/admin/agents/AgentControlCenterTab.test.jsx"],"exception":{"review":"Agents Overview areas board: source review, Vitest RTL tests, and Playwright 1440px/390px light and dark visual check.","reason":"Existing admin-only GET /admin/agents/control/areas read (per-area totals for the window), first used by the client here for the Overview areas board. Read-only, no mutation or customer send. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."}},
+    {"id":"1f2bf4c187a829644740385f","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":102,"handler":"deleteMicTestSession"},"operation":{"method":"DELETE","endpoint":"/admin/mic-test/sessions/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"oN18PP_BHS1tOHel776Eq-kwOQNcbdjpSXxfCM7WsBQ","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
+    {"id":"52b0201c4e57b2d3a8628b4c","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":112,"handler":"fetchMicTestLines"},"operation":{"method":"GET","endpoint":"/admin/mic-test/lines","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"pOXeP8-tC266S0YLLwTyCrhHihU6GrcXHm35pXLNOJs","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
+    {"id":"93444dbcf06c9b02d5f20659","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":140,"handler":"useMicTestSession"},"operation":{"method":"POST","endpoint":"/admin/mic-test/sessions","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"H43ALfkJS6CoCEtmxfo_HtpoM-mSUcrjBFf0wemBmwY","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
+    {"id":"c93a35daaac4ecb6c3912213","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":77,"handler":"postMicTestClip"},"operation":{"method":"POST","endpoint":"/admin/mic-test/sessions/:param/clips","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"v1JG9TjRhTSThvvff-mv5svDD2kBM1k50QUkpi4fa2E","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
+    {"id":"e7cadc331b5a1aea61325c48","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":119,"handler":"fetchMicTestSessionClips"},"operation":{"method":"GET","endpoint":"/admin/mic-test/sessions/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"F7Qz4YldV74Of7mKPsgjY7xe8hJRZMAN6hvKPJ9VxSA","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}},
+    {"id":"f8d2a93fbf1d1ef6b3682e70","module":"AdminMicTestPage.jsx","ui":{"file":"client/src/pages/admin/AdminMicTestPage.jsx","line":92,"handler":"deleteMicTestClip"},"operation":{"method":"DELETE","endpoint":"/admin/mic-test/sessions/:param/clips/:param/:param/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"H_W_TtvsuotVX4zr2TADSXS0swfAuk3sbAaOUnwcDzs","tools":[],"evidence":["client/src/pages/admin/AdminMicTestPage.test.jsx","server/tests/admin-mic-test.test.js"],"exception":{"review":"PR #10116 /admin/mic-test audio calibration session and clip API calls (admin-only, covered by AdminMicTestPage.test.jsx and admin-mic-test.test.js).","reason":"Browser MediaRecorder microphone calibration page; hardware audio recording cannot be performed via text-based Intelligence Bar tools."}}
   ],
   "backend": {
     "server/routes/admin-ads.js": {

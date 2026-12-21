@@ -454,7 +454,7 @@ describe("PipelineAnalytics", () => {
     // ROI table discloses per-line counting (bundles appear once per quoted
     // service, so its totals can exceed the estimate-level KPI counts).
     expect(
-      screen.getByText(/counted per line, so bundled estimates/),
+      screen.getByText("Bundles count under each service"),
     ).toBeInTheDocument();
   });
 
@@ -835,7 +835,7 @@ describe("PipelineAnalytics", () => {
     ).toBeInTheDocument();
   });
 
-  it("uses alert classes only on the follow-up overdue card", () => {
+  it("marks only the follow-up overdue card in red, with a red edge and no red fill", () => {
     const { container } = renderAnalytics({
       estimates: [
         estimate({
@@ -850,12 +850,11 @@ describe("PipelineAnalytics", () => {
     });
 
     const textAlert = container.querySelectorAll(".text-alert-fg");
-    const bgAlert = container.querySelectorAll(".bg-alert-bg");
 
     expect(textAlert).toHaveLength(1);
-    expect(bgAlert).toHaveLength(1);
-    expect(textAlert[0]).toBe(bgAlert[0]);
     expect(textAlert[0]).toHaveTextContent("Follow-up overdue");
+    expect(textAlert[0].closest(".border-alert-fg")).not.toBeNull();
+    expect(container.querySelectorAll(".bg-alert-bg")).toHaveLength(0);
   });
 
   it("excludes estimates older than 7 days from KPI math", () => {

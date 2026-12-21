@@ -15,7 +15,7 @@ const fixtureMail = [
   { id: '00000000-0000-4000-8000-000000000004', gmail_thread_id: 'thread-d', from_address: 'supplier@example.invalid', from_name: 'Sample Supply', subject: 'September supplies', snippet: 'Your requested invoice is ready for review.', body_text: 'Your requested invoice is ready for review.', classification: 'vendor_invoice', is_read: true, received_at: stamp(95), extracted_data: { vendor_name: 'Sample Supply', invoice_amount: '125.00' } },
 ];
 const a = fixtureMail[0], b = fixtureMail[1];
-const channel = (page, name) => page.getByRole('navigation', { name: 'Communications section', exact: true }).getByRole('button', { name, exact: true });
+const channel = (page, name) => page.getByRole('navigation', { name: 'Messages section', exact: true }).getByRole('button', { name, exact: true });
 
 async function main() {
   fs.mkdirSync(output, { recursive: true });

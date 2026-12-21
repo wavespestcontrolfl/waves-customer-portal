@@ -1,15 +1,15 @@
 // admin-ui-standard: v1
-// Cash tender with numpad — Square-style per IMG_3862. The amount field
+// Cash tender with numpad. The amount field
 // defaults to the invoice total via placeholder; numpad taps build a
 // cents-based amount that overrides on submit. Tender fires the existing
 // /admin/invoices/:id/record-payment endpoint with method='cash'. Checkout
 // mints the invoice before this sheet opens, so cash needs to settle that
 // invoice instead of writing only a scheduled-service prepaid marker.
 
-import { useAdminPortalShellClass } from '../tech/fieldPortal';
+import { PaymentSheet, PaymentTotal } from './PaymentSheet';
 import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
-import { ArrowLeft, Delete } from 'lucide-react';
+import { Delete } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 
@@ -39,7 +39,6 @@ export default function MobileCashTenderSheet({
   const [recorded, setRecorded] = useState(null);
   const finish = () => { onRecorded?.(recorded); onClose?.(); };
   const back = recorded ? finish : onClose;
-  const shellClass = useAdminPortalShellClass();
   const dialogRef = useModalFocus(true, () => { if (!saving) back?.(); });
 
   const placeholderText = `$${Number(amount || 0).toFixed(2)}`;
@@ -120,66 +119,37 @@ export default function MobileCashTenderSheet({
   const displayValue = entered > 0 ? fmt(entered) : '';
 
   return (
-    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Cash payment"
-      className={`${shellClass} fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}>
-      <div
-        className="flex items-center px-3 border-b border-hairline border-zinc-200"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
+    <PaymentSheet
+      ref={dialogRef}
+      title="Cash payment"
+      back
+      onClose={back}
+      busy={saving}
+      desktopVisible={desktopVisible}
+      stackedOverSheet={stackedOverSheet}
+    >
+      <PaymentTotal label="Cash amount" amount={displayValue || placeholderText}>
+        Invoice total {placeholderText}
+      </PaymentTotal>
+      <Button density="touch" className="w-full !min-h-12"
+        onClick={recorded ? finish : handleTender}
+        disabled={saving}
       >
-        <Button density="touch" variant="ghost" className="w-12 !px-0"
-          onClick={back}
-          disabled={saving} aria-label="Back"
-        >
-          <ArrowLeft size={22} strokeWidth={2} />
-        </Button>
-        <div className="flex-1 text-center font-medium text-zinc-900" style={{ fontSize: 16 }}>
-          {placeholderText} Cash
+        {recorded ? 'Done' : saving ? 'Recording…' : 'Tender'}
+      </Button>
+      {recorded && (
+        <div role="status" className="mt-3 rounded-lg bg-surface-hover px-3 py-3 text-center text-16 text-ink-primary break-words">
+          Payment recorded. No receipt went out for this payment.
         </div>
-        <div className="w-12" />
-      </div>
-
-      {/* Amount + Tender card */}
-      <div className="mx-auto max-w-[560px] px-4 pt-4">
-        <div
-          className="border border-hairline border-zinc-200 rounded-sm"
-          style={{
-            padding: '16px 18px',
-            minHeight: 56,
-            display: 'flex',
-            alignItems: 'center',
-          }}
-        >
-          {displayValue ? (
-            <span className="u-nums text-zinc-900" style={{ fontSize: 22, fontWeight: 500 }}>
-              {displayValue}
-            </span>
-          ) : (
-            <span className="u-nums text-ink-tertiary" style={{ fontSize: 22, fontWeight: 500 }}>
-              {placeholderText}
-            </span>
-          )}
+      )}
+      {error && (
+        <div role="alert" className="mt-3 text-center text-14 text-alert-fg break-words">
+          {error}
         </div>
-        <Button density="touch" className="mt-4 w-full !min-h-12"
-          onClick={recorded ? finish : handleTender}
-          disabled={saving}
-        >
-          {recorded ? 'Done' : saving ? 'Recording…' : 'Tender'}
-        </Button>
-        {recorded && (
-          <div role="status" className="mt-3 rounded-lg bg-surface-hover px-3 py-3 text-center text-16 text-ink-primary break-words">
-            Payment recorded. No receipt went out for this payment.
-          </div>
-        )}
-        {error && (
-          <div role="alert" className="mt-3 text-center text-14 text-alert-fg break-words">
-            {error}
-          </div>
-        )}
-      </div>
-
+      )}
       <fieldset
         disabled={saving || !!recorded}
-        className="mx-auto grid w-full min-w-0 border-0 max-w-[560px] grid-cols-3 gap-2 px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] disabled:opacity-50"
+        className="visit-sheet-keypad grid w-full min-w-0 border-0 grid-cols-3 gap-2 disabled:opacity-50"
       >
         {['1','2','3','4','5','6','7','8','9','00','0'].map((d) => (
           <Button key={d} density="touch" variant="ghost" className="!min-h-12 !text-[22px] u-nums" onClick={() => pressDigit(d)}>
@@ -190,6 +160,6 @@ export default function MobileCashTenderSheet({
           <Delete size={22} strokeWidth={1.75} />
         </Button>
       </fieldset>
-    </div>
+    </PaymentSheet>
   );
 }

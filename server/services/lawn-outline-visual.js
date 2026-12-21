@@ -13,6 +13,7 @@ const lawnRounds = require('./lawn-rounds');
 const { visitForRound } = require('./lawn-program');
 const { NORTH_PORT_FERTILIZER_SETBACKS } = require('./lawn-fertilizer-safety');
 const { etDateString } = require('../utils/datetime-et');
+const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 
 const MONTH_ABBR = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTH_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -657,10 +658,13 @@ function productsSection(jurisdictionId, productList, kit) {
 }
 
 // Two answers name a cadence: a 12-visit plan reads its month wording, a plan that is not known reads one with no cadence.
-function faqSection(plan, kit) {
+function faqSection(plan, kit, now = new Date()) {
+  const unrestricted = currentRestrictionPolicy(now)?.unrestricted === true;
   const reword = (row) => {
     const { aMonths, aUnknown, ...rest } = row;
-    return { ...rest, a: { months12: aMonths, unknown: aUnknown }[plan] || row.a, links: row.links.map((link) => ({ ...link })) };
+    const raw = { months12: aMonths, unknown: aUnknown }[plan] || row.a;
+    const a = unrestricted ? raw.replace('on your next allowed watering day', 'on your next watering day') : raw;
+    return { ...rest, a, links: row.links.map((link) => ({ ...link })) };
   };
   const items = FAQ_ROWS.map(reword);
   const more = FAQ_MORE_ROWS.map(reword);
@@ -693,7 +697,7 @@ function visualSections({ plan, trackKey, jurisdictionRule, productList, now, ki
     problemsSection(kit),
     productsSection(jurisdictionId, productList, kit),
     parts.notIncluded,
-    faqSection(plan, kit),
+    faqSection(plan, kit, now),
   ].filter(Boolean);
 }
 

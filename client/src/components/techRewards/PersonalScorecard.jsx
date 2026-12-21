@@ -98,7 +98,7 @@ function Reviews({ reviews, revealed, notice }) {
       <Track value={countedCount} goal={monthlyCapCount} />
       <span>{paidCount} paid{monthlyCapCount > 0 && (countedCount >= monthlyCapCount ? ' · Monthly cap reached' : ` · Monthly cap of ${monthlyCapCount}`)}</span>
       <strong className="personal-row">Quality score</strong>
-      <span>4 reviews earn full quality points.</span>
+      <span>Google reviews pay separately and do not change your monthly quality score.</span>
       <span className="text-ink-secondary">{stepped && `The bonus rate changes separately at ${stepThresholdCount}. `}No star rating is required.</span>
       {revealed && <>
         <strong className="personal-row">{centsToDollars(reviews.earnedCents)} in review bonuses</strong>
@@ -124,8 +124,7 @@ function SeasonProgress({ busySeason, revealed }) {
     <span>{busySeason.requiredGoldMonths} Gold months needed · {status}</span>
     {revealed && <span>
       {busySeason.paidCents != null ? `${centsToDollars(busySeason.paidCents)} paid`
-        : busySeason.choice === 'paid_days_off' ? 'Paid days off selected'
-          : busySeason.prizeCents > 0 ? `Potential prize · ${centsToDollars(busySeason.prizeCents)} or ${busySeason.altPaidDaysOff} paid days off` : null}
+        : busySeason.prizeCents > 0 ? `Potential prize · ${centsToDollars(busySeason.prizeCents)}${busySeason.altPaidDaysOff > 0 ? ` or ${busySeason.altPaidDaysOff} paid days off` : ''}` : null}
     </span>}
   </>;
 }

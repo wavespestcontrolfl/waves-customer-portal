@@ -1749,25 +1749,36 @@ describe('sprinkler timer guide', () => {
     expect(block).not.toMatch(/Wednesday|AM|PM/);
   });
 
-  // Owner 2026-11-14, decision 1A: the block ends with the one approved watering-time line, or nothing.
-  test('watering block: the watering-time line follows the rule\'s hours, one space after the block', async () => {
+  // Owner 2026-12-20: the block ends with the 4-6 AM watering-time line whenever hours are configured.
+  test('watering block: the watering-time line recommends 4 to 6 AM, one space after the block', async () => {
     const { buildWateringBlock } = require('../services/prep-guide-sender');
-    const { MIDNIGHT_LINE, MORNING_LINE } = require('../services/lawn-watering-time-line');
+    const { MORNING_LINE_ONE_DAY, MORNING_LINE } = require('../services/lawn-watering-time-line');
     prefsRow = { irrigation_run_minutes: 35 };
     mockRestrictionPolicy = { ...ORDER, allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }], noHourRestriction: false };
-    expect((await buildWateringBlock(customerRow)).endsWith(`about 35 minutes. ${MIDNIGHT_LINE}`)).toBe(true);
+    expect((await buildWateringBlock(customerRow)).endsWith(`about 35 minutes. ${MORNING_LINE_ONE_DAY}`)).toBe(true);
     mockRestrictionPolicy = { ...ORDER, maxDaysPerWeek: 2, allowedHours: [{ start: '05:00', end: '09:00' }], noHourRestriction: false };
     expect((await buildWateringBlock(customerRow)).endsWith(`minutes. ${MORNING_LINE}`)).toBe(true);
-    // No windows on the policy (or hours that fit neither sentence): the block is unchanged, no line.
-    for (const policy of [ORDER, { ...ORDER, allowedHours: null }, { ...ORDER, maxDaysPerWeek: 2, allowedHours: [{ start: '00:01', end: '04:00' }, { start: '20:00', end: '23:59' }] }]) {
+    // No windows on the policy: the block is unchanged, no line.
+    for (const policy of [ORDER, { ...ORDER, allowedHours: null }]) {
       mockRestrictionPolicy = policy;
       const block = await buildWateringBlock(customerRow);
       expect(block).toMatch(/run each grass zone about 35 minutes\.$/);
-      expect(block).not.toMatch(/midnight|between 6 and 8/);
+      expect(block).not.toMatch(/between 4 and 6 AM|between 6 and 8/);
     }
+    // Zero-day ban: says watering is not allowed, no time line.
+    mockRestrictionPolicy = { ...ORDER, maxDaysPerWeek: 0, allowedHours: [{ start: '00:01', end: '04:00' }] };
+    const zeroDayBlock = await buildWateringBlock(customerRow);
+    expect(zeroDayBlock).toMatch(/not allowed/i);
+    expect(zeroDayBlock).not.toMatch(/between 4 and 6 AM|between 6 and 8/);
     // No policy at all: the fail-closed copy, no line.
     mockRestrictionPolicy = null;
-    expect(await buildWateringBlock(customerRow)).not.toMatch(/midnight|between 6 and 8/);
+    expect(await buildWateringBlock(customerRow)).not.toMatch(/between 4 and 6 AM|between 6 and 8/);
+    // Unrestricted mode: drops county watering-rule phrasing completely and keeps minutes + 4-6 AM line.
+    const { MORNING_LINE_UNRESTRICTED } = require('../services/lawn-watering-time-line');
+    mockRestrictionPolicy = { unrestricted: true, maxDaysPerWeek: 7, noHourRestriction: true };
+    const freeBlock = await buildWateringBlock(customerRow);
+    expect(freeBlock).toBe(`Run each grass zone about 35 minutes. If your lawn service report says water in today, follow that first. ${MORNING_LINE_UNRESTRICTED}`);
+    expect(freeBlock).not.toMatch(/county|allows|through|SWFWMD/i);
   });
 
   test('watering block: no minutes on file → Monday\'s email carries the number', async () => {

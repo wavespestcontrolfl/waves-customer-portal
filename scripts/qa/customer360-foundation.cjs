@@ -302,10 +302,10 @@ const detail = {
         await waitForFonts(page);
         await page.screenshot({ path: `${output}/${device}-directory.png` });
         if (device === "mobile") {
-          const opener = page.getByRole("button", { name: "New Customer", exact: true });
+          const opener = page.getByRole("button", { name: "New customer", exact: true });
           const bounds = await opener.boundingBox();
-          assert.equal(bounds.width, width - 32, "New Customer spans the phone toolbar");
-          assert.equal(bounds.height, 44, "New Customer stays on one line");
+          assert.equal(bounds.width, width - 32, "New customer spans the phone toolbar");
+          assert.equal(bounds.height, 44, "New customer stays on one line");
           await opener.click();
           const form = page.getByRole("dialog", { name: "New customer" });
           // A required field's label ends in " *".

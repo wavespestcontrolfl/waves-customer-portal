@@ -24,7 +24,7 @@ function getBudgetManager() { return _budgetManager || (_budgetManager = require
 const LAST_KEY = 'ads.route_fill.last';
 const HISTORY_KEY = 'ads.route_fill.history';
 const STATE_KEY = ctrl.STATE_KEY;
-const HISTORY_MAX = 120;
+const HISTORY_MAX = 200;
 const ROUTE_LINES = Object.keys(routeAreas.LINES);
 const MAX_CLICK_CPC_CAP_DOLLARS = ctrl.CPC_CAPS_BY_LINE.pest;
 const CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS = routeFillCpa.CPA_GUARD_ZERO_LEAD_SPEND_DOLLARS;
@@ -179,7 +179,7 @@ function cpaAlertWhy(outcome) {
 async function notifyCpaGuardTripped(campaign, pushResult, liveGateOn, now) {
   const [monthKey, pauseOutcome] = [etDateString(now).slice(0, 7), cpaAlertOutcome(pushResult, liveGateOn)];
   try {
-    await raiseAdminAlert('lead', { area: 'Leads', severity: 'needs-you', action: 'Route Fill ad hit CPA guard', why: cpaAlertWhy(pauseOutcome), subject: { type: 'check', id: campaign.id }, doneWhen: 'pause_campaign', who: 'person', link: '/admin/ads' }, { bell: true, dedupeKey: `ads-route-fill:cpa-guard:${campaign.id}:${monthKey}`, metadata: { pauseOutcome }, refreshOnDedupe: true, bumpOnRefresh: true, ringOnRefresh: (_row, meta) => (meta?.pauseOutcome || null) !== pauseOutcome });
+    await raiseAdminAlert('lead', { area: 'Leads', severity: 'needs-you', action: 'Route Fill ad hit CPA guard', why: cpaAlertWhy(pauseOutcome), subject: { type: 'check', id: campaign.id }, doneWhen: 'pause_campaign', who: 'person', link: '/admin/ppc?tab=route-fill' }, { bell: true, dedupeKey: `ads-route-fill:cpa-guard:${campaign.id}:${monthKey}`, metadata: { pauseOutcome }, refreshOnDedupe: true, bumpOnRefresh: true, ringOnRefresh: (_row, meta) => (meta?.pauseOutcome || null) !== pauseOutcome });
   } catch (err) { logger.warn(`[ads-route-fill] CPA guard alert failed for ${campaign.campaign_name}: ${err.message}`); }
 }
 /** Loads separated live/shadow controller state from system_settings. Returns null on read failure (fail closed). */

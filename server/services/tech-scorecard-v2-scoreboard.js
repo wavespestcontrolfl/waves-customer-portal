@@ -208,6 +208,9 @@ function summarizeMonthlyReviews(payoutRows, policy, { paidLineAmountByPayoutId 
 }
 
 function buildStayBonusV2(technician, today, stayStatus) {
+  if (!v2Calc.STAY_BONUS_FLAT_MILESTONES.length) {
+    return { reason: 'retired', settledYears: (stayStatus?.settledKeys || []).map(Number) };
+  }
   if (technician.hireDateBad) return { reason: 'hire_date_invalid' };
   if (!technician.hireDate) return { reason: 'no_hire_date' };
   if (technician.hireDate > today) return { reason: 'hired_future', hireDate: technician.hireDate };
@@ -322,10 +325,11 @@ async function readStreakBlock(getMonth, targetMonth, hireDate) {
     results.push(await getMonth(ym));
   }
   const current = results[results.length - 1];
-  // Count consecutive Gold months independently of the 6-chip window back to FIRST_MONTHLY_BONUS_MONTH.
+  // Count consecutive Gold months within the same calendar year back to FIRST_MONTHLY_BONUS_MONTH.
+  const targetYear = targetMonth.slice(0, 4);
   let consecutiveGoldPrior = 0;
   let priorCursor = v2Calc.previousYearMonth(targetMonth);
-  while (priorCursor >= FIRST_MONTHLY_BONUS_MONTH && monthEligibleForTech(priorCursor, hireDate)) {
+  while (priorCursor.slice(0, 4) === targetYear && priorCursor >= FIRST_MONTHLY_BONUS_MONTH && monthEligibleForTech(priorCursor, hireDate)) {
     const priorMonth = await getMonth(priorCursor);
     if (!priorMonth.complete || priorMonth.tier !== 'gold') break;
     consecutiveGoldPrior += 1;
@@ -539,33 +543,9 @@ async function getScoreboardV2(technicianId, { month, now = new Date(), includeA
   );
 }
 
-async function readPendingTopPrizeChoices(conn, today, now) {
-  const year = Number(today.slice(0, 4));
-  if (year < FIRST_SEASON_YEAR || today < `${year}-08-01`) return [];
-  const techs = await applyAssignable(
-    conn('technicians').where({ employment_type: 'w2', role: 'technician' }),
-  )
-    .orderBy('name', 'asc')
-    .select('id', 'name', conn.raw(`${HIRE_DATE_SQL} AS hire_date`));
-  const out = [];
-  for (const tech of techs) {
-    const paidCents = await seasonTopPrizePaidCents(conn, tech.id, year);
-    if (paidCents != null) continue;
-    const planEligibility = await readSignedPlanEligibility(conn, tech.id, { now });
-    if (!planEligibility.coversSeason(year)) continue;
-    const getMonth = await createMonthReader(conn, tech.id, tech.hire_date || null, today.slice(0, 7));
-    const season = await readBusySeasonBlock(conn, tech.id, year, today, getMonth, planEligibility);
-    if (!season.qualified) continue;
-    out.push({
-      technicianId: tech.id,
-      technicianName: tech.name,
-      seasonYear: year,
-      goldMonths: season.goldMonths,
-      choice: season.choice,
-      payDate: season.payDate,
-    });
-  }
-  return out;
+async function readPendingTopPrizeChoices() {
+  // Busy-season top prize paid_days_off choice retired (owner 2026-12-20); cash only if ever activated.
+  return [];
 }
 
 async function readMissingHireDates(conn) {
