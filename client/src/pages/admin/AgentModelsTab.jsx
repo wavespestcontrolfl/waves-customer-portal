@@ -1,27 +1,28 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRightLeft, Copy } from "lucide-react";
-import { Button, Card, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, UiSurface } from "../../components/ui";
+import { Button, Card, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, SearchInput, UiSurface } from "../../components/ui";
 import StatusStrip from "./agents/StatusStrip";
 import { adminFetch } from "../../utils/admin-fetch";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useHubParams } from "./agents/hubParams";
 import LaneModelCard from "./agents/LaneModelCard";
+import { wordsMatcher } from "./agents/laneSearch";
 import MigrationSetDialog from "./agents/MigrationSetDialog";
 import PickModelDialog from "./agents/PickModelDialog";
 import { UNPIN, computeChanges, destinationLabel, discoveredEntry, sourceLabel, effectiveLegFor, envBlockOf, envForLeg as envForLegIn, holdsFor, legsOf, modelLabel, movesOnEnv, selectorDraftFor, selectorUnpinnedModel } from "./agents/modelDraft";
 
-// Agents → Models: one card per AI lane, grouped by product area (the area
-// strip in the hub header filters them), each with a plain-English line, the
-// model it runs on now, its backup, and what would catch a regression after
-// a switch (continuity). Data comes resolved from the server
+// Agents → Models: one row per AI lane, grouped by product area (the area
+// strip in the hub header filters them; search and the chips narrow them),
+// each with the model it runs on now and its backup. What the lane does and
+// what would catch a regression after a switch (continuity) open under the
+// row. Data comes resolved from the server
 // (GET /admin/agents/models → server/services/model-switchboard.js).
 //
 // Honest about today's mechanism: every registry selector is a module-load
 // const, so a switch IS a Railway env change followed by the restart Railway
 // does on save. The tab never writes; it composes the exact env lines and
 // shows the blast radius before the owner pastes them. Env vocabulary appears
-// only inside the review dialog's copy block — never on a card.
+// only inside the review dialog's copy block — never on a row.
 //
 // Picking is search-first (agents/PickModelDialog.jsx); every pick is probed
 // against the provider before it is drafted. A whole-model move goes through
@@ -41,6 +42,7 @@ export default function AgentModelsTab() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [filter, setFilter] = useState("all");
+  const [query, setQuery] = useState("");
   // Draft = what the owner has picked but not yet copied out. Keyed by the
   // env var the change would set, so a selector and a lane pin never collide.
   const [draft, setDraft] = useState({});
@@ -229,15 +231,18 @@ export default function AgentModelsTab() {
   const areaKnown = !!data?.areas?.some((a) => a.key === area);
   const visibleLanes = useMemo(() => {
     if (!data) return [];
+    const areaLabels = Object.fromEntries(data.areas.map((a) => [a.key, a.label]));
+    const matches = wordsMatcher(query);
     return data.lanes.filter((l) => {
       if (areaKnown && l.area !== area) return false;
+      if (!matches([l.name, l.describe, areaLabels[l.area], ...legsOf(l).map((leg) => modelLabel(catalog, effectiveLeg(leg)))])) return false;
       if (filter === "changed") return laneChanged(l);
       if (filter === "nobackup") return !l.fallback;
       if (filter === "unchecked") return l.continuity === "unchecked";
       if (filter === "locked") return !!l.lock;
       return true;
     });
-  }, [data, area, areaKnown, filter, laneChanged]);
+  }, [data, area, areaKnown, filter, laneChanged, query, catalog, effectiveLeg]);
 
   if (loading && !data) {
     return (
@@ -265,8 +270,7 @@ export default function AgentModelsTab() {
     <UiSurface density="comfortable" className="flex flex-col gap-4 px-3 pb-6 md:px-0">
       {errorNotice}
       <div className="flex md:justify-end">
-        <Button onClick={() => { invalidateRead(); setMigrating(true); }} className="w-full gap-2 md:w-auto">
-          <ArrowRightLeft size={13} strokeWidth={2} aria-hidden />
+        <Button onClick={() => { invalidateRead(); setMigrating(true); }} className="w-full md:w-auto">
           Move a model…
         </Button>
       </div>
@@ -277,41 +281,41 @@ export default function AgentModelsTab() {
       )}
 
       <section aria-labelledby="models-lanes-heading" className="flex flex-col gap-3">
-        <div className="flex flex-col gap-2">
-          <h2 id="models-lanes-heading" className="sr-only">
-            Lanes
-          </h2>
-          <StatusStrip value={filter} onChange={setFilter} chips={FILTERS} label="Lane filter" alertKeys={[]} />
-        </div>
+        <h2 id="models-lanes-heading" className="sr-only">
+          Lanes
+        </h2>
+        <SearchInput value={query} onChange={(event) => setQuery(event.target.value)} aria-label="Search lanes" />
+        <StatusStrip value={filter} onChange={setFilter} chips={FILTERS} label="Lane filter" alertKeys={[]} />
         {areas.map((a) => {
           const lanes = visibleLanes.filter((l) => l.area === a.key);
           if (!lanes.length) return null;
           return (
             <section key={a.key} aria-labelledby={`models-area-${a.key}`} className="flex flex-col gap-2">
-              <div className="flex flex-wrap items-baseline gap-2">
+              <div className="flex items-baseline gap-2">
                 <h3 id={`models-area-${a.key}`} className="m-0 text-16 font-semibold text-zinc-900">
                   {a.label}
                 </h3>
-                <span className="text-14 text-ink-secondary">
-                  {a.description} · <span className="u-nums">{lanes.length}</span>
-                </span>
+                <span className="text-14 text-ink-secondary u-nums">{lanes.length}</span>
               </div>
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {lanes.map((l) => (
-                  <LaneModelCard
-                    key={l.id}
-                    lane={l}
-                    catalog={catalog}
-                    draft={draft}
-                    effectiveLeg={effectiveLeg}
-                    envForLeg={envForLeg}
-                    open={!!openLanes[l.id]}
-                    onToggle={() => toggle(setOpenLanes, l.id)}
-                    onPick={openPicker}
-                    onDiscard={discardEnv}
-                  />
-                ))}
-              </div>
+              <Card className="overflow-hidden">
+                <ul className="m-0 list-none p-0">
+                  {lanes.map((l) => (
+                    <LaneModelCard
+                      key={l.id}
+                      lane={l}
+                      catalog={catalog}
+                      draft={draft}
+                      changed={laneChanged(l)}
+                      effectiveLeg={effectiveLeg}
+                      envForLeg={envForLeg}
+                      open={!!openLanes[l.id]}
+                      onToggle={() => toggle(setOpenLanes, l.id)}
+                      onPick={openPicker}
+                      onDiscard={discardEnv}
+                    />
+                  ))}
+                </ul>
+              </Card>
             </section>
           );
         })}
@@ -323,7 +327,7 @@ export default function AgentModelsTab() {
       {/* Pending changes bar — sticky inside the content column (the admin
           sidebar and mobile tab bar own the viewport edges). */}
       {changes.length > 0 && (
-        <div className="sticky bottom-0 z-30 -mx-1 border-t border-hairline border-zinc-200 bg-white/95 px-4 py-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
+        <div className="sticky bottom-0 z-30 -mx-1 border-t border-hairline border-zinc-200 bg-white px-4 py-3" style={{ paddingBottom: "max(12px, env(safe-area-inset-bottom, 0px))" }}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-14 text-zinc-900">
               <span className="font-medium u-nums">{affectedLanes}</span> lane{affectedLanes === 1 ? "" : "s"} move
@@ -398,10 +402,7 @@ export default function AgentModelsTab() {
           <Button variant="ghost" onClick={() => setReview(false)}>
             Close
           </Button>
-          <Button onClick={copyEnv} className="gap-2">
-            <Copy size={13} strokeWidth={2} aria-hidden />
-            {copied ? "Copied" : "Copy env lines"}
-          </Button>
+          <Button onClick={copyEnv}>{copied ? "Copied" : "Copy env lines"}</Button>
         </DialogFooter>
       </Dialog>
 
