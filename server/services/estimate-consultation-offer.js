@@ -191,6 +191,15 @@ async function estimateConsultationLead({ estimate, estimateData, acceptActive, 
 // own last estimate and opt-out reads.
 const FINAL_CHECK_SNAPSHOT = { isolationLevel: 'repeatable read', readOnly: true };
 
+// Owner 2026-12-02: a non-member pays the $75 rodent inspection, so an estimate for rodent work only never offers them
+// the free visit. A mixed estimate keeps it, and an active WaveGuard member always does.
+async function rodentInspectionFeeApplies(conn, estimate, estimateData) {
+  const { inferEstimateServiceLines, oneTimeServicesFromData } = require('./estimate-service-lines');
+  const lines = [...inferEstimateServiceLines({ ...estimate, estimate_data: estimateData }), ...oneTimeServicesFromData(estimateData)];
+  if (!lines.length || lines.some((line) => line.key !== 'rodent')) return false;
+  return !(await require('./waveguard-existing-services').isActivePlanCustomer(conn, estimate.customer_id, { strict: true }));
+}
+
 // The last step of finalEligibility: the lead's contact and intent, read in the same snapshot, then the look rule.
 async function freshRecurringLead(trx, leadId, freshEstimate, freshEstimateData = null) {
   // The lead's contact and intent — from the same snapshot, so it is the
@@ -207,6 +216,7 @@ async function freshRecurringLead(trx, leadId, freshEstimate, freshEstimateData 
   // book a second free one. The lead is the estimate's contact (leadMatchesEstimateContact, customer_id included), so
   // the estimate's customer is the lead's. Last, so nothing else waits on this read.
   if (await hadCompletedAssessmentLook(trx, freshEstimate)) return null;
+  if (await rodentInspectionFeeApplies(trx, freshEstimate, freshEstimateData)) return null;
   return freshLead;
 }
 
@@ -291,6 +301,7 @@ module.exports = {
   // The one rule for "the lead this estimate belongs to" (also read by the
   // email division's payload builders).
   linkedLeadIdFor,
+  rodentInspectionFeeApplies,
   // The one "same property" rule (also the commercial first visit's signed-premises check, commercial-first-visit.js,
   // and the estimate-token assessment page's, estimate-assessment-public.js).
   sameProperty,

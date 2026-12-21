@@ -7,6 +7,7 @@
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockInspection = {
+  addressUnverifiedBody: jest.requireActual('../routes/inspection-public')._internals.addressUnverifiedBody,
   addressDisplay: jest.fn(({ line1, city }) => [line1, city].filter(Boolean).join(', ')),
   maskPhone: jest.fn(() => '•••-•••-0100'),
   bookingRange: jest.fn(() => ({ rangeFrom: '2026-10-27', rangeTo: '2026-11-09' })),
@@ -603,5 +604,31 @@ describe('Phase 2B-2b south-zone funnel and per-truck rule B parity', () => {
     } finally {
       truckSpy.mockRestore();
     }
+  });
+});
+
+describe('a booking that cannot be saved (owner 2026-12-21)', () => {
+  const alerts = require('../services/owner-alerts');
+  let record;
+  beforeEach(() => { record = jest.spyOn(alerts, 'recordOwnerAlert').mockResolvedValue({ ok: true }); });
+  afterEach(() => record.mockRestore());
+  const book = () => call(TOKEN, { method: 'POST', body: { date: '2026-11-03', time: '09:00' } });
+
+  test('an unverified address keeps its reason and our phone, never "taken", and tells the office', async () => {
+    mockInspection.bookAssessmentVisit.mockResolvedValue({ ok: false, status: 409, code: 'ADDRESS_UNVERIFIED', error: 'County records could not confirm this house number.' });
+    const { status, body } = await book();
+    expect(status).toBe(409);
+    expect(body.code).toBe('ADDRESS_UNVERIFIED');
+    expect(body.error).toMatch(/County records.*Call or text us at \(\d{3}\)/);
+    expect(record).toHaveBeenCalledWith('booking-stuck', expect.objectContaining({ subject: { type: 'estimate', id: 'est-1' } }));
+  });
+
+  test('a thrown booking answers 500 and tells the office; a taken slot tells nobody', async () => {
+    mockInspection.bookAssessmentVisit.mockRejectedValueOnce(new Error('boom'));
+    expect((await book()).status).toBe(500);
+    expect(record).toHaveBeenCalledTimes(1);
+    mockInspection.bookAssessmentVisit.mockResolvedValue({ ok: false, status: 409, code: 'SLOT_TAKEN', error: 'taken' });
+    expect((await book()).body.code).toBe('SLOT_TAKEN');
+    expect(record).toHaveBeenCalledTimes(1);
   });
 });

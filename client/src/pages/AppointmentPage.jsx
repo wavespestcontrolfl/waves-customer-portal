@@ -427,8 +427,8 @@ function AppointmentPageInner({ token }) {
   if (loadError) {
     return (
       <Page>
-        <PublicStateCard state="error" title="We couldn't load that appointment" onRetry={load}>
-          This looks temporary. Your link is still valid&mdash;try again in a moment.
+        <PublicStateCard state="error" contact="row" title="We couldn't load that appointment" onRetry={load}>
+          This looks temporary. Your link is still valid&mdash;try again in a moment, or text or call us.
         </PublicStateCard>
       </Page>
     );

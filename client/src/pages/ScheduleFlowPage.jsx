@@ -93,7 +93,10 @@ async function postInspectionAvailability(token, address, { signal } = {}) {
 // A Confirm that failed on our side: fixed words, never the server's own text. It does not say that nothing
 // changed: an error after the save is possible. A refusal (4xx) keeps the server's words.
 const CONFIRM_FAILED_MESSAGE = `Something went wrong on our end, so we can't confirm that time. Please call or text us at ${WAVES_SUPPORT_PHONE_DISPLAY} and we'll set it up.`;
-const confirmErrorText = (status, serverWords) => (status >= 500 || !serverWords ? CONFIRM_FAILED_MESSAGE : serverWords);
+// A dead link (404) and a bare code ("not_found") are not words for a customer either.
+const confirmErrorText = (status, serverWords) => (
+  status >= 500 || status === 404 || !serverWords || /^[a-z]+(_[a-z]+)+$/.test(serverWords) ? CONFIRM_FAILED_MESSAGE : serverWords
+);
 
 const FONT_BODY = "'Inter', system-ui, sans-serif";
 const S = {
@@ -258,8 +261,8 @@ function NotFoundCard({ title, body }) {
 
 function LoadErrorCard({ title, onRetry }) {
   return (
-    <PublicStateCard state="error" title={title} onRetry={onRetry}>
-      This looks temporary. Your link is still valid&mdash;try again in a moment.
+    <PublicStateCard state="error" contact="row" title={title} onRetry={onRetry}>
+      This looks temporary. Your link is still valid&mdash;try again in a moment, or text or call us.
     </PublicStateCard>
   );
 }
@@ -847,7 +850,7 @@ const LATE_NOTE = {
 };
 const NOTE_ROW = { marginTop: 14, display: 'flex', gap: 8, alignItems: 'flex-start' };
 const PICK_CHIP_LIMIT = 6;
-const MOVE_AGAIN_COPY = 'Use this same link to move it again, up to a day before your visit.';
+const MOVE_AGAIN_COPY = 'Use this same link if you need to move it again.';
 const MOVE_AGAIN_STYLE = { fontSize: 16, color: S.body, lineHeight: 1.6, marginTop: 12 };
 const WE_PICK_BUTTON = {
   display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', minHeight: 48,
@@ -1173,9 +1176,15 @@ function NotEligibleCard({ data }) {
     <Card>
       <CardTitle>{data?.customerFirstName ? `Hi ${data.customerFirstName} — ` : ''}let&apos;s get you taken care of</CardTitle>
       <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
-        Free re-service visits come with an active recurring plan, and we don&apos;t
-        show one on your account right now. Text or call us and we&apos;ll figure
-        out the fastest way to help.
+        {data?.check_failed ? (
+          <>We couldn&apos;t check your plan just now. Text or call us and we&apos;ll get your visit booked.</>
+        ) : (
+          <>
+            Free re-service visits come with an active recurring plan, and we don&apos;t
+            show one on your account right now. Text or call us and we&apos;ll figure
+            out the fastest way to help.
+          </>
+        )}
       </div>
       <ContactRow />
     </Card>
@@ -1295,11 +1304,19 @@ function ReserviceCoveredView({ data }) {
 // Hero (eyebrow → title → intro) plus the "what needs another look"
 // card: the lane choice when more than one plan family is bookable, the
 // one-tap pest chips, and the required details line the tech preps from.
+// A customer whose only plan is lawn reads about lawns.
+const RESERVICE_COPY = {
+  pest: { heading: 'pests back', covered: 'Breakthrough activity', example: 'Ants are back along the kitchen window' },
+  lawn: { heading: 'lawn trouble', covered: 'A lawn problem', example: 'Brown patches are spreading by the driveway' },
+};
+const reserviceCopyFor = (lanes = []) => RESERVICE_COPY[lanes.length && lanes.every((l) => l.key === 'lawn') ? 'lawn' : 'pest'];
+
 function ReserviceHero({
   data, bookableLanes, selectedLane, onSelectLane, details, onDetails,
   selectedPests, onTogglePest, submitting = false,
 }) {
   const pestChoices = data?.pestChoices?.[selectedLane] || null;
+  const copy = reserviceCopyFor(data?.lanes);
   return (
     <>
       <div style={{ margin: '8px 2px 20px' }}>
@@ -1307,13 +1324,13 @@ function ReserviceHero({
             the intro line already carries the no-charge promise. */}
         <div data-gt="eyebrow" style={DOC_EYEBROW}>Re-service</div>
         <h1 style={{ margin: 0, fontFamily: FONTS.serif, fontSize: 'clamp(30px, 5vw, 40px)', fontWeight: 500, lineHeight: 1.1, color: S.text }}>
-          {data?.customerFirstName ? `Hi ${data.customerFirstName} — ` : ''}pests back between visits?
+          {data?.customerFirstName ? `Hi ${data.customerFirstName} — ` : ''}{copy.heading} between visits?
         </h1>
         <div style={{ marginTop: 12, color: S.body, fontSize: 16, lineHeight: 1.55 }}>
           {data?.location_review_required ? (
             <>Your re-service is covered at <strong style={{ color: S.text }}>no charge</strong>. We need to confirm the service address before we can schedule it.</>
           ) : (
-            <>Breakthrough activity between regular visits is covered — pick a time below and we&apos;ll send a tech back out at <strong style={{ color: S.text }}>no charge</strong>.</>
+            <>{copy.covered} between regular visits is covered — pick a time below and we&apos;ll send a tech back out at <strong style={{ color: S.text }}>no charge</strong>.</>
           )}
         </div>
       </div>
@@ -1397,7 +1414,7 @@ function ReserviceHero({
           rows={2}
           required
           aria-required="true"
-          placeholder="Ants are back along the kitchen window"
+          placeholder={(RESERVICE_COPY[selectedLane] || copy).example}
           style={{
             width: '100%', boxSizing: 'border-box', resize: 'vertical',
             border: '1px solid #E7E2D7', borderRadius: 10, padding: '10px 12px',

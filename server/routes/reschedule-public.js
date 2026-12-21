@@ -57,6 +57,7 @@ const { noStore } = require('../middleware/no-store');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
 const failedConfirm = require('../services/reschedule-failed-confirm');
+const { alertStuck } = require('../services/booking-page-alert');
 
 // Token-keyed appointment data (address, visit window) — never cacheable.
 router.use(noStore);
@@ -1044,6 +1045,10 @@ router.get('/:token', async (req, res, next) => {
       availability = await buildAvailabilityForService(svc, { ...range, config, offer: !limit?.lastDate });
     } catch (err) {
       logger.error(`[reschedule-public] availability failed for ${svc.id}: ${err.message}`);
+      alertStuck({
+        req, page: 'reschedule', reason: 'times_failed', subject: { type: 'visit', id: svc.id }, customerId: svc.customer_id,
+        person: { first_name: svc.cust_first_name, last_name: svc.cust_last_name },
+      });
     }
     weatherMove = await weatherMovePromise;
     const pickFields = await pickFieldsPromise;

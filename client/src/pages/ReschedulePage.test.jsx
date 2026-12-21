@@ -1071,7 +1071,7 @@ describe('ReschedulePage collective anchoring', () => {
 // Auto-Dispatch booked it. New copy names the service exactly as stored, never lower-cased.
 describe('ReschedulePage customer pick (Quick Move hand-off)', () => {
   const SERVICE = 'Quarterly Pest Control Service';
-  const MOVE_AGAIN = 'Use this same link to move it again, up to a day before your visit.';
+  const MOVE_AGAIN = 'Use this same link if you need to move it again.';
   // Six route-fit dates. availability.slots arrives in DATE order (booking.js curateSlots sorts it);
   // the engine rank says Friday 10 AM is the best fit, not the first date.
   const DAY_DEFS = [

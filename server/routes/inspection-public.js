@@ -198,6 +198,8 @@ const rateLimit = require('express-rate-limit');
 const db = require('../models/db');
 const logger = require('../services/logger');
 const { recordPageView } = require('../services/customer-page-views');
+const { alertStuck, emptyTimesReason, failedStatusReason } = require('../services/booking-page-alert');
+const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 const { noStore } = require('../middleware/no-store');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { etDateString, addETDays } = require('../utils/datetime-et');
@@ -1993,6 +1995,7 @@ router.get('/:token', async (req, res, next) => {
       return res.json({ state: 'out_of_area', county: resolved.county || null, lead: leadPayload, waitlist_ticket: mintWaitlistTicket(lead.id, resolved.county) });
     }
     if (resolved.failure === 'service_area_unavailable') {
+      alertStuckLead(lead, custRow, 'times_failed', { req });
       return res.json({
         state: 'ok',
         lead: leadPayload,
@@ -2010,6 +2013,7 @@ router.get('/:token', async (req, res, next) => {
     // A disabled/archived assessment offers no times at all (Codex #4737 r7
     // P2) — the commit would refuse them anyway.
     if (!catalog.serviceId) {
+      alertStuckLead(lead, custRow, 'times_failed', { req });
       return res.json({ state: 'ok', lead: leadPayload, availability: null, needs_address: false, selfServeNotice: true, booking_unavailable: true });
     }
 
@@ -2021,6 +2025,7 @@ router.get('/:token', async (req, res, next) => {
       } catch (err) {
         logger.error(`[inspection-public] availability failed for lead ${lead.id}: ${err.message}`);
       }
+      alertStuckLead(lead, custRow, emptyTimesReason(availability), { req });
     }
 
     return res.json({
@@ -2723,7 +2728,16 @@ async function trustedLeadProfileIds(dbConn, leadId, token, custId, { includeMer
 // A failed createSelfBooking mapped to the page's responses: ALREADY_BOOKED
 // resolves to GET's already_booked shape; a 409 is SLOT_TAKEN with fresh
 // times; anything else passes through.
-async function sendBookingFailure(res, result, { lead, custRow, leadPayload, nextCommit, range, config, catalog, verified }) {
+function alertStuckLead(lead, custRow, reason, { req = null, pick = null } = {}) {
+  alertStuck({ req, page: 'inspection', reason, subject: { type: 'lead', id: lead?.id }, customerId: custRow?.id || null, person: lead || {}, pick });
+}
+
+// The county-roll refusal both assessment pages show: its own words, and how to reach us.
+function addressUnverifiedBody(error) {
+  return { error: `${error} Call or text us at ${WAVES_SUPPORT_PHONE_DISPLAY}.`, code: 'ADDRESS_UNVERIFIED' };
+}
+
+async function sendBookingFailure(res, result, { lead, custRow, leadPayload, nextCommit, range, config, catalog, verified, pick = null }) {
   // A validated, in-area address the lead supplied through their own
   // link stays on the customer even when this attempt fails (owner
   // ruling 2026-09-24): undoing it raced concurrent bookings that had
@@ -2781,13 +2795,15 @@ async function sendBookingFailure(res, result, { lead, custRow, leadPayload, nex
   // not a slot race — the office verifies the address first, so the page
   // shows that message as-is with no slot refresh.
   if (result.code === 'ADDRESS_UNVERIFIED') {
-    return res.status(409).json({ error: result.error, code: 'ADDRESS_UNVERIFIED' });
+    alertStuckLead(lead, custRow, 'address_unverified', { pick });
+    return res.status(409).json(addressUnverifiedBody(result.error));
   }
   // With the funnel on, fresh times only where the page's next commit reads this one's inputs, else none and the page
   // reloads its own list (nextCommitRefresh), so the times it shows are times that commit admits (owner rule B per truck).
   if (result.status === 409) {
     return sendSlotTaken(res, { ...(await nextCommitRefresh(nextCommit)), range, config, catalog, leadId: lead.id, error: result.error });
   }
+  alertStuckLead(lead, custRow, failedStatusReason(result.status), { pick });
   return res.status(result.status || 500).json({ error: result.error });
 }
 
@@ -2826,9 +2842,11 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
   const { date, time, addressInput, notes, invalid } = parseCommitBody(req.body);
   if (invalid) return res.status(400).json({ error: 'date (YYYY-MM-DD) and time (HH:00) required' });
 
+  let stuck = null;
   try {
     const lead = await loadLead(db, verified.leadId);
     if (!lead) return res.status(404).json({ error: 'not_found' });
+    stuck = lead;
 
     let custRow = await loadTrustedCustomer(db, lead, verified);
     const leadPayload = buildLeadPayload(lead, custRow);
@@ -3001,12 +3019,13 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     const result = await bookAssessmentVisit({ booking, date, bookingSlot, custRow, catalog, bookingLocation, slotGuard, zoneAddress, lineLeadId: lead.id, leadDedupe: { leadId: lead.id, resolveCustomerIds: (conn) => resolveCustomerIds(conn, { includeMergedWinners: true }), fenceIds: async (conn) => { fencedUniverse = await leadFenceIds(conn, lead.id, verified, custRow.id); return fencedUniverse; }, revalidate: (conn) => commitVerdict(conn, lead.id, verified, custRow.id, fencedUniverse) } });
 
     if (!result.ok) {
-      return sendBookingFailure(res, result, { lead, custRow, leadPayload, nextCommit, range, config, catalog, verified });
+      return sendBookingFailure(res, result, { lead, custRow, leadPayload, nextCommit, range, config, catalog, verified, pick: { date, startTime: time } });
     }
 
     return res.json(await finishCommittedBooking({ result, notes, date, bookingSlot }));
   } catch (err) {
     next(err);
+    alertStuckLead(stuck, null, 'confirm_failed', { pick: { date, startTime: time } });
   }
 });
 
@@ -3111,6 +3130,7 @@ router.post('/:token/waitlist', findSlotsLimiter, async (req, res, next) => {
 // `_internals`) — unlike `_test` below, this is a real caller (the new_lead
 // automation email), not test introspection.
 router._internals = {
+  addressUnverifiedBody,
   computeConsultationSlotsForLead,
   currentBookingState,
   bookingAddressInputs,
