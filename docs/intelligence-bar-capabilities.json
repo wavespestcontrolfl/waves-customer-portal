@@ -4973,6 +4973,30 @@
       "status": "unmapped"
     },
     {
+      "id": "460ffcfd826c3ee288e59f66",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/hooks/usePhotoReport.js",
+        "line": 45,
+        "handler": "usePhotoReport"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YR8EWKb38ADzoZi9Z4pysXPhXIv-uXKhdUQzdj0rOEQ",
+      "evidence": [
+        "client/src/pages/photoReportPreview.test.jsx",
+        "server/tests/admin-photo-assessments.test.js"
+      ],
+      "exception": {
+        "review": "PR #10046, 2026-12-20. Staff preview of the lawn and pest report pages (?adminPreview=1): traced from usePhotoReport to the existing GET /admin/photo-assessments/:type/:id (adminAuthenticate + requireAdmin).",
+        "reason": "Read-only request. The preview page reads the assessment detail and renders its customer_preview. It never calls the customer's token route and posts nothing. No assistant tool is added."
+      }
+    },
+    {
       "id": "1d54400ec38eb41add8bf468",
       "module": "SEOPage.jsx",
       "ui": {
