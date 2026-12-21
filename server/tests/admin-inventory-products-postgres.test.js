@@ -149,6 +149,8 @@ postgres('Inventory products (live Postgres)', () => {
 
     const saved = { price: 90, quantity: '32 oz', shipping_cost: 10, tax_rate: 0.05, landed_cost: 105, vendor_sku: 'A' };
 
+    const addOffer = (product, vendor, fields) => addPrice(product, vendor, { approval_status: 'approved', ...fields });
+
     async function reprice(product, vendorId, fields = {}) {
       const res = await call('put', '/:productId/pricing', {
         params: { productId: product.id },
@@ -165,7 +167,7 @@ postgres('Inventory products (live Postgres)', () => {
     ])('decimal pack totals match the saved inputs and buy list after a second save (%j)', async (fields, ship, tax, total) => {
       const { toPlanProduct } = require('../services/procurement/weekly-buy-list');
       const product = await addProduct({ unit_size_oz: 32, inventory_unit: 'fl_oz' });
-      const price = await addPrice(product, {}, { ...saved, quantity: '32 fl oz', tax_rate: 0.065 });
+      const price = await addOffer(product, {}, { ...saved, quantity: '32 fl oz', tax_rate: 0.065 });
       const first = await reprice(product, price.vendor_id, fields);
       const second = await reprice(product, price.vendor_id, { price: fields.price });
       for (const row of [first, second]) {
@@ -192,7 +194,7 @@ postgres('Inventory products (live Postgres)', () => {
 
     test.each([{ shipping_cost: -10 }, { tax_rate: -0.05 }])('an invalid saved amount cannot reduce a new offer (%j)', async (charges) => {
       const product = await addProduct({ unit_size_oz: 32 });
-      const price = await addPrice(product, {}, { ...saved, ...charges });
+      const price = await addOffer(product, {}, { ...saved, ...charges });
       const res = await call('put', '/:productId/pricing', {
         params: { productId: product.id }, body: { vendorId: price.vendor_id, price: 100 },
       });
@@ -208,7 +210,7 @@ postgres('Inventory products (live Postgres)', () => {
       ['10 stations', { unit_size_oz: null, container_size: '10 stations' }],
     ])('a half-cent manual pack saves the same catalog total for %s', async (quantity, pack) => {
       const product = await addProduct(pack);
-      const price = await addPrice(product, { name: 'Synthetic SiteOne Supply' }, { price: 12, quantity });
+      const price = await addOffer(product, { name: 'Synthetic SiteOne Supply' }, { price: 12, quantity });
       const row = await reprice(product, price.vendor_id, { price: 10.075, taxRate: 0 });
       const catalog = () => trx('products_catalog').where({ id: product.id }).first();
       expect(row.landed_cost).toBe('10.08');
@@ -218,9 +220,38 @@ postgres('Inventory products (live Postgres)', () => {
       expect(Number((await catalog()).best_price)).toBe(10.07);
     });
 
+    test.each([
+      { approval_status: 'pending' }, { approval_status: 'rejected' },
+      { is_active: false }, { expires_at: '2020-01-01T00:00:00Z' },
+    ])('an ineligible offer cannot supply charges or a pack (%j)', async (state) => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addOffer(product, {}, { ...saved, ...state, rebate_estimate: 4, hazmat_fee_estimate: 2 });
+      const row = await reprice(product, price.vendor_id);
+      expect(row).toMatchObject({
+        shipping_cost: null, tax_rate: null, quantity: '', landed_cost: '100.00', hazmat_fee_estimate: null, rebate_estimate: null,
+      });
+    });
+
+    test.each([
+      ['32 oz', { unit_size_oz: 128 }, '128 oz'],
+      ['10 stations', { unit_size_oz: null, container_size: '40 stations' }, '40 stations'],
+    ])('four packs use the cent-rounded price in the catalog and comparison for %s', async (quantity, pack, full) => {
+      const product = await addProduct(pack);
+      const price = await addOffer(product, { name: 'Synthetic SiteOne Supply' }, { price: 12, quantity, approval_status: 'auto_approved' });
+      const catalog = () => trx('products_catalog').where({ id: product.id }).first();
+      const row = await reprice(product, price.vendor_id, { price: 10.075, taxRate: 0 });
+      expect(row.quantity).toBe(quantity);
+      const solo = await catalog();
+      const cheaper = await addOffer(product, { name: 'Other Synthetic Supply' }, { price: 40.31, quantity: full, shipping_cost: 0 });
+      await reprice(product, price.vendor_id, { price: 10.075 });
+      expect({ total: Number(solo.best_price), winner: (await catalog()).best_vendor_pricing_id }).toEqual({
+        total: 40.32, winner: cheaper.id,
+      });
+    });
+
     test('a price-only save uses the saved shipping and tax rate on the new price throughout', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
-      const price = await addPrice(product, {}, saved);
+      const price = await addOffer(product, {}, saved);
       const row = await reprice(product, price.vendor_id);
       expect(row).toMatchObject({
         quantity: '32 oz', shipping_cost: '10.00', shipping_estimate: '10.0000', tax_rate: '0.0500',
@@ -240,7 +271,7 @@ postgres('Inventory products (live Postgres)', () => {
 
     test('the next edit uses the last saved inputs and points to its own snapshot', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
-      const price = await addPrice(product, {}, saved);
+      const price = await addOffer(product, {}, saved);
       const first = await reprice(product, price.vendor_id, { shippingCost: 6, taxRate: 0 });
       const last = await reprice(product, price.vendor_id, { price: 120 });
       expect(last).toMatchObject({ shipping_cost: '6.00', tax_rate: '0.0000', landed_cost: '126.00' });
@@ -254,8 +285,8 @@ postgres('Inventory products (live Postgres)', () => {
       const product = await addProduct({ unit_size_oz: 32 });
       // Without a stated charge this synthetic listing gets a free-shipping
       // rule, so losing the saved costs would incorrectly make it the winner.
-      const a = await addPrice(product, { name: 'Synthetic SiteOne Supply' }, saved);
-      const b = await addPrice(product, { name: 'Other Synthetic Supply' }, {
+      const a = await addOffer(product, { name: 'Synthetic SiteOne Supply' }, saved);
+      const b = await addOffer(product, { name: 'Other Synthetic Supply' }, {
         price: 112, quantity: '32 oz', shipping_cost: 0, approval_status: 'approved',
       });
       const row = await reprice(product, a.vendor_id, { quantity: '32 oz' });
@@ -273,15 +304,15 @@ postgres('Inventory products (live Postgres)', () => {
       [{ shippingCost: 5, taxRate: 0.1 }, '5.00', '0.1000', '115.50'],
     ])('explicit fields take precedence independently (%j)', async (fields, shipping, tax, total) => {
       const product = await addProduct();
-      const price = await addPrice(product, {}, saved);
+      const price = await addOffer(product, {}, saved);
       const row = await reprice(product, price.vendor_id, fields);
       expect(row).toMatchObject({ shipping_cost: shipping, tax_rate: tax, landed_cost: total });
     });
 
     test('a stated free shipment stays free and an estimate alone never becomes a stated cost', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
-      const free = await addPrice(product, {}, { shipping_cost: 0, quantity: '32 oz' });
-      const estimated = await addPrice(product, { name: 'Other Synthetic Supply' }, { shipping_estimate: 20, landed_cost: 32.5 });
+      const free = await addOffer(product, {}, { shipping_cost: 0, quantity: '32 oz' });
+      const estimated = await addOffer(product, { name: 'Other Synthetic Supply' }, { shipping_estimate: 20, landed_cost: 32.5 });
       const freeRow = await reprice(product, free.vendor_id);
       expect(freeRow).toMatchObject({ shipping_cost: '0.00', tax_rate: null, landed_cost: '100.00' });
       const other = await reprice(product, estimated.vendor_id);
@@ -290,7 +321,7 @@ postgres('Inventory products (live Postgres)', () => {
 
     test('a new vendor does not inherit delivery costs from the current best offer', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
-      await addPrice(product, {}, { ...saved, is_best_price: true });
+      await addOffer(product, {}, { ...saved, is_best_price: true });
       const [vendor] = await trx('vendors').insert({ name: 'New Synthetic Supply' }).returning('*');
       const row = await reprice(product, vendor.id, { quantity: '32 oz' });
       expect(row).toMatchObject({ shipping_cost: null, tax_rate: null, landed_cost: '100.00' });
@@ -298,7 +329,7 @@ postgres('Inventory products (live Postgres)', () => {
 
     test('a placeholder without a saved price has no charges to carry forward', async () => {
       const product = await addProduct();
-      const placeholder = await addPrice(product, {}, { ...saved, price: null, price_amount: null });
+      const placeholder = await addOffer(product, {}, { ...saved, price: null, price_amount: null });
       const row = await reprice(product, placeholder.vendor_id);
       expect(row).toMatchObject({ shipping_cost: null, tax_rate: null, landed_cost: '100.00', quantity: '' });
       expect(await trx('price_history').where({ product_id: product.id })).toHaveLength(0);
@@ -310,7 +341,7 @@ postgres('Inventory products (live Postgres)', () => {
       ['a changed listing without an item number', { vendor_sku: null, vendor_product_url: 'https://example.com/old' }, { url: 'https://example.com/new' }],
     ])('%s cannot supply a missing pack or delivery charges', async (_label, before, fields) => {
       const product = await addProduct({ unit_size_oz: 32 });
-      const price = await addPrice(product, {}, { ...saved, ...before });
+      const price = await addOffer(product, {}, { ...saved, ...before });
       const res = await call('put', '/:productId/pricing', {
         params: { productId: product.id },
         body: { vendorId: price.vendor_id, price: 100, ...fields },
@@ -329,10 +360,10 @@ postgres('Inventory products (live Postgres)', () => {
 
     test.each([{ vendorSku: 'B' }, { url: 'https://example.com/new' }])('a replacement drops old rebates and fees before ranking (%j)', async (change) => {
       const product = await addProduct({ unit_size_oz: 32 });
-      const price = await addPrice(product, {}, {
+      const price = await addOffer(product, {}, {
         ...saved, vendor_product_url: 'https://example.com/old', rebate_estimate: 8, hazmat_fee_estimate: 4,
       });
-      const cheaper = await addPrice(product, { name: 'Other Synthetic Supply' }, {
+      const cheaper = await addOffer(product, { name: 'Other Synthetic Supply' }, {
         price: 110, quantity: '32 oz', shipping_cost: 0, approval_status: 'approved',
       });
       const row = await reprice(product, price.vendor_id, { ...change, quantity: '32 oz' });
@@ -350,8 +381,8 @@ postgres('Inventory products (live Postgres)', () => {
     ])('fractional cents never make a %i oz pack ship free at %s', async (size, input, stored, landed, tax = { taxRate: 0 }) => {
       const product = await addProduct({ unit_size_oz: size });
       const quantity = String(size) + ' oz';
-      const price = await addPrice(product, {}, { price: 90, quantity });
-      const cheaper = await addPrice(product, { name: 'Other Synthetic Supply' }, {
+      const price = await addOffer(product, {}, { price: 90, quantity });
+      const cheaper = await addOffer(product, { name: 'Other Synthetic Supply' }, {
         price: 110, quantity, shipping_cost: 0, approval_status: 'approved',
       });
       const row = await reprice(product, price.vendor_id, { price: input, ...tax });
@@ -362,7 +393,7 @@ postgres('Inventory products (live Postgres)', () => {
 
     test.each([[true], [[1]], ['0x10']])('a malformed manual price cannot replace a real price (%j)', async (price) => {
       const product = await addProduct();
-      const previous = await addPrice(product, {}, saved);
+      const previous = await addOffer(product, {}, saved);
       const res = await call('put', '/:productId/pricing', {
         params: { productId: product.id }, body: { vendorId: previous.vendor_id, price },
       });
@@ -375,7 +406,7 @@ postgres('Inventory products (live Postgres)', () => {
     test('a replacement item clears the old link before a later save by link', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const url = 'https://example.com/old';
-      const price = await addPrice(product, {}, { ...saved, vendor_product_url: url });
+      const price = await addOffer(product, {}, { ...saved, vendor_product_url: url });
       const second = await reprice(product, price.vendor_id, { vendorSku: 'B', quantity: '16 oz', shippingCost: 5 });
       expect(second).toMatchObject({ vendor_sku: 'B', vendor_product_url: null, shipping_cost: '5.00', quantity: '16 oz' });
       const first = await reprice(product, price.vendor_id, { url });
@@ -384,7 +415,7 @@ postgres('Inventory products (live Postgres)', () => {
 
     test('a replacement link clears the old item number before a later save by item number', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
-      const price = await addPrice(product, {}, { ...saved, vendor_product_url: 'https://example.com/old' });
+      const price = await addOffer(product, {}, { ...saved, vendor_product_url: 'https://example.com/old' });
       const url = 'https://example.com/new';
       const second = await reprice(product, price.vendor_id, { url, quantity: '16 oz', shippingCost: 5 });
       expect(second).toMatchObject({ vendor_sku: null, vendor_product_url: url, shipping_cost: '5.00', quantity: '16 oz' });
@@ -395,7 +426,7 @@ postgres('Inventory products (live Postgres)', () => {
     test('the weekly buy list rounds the pack with estimated shipping once at a half cent', async () => {
       const { toPlanProduct } = require('../services/procurement/weekly-buy-list');
       const product = await addProduct({ unit_size_oz: 32, inventory_unit: 'fl_oz' });
-      const price = await addPrice(product, {}, { price: 90, quantity: '32 fl oz' });
+      const price = await addOffer(product, {}, { price: 90, quantity: '32 fl oz' });
       const offer = await reprice(product, price.vendor_id, { price: 100.115, taxRate: 0 });
       const plan = toPlanProduct({
         row: product, pricing: [{ ...offer, vendor_name: 'Synthetic Audit Supply' }], now: new Date('2026-12-20T12:00:00Z'),
@@ -406,7 +437,7 @@ postgres('Inventory products (live Postgres)', () => {
     test('the weekly buy list includes estimated shipping for a manual zero-tax price only with the switch on', async () => {
       const { toPlanProduct } = require('../services/procurement/weekly-buy-list');
       const product = await addProduct({ unit_size_oz: 32, inventory_unit: 'fl_oz' });
-      const price = await addPrice(product, {}, { price: 90, quantity: '32 fl oz' });
+      const price = await addOffer(product, {}, { price: 90, quantity: '32 fl oz' });
       const offer = await reprice(product, price.vendor_id, { taxRate: 0 });
       const plan = () => toPlanProduct({
         row: product, pricing: [{ ...offer, vendor_name: 'Synthetic Audit Supply' }], now: new Date('2026-12-20T12:00:00Z'),
@@ -419,7 +450,7 @@ postgres('Inventory products (live Postgres)', () => {
     test.each([{}, { vendorSku: 'FIRST' }])('the same link keeps its pack and delivery charges (%j)', async (fields) => {
       const product = await addProduct({ unit_size_oz: 32 });
       const url = 'https://example.com/item';
-      const price = await addPrice(product, {}, { ...saved, vendor_sku: null, vendor_product_url: url });
+      const price = await addOffer(product, {}, { ...saved, vendor_sku: null, vendor_product_url: url });
       const row = await reprice(product, price.vendor_id, { url, ...fields });
       expect(row).toMatchObject({
         vendor_sku: fields.vendorSku ?? null, quantity: '32 oz', shipping_cost: '10.00', tax_rate: '0.0500', landed_cost: '115.50',
@@ -428,7 +459,7 @@ postgres('Inventory products (live Postgres)', () => {
 
     test('saving zero tax without shipping still uses estimated shipping on both saves', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
-      await addPrice(product, {}, { price: 110, quantity: '32 oz', shipping_cost: 0, approval_status: 'approved' });
+      await addOffer(product, {}, { price: 110, quantity: '32 oz', shipping_cost: 0, approval_status: 'approved' });
       const [vendor] = await trx('vendors').insert({ name: 'Other Synthetic Supply' }).returning('*');
       const fields = { quantity: '32 oz', taxRate: 0 };
       const first = await reprice(product, vendor.id, fields);
@@ -467,7 +498,7 @@ postgres('Inventory products (live Postgres)', () => {
 
     test('a supplied pack size replaces the old one and the totals use the stated costs only once', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
-      const price = await addPrice(product, {}, saved);
+      const price = await addOffer(product, {}, saved);
       const row = await reprice(product, price.vendor_id, { quantity: '2 x 32 oz', vendorSku: ' A ' });
       expect(row).toMatchObject({ quantity: '2 x 32 oz', landed_cost: '115.50', landed_unit_price: '1.8047' });
     });
@@ -479,7 +510,7 @@ postgres('Inventory products (live Postgres)', () => {
     ])('%s does not carry the old costs forward', async (which, fields) => {
       if (which === 'off') delete process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
       const product = await addProduct();
-      const price = await addPrice(product, {}, saved);
+      const price = await addOffer(product, {}, saved);
       const row = await reprice(product, price.vendor_id, fields);
       expect(row).toMatchObject({ shipping_cost: null, tax_rate: null, landed_cost: '100.00', quantity: '' });
     });

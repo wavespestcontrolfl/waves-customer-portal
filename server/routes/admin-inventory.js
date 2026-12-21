@@ -2305,7 +2305,7 @@ router.post('/price-sync/review-queue/:id/reject', async (req, res, next) => {
 // =========================================================================
 // A matching vendor item number establishes continuity. Without it, a
 // different listing must not inherit the prior item's number, pack or costs.
-function priceListing(existing, skuColumn, url, manualCosts) {
+async function priceListing(trx, existing, skuColumn, url, manualCosts) {
   const columns = { ...skuColumn, vendor_product_url: url };
   if (!manualCosts || !existing) return { columns, previous: null };
   const sku = skuColumn.vendor_sku;
@@ -2314,15 +2314,16 @@ function priceListing(existing, skuColumn, url, manualCosts) {
   // The first item number can identify an already priced listing by its link.
   const sameLink = link && link === cleanString(existing.vendor_product_url);
   const replaced = sku && priorSku ? sku !== priorSku : (sku || link) && !sameLink;
-  if (replaced) {
-    // Set the missing half to NULL. Knex otherwise keeps a stale link or order SKU.
+  // Eligibility must match the catalog and reordering. The row is locked.
+  const eligible = !replaced && await eligibleVendorPricing(trx('vendor_pricing').where({ id: existing.id })).first('id');
+  if (!eligible) {
+    // Clear omitted identifiers so an old order SKU cannot pass to a new offer.
     return {
       columns: { vendor_sku: sku || null, vendor_product_url: link, hazmat_fee_estimate: null, rebate_estimate: null },
       previous: null,
     };
   }
-  const priced = Number(existing.price_amount ?? existing.price) > 0;
-  return { columns, previous: priced ? existing : null };
+  return { columns, previous: existing };
 }
 
 function manualLandedPerOz(manualCosts, sizeOz, perOz, landed, shipping, tax) {
@@ -2425,7 +2426,7 @@ router.put('/:productId/pricing', async (req, res, next) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['inventory.best_price', String(productId)]);
       const existing = await trx('vendor_pricing')
         .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
-      const { columns, previous } = priceListing(existing, skuColumn, url, manualCosts);
+      const { columns, previous } = await priceListing(trx, existing, skuColumn, url, manualCosts);
       const delivery = manualCosts ? manualDelivery(req.body, previous) : req.body;
       if (!delivery) return false;
       const fields = manualPriceCosts(price, delivery, manualCosts);
@@ -3498,7 +3499,9 @@ function shippingToCount(row, price, shape) {
 function deliveredBasis(row, price, ranked) {
   const shape = deliveryShape(row);
   const shipping = ranked ? shippingToCount(row, price, shape) : null;
-  return { shape, shipping, factor: shipping ? (price + shipping.amount) / price : null };
+  if (!shipping) return { shape, shipping, factor: null };
+  const pack = manualCostsEnabled(row.source_type) ? manualTotal(price, shipping.amount, 0) : price + shipping.amount;
+  return { shape, shipping, factor: pack / price };
 }
 // The per-ounce price with delivery in it: the sticker with shipping added,
 // else a 'stated' row's own landed figure, else null (the row gives none).
@@ -3721,9 +3724,9 @@ async function recalcBestPriceLocked(productId, dbc) {
   // of stripping shipping back off; unverified heuristic estimates on 'silent'
   // rows stay ranking-only, and best_price_amount_cached stays raw sticker.
   const bestPrice = countScalable
-    ? catalogAmount(best.row, best.statedPerUnit * catalogCount)
+    ? catalogAmount(best, best.statedPerUnit * catalogCount)
     : scalable
-      ? catalogAmount(best.row, best.statedPerOz * unitSizeOz)
+      ? catalogAmount(best, best.statedPerOz * unitSizeOz)
       : best.statedPackTotal;
   const countCost = countScalable
     ? { cost_per_unit: Math.round(best.statedPerUnit * 10000) / 10000, cost_unit: 'each' }
