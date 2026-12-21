@@ -238,6 +238,37 @@ postgres('Inventory products (live Postgres)', () => {
       expect(await trx('price_history').where({ product_id: product.id })).toHaveLength(0);
     });
 
+    test('saving the same zero tax twice leaves the same vendor ahead', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      await addPrice(product, {}, { price: 110, quantity: '32 oz', shipping_cost: 0, approval_status: 'approved' });
+      const [vendor] = await trx('vendors').insert({ name: 'Other Synthetic Supply' }).returning('*');
+      const fields = { quantity: '32 oz', taxRate: 0 };
+      const first = await reprice(product, vendor.id, fields);
+      const again = await reprice(product, vendor.id, fields);
+      expect(again.is_best_price).toBe(first.is_best_price);
+      for (const offer of [first, again]) {
+        expect(offer).toMatchObject({ tax_rate: '0.0000', shipping_cost: null, landed_cost: '100.00' });
+      }
+    });
+
+    test('a changed vendor item without a quantity clears the previous pack everywhere', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addPrice(product, {}, saved);
+      const res = await call('put', '/:productId/pricing', {
+        params: { productId: product.id },
+        body: { vendorId: price.vendor_id, price: 100, vendorSku: 'B' },
+      });
+      expect(res.statusCode).toBe(200);
+      const row = await trx('vendor_pricing').where({ id: price.id }).first();
+      expect(row).toMatchObject({
+        vendor_sku: 'B', quantity: null, price_per_oz: null, landed_unit_price: null, shipping_cost: null, tax_rate: null,
+      });
+      const snapshot = await trx('price_snapshots').where({ id: row.latest_snapshot_id }).first();
+      expect(snapshot).toMatchObject({ quantity: null, normalized_unit_price: null, landed_unit_price: null });
+      const next = await reprice(product, price.vendor_id);
+      expect(next).toMatchObject({ quantity: null, price_per_oz: null });
+    });
+
     test('a supplied pack size replaces the old one and the totals use the stated costs only once', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const price = await addPrice(product, {}, saved);

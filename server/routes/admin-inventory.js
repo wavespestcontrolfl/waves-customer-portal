@@ -2304,7 +2304,7 @@ router.post('/price-sync/review-queue/:id/reject', async (req, res, next) => {
 // =========================================================================
 // Resolve omissions from the locked offer only. A shipping estimate or old
 // delivered total is not a stated charge. Explicit null/blank still clears it.
-function manualPriceCosts(body, previous) {
+function manualPriceCosts(body, previous, preserveZeroTax) {
   const { price } = body;
   let { shippingCost, taxRate, quantity } = body;
   if (previous) {
@@ -2322,7 +2322,7 @@ function manualPriceCosts(body, previous) {
     quantity,
     shipping_cost: enteredShipping,
     shipping_estimate: enteredShipping,
-    tax_rate: previous && taxRate === 0 ? 0 : taxRate || null,
+    tax_rate: preserveZeroTax && taxRate === 0 ? 0 : taxRate || null,
     landed_cost: landed,
     unit_normalized: sizeOz ? 'oz' : null,
     price_per_oz: perOz,
@@ -2402,10 +2402,14 @@ router.put('/:productId/pricing', async (req, res, next) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['inventory.best_price', String(productId)]);
       const existing = await trx('vendor_pricing')
         .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
-      const keepCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS')
-        && Number(existing?.price_amount ?? existing?.price) > 0
-        && (!skuColumn.vendor_sku || skuColumn.vendor_sku === existing.vendor_sku);
-      const fields = manualPriceCosts(req.body, keepCosts ? existing : null);
+      const manualCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
+      const saved = existing || {};
+      const changedItem = manualCosts && existing && skuColumn.vendor_sku && skuColumn.vendor_sku !== saved.vendor_sku;
+      const keepCosts = manualCosts && !changedItem && Number(saved.price_amount ?? saved.price) > 0;
+      // A stated zero tax must rank the same on the first and subsequent saves.
+      const fields = manualPriceCosts(req.body, keepCosts ? existing : null, manualCosts);
+      // Knex omits undefined on UPDATE. A new item must never inherit the old pack.
+      if (changedItem && fields.quantity === undefined) fields.quantity = null;
       const priceColumns = {
         ...skuColumn,
         ...offer,
