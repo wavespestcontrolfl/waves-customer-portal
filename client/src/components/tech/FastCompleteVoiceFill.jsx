@@ -171,20 +171,26 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     else if (assist.undo && note !== assist.undo.afterNote) setAssist((p) => ({ ...p, undo: null }));
   }, [note, assist.undo]);
 
+  const onDictated = useCallback((text) => {
+    const said = String(text || '').trim();
+    if (!said) return;
+    const prevNote = typeof refs.current.note === 'string' ? refs.current.note : '';
+    refs.current.outcome?.onDictationInsert(prevNote, joinNoteText(prevNote, said), said.length);
+    onText(said);
+  }, [onText]);
+
   const applyResponse = useCallback((data) => {
     const text = String(data?.text || '').trim();
     if (!text) return setState((p) => ({ ...p, error: "Didn't catch anything. Tap the mic and try again.", retrying: false }));
-    const prevNote = typeof refs.current.note === 'string' ? refs.current.note : '';
     const nextUndo = buildNoteUndo(refs.current.note, refs.current.setNote, text, data?.rawText);
-    refs.current.outcome?.onDictationInsert(prevNote, joinNoteText(prevNote, text), text.length);
-    onText(text);
+    onDictated(text);
     setAssist((p) => ({
       undo: nextUndo || p.undo,
       money: data?.money ? mergeMoneyWarnings(p.money, data.money) : p.money,
       suggestions: data?.suggestions?.length ? mergeSuggestions(p.suggestions, data.suggestions) : p.suggestions,
     }));
     return setState((p) => ({ ...p, error: '', retrying: false }));
-  }, [onText]);
+  }, [onDictated]);
 
   const onClip = useCallback(async (blob, durationSeconds, captureMeta) => {
     if (!blob || !blob.size) return;
@@ -209,6 +215,7 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
   };
   return {
     onClip: enabled && !state.unavailable ? onClip : undefined,
+    onDictated,
     error: state.error, retrying: state.retrying, hasPendingRetry: Boolean(pendingClip),
     retryPending: () => {
       if (!pendingClip || state.retrying) return;

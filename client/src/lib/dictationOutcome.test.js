@@ -177,4 +177,17 @@ describe("useDictationOutcome", () => {
       editDistance: 0,
     }));
   });
+
+  it("counts retries that happen before the first dictated clip succeeds", () => {
+    const send = vi.fn();
+    const tracker = createDictationOutcomeTracker({ surface: "sms", send, now: () => 2000 });
+    tracker.onRetry();
+    tracker.onDictationInsert("", "Recovered clip.", 15);
+    tracker.close("submitted", "Recovered clip.");
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      clips: 1,
+      retryCount: 1,
+      editDistance: 0,
+    }));
+  });
 });

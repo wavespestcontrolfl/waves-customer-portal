@@ -129,9 +129,10 @@ async function acquireValidatedMicStream({ mountedRef, slot, clip, release, done
   try {
     stream = await requestMicStream();
   } catch (e) {
+    const stale = isStale();
     release();
     doneStarting();
-    onMicError(`Microphone unavailable: ${e?.message || e}`);
+    if (!stale) onMicError(`Microphone unavailable: ${e?.message || e}`);
     return null;
   }
   if (isStale()) {
@@ -187,8 +188,8 @@ function attachMeterSummary(clip, readMeterSummary) {
   }
 }
 
-function reportCaptureError({ inlineRetry, mountedRef, saveFailedClip, clip, message }) {
-  if (!mountedRef.current) return;
+function reportCaptureError({ inlineRetry, mountedRef, targetRef, saveFailedClip, clip, message }) {
+  if (!mountedRef.current || targetRef.current.key !== clip.key || readToken() !== clip.token) return;
   if (inlineRetry) saveFailedClip(null, 0, clip, { message, kind: "mic" }, false);
   else alert(message);
 }
@@ -520,7 +521,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
       startingRef.current = false;
       if (mountedRef.current) setStarting(false);
     };
-    const reportMicError = (message) => reportCaptureError({ inlineRetry, mountedRef, saveFailedClip, clip, message });
+    const reportMicError = (message) => reportCaptureError({ inlineRetry, mountedRef, targetRef, saveFailedClip, clip, message });
     if (isGlassesMicReadySync() && await startGlassesDictationSession({ clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef, setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly })) return;
     const stream = await acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting, onMicError: reportMicError });
     if (!stream) return;
