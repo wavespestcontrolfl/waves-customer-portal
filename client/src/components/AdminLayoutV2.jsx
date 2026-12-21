@@ -313,27 +313,12 @@ function PendingAlertBanner({ path, onOpen, onDismiss }) {
     <div
       role="status"
       data-testid="pending-arrival-alert-banner"
-      className="mx-3 mt-2 mb-2 rounded-sm border border-hairline border-solid flex items-center justify-between gap-2 flex-wrap"
-      style={{ padding: "8px 12px", background: "#FFFBEB", borderColor: "#FCD34D", fontSize: 14, color: "#92400E" }}
+      className="waves-tint-warn mx-3 my-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-solid px-3 py-2 text-14"
     >
       <span className="font-medium">{isArrival ? "Arrival alert waiting — open when ready" : "Notification waiting — open when ready"}</span>
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          onClick={onOpen}
-          className="rounded-sm border-0 bg-[#065A8C] text-white font-bold u-focus-ring"
-          style={{ minHeight: 36, padding: "4px 12px", fontSize: 14 }}
-        >
-          Open
-        </button>
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-zinc-900 font-medium u-focus-ring"
-          style={{ minHeight: 36, padding: "4px 10px", fontSize: 14 }}
-        >
-          Dismiss
-        </button>
+      <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
+        <Button density="touch" onClick={onOpen}>Open</Button>
+        <Button density="touch" variant="ghost" onClick={onDismiss}>Dismiss</Button>
       </div>
     </div>
   );
