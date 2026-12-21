@@ -1385,6 +1385,13 @@ quiet for 15 minutes the confirmation sweep sends one text with the latest time.
 the new-customer admission boundary keep self-service rescheduling) and saves the
 pin through `persistServicePin`, so a page view makes no repeat Google request.
 
+Reschedule Confirm that fails on our side (owner 2026-12-21; no gate): a `POST /api/public/reschedule/:token` refusal
+worded for staff keeps its status and `code`, and its `error` is fixed customer words with the support phone number
+(`services/reschedule-failed-confirm.js`): a mover refusal with no `code`, a 5xx, or a `VISIT_*` code other than
+`VISIT_CUSTOMER_MOVE_UNSUPPORTED`. An unexpected error still answers `500 { error: 'Internal server error' }`; the page
+shows its own fixed words for any 5xx. Each records one in-app office alert per visit per ET day, after the answer. No
+new field, no new route.
+
 Reschedule GET `nextVisit` (owner 2026-10-09; `GATE_RESCHEDULE_NEXT_VISIT_DATE`,
 dark, read at call time in `routes/reschedule-public.js`): `GET
 /api/public/reschedule/:token` may carry `nextVisit: { currentDate, byDate }`.

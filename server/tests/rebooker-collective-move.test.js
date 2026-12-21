@@ -1481,7 +1481,8 @@ describe('rescheduleSeries — one recorded operation', () => {
     });
     await expect(SmartRebooker.rescheduleSeries('svc-1', TARGET, { start: '09:00', end: '11:00' }, 'admin', 'admin', ADMIN_OPTS))
       .rejects.toMatchObject({ statusCode: 409, code: 'SERIES_CHANGED' });
-    expect(parentReread.first).toHaveBeenCalledWith('recurring_pattern', 'recurring_interval_days', 'recurring_nth', 'recurring_weekday', 'skip_weekends', 'weekend_shift');
+    // id and is_recurring: planRootFor reads whether the first visit is marked.
+    expect(parentReread.first).toHaveBeenCalledWith('id', 'is_recurring', 'recurring_pattern', 'recurring_interval_days', 'recurring_nth', 'recurring_weekday', 'skip_weekends', 'weekend_shift');
     expect(updates[0].update).not.toHaveBeenCalled();
   });
 

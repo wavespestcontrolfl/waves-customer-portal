@@ -90,6 +90,11 @@ async function postInspectionAvailability(token, address, { signal } = {}) {
   return { res, body };
 }
 
+// A Confirm that failed on our side: fixed words, never the server's own text. It does not say that nothing
+// changed: an error after the save is possible. A refusal (4xx) keeps the server's words.
+const CONFIRM_FAILED_MESSAGE = `Something went wrong on our end, so we can't confirm that time. Please call or text us at ${WAVES_SUPPORT_PHONE_DISPLAY} and we'll set it up.`;
+const confirmErrorText = (status, serverWords) => (status >= 500 || !serverWords ? CONFIRM_FAILED_MESSAGE : serverWords);
+
 const FONT_BODY = "'Inter', system-ui, sans-serif";
 const S = {
   page: '#FAF8F3',
@@ -2502,12 +2507,12 @@ function ScheduleFlowPage({ flow }) {
         setSubmitError(body.error || cfg.stateChangedMessage);
         return;
       }
-      setSubmitError(body.error || 'Something went wrong. Please try again, or text us and we\'ll help.');
+      setSubmitError(confirmErrorText(res.status, body.error));
     } catch {
       // A failure after the page moved on is the old page's, as a refusal is
       // (pre-push P1 on f49f71aa78).
       if (pageRequests.signal.aborted) return;
-      setSubmitError('Something went wrong. Please try again, or text us and we\'ll help.');
+      setSubmitError(`Something went wrong. Please try again, or call or text us at ${WAVES_SUPPORT_PHONE_DISPLAY} and we'll help.`);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
