@@ -319,7 +319,8 @@ async function resolveUnknownOfficeSource(From, To, fallbackSource, arrivedAtMs 
 // so ringInboundNotifications does not fall through to the Activity alert).
 // False when the text is not eligible, or the ring failed (quiet fallback stays).
 // Never throws.
-async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0, displayNameOverride = null, skipHouseholdLink = false, allowTrackingLines = false, ...rest }) {
+async function ringUnknownOfficeText(args) {
+  const { From, MessageSid, message, mediaCount, displayNameOverride, skipHouseholdLink, allowTrackingLines, ...rest } = args;
   try {
     if (!rest.customer && From && require('./internal-test-customers').isInternalTestContact({ phone: From })) return true;
     if (!isRingableUnknownText({ ...rest, From, message, mediaCount, allowTrackingLines })) return false;
