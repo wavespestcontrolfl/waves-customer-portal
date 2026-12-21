@@ -7,7 +7,6 @@
 
 import { useMemo } from "react";
 import { captureDialogSession, showAdminDialog } from "./showAdminDialog";
-import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 
@@ -69,16 +68,6 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
     clearTimeout(timer);
     calling = false;
   }
-}
-
-// A conversation can be reassigned without changing its phone number.
-export function useConversationCall(thread, canCall) {
-  const key = JSON.stringify([canCall, thread.contactPhone, thread.ourNumber, thread.customerName,
-    thread.customerId, thread.linkedCustomerId, thread.householdContact?.customerId]);
-  const { ask, dialog } = useRowDialogs([key]);
-  const start = (phone, name, line, customerId) => callViaBridge(phone, name, line, customerId, undefined,
-    (message, options) => ask(key, message, options));
-  return { callViaBridge: start, callDialog: dialog };
 }
 
 // Match the legacy tel: <a>visual defaults so drop-in replacements
