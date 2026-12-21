@@ -109,16 +109,33 @@ async function deleteMicTestSession(sid) {
   }
 }
 
+async function fetchMicTestLines() {
+  const resp = await fetch(`${API_BASE}/admin/mic-test/lines`, { headers: authHeaders(), cache: "no-store" });
+  if (!resp.ok) throw new Error(`Could not load script (HTTP ${resp.status})`);
+  const data = await resp.json();
+  return { lines: Array.isArray(data.lines) ? data.lines : [], storageConfigured: data.storageConfigured !== false };
+}
+
+async function fetchMicTestSessionClips(sid) {
+  const resp = await fetch(`${API_BASE}/admin/mic-test/sessions/${encodeURIComponent(sid)}`, { headers: authHeaders(), cache: "no-store" });
+  const data = await resp.json().catch(() => ({}));
+  if (!resp.ok) throw new Error(data.error || `Could not load saved clips (HTTP ${resp.status})`);
+  return Array.isArray(data.clips) ? data.clips : [];
+}
+
 function isPageBusy(loading, mic, busy) {
   return loading || mic.listening || mic.starting || mic.uploading || busy;
 }
 
-function useMicTestSession(role, setFeedback) {
+function useMicTestSession(role) {
   const [lines, setLines] = useState([]);
   const [storageConfigured, setStorageConfigured] = useState(true);
   const [sessionId, setSessionId] = useState("");
   const [savedClips, setSavedClips] = useState([]);
+  const [clipsLoaded, setClipsLoaded] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadSeq, setLoadSeq] = useState(0);
 
   const createNewSession = useCallback(async () => {
     const resp = await fetch(`${API_BASE}/admin/mic-test/sessions`, { method: "POST", headers: authHeaders() });
@@ -127,6 +144,8 @@ function useMicTestSession(role, setFeedback) {
     writeStoredSessionId(data.sessionId);
     setSessionId(data.sessionId);
     setSavedClips([]);
+    setClipsLoaded(true);
+    setLoadError(null);
     return data.sessionId;
   }, []);
 
@@ -134,16 +153,14 @@ function useMicTestSession(role, setFeedback) {
     writeStoredSessionId("");
     setSessionId("");
     setSavedClips([]);
+    setClipsLoaded(true);
+    setLoadError(null);
   }, []);
 
-  const loadSessionClips = useCallback(async (sid) => {
-    const resp = await fetch(`${API_BASE}/admin/mic-test/sessions/${encodeURIComponent(sid)}`, {
-      headers: authHeaders(),
-      cache: "no-store",
-    });
-    if (!resp.ok) return;
-    const data = await resp.json();
-    setSavedClips(Array.isArray(data.clips) ? data.clips : []);
+  const retryLoad = useCallback(() => {
+    setLoading(true);
+    setLoadError(null);
+    setLoadSeq((n) => n + 1);
   }, []);
 
   useEffect(() => {
@@ -151,29 +168,39 @@ function useMicTestSession(role, setFeedback) {
     let active = true;
     (async () => {
       try {
-        const resp = await fetch(`${API_BASE}/admin/mic-test/lines`, { headers: authHeaders(), cache: "no-store" });
-        if (!resp.ok) throw new Error(`Could not load script (HTTP ${resp.status})`);
-        const data = await resp.json();
+        const meta = await fetchMicTestLines();
         if (!active) return;
-        setLines(Array.isArray(data.lines) ? data.lines : []);
-        setStorageConfigured(data.storageConfigured !== false);
+        setLines(meta.lines);
+        setStorageConfigured(meta.storageConfigured);
         const existing = readStoredSessionId();
-        if (existing) {
-          setSessionId(existing);
-          if (data.storageConfigured !== false) await loadSessionClips(existing);
-        } else {
+        if (!existing) {
           await createNewSession();
+          return;
         }
+        setSessionId(existing);
+        setClipsLoaded(false);
+        if (!meta.storageConfigured) return;
+        const clips = await fetchMicTestSessionClips(existing);
+        if (!active) return;
+        setSavedClips(clips);
+        setClipsLoaded(true);
+        setLoadError(null);
       } catch (err) {
-        if (active) setFeedback({ tone: "error", message: err?.message || "Could not load mic test." });
+        if (active) {
+          setClipsLoaded(false);
+          setLoadError(err?.message || "Could not load mic test.");
+        }
       } finally {
         if (active) setLoading(false);
       }
     })();
     return () => { active = false; };
-  }, [role, createNewSession, loadSessionClips, setFeedback]);
+  }, [role, loadSeq, createNewSession]);
 
-  return { lines, storageConfigured, sessionId, savedClips, setSavedClips, loading, createNewSession, clearSessionState };
+  return {
+    lines, storageConfigured, sessionId, savedClips, setSavedClips, clipsLoaded, loadError, loading,
+    sessionReady: Boolean(sessionId) && clipsLoaded, createNewSession, clearSessionState, retryLoad,
+  };
 }
 
 function MicRecordAction({ mic, storageConfigured, sessionReady, busy, currentSaved }) {
@@ -207,19 +234,22 @@ function MicRecordAction({ mic, storageConfigured, sessionReady, busy, currentSa
   );
 }
 
-function resolveStatusLabel(mic, currentSaved) {
-  if (mic.listening) return "Recording";
-  if (mic.uploading) return "Saving…";
-  return currentSaved ? "Saved" : "Ready";
+function resolveStatusBadge(mic, currentSaved, clipsLoaded) {
+  if (!clipsLoaded) return { tone: "warn", label: "Unavailable" };
+  if (mic.listening) return { tone: "accent", label: "Recording" };
+  if (mic.uploading) return { tone: "neutral", label: "Saving…" };
+  return currentSaved ? { tone: "accent", label: "Saved" } : { tone: "neutral", label: "Ready" };
 }
 
 function PromptRecordCard({
-  loading, currentLine, activeIndex, totalLines, currentSaved, mic, storageConfigured, sessionReady, locked, onPrev, onNext, onClearClip,
+  loading, currentLine, activeIndex, totalLines, currentSaved, clipsLoaded, mic, storageConfigured, sessionReady, locked, onPrev, onNext, onClearClip,
 }) {
-  if (loading || !currentLine) {
+  if (loading) {
     return <Card><CardBody><div className="py-8 text-center text-ui-body text-ink-secondary">Loading script…</div></CardBody></Card>;
   }
+  if (!currentLine) return null;
   const filterSummary = formatFilterSummary(currentSaved?.captureMeta);
+  const status = resolveStatusBadge(mic, currentSaved, clipsLoaded);
   return (
     <Card>
       <CardBody className="grid gap-4">
@@ -228,7 +258,7 @@ function PromptRecordCard({
             <span className="u-nums text-ui-label text-ink-primary">Line {activeIndex + 1} of {totalLines}</span>
             <Badge tone="neutral">{CHANNEL_LABELS[currentLine.channel] || currentLine.channel}</Badge>
           </div>
-          <Badge tone={currentSaved || mic.listening ? "accent" : "neutral"} active={mic.listening}>{resolveStatusLabel(mic, currentSaved)}</Badge>
+          <Badge tone={status.tone} active={mic.listening}>{status.label}</Badge>
         </div>
         <div
           data-testid="mic-test-prompt"
@@ -264,14 +294,14 @@ function PromptRecordCard({
   );
 }
 
-function LineProgressGrid({ lines, speaker, pass, activeIndex, savedMap, disabled, onSelect }) {
+function LineProgressGrid({ lines, speaker, pass, activeIndex, savedMap, clipsLoaded, disabled, onSelect }) {
   const savedCount = lines.filter((l) => savedMap.has(slotKey(speaker, pass, l.n))).length;
   return (
     <Card>
       <CardBody className="grid gap-3">
         <div className="flex items-center justify-between gap-2">
           <span className="text-ui-label text-ink-primary">Lines</span>
-          <span className="text-ui-caption u-nums text-ink-secondary">{savedCount} / {lines.length} saved</span>
+          <span className="text-ui-caption u-nums text-ink-secondary">{clipsLoaded ? `${savedCount} / ${lines.length} saved` : "Saved status unavailable"}</span>
         </div>
         <div className="grid grid-cols-5 gap-2 sm:grid-cols-10" role="list" aria-label="Script lines">
           {lines.map((line, idx) => {
@@ -425,10 +455,11 @@ function useMicTestActions({ sessionId, speaker, pass, currentLine, setSavedClip
   return { copied, pendingUploads, busy, handleClipRecorded, handleRetryUpload, handleDiscardUpload, handleClearClip, handleNewSession, handleDeleteSession, handleCopySession };
 }
 
-function MicTestAlerts({ storageConfigured, feedback, failedMessage, pendingUploads, locked, onRetryUpload, onDiscardUpload }) {
+function MicTestAlerts({ storageConfigured, loadError, feedback, failedMessage, pendingUploads, locked, onRetryLoad, onRetryUpload, onDiscardUpload }) {
   return (
     <>
       {!storageConfigured && <ActionFeedback error>Private S3 bucket is not configured on this server; clips cannot be saved.</ActionFeedback>}
+      {loadError && <ActionFeedback error onRetry={!locked ? onRetryLoad : undefined}>{loadError}</ActionFeedback>}
       {pendingUploads.map((item) => {
         const passLabel = item.targetPass === "filters_on" ? "Filters on" : "Filters off";
         return (
@@ -460,18 +491,21 @@ export default function AdminMicTestPage() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [feedback, setFeedback] = useState(null);
 
-  const { lines, storageConfigured, sessionId, savedClips, setSavedClips, loading, createNewSession, clearSessionState } = useMicTestSession(role, setFeedback);
-  const visibleLines = useMemo(() => (speaker === "matt" ? lines.filter((l) => l.set === "core") : lines), [lines, speaker]);
+  const session = useMicTestSession(role);
+  const visibleLines = useMemo(() => (speaker === "matt" ? session.lines.filter((l) => l.set === "core") : session.lines), [session.lines, speaker]);
   const currentLine = visibleLines[activeIndex] || null;
-  const savedMap = useMemo(() => new Map(savedClips.map((c) => [slotKey(c.speaker, c.pass, c.lineNumber), c])), [savedClips]);
+  const savedMap = useMemo(() => new Map(session.savedClips.map((c) => [slotKey(c.speaker, c.pass, c.lineNumber), c])), [session.savedClips]);
   const currentSaved = currentLine ? savedMap.get(slotKey(speaker, pass, currentLine.n)) || null : null;
 
-  const actions = useMicTestActions({ sessionId, speaker, pass, currentLine, setSavedClips, setFeedback, setActiveIndex, createNewSession, clearSessionState, confirm });
+  const actions = useMicTestActions({
+    sessionId: session.sessionId, speaker, pass, currentLine, setSavedClips: session.setSavedClips,
+    setFeedback, setActiveIndex, createNewSession: session.createNewSession, clearSessionState: session.clearSessionState, confirm,
+  });
   const mic = useSpeechDictation(null, { clipHandler: actions.handleClipRecorded, audioConstraints: pass === "filters_off" ? FILTERS_OFF_CONSTRAINTS : undefined, inlineRetry: true });
 
   if (role && role !== "admin") return <Navigate to="/admin/today" replace />;
 
-  const locked = isPageBusy(loading, mic, actions.busy);
+  const locked = isPageBusy(session.loading, mic, actions.busy);
   const switchTab = (setter, val) => { if (!locked) { setter(val); setActiveIndex(0); setFeedback(null); } };
   const selectLine = (idx) => { if (!locked) { setActiveIndex(idx); setFeedback(null); } };
 
@@ -484,21 +518,23 @@ export default function AdminMicTestPage() {
       />
       <div className="grid gap-4">
         <MicTestAlerts
-          storageConfigured={storageConfigured} feedback={feedback} failedMessage={mic.failedClip?.message}
+          storageConfigured={session.storageConfigured} loadError={session.loadError} feedback={feedback} failedMessage={mic.failedClip?.message}
           pendingUploads={actions.pendingUploads} locked={locked}
+          onRetryLoad={session.retryLoad}
           onRetryUpload={(item) => void actions.handleRetryUpload(item)}
           onDiscardUpload={actions.handleDiscardUpload}
         />
         <PromptRecordCard
-          loading={loading} currentLine={currentLine} activeIndex={activeIndex} totalLines={visibleLines.length} currentSaved={currentSaved}
-          mic={mic} storageConfigured={storageConfigured} sessionReady={Boolean(sessionId)} locked={locked}
+          loading={session.loading} currentLine={currentLine} activeIndex={activeIndex} totalLines={visibleLines.length}
+          currentSaved={currentSaved} clipsLoaded={session.clipsLoaded}
+          mic={mic} storageConfigured={session.storageConfigured} sessionReady={session.sessionReady} locked={locked}
           onPrev={() => setActiveIndex((i) => Math.max(0, i - 1))}
           onNext={() => setActiveIndex((i) => Math.min(visibleLines.length - 1, i + 1))}
           onClearClip={() => void actions.handleClearClip()}
         />
-        {visibleLines.length > 0 && <LineProgressGrid lines={visibleLines} speaker={speaker} pass={pass} activeIndex={activeIndex} savedMap={savedMap} disabled={locked} onSelect={selectLine} />}
+        {visibleLines.length > 0 && <LineProgressGrid lines={visibleLines} speaker={speaker} pass={pass} activeIndex={activeIndex} savedMap={savedMap} clipsLoaded={session.clipsLoaded} disabled={locked} onSelect={selectLine} />}
         <SessionFooterBar
-          sessionId={sessionId} copied={actions.copied} busy={locked}
+          sessionId={session.sessionId} copied={actions.copied} busy={locked}
           onCopy={actions.handleCopySession}
           onNewSession={() => void actions.handleNewSession()}
           onDeleteSession={() => void actions.handleDeleteSession()}

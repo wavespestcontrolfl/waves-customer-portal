@@ -258,4 +258,37 @@ describe("AdminMicTestPage", () => {
     expect(screen.getByText("0 / 25 saved")).toBeTruthy();
     expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(true);
   });
+
+  it("blocks recording and avoids showing 0 saved when reopening a stored session fails to load clips, then recovers on retry", async () => {
+    localStorage.setItem("waves_mic_test_session_id", "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+    let failLoad = true;
+    global.fetch = vi.fn(async (url) => {
+      if (String(url).endsWith("/admin/mic-test/lines")) {
+        return { ok: true, json: async () => ({ lines: SAMPLE_LINES, storageConfigured: true }) };
+      }
+      if (String(url).includes("/admin/mic-test/sessions/aaaaaaaa")) {
+        if (failLoad) return { ok: false, status: 503, json: async () => ({ error: "S3 unavailable" }) };
+        return {
+          ok: true,
+          json: async () => ({
+            clips: [{ sessionId: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee", speaker: "owner", pass: "filters_on", lineNumber: 1 }],
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({}) };
+    });
+
+    renderAtMicTest("admin");
+    await waitFor(() => expect(screen.getByText(/S3 unavailable/)).toBeTruthy());
+    expect(screen.queryByText("0 / 25 saved")).toBeNull();
+    expect(screen.getByText("Saved status unavailable")).toBeTruthy();
+    expect(screen.getByText("Unavailable")).toBeTruthy();
+    expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(true);
+
+    failLoad = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.getByText("1 / 25 saved")).toBeTruthy());
+    expect(screen.getByText("Saved")).toBeTruthy();
+    expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(false);
+  });
 });
