@@ -207,12 +207,26 @@ describe('Send assessment on the Complete assessment sheet', () => {
     expect(builds(request)).toHaveLength(2);
   });
 
-  test('no answer from the server warns that the assessment may have been built anyway', async () => {
-    await openSection(makeRequest({ build: async () => { throw new TypeError('Failed to fetch'); } }));
+  test("the server's own 503 with a reason is shown as a refusal too", async () => {
+    const reason = 'Could not fetch the photo from storage — try again in a moment.';
+    await openSection(makeRequest({ build: async () => { throw Object.assign(new Error(reason), { status: 503, details: { error: reason } }); } }));
+    fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
+    fireEvent.click(buildButton());
+    expect((await section().findByRole('alert')).textContent).toBe(reason);
+  });
+
+  // The analysis keeps running on the server after the connection is gone, so each of these may have built it.
+  test.each([
+    ['no answer at all', new TypeError('Failed to fetch')],
+    ['an edge timeout on a long run', Object.assign(new Error('Request failed (524)'), { status: 524 })],
+    ['an edge 503 page with no reason from the server', Object.assign(new Error('Request failed (503)'), { status: 503 })],
+    ['a server error', Object.assign(new Error('Internal server error'), { status: 500, details: { error: 'Internal server error' } })],
+  ])('%s warns that the assessment may have been built anyway', async (_name, failure) => {
+    await openSection(makeRequest({ build: async () => { throw failure; } }));
     fireEvent.click(section().getByRole('button', { name: 'Lawn' }));
     fireEvent.click(buildButton());
     expect((await section().findByRole('alert')).textContent)
-      .toBe('No answer from the server. The assessment may still have been built: check Assessments before building again.');
+      .toBe('Could not confirm the build. The assessment may still have been built: check Assessments before building again.');
   });
 
   test('a visit with no photos says so and offers no build', async () => {

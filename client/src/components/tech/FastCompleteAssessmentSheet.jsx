@@ -205,12 +205,16 @@ function useVisitAssessmentPhotos(serviceId, request) {
 
 const ASSESSMENT_KINDS = [['lawn', 'Lawn'], ['pest', 'Pest']];
 
-// A server refusal says why in its own words. No answer at all may still have
-// built the assessment (the analysis outlasts a dropped connection), and
-// building again would run, and pay for, a second one.
+// A refusal built nothing and says why in the server's own words: a 4xx, or
+// the server's own 503 with its reason (a photo it could not read, an analysis
+// that failed). Anything else may still have built the assessment, because the
+// analysis outlasts a dropped connection and an edge timeout on a long run, and
+// a server error can land after the row is written. Building again would run,
+// and pay for, a second one, so the sheet says to look first.
 function buildFailureText(err) {
-  if (err?.status) return err.message;
-  return 'No answer from the server. The assessment may still have been built: check Assessments before building again.';
+  const refused = err?.status >= 400 && err.status < 500;
+  if (refused || (err?.status === 503 && err.details?.error)) return err.message;
+  return 'Could not confirm the build. The assessment may still have been built: check Assessments before building again.';
 }
 
 // Building runs the paid photo analysis, so nothing starts before the button:
