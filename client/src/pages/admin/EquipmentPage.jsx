@@ -7,6 +7,7 @@ import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
+import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
 // STATUS_COLORS folds cleanly while keeping semantic green/amber/red distinct.
@@ -82,16 +83,6 @@ const STATUS_COLORS = {
   in_service: EQ.strong,
   pending: EQ.strong
 };
-const CAT_ICONS = {
-  sprayer: "",
-  pump: "",
-  reel: "",
-  spreader: "",
-  dethatcher: "",
-  backpack: "",
-  vehicle: "",
-  other: ""
-};
 const EQUIPMENT_SECTIONS = [{
   key: "assets",
   label: "Assets",
@@ -146,9 +137,12 @@ export default function EquipmentPage() {
   const [tab, setTab] = useState(() => normalizeForRole(searchParams.get("tab")));
   const [toast, setToast] = useState("");
   const [editing, setEditing] = useState(null);
+  const toastTimer = useRef(null);
+  // A newer toast restarts the countdown: the older timer must not close it early.
   const showToast = m => {
     setToast(m);
-    setTimeout(() => setToast(""), 3500);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 3500);
   };
   const hiddenHeading = EQUIPMENT_LEAF_BY_KEY[tab].heading;
   const selectLeaf = nextTab => {
@@ -208,6 +202,19 @@ export default function EquipmentPage() {
 // docs/tool-inventory-tracker-scope.md); the Fleet icon map already knew them.
 const CATEGORIES = ["sprayer", "pump", "reel", "spreader", "dethatcher", "backpack", "tool", "safety", "vehicle", "other"];
 const STATUSES = ["active", "maintenance", "retired", "sold", "lost"];
+// A select's options, plus the row's own value when the list does not name it
+// (a category a seed wrote, a status the server set). Without it the select
+// shows its first option for that row.
+const withCurrent = (options, current) => current && !options.includes(current) ? [...options, current] : options;
+// Only a live truck can carry a kit: a retired, sold or lost vehicle is never offered.
+const isLiveTruck = e => e.category === "vehicle" && !["retired", "sold", "lost"].includes(e.status);
+const ASSET_SEARCH_FIELDS = ["name", "make", "model", "asset_tag", "serial_number", "category", "status", "location", "assigned_vehicle_name", "assigned_tech_name"];
+// "" = every row, a vehicle id = that truck's roster, "none" = on no truck.
+function onTruck(e, truck) {
+  if (truck === "") return true;
+  if (truck === "none") return !e.assigned_vehicle_id && e.category !== "vehicle";
+  return e.assigned_vehicle_id === truck;
+}
 // Where an item is kept when it is not in use; the values the seeds use.
 const LOCATIONS = ["van", "storage", "field"];
 const EMPTY_EQUIP = {
@@ -250,10 +257,6 @@ const ASSET_DETAIL_CELLS = [{
   money: true,
   show: e => e.book_value > 0,
   value: e => fmt(e.book_value)
-}, {
-  label: "Last Svc:",
-  show: e => Boolean(e.last_service_date),
-  value: e => new Date(e.last_service_date).toLocaleDateString()
 }, {
   label: "Condition:",
   show: e => e.condition_rating != null,
@@ -336,8 +339,8 @@ function EquipmentTab({
   // The Kit key field shows once the vocabulary read answers; a failed read
   // leaves the field away (fail closed).
   const [kitKeys, setKitKeys] = useState({ enabled: false, keys: [] });
-  // "" = every row, a vehicle id = that truck's roster, "none" = on no truck.
   const [vehicleFilter, setVehicleFilter] = useState("");
+  const [search, setSearch] = useState("");
   const loadSeq = useRef(0);
   const reload = useCallback(async () => {
     const seq = ++loadSeq.current;
@@ -345,7 +348,10 @@ function EquipmentTab({
     setLoadError("");
     try {
       const d = await adminFetch("/admin/equipment/equipment");
-      if (seq === loadSeq.current) setItems(d.equipment || []);
+      if (seq !== loadSeq.current) return;
+      setItems(d.equipment || []);
+      // A truck that left the list (retired, sold) no longer filters it.
+      setVehicleFilter(f => f === "none" || (d.equipment || []).some(e => e.id === f && isLiveTruck(e)) ? f : "");
     } catch (error) {
       if (seq === loadSeq.current) setLoadError(error.message);
     } finally {
@@ -396,9 +402,9 @@ function EquipmentTab({
     ["receipt_line", "edit", "new", "name"].forEach(k => params.delete(k));
     setSearchParams(params, { replace: true });
   };
-  // Only a live truck can carry a kit: a retired, sold or lost vehicle is never offered.
-  const vehicles = items.filter(e => e.category === "vehicle" && !["retired", "sold", "lost"].includes(e.status));
-  const visibleItems = vehicleFilter === "" ? items : vehicleFilter === "none" ? items.filter(e => !e.assigned_vehicle_id && e.category !== "vehicle") : items.filter(e => e.assigned_vehicle_id === vehicleFilter);
+  const vehicles = items.filter(isLiveTruck);
+  const categories = [...new Set([...CATEGORIES, ...items.map(e => e.category).filter(Boolean)])];
+  const visibleItems = items.filter(e => onTruck(e, vehicleFilter) && matchesEquipmentSearch(e, search, ASSET_SEARCH_FIELDS));
   const save = async () => {
     if (actionRef.current) return;
     actionRef.current = true;
@@ -445,30 +451,26 @@ function EquipmentTab({
       actionRef.current = false;
     }
   };
-  if (loading && !items.length) return <div style={{
-    color: EQ.muted,
-    padding: 40,
-    textAlign: "center"
-  }}>
-        Loading equipment...
-      </div>;
+  if (loading && !items.length) return <div className="p-10 text-center text-ink-tertiary">Loading equipment...</div>;
   return <>
       {loadError && <ActionFeedback error onRetry={reload} className="mb-4">
           Could not load equipment: {loadError}
           {items.length > 0 && " Showing previously loaded equipment."}
         </ActionFeedback>}
       {!loading && !loadError && items.length === 0 && <Card className="p-6 text-zinc-500">
-          No equipment recorded. Use Add Equipment to record an asset.
-        </Card>}{" "}
-      {vehicles.length > 0 && <Field label="Truck" className="mb-3 max-w-xs">
-          <Select value={vehicleFilter} onChange={ev => setVehicleFilter(ev.target.value)}>
-            <option value="">All equipment</option>
-            {vehicles.map(v => <option key={v.id} value={v.id}>{vehicleLabel(v)}</option>)}
-            <option value="none">Not on a truck</option>
-          </Select>
-        </Field>}
+          No equipment recorded.{canEdit && " Use Add Equipment to record an asset."}
+        </Card>}
+      <EquipmentListFilters search={search} onSearch={setSearch} activeCount={Number(Boolean(vehicleFilter))} onClear={() => setVehicleFilter("")}>
+        {vehicles.length > 0 && <Field label="Truck" className="max-w-xs">
+            <Select value={vehicleFilter} onChange={ev => setVehicleFilter(ev.target.value)}>
+              <option value="">All equipment</option>
+              {vehicles.map(v => <option key={v.id} value={v.id}>{vehicleLabel(v)}</option>)}
+              <option value="none">Not on a truck</option>
+            </Select>
+          </Field>}
+      </EquipmentListFilters>
       {!loading && !loadError && items.length > 0 && visibleItems.length === 0 && <Card className="p-6 text-zinc-500">
-          Nothing matches this truck.
+          Nothing matches.
         </Card>}
       <div style={{
       display: "grid",
@@ -483,7 +485,6 @@ function EquipmentTab({
           marginBottom: 0,
           borderLeft: `3px solid ${STATUS_COLORS[e.status] || EQ.muted}`
         }} className="min-w-0 [overflow-wrap:anywhere] p-4 mb-3">
-              {" "}
               <div style={{
             display: "flex",
             justifyContent: "space-between",
@@ -491,18 +492,16 @@ function EquipmentTab({
             marginBottom: 8,
             gap: 8
           }}>
-                {" "}
                 <div style={{
               minWidth: 0,
               flex: 1
             }}>
-                  {" "}
                   <div style={{
                 fontSize: 14,
                 fontWeight: 500,
                 color: EQ.ink
               }}>
-                    {CAT_ICONS[e.category] || ""} {e.name}
+                    {e.name}
                   </div>{" "}
                   <div style={{
                 fontSize: 14,
@@ -523,7 +522,6 @@ function EquipmentTab({
               alignItems: "center",
               flexShrink: 0
             }}>
-                  {" "}
                   <Badge tone={STATUS_COLORS[e.status] === EQ.red ? "alert" : "neutral"}>
                     {e.status}
                   </Badge>{" "}
@@ -567,17 +565,18 @@ function EquipmentTab({
             color: EQ.secondary,
             fontWeight: 500
           }}>
-                  Service due in {Math.round(hoursLeft)} hours —{" "}
-                  {e.next_service_type}
+                  {hoursLeft > 0 ? `Service due in ${Math.round(hoursLeft)} hours` : "Service overdue"}
+                  {e.next_service_type && ` — ${e.next_service_type}`}
                 </div>}
             </Card>;
       })}
       </div>
-      {editing && <EquipmentEditModal equipment={editing} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => setEditing(null)} onSave={save} saving={saving} error={actionError} />}
+      {editing && <EquipmentEditModal equipment={editing} categories={categories} vehicles={vehicles} technicians={technicians} kitKeys={kitKeys} onChange={setEditing} onClose={() => setEditing(null)} onSave={save} saving={saving} error={actionError} />}
     </>;
 }
 function EquipmentEditModal({
   equipment: e,
+  categories = CATEGORIES,
   vehicles = [],
   technicians = [],
   kitKeys = { enabled: false, keys: [] },
@@ -604,27 +603,9 @@ function EquipmentEditModal({
         </Select>
       </Field>;
   };
-  const truckOptions = [{
-    value: "",
-    label: "Not on a truck"
-  }, ...vehicles.filter(v => v.id !== e.id).map(v => ({
-    value: v.id,
-    label: vehicleLabel(v)
-  }))];
-  const holderOptions = [{
-    value: "",
-    label: "Unassigned"
-  }, ...technicians.map(t => ({
-    value: t.id,
-    label: t.name
-  }))];
-  const locationOptions = [{
-    value: "",
-    label: "Not set"
-  }, ...LOCATIONS.map(l => ({
-    value: l,
-    label: l
-  }))];
+  const truckOptions = [{ value: "", label: "Not on a truck" }, ...vehicles.filter(v => v.id !== e.id).map(v => ({ value: v.id, label: vehicleLabel(v) }))];
+  const holderOptions = [{ value: "", label: "Unassigned" }, ...technicians.map(t => ({ value: t.id, label: t.name }))];
+  const locationOptions = [{ value: "", label: "Not set" }, ...LOCATIONS.map(l => ({ value: l, label: l }))];
   // A row that becomes a vehicle stops riding on a truck: the Truck picker
   // hides, so its stale value must not ride along on save.
   const setField = (key, value) => onChange({
@@ -658,12 +639,12 @@ function EquipmentEditModal({
         {e.receipt_line_id && <p className="mb-3 text-sm text-zinc-600">This save files a purchase receipt line under the item.</p>}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {field("name", "Name *")}
-          {field("category", "Category", "text", CATEGORIES)}
+          {field("category", "Category", "text", withCurrent(categories, e.category))}
           {field("make", "Make")}
           {field("model", "Model")}
           {field("serial_number", "Serial #")}
           {field("asset_tag", "Asset tag")}
-          {field("status", "Status", "text", STATUSES)}
+          {field("status", "Status", "text", withCurrent(STATUSES, e.status))}
           {e.category !== "vehicle" && choice("assigned_vehicle_id", "Truck", truckOptions)}
           {kitKeys.enabled && e.category !== "vehicle" && <Field label="Kit key" help="What this tool is, matching the checklist item it satisfies" className="min-w-0">
               <Input list="equipment-kit-keys" value={e.kit_key ?? ""} onChange={ev => onChange({
@@ -1057,95 +1038,5 @@ function JobCostTab() {
     }} className="p-4 mb-3">
           No job costs recorded yet
         </Card>}
-    </div>;
-}
-
-// ── Maintenance Tab ──
-// ── Maintenance Tab ──
-function MaintenanceTab({
-  showToast
-}) {
-  const [equipment, setEquipment] = useState([]);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    adminFetch("/admin/equipment/equipment").then(d => {
-      const items = (d.equipment || []).filter(e => {
-        const hoursLeft = e.next_service_hours ? e.next_service_hours - (e.current_hours || 0) : null;
-        return hoursLeft !== null && hoursLeft <= 50;
-      });
-      setEquipment(items);
-      setLoading(false);
-    }).catch(() => setLoading(false));
-  }, []);
-  if (loading) return <div style={{
-    color: EQ.muted,
-    padding: 40,
-    textAlign: "center"
-  }}>
-        Loading...
-      </div>;
-  return <div>
-      {" "}
-      <div style={{
-      fontSize: 15,
-      fontWeight: 500,
-      color: EQ.ink,
-      marginBottom: 12
-    }}>
-        Upcoming Maintenance
-      </div>
-      {equipment.length === 0 ? <Card style={{
-      textAlign: "center",
-      padding: 40,
-      color: EQ.muted
-    }} className="p-4 mb-3">
-          No equipment needs service soon
-        </Card> : equipment.map(e => {
-      const hoursLeft = e.next_service_hours - (e.current_hours || 0);
-      return <Card key={e.id} style={{
-        borderLeft: `3px solid ${hoursLeft <= 10 ? EQ.red : EQ.secondary}`
-      }} className="p-4 mb-3">
-              {" "}
-              <div style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center"
-        }}>
-                {" "}
-                <div>
-                  {" "}
-                  <div style={{
-              fontSize: 14,
-              fontWeight: 500,
-              color: EQ.ink
-            }}>
-                    {e.name}
-                  </div>{" "}
-                  <div style={{
-              fontSize: 14,
-              color: EQ.muted
-            }}>
-                    {e.next_service_type} — in {Math.round(hoursLeft)} hours
-                  </div>{" "}
-                </div>{" "}
-                <Button onClick={async () => {
-            try {
-              await adminFetch(`/admin/equipment/equipment/${e.id}/maintenance`, {
-                method: "POST",
-                body: JSON.stringify({
-                  service_type: e.next_service_type,
-                  hours_at_service: e.current_hours
-                })
-              });
-              showToast("Maintenance logged");
-            } catch (err) {
-              showToast(`Failed: ${err.message}`);
-            }
-          }} type="button" variant="primary" className="min-w-11">
-                  Mark Complete
-                </Button>{" "}
-              </div>{" "}
-            </Card>;
-    })}
     </div>;
 }
