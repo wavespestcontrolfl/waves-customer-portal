@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { UiSurface } from "../../../components/ui";
 import { EmptyState, fmtInt } from "../../../components/dashboard/chartPrimitives";
 
@@ -12,9 +13,9 @@ function pctText(share) {
 
 function MetricCell({ label, value, sub, alert = false }) {
   return (
-    <div className="rounded-md border border-hairline border-zinc-200 bg-surface-primary px-3 py-2.5">
+    <div className="rounded-[10px] border border-solid border-[var(--border-default)] px-3 py-2">
       <div className="text-ui-caption font-medium text-ink-secondary">{label}</div>
-      <div className={`mt-1 text-20 font-semibold u-nums ${alert ? "text-alert-fg" : "text-ink-primary"}`}>
+      <div className={`mt-1 text-22 font-medium u-nums ${alert ? "text-alert-fg" : "text-zinc-900"}`}>
         {value}
       </div>
       <div className="mt-0.5 text-ui-caption text-ink-secondary">{sub}</div>
@@ -73,7 +74,7 @@ export default function OpsScoreboardCard({ data }) {
 
   return (
     <UiSurface>
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
         <MetricCell label="Voicemail Rate" value={vm.value} sub={vm.sub} alert={vm.alert} />
         <MetricCell label="Drive / Stop" value={drive.value} sub={drive.sub} />
         <MetricCell label="Self-Serve & AI Bookings" value={bookings.value} sub={bookings.sub} />

@@ -1,8 +1,10 @@
+// admin-ui-standard: v1
 import { useEffect, useRef, useState } from "react";
-import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../../../components/ui";
+import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, UiSurface, buttonStyles } from "../../../components/ui";
 import { ArrowRight } from "lucide-react";
 import { RowLink } from "./RowLink";
 import { adminFetch } from "../../../utils/admin-fetch";
+import { formatETDateOnly } from "../../../lib/timezone";
 
 // TODAY-section exception card: past-dated visits still sitting in an open
 // status (pending/confirmed/en_route/on_site) — the backlog the day-scoped
@@ -11,6 +13,7 @@ import { adminFetch } from "../../../utils/admin-fetch";
 // operator lands on the day that still shows the visit as open. Only a
 // successfully loaded empty backlog hides the card; failures remain visible.
 const PAGE_SIZE = 50;
+const ROW = "flex min-h-11 items-center justify-between gap-2 rounded-[10px] border border-solid border-[var(--border-default)] bg-[var(--surface-primary)] px-3 py-2 text-14 text-zinc-900 no-underline hover:bg-[var(--surface-hover)] u-focus-ring";
 
 function isInsideReviewWindow(item, windowDays) {
   if (typeof item?.metadata?.withinReviewWindow === "boolean") {
@@ -20,52 +23,31 @@ function isInsideReviewWindow(item, windowDays) {
   return Number.isFinite(overdue) && overdue >= 1 && overdue <= windowDays;
 }
 
-function invoiceBadgeInfo(status) {
-  if (!status) return null;
-  if (status === "none") return { label: "no invoice", className: "bg-zinc-100 text-zinc-600" };
-  if (status === "draft") return { label: "invoice draft", className: "bg-amber-50 text-amber-800" };
-  if (status === "paid" || status === "prepaid") return { label: `invoice ${status}`, className: "bg-emerald-50 text-emerald-800" };
-  return { label: `invoice ${status}`, className: "bg-sky-50 text-sky-800" };
-}
+const shortDate = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
+const invoiceText = (status) => (status === "none" ? "no invoice" : `invoice ${status}`);
 
 function StaleVisitRow({ item, inReviewWindow }) {
-  const customerName = item.customer?.name || "Unknown customer";
-  const serviceType = item.metadata?.serviceType || "Scheduled service";
-  const statusLabel = String(item.metadata?.status || "").replace("_", " ");
-  const invBadge = invoiceBadgeInfo(item.metadata?.invoiceStatus);
+  const { serviceType, status, invoiceStatus, scheduledDate, daysOverdue } = item.metadata || {};
+  const facts = [
+    shortDate(scheduledDate),
+    String(status || "").replace("_", " "),
+    daysOverdue == null ? null : `${daysOverdue}d overdue`,
+    invoiceStatus && invoiceText(invoiceStatus),
+  ].filter(Boolean).join(" · ");
   return (
-    <RowLink
-      href={item.href}
-      className="flex min-h-11 items-center justify-between gap-3 rounded-sm border-hairline border-zinc-200 bg-surface-sunken px-3 py-2 text-ui-body text-zinc-900 no-underline hover:bg-white u-focus-ring"
-    >
-      <span className="flex flex-col gap-1 min-w-0 flex-1">
-        <span className="flex items-center gap-2 min-w-0">
-          <span
-            className={`h-2 w-2 rounded-full flex-shrink-0 ${inReviewWindow ? "bg-amber-500" : "bg-zinc-300"}`}
-          />
-          <span className="truncate font-medium">
-            {customerName} ·{" "}
-            <span className="font-normal text-ink-secondary">{serviceType}</span>
-          </span>
+    <RowLink href={item.href} className={ROW}>
+      <span className="min-w-0">
+        <span className="block [overflow-wrap:anywhere] md:truncate">
+          <span className="font-medium">{item.customer?.name || "Unknown customer"}</span>
+          {" · "}
+          <span className="text-ink-secondary">{serviceType || "Scheduled service"}</span>
         </span>
-        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pl-4 text-ui-caption text-ink-secondary">
-          {inReviewWindow && (
-            <span className="rounded-xs bg-warn-bg px-1.5 py-0.5 font-medium text-warn-fg whitespace-nowrap">
-              review window
-            </span>
-          )}
-          {invBadge && (
-            <span className={`rounded-xs px-1.5 py-0.5 font-medium whitespace-nowrap ${invBadge.className}`}>
-              {invBadge.label}
-            </span>
-          )}
-          <span className="u-nums whitespace-nowrap">{item.metadata?.scheduledDate}</span>
-          <span>
-            {statusLabel} · {item.metadata?.daysOverdue}d overdue
-          </span>
+        <span className="flex flex-wrap items-center gap-x-2 text-ink-secondary u-nums">
+          {facts}
+          {inReviewWindow && <Badge tone="warn">review window</Badge>}
         </span>
       </span>
-      <ArrowRight size={16} aria-hidden className="flex-shrink-0 text-ink-tertiary" />
+      <ArrowRight size={16} aria-hidden className="shrink-0 text-ink-tertiary" />
     </RowLink>
   );
 }
@@ -82,40 +64,36 @@ function EodExtraList({ title, hint, tone, rows, valueKey, error, onRetry, fullL
     );
   }
   if (!rows.length) return null;
-  const styles = tone === "rose"
-    ? { box: "border-rose-200 bg-rose-50/70", title: "text-rose-900", row: "border-rose-200/80 hover:bg-rose-50/40", val: "text-rose-900" }
-    : { box: "border-amber-200 bg-amber-50/70", title: "text-amber-900", row: "border-amber-200/80 hover:bg-amber-50/40", val: "text-amber-900" };
   const visible = expanded ? rows : rows.slice(0, EXTRA_PREVIEW_LIMIT);
-  const canExpand = rows.length > EXTRA_PREVIEW_LIMIT;
   return (
-    <div className={`rounded-sm border p-2.5 ${styles.box}`}>
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
-        <div className={`text-ui-caption font-semibold ${styles.title}`}>{title}: {rows.length}</div>
-        <div className="flex items-center gap-2">
-          {canExpand && (
-            <Button type="button" size="sm" variant="ghost" onClick={() => setExpanded((v) => !v)}>
-              {expanded ? "Show fewer" : `Show all (${rows.length})`}
-            </Button>
-          )}
-          {fullListHref && (
-            <RowLink href={fullListHref} className="text-ui-caption font-medium underline text-ink-secondary hover:text-zinc-900">
-              {fullListLabel}
-            </RowLink>
-          )}
-        </div>
-      </div>
-      {hint && <div className="text-ui-caption text-rose-800 mb-1.5">{hint}</div>}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+    <div className={`space-y-2 rounded-[10px] border border-solid p-3 ${tone}`}>
+      <div className="font-semibold">{title}: {rows.length}</div>
+      {hint && <div>{hint}</div>}
+      <div className="grid grid-cols-1 gap-2 md:grid-cols-2">
         {visible.map((row) => (
-          <RowLink key={row.id} href={row.href} className={`flex min-h-9 items-center justify-between gap-2 rounded-sm bg-white px-2.5 py-1.5 text-ui-caption text-zinc-900 no-underline border ${styles.row}`}>
-            <span className="truncate">
+          <RowLink key={row.id} href={row.href} className={ROW}>
+            <span className="min-w-0 [overflow-wrap:anywhere] md:truncate">
               <span className="font-medium">{row.invoiceNumber || row.customerName}</span>
               {" · "}
-              {row.invoiceNumber ? row.customerName : `${row.serviceType} · ${row.scheduledDate || "unscheduled"}`}
+              {row.invoiceNumber
+                ? row.customerName
+                : `${row.serviceType} · ${shortDate(row.scheduledDate) || "unscheduled"}`}
             </span>
-            <span className={`u-nums font-medium whitespace-nowrap ${styles.val}`}>${Number(row[valueKey] || 0).toFixed(2)}</span>
+            <span className="whitespace-nowrap font-medium u-nums">${Number(row[valueKey] || 0).toFixed(2)}</span>
           </RowLink>
         ))}
+      </div>
+      <div className="flex gap-2">
+        {fullListHref && (
+          <RowLink href={fullListHref} className={buttonStyles({ density: "comfortable", className: "flex-1 no-underline md:flex-none" })}>
+            {fullListLabel}
+          </RowLink>
+        )}
+        {rows.length > EXTRA_PREVIEW_LIMIT && (
+          <Button variant="ghost" className="flex-1 md:flex-none" onClick={() => setExpanded((v) => !v)}>
+            {expanded ? "Show fewer" : `Show all (${rows.length})`}
+          </Button>
+        )}
       </div>
     </div>
   );
@@ -128,21 +106,21 @@ function EodExtrasSection({
     return null;
   }
   return (
-    <div className="mt-3 space-y-2 border-t border-zinc-200 pt-3">
+    <div className="mt-3 space-y-3 border-0 border-t border-solid border-[var(--border-default)] pt-3">
       <EodExtraList
         title="Completed self-pay stops without an invoice (last 30d)"
-        tone="amber"
+        tone="waves-tint-warn"
         rows={unbilledCompleted}
         valueKey="estimatedPrice"
         error={unbilledCompletedError}
         onRetry={onRetry}
         fullListHref="/admin/billing-recovery"
-        fullListLabel="Open Billing Recovery"
+        fullListLabel="Billing recovery"
       />
       <EodExtraList
         title="Stuck card charges without a Stripe PaymentIntent (>30m)"
         hint="Verify each invoice in Stripe Dashboard before re-charging. No automatic retry is run."
-        tone="rose"
+        tone="waves-tint-alert"
         rows={ambiguousCharges}
         valueKey="amount"
         error={ambiguousChargesError}
@@ -185,6 +163,8 @@ function mergeStaleVisitsPage(base, res, append) {
     ...src,
     ...next,
     visits: mergedVisits,
+    // Rows of an earlier page still miss their invoice status.
+    invoiceStatusUnavailable: Boolean(next.invoiceStatusUnavailable || (append && src.invoiceStatusUnavailable)),
     unbilledCompleted: next.unbilledCompleted ?? src.unbilledCompleted ?? [],
     ambiguousCharges: next.ambiguousCharges ?? src.ambiguousCharges ?? [],
   };
@@ -233,26 +213,15 @@ function useStaleVisitsPaging(data) {
 
 function StaleVisitsHeader({ activeData, hasVisits, sort, paging, recentCount, reviewWindowDays, countBadge, onToggleSort }) {
   return (
-    <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 min-w-0">
-        <CardTitle>Stale visits</CardTitle>
-        <span className="text-ui-caption text-ink-secondary">
-          past their date, still open · {sort === "oldest" ? "oldest first" : "newest first"}
-        </span>
-      </div>
-      <div className="flex flex-wrap items-center justify-end gap-1.5">
-        {activeData && hasVisits && (
-          <Button type="button" size="sm" variant="ghost" disabled={paging} onClick={onToggleSort}>
-            {sort === "newest" ? "Oldest first" : "Newest first"}
-          </Button>
-        )}
-        {activeData && recentCount > 0 && (
-          <Badge tone="warn" dot className="u-nums">
-            {recentCount} in {reviewWindowDays}d review window
-          </Badge>
-        )}
-        <Badge tone="neutral">{countBadge}</Badge>
-      </div>
+    <CardHeader className="flex flex-wrap items-center gap-2">
+      <CardTitle>Overdue visits</CardTitle>
+      <Badge tone="neutral">{countBadge}</Badge>
+      {activeData && recentCount > 0 && <Badge tone="warn">{recentCount} in {reviewWindowDays}d review window</Badge>}
+      {activeData && hasVisits && (
+        <Button variant="ghost" className="ml-auto" disabled={paging} onClick={onToggleSort}>
+          {sort === "newest" ? "Oldest first" : "Newest first"}
+        </Button>
+      )}
     </CardHeader>
   );
 }
@@ -280,6 +249,7 @@ function normalizeStaleData(activeData) {
     reviewWindowDays,
     recentCount,
     sort: src.sort === "oldest" ? "oldest" : "newest",
+    hasSectionError,
     isEmpty: !hasContent && !hasSectionError,
     hasMore: src.hasMore === true || total > visits.length,
   };
@@ -288,9 +258,9 @@ function normalizeStaleData(activeData) {
 function StaleVisitsFooter({ hasMore, sort, shown, total, paging, onLoadMore }) {
   if (!hasMore) return null;
   return (
-    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-ui-caption text-ink-secondary">
+    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-ink-secondary">
       <span>Showing the {sort === "oldest" ? "oldest" : "newest"} {shown} of {total}.</span>
-      <Button type="button" size="sm" variant="primary" disabled={paging} onClick={onLoadMore}>
+      <Button className="max-md:w-full" disabled={paging} onClick={onLoadMore}>
         {paging ? "Loading…" : "Load more"}
       </Button>
     </div>
@@ -311,10 +281,10 @@ function applyStaleQuery(view, normalizedQuery) {
     };
   }
   const visits = view.visits.filter((item) => matchesQuery([
-    item?.customer?.name, item?.metadata?.serviceType, item?.metadata?.scheduledDate, item?.metadata?.status, item?.metadata?.invoiceStatus,
+    item?.customer?.name, item?.metadata?.serviceType, item?.metadata?.scheduledDate, shortDate(item?.metadata?.scheduledDate), item?.metadata?.status, item?.metadata?.invoiceStatus,
   ], normalizedQuery));
   const unbilledCompleted = view.unbilledCompleted.filter((row) => matchesQuery([
-    row?.customerName, row?.serviceType, row?.scheduledDate,
+    row?.customerName, row?.serviceType, row?.scheduledDate, shortDate(row?.scheduledDate),
   ], normalizedQuery));
   const ambiguousCharges = view.ambiguousCharges.filter((row) => matchesQuery([
     row?.invoiceNumber, row?.customerName,
@@ -329,7 +299,7 @@ function applyStaleQuery(view, normalizedQuery) {
 
 function StaleVisitsRows({ visits, normalizedQuery, hasMore, reviewWindowDays }) {
   if (normalizedQuery && visits.length === 0 && hasMore) {
-    return <div className="py-2 text-14 text-ink-secondary">No loaded overdue visits match your search.</div>;
+    return <div className="text-ink-secondary">No loaded overdue visits match your search.</div>;
   }
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -350,7 +320,7 @@ function shouldHideStaleCard(activeData, view, filtered, normalizedQuery, pendin
   if (error) return false;
   if (!activeData && !pending) return true;
   if (activeData && view.isEmpty) return true;
-  return Boolean(normalizedQuery && !filtered.hasMatchedRows && !view.hasMore);
+  return Boolean(normalizedQuery && !filtered.hasMatchedRows && !view.hasMore && !view.hasSectionError);
 }
 
 export default function StaleVisitsCard({ data, error, pending = false, onRetry, query = "" }) {

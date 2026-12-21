@@ -150,8 +150,8 @@ export default function DashboardPageV2() {
 
       {/* Alerts stay the first dashboard content, even with AI charts pinned. */}
       {sectionVisible("today") && (
-        <TodaySection alerts={alerts?.alerts ?? null} alertsStale={!!errors.alerts}
-          alertFailures={alerts?.failures} alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
+        <TodaySection alerts={alerts?.alerts ?? null} alertFailures={alerts?.failures}
+          alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
           buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
@@ -167,7 +167,6 @@ export default function DashboardPageV2() {
           </Suspense>
         </div>
       )}
-
 
       {hasMetricErrors && !rateLimited && (
         <ActionFeedback error onRetry={retryFeed} className="mb-4">

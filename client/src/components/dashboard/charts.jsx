@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Dashboard charts. Colours come from the theme variables in chartPrimitives:
 // green = revenue and healthy, blue = main data, amber = soft warning, red = failing only.
 
@@ -8,6 +9,7 @@ import {
   CartesianGrid,
   Line,
   LineChart,
+  PolarAngleAxis,
   RadialBar,
   RadialBarChart,
   ResponsiveContainer,
@@ -25,7 +27,6 @@ import {
   CHART_PRIMARY,
   CHART_SUCCESS,
   CHART_WARN,
-  CHART_SERIES,
   CHART_TICK_STYLE,
   CHART_TOOLTIP_STYLE,
   fmtMoney,
@@ -433,8 +434,8 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
   const data = [{ name: 'Completed', value: pct, fill: CHART_SUCCESS }];
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(8rem,auto)] gap-4 items-center">
-      <div style={{ height: 180 }}>
+    <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-2">
+      <div role="img" aria-label={total === 0 ? "No visits scheduled today" : `${pct}% of today's visits completed`} style={{ height: 180 }}>
         <ResponsiveContainer
           width="100%"
           height="100%"
@@ -446,8 +447,9 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
             outerRadius="100%"
             data={data}
             startAngle={90}
-            endAngle={90 - (pct / 100) * 360}
+            endAngle={-270}
           >
+            <PolarAngleAxis type="number" domain={[0, 100]} tick={false} axisLine={false} />
             <RadialBar
               dataKey="value"
               background={{ fill: CHART_GRID }}
@@ -458,8 +460,8 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
               x="50%" y="50%"
               textAnchor="middle"
               dominantBaseline="middle"
-              fill="#18181B"
-              style={{ fontSize: 28, fontWeight: 500, letterSpacing: '-0.02em' }}
+              fill={CHART_INK}
+              style={{ fontSize: 28, fontWeight: 500 }}
             >
               {total === 0 ? '—' : `${pct}%`}
             </text>
@@ -627,75 +629,6 @@ const COHORT_WEIGHTS = [
   ['retention', 'Customers'],
   ['retentionMrr', 'Net MRR'],
 ];
-
-// ─── MRR trend (line + customer-count bars) ───────────────────────
-
-// `trend` is an array of { month, mrr, customer_count }.
-export function MrrTrendChart({ trend = [], height = 220 }) {
-  if (!trend.length) return <EmptyState>No MRR history yet</EmptyState>;
-  return (
-    <div style={{ height }}>
-      <ResponsiveContainer
-        width="100%"
-        height="100%"
-        minWidth={0}
-        initialDimension={RESPONSIVE_INITIAL_DIMENSION}
-      >
-        <LineChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
-          <XAxis dataKey="month" tick={{ fill: CHART_TICK, fontSize: 14 }} tickLine={false} axisLine={{ stroke: CHART_GRID }} />
-          <YAxis
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
-            tickFormatter={fmtMoneyCompact}
-            tickLine={false}
-            axisLine={false}
-            width={56}
-          />
-          <Tooltip
-            contentStyle={CHART_TOOLTIP_STYLE}
-            formatter={(v, name) => name === 'mrr' ? [fmtMoney(v), 'MRR'] : [v, 'Customers']}
-          />
-          <Line
-            type="monotone"
-            dataKey="mrr"
-            stroke={CHART_SUCCESS}
-            strokeWidth={1.75}
-            dot={{ r: 2, fill: CHART_SUCCESS, strokeWidth: 0 }}
-            activeDot={{ r: 4 }}
-            isAnimationActive={false}
-          />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-// ─── Lead source attribution (horizontal bars) ────────────────────
-
-// `bySource` is an array of { source, count, mrr_added }, ranked by count.
-export function LeadSourceBars({ bySource = [], maxRows = 8 }) {
-  if (!bySource.length) return <EmptyState>No new customers acquired this period</EmptyState>;
-  const top = bySource.slice(0, maxRows);
-  const max = Math.max(...top.map(r => r.count), 1);
-  return (
-    <ul className="space-y-2">
-      {top.map((r) => (
-        <li key={r.source}>
-          <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-            <span className="text-zinc-900 truncate pr-2">{r.source}</span>
-            <span className="u-nums">
-              <span className="font-medium">{r.count}</span>
-              <span className="text-ink-tertiary ml-2">{fmtMoneyCompact(r.mrr_added)} MRR</span>
-            </span>
-          </div>
-          <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-            <div className="h-full" style={{ width: `${(r.count / max) * 100}%`, background: CHART_PRIMARY }} />
-          </div>
-        </li>
-      ))}
-    </ul>
-  );
-}
 
 export function RetentionCohortGrid({ cohorts = [], maxOffset = 0 }) {
   const isMobile = useIsMobile();

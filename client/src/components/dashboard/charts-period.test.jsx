@@ -49,6 +49,12 @@ describe("Period-driven dashboard chart states", () => {
     expect([...screen.getByRole("list").children].map((row) => row.textContent)).toEqual([
       "Completed6", "Remaining2", "Skipped1", "No-show1", "Scheduled today10", "Cancelled3",
     ]);
+    expect(screen.getByRole("img", { name: "60% of today's visits completed" })).toBeInTheDocument();
+  });
+
+  it("a day without visits has no completion rate, not 0%", () => {
+    render(<CompletionGauge total={0} />);
+    expect(screen.getByRole("img", { name: "No visits scheduled today" })).toHaveTextContent("—");
   });
 
   it("uses period-neutral empty copy for RevenueByCity", () => {

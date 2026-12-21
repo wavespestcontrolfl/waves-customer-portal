@@ -16,7 +16,7 @@ it("keeps overdue work in front until refresh clears it, with ET deadlines and l
   expect(screen.getAllByText(/Dec 20, 8:30 PM ET/)[0]).toBeVisible();
   expect(screen.getByText(/Possible match/)).toBeVisible();
   expect(screen.getAllByRole("link", { name: "Review call" })[0]).toHaveAttribute("href", "/admin/communications#tab=calls&call=one%26two");
-  expect(screen.getByRole("link", { name: "Open Promises" })).toHaveAttribute("href", "/admin/communications#tab=owed");
+  expect(screen.getByRole("link", { name: "Open promises" })).toHaveAttribute("href", "/admin/communications#tab=owed");
   expect(screen.getByText("Fourth")).not.toBeVisible();
   fireEvent.click(screen.getByText("Show 1 more"));
   expect(screen.getByText("Fourth")).toBeVisible();
