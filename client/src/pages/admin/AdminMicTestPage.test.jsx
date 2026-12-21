@@ -1,0 +1,126 @@
+// @vitest-environment jsdom
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { MemoryRouter, Outlet, Route, Routes } from "react-router-dom";
+import AdminMicTestPage from "./AdminMicTestPage";
+
+const mockHookState = {
+  lastOptions: null,
+  listening: false,
+  starting: false,
+  uploading: false,
+  supported: true,
+  elapsedSeconds: 0,
+  audioLevel: 0,
+  failedClip: null,
+  toggle: vi.fn(),
+};
+
+vi.mock("../../hooks/useSpeechDictation", () => ({
+  default: (_cb, options) => {
+    mockHookState.lastOptions = options;
+    return mockHookState;
+  },
+}));
+
+vi.mock("../../lib/adminAuth", () => ({
+  getAdminAuthToken: () => "admin-jwt-test",
+}));
+
+const SAMPLE_LINES = Array.from({ length: 25 }, (_, i) => ({
+  n: i + 1,
+  set: i < 15 ? "core" : "owner",
+  channel: i % 2 === 0 ? "note" : "text",
+  say: `Test script line ${i + 1} with Taurus SC.`,
+}));
+
+function renderAtMicTest(role = "admin") {
+  function Shell() {
+    return <Outlet context={{ user: { role } }} />;
+  }
+  return render(
+    <MemoryRouter initialEntries={["/admin/mic-test"]}>
+      <Routes>
+        <Route path="/admin" element={<Shell />}>
+          <Route path="mic-test" element={<AdminMicTestPage />} />
+          <Route path="today" element={<div>Tech Today Redirect</div>} />
+        </Route>
+      </Routes>
+    </MemoryRouter>,
+  );
+}
+
+describe("AdminMicTestPage", () => {
+  afterEach(() => cleanup());
+  beforeEach(() => {
+    localStorage.clear();
+    mockHookState.lastOptions = null;
+    mockHookState.toggle.mockReset();
+    global.fetch = vi.fn(async (url, opts = {}) => {
+      if (String(url).endsWith("/admin/mic-test/lines")) {
+        return { ok: true, json: async () => ({ lines: SAMPLE_LINES, storageConfigured: true }) };
+      }
+      if (String(url).endsWith("/admin/mic-test/sessions") && opts.method === "POST") {
+        return { ok: true, json: async () => ({ sessionId: "11111111-2222-3333-4444-555555555555" }) };
+      }
+      if (String(url).includes("/clips") && opts.method === "POST") {
+        return {
+          ok: true,
+          json: async () => ({
+            clip: {
+              sessionId: "11111111-2222-3333-4444-555555555555",
+              speaker: "owner",
+              pass: "filters_off",
+              lineNumber: 1,
+              captureMeta: { sampleRate: 48000, echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+            },
+          }),
+        };
+      }
+      return { ok: true, json: async () => ({ clips: [], deleted: 1 }) };
+    });
+  });
+
+  it("redirects technicians away from /admin/mic-test", () => {
+    renderAtMicTest("technician");
+    expect(screen.getByText("Tech Today Redirect")).toBeTruthy();
+  });
+
+  it("loads 25 lines for Adam, switches to Matt (15) and Pass 2 (filters off), and saves clips with telemetry headers", async () => {
+    renderAtMicTest("admin");
+    await waitFor(() => expect(screen.getByTestId("mic-test-prompt").textContent).toContain("Test script line 1"));
+    expect(screen.getByText("Line 1 of 25")).toBeTruthy();
+    expect(mockHookState.lastOptions.audioConstraints).toBeUndefined();
+
+    // Switch speaker to Matt (15 core lines)
+    fireEvent.click(screen.getByText("Matt (15)"));
+    expect(screen.getByText("Line 1 of 15")).toBeTruthy();
+    fireEvent.click(screen.getByText("Adam (25)"));
+
+    // Switch pass to Filters off -> passes explicit false constraints to useSpeechDictation
+    fireEvent.click(screen.getByText("Filters off"));
+    expect(mockHookState.lastOptions.audioConstraints).toEqual({
+      channelCount: 1,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+    });
+
+    // Simulate clipHandler completion -> POSTs clip + telemetry headers
+    const blob = new Blob(["audio"], { type: "audio/mp4" });
+    await mockHookState.lastOptions.clipHandler(blob, 7.2, {
+      sampleRate: 48000,
+      echoCancellation: false,
+      noiseSuppression: false,
+      autoGainControl: false,
+      audioRoute: "builtin",
+    });
+
+    await waitFor(() => expect(screen.getByTestId("mic-test-capture-meta").textContent).toContain("48 kHz"));
+    const postCall = global.fetch.mock.calls.find(([u, o]) => String(u).includes("/clips") && o?.method === "POST");
+    expect(postCall).toBeTruthy();
+    expect(postCall[1].headers["X-Dictation-Audio-Ec"]).toBe("0");
+    expect(postCall[1].headers["X-Dictation-Audio-Ns"]).toBe("0");
+    expect(postCall[1].headers["X-Dictation-Audio-Agc"]).toBe("0");
+  });
+});
