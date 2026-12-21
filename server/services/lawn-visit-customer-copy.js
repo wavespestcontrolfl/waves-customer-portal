@@ -1,6 +1,6 @@
 /** Customer publication rules for lawn visit results and repeated reviews. */
 const { scrubCustomerText, SUMMARY_CAUSE_RE, residualDefinitiveClaim, spaceJoinedNon, stripNegatedRecovery, stripIntensifierNot } = require('./lawn-diagnostic-report');
-const { containsReportAccessCode } = require('./service-report/technician-report-copy');
+const { containsReportAccessCode, customerCopyViolations } = require('./service-report/technician-report-copy');
 const { findBannedCustomerCopy } = require('./service-report/activity-indicators');
 const { reentrySafetyClaimFinding } = require('./content/content-guardrails');
 const { NO_STRESS_LABEL, UNAVAILABLE_OBSERVATIONS } = require('./lawn-visit-result');
@@ -24,17 +24,23 @@ function sanitizeCustomerPhotoSummary(text) {
   return s;
 }
 
+const hasFallbackViolation = (value) => (
+  !value || unpublishableCustomerCopy(value) || customerCopyViolations(value).length > 0
+);
+
 // Customer-safe fallback screen for aiSummary / customerSummary when observations
 // holds internal tech coaching (e.g. "Compared to YYYY-MM-DD:" or missing-shot notes).
-// Fail-closed: blocks internal coaching, banned copy, access codes, re-entry safety
-// claims, definitive unconfirmed causes, and unpublished governed causes.
+// Fail-closed: blocks internal coaching, canonical customerCopyViolations (including
+// bare safe/toxic/poison/infestation and access codes), re-entry safety claims,
+// definitive unconfirmed causes, and unpublished governed causes — before and after
+// truncation.
 function sanitizeCustomerAiFallback(text) {
   const base = sanitizeCustomerPhotoSummary(text);
-  if (!base || unpublishableCustomerCopy(base)) return null;
+  if (hasFallbackViolation(base)) return null;
   const scrubbed = scrubCustomerText(base);
-  if (!scrubbed || unpublishableCustomerCopy(scrubbed) || residualDefinitiveClaim(scrubbed)) return null;
-  if (namesUnpublishedCause(scrubbed, [])) return null;
-  return publishableSlice(scrubbed, 600, []) ?? null;
+  if (hasFallbackViolation(scrubbed) || residualDefinitiveClaim(scrubbed) || namesUnpublishedCause(scrubbed, [])) return null;
+  const sliced = publishableSlice(scrubbed, 600, []);
+  return hasFallbackViolation(sliced) ? null : sliced;
 }
 
 function resolveCustomerPhotoSummary({ observations, aiSummary, customerSummary } = {}) {

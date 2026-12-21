@@ -142,6 +142,10 @@ describe('Lawn AI reliability & customer report leak guards', () => {
         'Large patch fungal disease is active near the driveway.',
         'Gate code 4821 worked fine and lawn looks good.',
         'Treatment is pet-safe and guaranteed to eliminate weeds.',
+        'The treated areas are non-toxic.',
+        'No poison was used on the lawn today.',
+        'The front yard treatment is safe for everyone.',
+        `${'Your front turf shows steady winter color, '.repeat(13)}and the treated turf is safe once dry; your technician confirms the timing.`,
         'Visual analysis unavailable',
       ];
       for (const bad of unsafeSummaries) {
