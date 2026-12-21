@@ -261,9 +261,10 @@ it("a refused profile save names the customer and the server's reasons", async (
   expect(await screen.findByText("Leave without saving the turf profile?")).toBeInTheDocument();
 });
 
-const scoredRead = (scores = {}) => ok({
+const scoredRead = (scores = {}, extra = {}) => ok({
   assessment: { id: "fixture-assessment" }, season: "peak",
   adjustedScores: { turf_density: 80, weed_suppression: 80, color_health: 80, fungus_control: 80, thatch_level: 80, ...scores },
+  ...extra,
 });
 async function reachReview(container, customer = alice) {
   await clickFor(customer, "Assess");
@@ -316,6 +317,21 @@ it("each scored metric shows its read once, in its score band's theme color", as
   expect(screen.getByText("40%")).toHaveClass("text-alert-fg");
   expect(screen.getAllByText("AI left this blank")).toHaveLength(1);
   expect(screen.getByLabelText("Enter Color Health")).toHaveValue(null);
+});
+
+it("a model disagreement tints its own tile, not a card surface that dark mode paints over", async () => {
+  stubPhotoReads();
+  answers["/admin/lawn-assessment/assess"] = () =>
+    scoredRead({}, { divergenceFlags: [{ metric: "color_health", claude: 82, gemini: 58 }] });
+  const { container } = render(<LawnAssessmentPanel />);
+  await reachReview(container);
+  expect(screen.getByText(/AI models disagreed on 1 metric by more than 20 points/)).toBeInTheDocument();
+  const tile = screen.getByText("Claude 82% · Gemini 58%").parentElement;
+  expect(tile).toHaveTextContent("Color Health");
+  expect(tile).toHaveClass("waves-tint-warn");
+  // admin-dark.css gives every .bg-white surface the dark card color, over the tint.
+  expect(tile).not.toHaveClass("bg-white");
+  expect(screen.getByText("Turf Density").parentElement).not.toHaveClass("waves-tint-warn");
 });
 
 it("turf profile choices read as words while the saved values stay the same", async () => {

@@ -786,8 +786,8 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                 const flag = (result.divergenceFlags || []).find(
                   (f) => f.metric === m.key,
                 );
-                return (
-                  <Card key={m.key} className={cn("min-w-0 p-3", flag && "waves-tint-warn")}>
+                const read = (
+                  <>
                     <div className="font-medium text-ink-primary">{m.label}</div>
                     {aiVal == null ? (
                       <>
@@ -814,7 +814,15 @@ export default function LawnAssessmentPanel({ onSecondaryNav }) {
                         Claude {flag.claude}% · Gemini {flag.gemini}%
                       </div>
                     )}
-                  </Card>
+                  </>
+                );
+                // Not a Card: dark mode paints a card's surface over the tint.
+                return flag ? (
+                  <div key={m.key} className="waves-tint-warn min-w-0 rounded-[14px] border p-3">
+                    {read}
+                  </div>
+                ) : (
+                  <Card key={m.key} className="min-w-0 p-3">{read}</Card>
                 );
               })}
             </div>
