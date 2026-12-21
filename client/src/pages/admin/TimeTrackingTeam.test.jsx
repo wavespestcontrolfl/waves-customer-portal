@@ -248,7 +248,7 @@ describe('TimeTrackingPage team edit form names', () => {
     const field = screen.getByRole('textbox', { name: 'Google sign-in' });
     expect(screen.getByText('Optional. A company Google account for Sign in with Google.')).toBeInTheDocument();
     fireEvent.change(field, { target: { value: ' River@WavesPestControl.com ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(
       '/api/admin/timetracking/technicians/tech-1/google-signin',
@@ -265,7 +265,7 @@ describe('TimeTrackingPage team edit form names', () => {
     // An edit that leaves the address alone sends no Google request.
     fetchMock.mockClear();
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledTimes(2));
     expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/google-signin'))).toBe(false);
   });
@@ -294,7 +294,7 @@ describe('TimeTrackingPage team edit form names', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
 
     // A pay rate on the row opens the payroll section with the form.
-    expect(screen.getByRole('textbox', { name: 'Name *' })).toHaveValue('River Tech');
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('River Tech');
     for (const name of ['Phone', 'Email', 'Job title', 'Address', 'SSN (last 4)',
       'Emergency contact name', 'Emergency contact phone']) {
       expect(screen.getByRole('textbox', { name })).toBeInTheDocument();

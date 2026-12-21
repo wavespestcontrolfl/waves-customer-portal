@@ -58,18 +58,18 @@ describe('TeamTab start point', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Starts the day from')).toHaveValue('office');
     expect(screen.queryByLabelText('Home address')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].startPoint).toBeNull();
     expect(puts[0]).not.toHaveProperty('startMode');
     expect(puts[0]).not.toHaveProperty('startText');
   });
 
-  it('Home needs a picked suggestion: free text and coordinate-less picks keep Update disabled', async () => {
+  it('Home needs a picked suggestion: free text and coordinate-less picks keep Save disabled', async () => {
     const puts = setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Starts the day from'), { target: { value: 'home' } });
-    const update = screen.getByRole('button', { name: 'Update' });
+    const update = screen.getByRole('button', { name: 'Save' });
     expect(update).toBeDisabled();
     expect(screen.getByText('Pick the address from the list')).toBeInTheDocument();
 
@@ -80,13 +80,13 @@ describe('TeamTab start point', () => {
     expect(puts).toHaveLength(0);
   });
 
-  it('picking an address enables Update and sends { address, lat, lng }', async () => {
+  it('picking an address enables Save and sends { address, lat, lng }', async () => {
     const puts = setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Starts the day from'), { target: { value: 'home' } });
     fireEvent.click(screen.getByText('pick-suggestion'));
     expect(screen.queryByText('Pick the address from the list')).not.toBeInTheDocument();
-    const update = screen.getByRole('button', { name: 'Update' });
+    const update = screen.getByRole('button', { name: 'Save' });
     expect(update).toBeEnabled();
     fireEvent.click(update);
     await waitFor(() => expect(puts).toHaveLength(1));
@@ -101,7 +101,7 @@ describe('TeamTab start point', () => {
     fireEvent.change(screen.getByLabelText('Starts the day from'), { target: { value: 'home' } });
     fireEvent.click(screen.getByText('pick-suggestion'));
     fireEvent.change(screen.getByLabelText('Home address'), { target: { value: '100 Example Way, Brad' } });
-    expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
   it('shows a saved home point on the row, seeds the form from it, and Office clears it', async () => {
@@ -115,10 +115,10 @@ describe('TeamTab start point', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Starts the day from')).toHaveValue('home');
     expect(screen.getByLabelText('Home address')).toHaveValue('100 Example Way, Bradenton, FL 34205, USA');
-    expect(screen.getByRole('button', { name: 'Update' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
 
     fireEvent.change(screen.getByLabelText('Starts the day from'), { target: { value: 'office' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].startPoint).toBeNull();
   });
@@ -144,13 +144,13 @@ describe('TeamTab Can move visits', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows the saved switch and sends the change on Update', async () => {
+  it('shows the saved switch and sends the change on Save', async () => {
     const puts = setup({ ...BASE_TECH, can_move_visits: false });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const box = screen.getByRole('checkbox', { name: /Can move visits/ });
     expect(box).not.toBeChecked();
     fireEvent.click(box);
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canMoveVisits).toBe(true);
   });
@@ -159,7 +159,7 @@ describe('TeamTab Can move visits', () => {
     const puts = setup({ ...BASE_TECH, can_move_visits: true });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('checkbox', { name: /Can move visits/ })).toBeChecked();
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].canMoveVisits).toBe(true);
   });
@@ -180,7 +180,7 @@ describe('TeamTab Can move visits, unknown value', () => {
   it('a row without the switch saves without canMoveVisits, so an edit never turns moves off', async () => {
     const puts = setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).not.toHaveProperty('canMoveVisits');
   });

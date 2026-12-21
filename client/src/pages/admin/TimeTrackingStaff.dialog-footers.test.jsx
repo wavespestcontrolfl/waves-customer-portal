@@ -5,7 +5,11 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { AddShiftDialog, EditEntryDialog } from './staff/EntryDialogs';
-import { HireStaffDialog } from './staff/TeamDialogs';
+import { TechnicianFormDialog } from './staff/TeamForm';
+import { CapabilitiesDialog, HireStaffDialog } from './staff/TeamDialogs';
+
+// Capabilities reads its rows when it opens; the read stays pending, so its footer renders without a network.
+vi.mock('./staff/staffShared', async (importOriginal) => ({ ...(await importOriginal()), adminFetch: vi.fn(() => new Promise(() => {})) }));
 
 // UI contract rule 1: on a phone, keep essential controls clear of the bottom 140 px, where Safari's bars and
 // the home gesture sit. These dialogs fill a phone screen, so each footer carries the phone padding the other
@@ -30,5 +34,16 @@ describe('Staff dialogs on a phone', () => {
   it('Add missed shift keeps its buttons clear of the bottom 140 px', () => {
     render(<AddShiftDialog techs={[{ id: 't1', name: 'Sample Alpha' }]} defaultTechId="t1" onClose={vi.fn()} onSave={vi.fn()} />);
     expect(footerOf('Add shift')).toHaveClass(PHONE_FOOTER);
+  });
+
+  it('Capabilities keeps its buttons clear of the bottom 140 px', () => {
+    render(<CapabilitiesDialog tech={{ id: 't1', name: 'Sample Alpha' }} onClose={vi.fn()} onSaved={vi.fn()} showToast={vi.fn()} />);
+    expect(footerOf('Save')).toHaveClass(PHONE_FOOTER);
+  });
+
+  it('Add technician keeps its buttons clear of the bottom 140 px', () => {
+    const gates = { workDaysEnabled: true, shiftHoursEnabled: true, googleSigninEnabled: true };
+    render(<TechnicianFormDialog tech={null} techs={[]} gates={gates} isAdmin onClose={vi.fn()} onSaved={vi.fn()} showToast={vi.fn()} />);
+    expect(footerOf('Add')).toHaveClass(PHONE_FOOTER);
   });
 });

@@ -63,7 +63,7 @@ describe('TeamTab shift hours', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(screen.queryByLabelText('Shift start')).not.toBeInTheDocument();
     expect(screen.queryByText(/^Shift \d/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body).not.toHaveProperty('shiftHours');
   });
@@ -94,7 +94,7 @@ describe('TeamTab shift hours', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(start(), { target: { value: '08:00' } });
     fireEvent.change(end(), { target: { value: '18:00' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.shiftHours).toEqual({ start: '08:00', end: '18:00' });
   });
@@ -105,7 +105,7 @@ describe('TeamTab shift hours', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(start(), { target: { value: '08:00' } });
     fireEvent.change(end(), { target: { value: '12:00' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     await waitFor(() => expect(showToast).toHaveBeenCalled());
     return showToast.mock.calls;
@@ -136,11 +136,11 @@ describe('TeamTab shift hours', () => {
   it('an edit that leaves the hours as loaded sends no shiftHours (the saved hours stand)', async () => {
     const { writes } = setup({ ...BASE_TECH, shift_start: '08:00', shift_end: '18:00' });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
-    fireEvent.change(screen.getByPlaceholderText('e.g. John D.'), { target: { value: 'River Tech Jr' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'River Tech Jr' } });
     // Changed and changed back is unchanged too.
     fireEvent.change(end(), { target: { value: '17:00' } });
     fireEvent.change(end(), { target: { value: '18:00' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.name).toBe('River Tech Jr');
     expect(writes[0].body).not.toHaveProperty('shiftHours');
@@ -152,7 +152,7 @@ describe('TeamTab shift hours', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
     expect(start()).toHaveValue('');
     expect(end()).toHaveValue('');
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.shiftHours).toBeNull();
   });
@@ -167,7 +167,7 @@ describe('TeamTab shift hours', () => {
     fireEvent.change(start(), { target: { value: from } });
     fireEvent.change(end(), { target: { value: to } });
     expect(screen.getByRole('alert')).toHaveTextContent(message);
-    const update = screen.getByRole('button', { name: 'Update' });
+    const update = screen.getByRole('button', { name: 'Save' });
     expect(update).toBeDisabled();
     fireEvent.click(update);
     expect(writes).toHaveLength(0);
@@ -177,7 +177,7 @@ describe('TeamTab shift hours', () => {
     const { writes, showToast } = setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
     expect(start()).toHaveValue('');
-    fireEvent.change(screen.getByPlaceholderText('e.g. John D.'), { target: { value: 'New Tech' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'New Tech' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].method).toBe('POST');
@@ -190,7 +190,7 @@ describe('TeamTab shift hours', () => {
   it('the add form posts the hours the admin typed', async () => {
     const { writes, showToast } = setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
-    fireEvent.change(screen.getByPlaceholderText('e.g. John D.'), { target: { value: 'New Tech' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'New Tech' } });
     fireEvent.change(start(), { target: { value: '07:00' } });
     fireEvent.change(end(), { target: { value: '17:00' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
@@ -206,7 +206,7 @@ describe('TeamTab shift hours', () => {
     const { writes, showToast } = setup(BASE_TECH, { enabled: false });
     fireEvent.click(await screen.findByRole('button', { name: '+ Add Technician' }));
     expect(screen.queryByLabelText('Shift start')).not.toBeInTheDocument();
-    fireEvent.change(screen.getByPlaceholderText('e.g. John D.'), { target: { value: 'New Tech' } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'New Tech' } });
     fireEvent.click(screen.getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].method).toBe('POST');
@@ -215,7 +215,7 @@ describe('TeamTab shift hours', () => {
     // The form's own fields never travel, whatever the gate says.
     expect(writes[0].body).not.toHaveProperty('shiftStart');
     expect(writes[0].body).not.toHaveProperty('shiftEnd');
-    await waitFor(() => expect(screen.queryByPlaceholderText('e.g. John D.')).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: 'Name' })).not.toBeInTheDocument());
     expect(showToast.mock.calls).toEqual([['Technician added']]);
   });
 });
