@@ -134,6 +134,31 @@ const log = require('../services/logger');
     expect(await cards()).toHaveLength(1);
   });
 
+  test.each([true, false])('changing in-app cards from %s retires incompatible pending pushes', async (bell) => {
+    await conn('notification_preferences').insert({ admin_user_id: id, trigger_key: 'tech_wins', push_enabled: true, bell_enabled: bell });
+    await addSale();
+    push.sendToAdminUser.mockResolvedValueOnce({ sent: 0 });
+    await sweep();
+    const first = await conn('tech_notifications').first();
+    await conn('notification_preferences').update({ bell_enabled: !bell });
+    await addSale();
+    await sweep();
+    expect(banners).toHaveLength(1);
+    expect(banners[0].tag).not.toBe('tech-win-' + first.id);
+    expect((await conn('tech_notifications').where({ id: first.id }).first()).payload.pushPending).toBe(false);
+    await conn('notification_preferences').update({ bell_enabled: bell });
+    await sweep();
+    expect(banners).toHaveLength(1);
+  });
+
+  test('dismissing on one phone stops delivery to the next phone', async () => {
+    await addSale();
+    await sweep();
+    expect(banners).toHaveLength(1);
+    await conn('tech_notifications').update({ dismissed_at: now });
+    expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff(device)).toBe(false);
+  });
+
   test('push-only settings do not open a generic alert with no card', async () => {
     await conn('notification_preferences').insert({ admin_user_id: id, trigger_key: 'tech_wins', push_enabled: true, bell_enabled: false });
     await addSale();

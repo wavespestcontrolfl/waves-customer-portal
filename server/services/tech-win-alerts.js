@@ -25,7 +25,7 @@ const keyFor = (id, event) => `tech_win:${id}:${event.kind}:${event.sourceId}`;
 const recent = (conn, id, now) => readWinSources(conn, id, new Date(now.getTime() - 96 * 3600000), now);
 const fieldStaff = (conn) => applyAssignable(conn('technicians').where({ role: 'technician', employment_type: 'w2' }));
 
-async function ready(conn, id, now) {
+async function ready(conn, id, now, delivering = null) {
   const { hour } = etParts(now);
   if (hour < 7 || hour >= 19) return null;
   // Keep the final safety and preference checks in one database snapshot.
@@ -37,6 +37,10 @@ async function ready(conn, id, now) {
     .whereExists(active().where('entry_type', 'shift'))
     .whereNotExists(active().whereIn('entry_type', ['break', 'drive', 'job']))
     .whereNotExists(stop)
+    .modify((q) => {
+      if (delivering && !delivering.payload.pushOnly) q.whereExists(conn('tech_notifications')
+        .where({ id: delivering.id, technician_id: id }).whereNull('dismissed_at'));
+    })
     // GPS can detect a trip before the next visit starts. Match GPS arrival freshness.
     .whereNotExists(conn('tech_status').where('tech_id', id).whereIn('status', ['driving', 'en_route'])
       .where('location_updated_at', '>=', new Date(now.getTime() - 10 * 60 * 1000)))
@@ -59,26 +63,29 @@ async function stage(conn, id, now) {
     if (!events.length) return null;
     const seen = await trx('tech_notifications').whereIn('dedupe_key', events.map((e) => keyFor(id, e)))
       .select('id', 'type', 'payload', 'dedupe_key', 'dismissed_at');
-    const pending = seen.find((r) => r.type === 'tech_win' && r.payload.pushPending
-      && (!r.dismissed_at || r.payload.pushOnly));
+    const waiting = seen.filter((r) => r.type === 'tech_win' && r.payload.pushPending);
     const fresh = events.filter((e) => !seen.some((r) => r.dedupe_key === keyFor(id, e)));
-    if (!pending && !fresh.length) return null;
+    if (!waiting.length && !fresh.length) return null;
     const { todayPushCount } = await readTechPushState(trx, id, etDateString(now));
     const enabled = state.push_enabled !== false && todayPushCount < MAX_SCOREBOARD_PUSHES_PER_DAY;
+    const pushOnly = state.bell_enabled === false;
+    // Keep at most one compatible retry. A new batch supersedes a delayed banner.
+    const pending = enabled && !fresh.length && waiting.find((r) => r.payload.pushOnly === pushOnly
+      && (pushOnly || !r.dismissed_at));
+    for (const r of waiting) {
+      if (r !== pending) await trx('tech_notifications').where({ id: r.id })
+        .update({ payload: { ...r.payload, pushPending: false } });
+    }
     const rows = fresh.map((e, i) => ({
       technician_id: id, dedupe_key: keyFor(id, e), type: 'tech_win',
       message: COPY[e.kind][1], payload: JSON.stringify({ headline: COPY[e.kind][0], kind: e.kind,
-        pushPending: enabled && !pending && i === 0, pushOnly: state.bell_enabled === false }),
-      dismissed_at: state.bell_enabled === false ? now : null,
+        pushPending: enabled && i === 0, pushOnly }),
+      dismissed_at: pushOnly ? now : null,
     }));
     const saved = rows.length ? await trx('tech_notifications').insert(rows).onConflict('dedupe_key').ignore()
       .returning(['id', 'payload', 'dedupe_key', 'dismissed_at']) : [];
     const row = pending || saved.find((r) => r.payload.pushPending);
     if (!row) return null;
-    if (!enabled) {
-      await trx('tech_notifications').where({ id: row.id }).update({ payload: { ...row.payload, pushPending: false } });
-      return null;
-    }
     return { ...row, silent: state.sound_enabled === false };
   });
 }
@@ -98,7 +105,7 @@ async function startBanner(trx, id, row, clock) {
 }
 
 function canSend(state, row) {
-  return Boolean(state && state.push_enabled !== false && (row.payload.pushOnly || state.bell_enabled !== false)
+  return Boolean(state && state.push_enabled !== false && row.payload.pushOnly === (state.bell_enabled === false)
     && (state.sound_enabled !== false || row.silent));
 }
 
@@ -115,7 +122,7 @@ async function notify(conn, id, push, clock) {
       verified = await namedDevices(id, trx);
       // Without an in-app card, only a verified device can explain the alert.
       if (row.payload.pushOnly && content(id, sub) !== details) return false;
-      if (started) return canSend(await ready(trx, id, clock()), row);
+      if (started) return canSend(await ready(trx, id, clock(), row), row);
       return startBanner(trx, id, row, clock);
     });
     if (allowed) started = true;
