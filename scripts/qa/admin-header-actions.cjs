@@ -29,10 +29,97 @@ const rows=[
  ['Assessments','Add Assessment','comfortable','workspace'],
  ['Long workspace heading for mobile','Create a longer example record','comfortable','workspace','Supporting action'],
 ];
+const short = ['Open', 'Closed'].map(label => ({key:label,label}));
+const long = ['Appointments','Protocols','Work orders','Inventory','Coverage','Assessments','Documents','Templates'].map(label => ({key:label,label}));
+function SliderCase({items}) {
+  const [active,setActive]=React.useState(items.at(-1).key);
+  const [sub,setSub]=React.useState(items.at(-1).key);
+  return React.createElement(UiSurface,{density:'comfortable','data-slider':items===long?'long':'short'},
+    React.createElement(Header,{title:'Office',icon:Users,sticky:false,
+      sections:items,activeKey:active,onSectionChange:setActive,
+      secondarySections:items,secondaryActiveKey:sub,onSecondaryChange:setSub,
+      actions:items===long?['Message customer','Send consultation link','Create new estimate'].map(label=>({label})):[]}));
+}
 function App(){const [message,setMessage]=React.useState('');return React.createElement(React.Fragment,null,
- rows.map(([title,label,density,variant,secondary],index)=>React.createElement(UiSurface,{key:title,density,'data-case':title},React.createElement(Header,{title,variant,icon:Users,sticky:false,actions:[...(secondary?[{label:secondary,variant:'ghost',onClick:()=>setMessage(secondary)}]:[]),{label,icon:index===0?CalendarPlus:Plus,onClick:()=>setMessage(label)}],sections:[{key:'all',label:'All'},{key:'history',label:'History'}],activeKey:'all'}))),React.createElement('output',{'aria-label':'Action result'},message));}
+ rows.map(([title,label,density,variant,secondary],index)=>React.createElement(UiSurface,{key:title,density,'data-case':title},React.createElement(Header,{title,variant,icon:Users,sticky:false,actions:[...(secondary?[{label:secondary,variant:'ghost',onClick:()=>setMessage(secondary)}]:[]),{label,icon:index===0?CalendarPlus:Plus,onClick:()=>setMessage(label)}],sections:[{key:'all',label:'All'},{key:'history',label:'History'}],activeKey:'all'}))),React.createElement('output',{'aria-label':'Action result'},message),
+ React.createElement(SliderCase,{items:short}),React.createElement(SliderCase,{items:long}));}
 createRoot(document.getElementById('root')).render(React.createElement(App));
 </script></body></html>`;
+// Run after the base primitive checks. Production also loads the admin styles.
+async function checkWaves(page, width, report) {
+  // Measure the end state, even when the theme changes mid-transition.
+  await page.addStyleTag({ content: '* { transition: none !important; }' });
+  for (const file of ['admin-dark', 'admin-waves']) {
+    await page.addStyleTag({ url: `/src/styles/${file}.css` });
+  }
+  for (const theme of ['light', 'dark']) {
+    await page.evaluate(value => { document.documentElement.dataset.adminTheme = value; }, theme);
+    await page.mouse.move(0, 0);
+    const colors = await page.locator('[data-slider="long"] .ui-command-action').evaluateAll(buttons =>
+      buttons.map(button => [getComputedStyle(button).backgroundColor, getComputedStyle(button).color]));
+    assert.deepEqual(colors, Array(3).fill(['rgb(255, 215, 0)', 'rgb(4, 57, 94)']));
+    const short = page.locator('[data-slider="short"]');
+    const rows = await short.locator('nav').evaluateAll(navs => navs.map(nav => {
+      const active = getComputedStyle(nav.querySelector('[aria-current="page"]'));
+      const bounds = nav.getBoundingClientRect();
+      const start = nav.firstElementChild.getBoundingClientRect().left - bounds.left;
+      const end = bounds.right - nav.lastElementChild.getBoundingClientRect().right;
+      return { start, end, font: active.fontSize, shadow: active.boxShadow, fill: active.backgroundColor };
+    }));
+    const [main, sub] = rows;
+    assert.equal(main.font, width < 768 ? '16px' : '14px');
+    assert.equal(sub.font, '14px');
+    assert.match(sub.shadow, / -2px /);
+    assert.equal(sub.fill, 'rgba(0, 0, 0, 0)');
+    assert.ok(sub.start > 8 && Math.abs(sub.start - sub.end) < 2, JSON.stringify(sub));
+    if (width < 768) {
+      assert.match(main.shadow, / -3px /);
+      assert.equal(main.fill, 'rgba(0, 0, 0, 0)');
+      assert.ok(main.start <= 2 && main.end <= 2, JSON.stringify(main));
+      await checkPhoneRows(page);
+    }
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+    await page.screenshot({ path: path.join(output, `waves-${width}-${theme}.png`), fullPage: true });
+    report.scenarios.push({ width, theme, main, sub });
+  }
+}
+
+async function checkPhoneRows(page) {
+  for (const title of ['Contracts', 'Payers']) {
+    const group = page.locator(`[data-case="${title}"] .ui-command-actions`);
+    const sizes = await group.evaluate(el => [...el.children].map(button =>
+      button.offsetWidth / el.closest('.ui-workspace-command').clientWidth));
+    assert.equal(sizes.length, title === 'Contracts' ? 1 : 2);
+    assert.ok(sizes.every(size => Math.abs(size - 1 / sizes.length) < 0.03), JSON.stringify(sizes));
+  }
+  const long = page.locator('[data-slider="long"]');
+  const strips = long.locator('.ui-command-actions, nav');
+  assert.equal(await strips.count(), 3);
+  for (const row of await strips.all()) {
+    const scrollable = await row.evaluate(el => getComputedStyle(el).overflowX === 'auto'
+      && el.scrollWidth > el.clientWidth
+      && [...el.children].every(item => item.offsetTop === el.firstElementChild.offsetTop));
+    assert.ok(scrollable, 'long labels must slide within their own row');
+  }
+  const navs = await long.locator('nav').all();
+  for (const [index, row] of navs.entries()) {
+    const other = navs[1 - index];
+    const initial = await other.evaluate(el => el.scrollLeft);
+    for (const end of ['first', 'last']) {
+      const button = row.locator('button')[end]();
+      // Activate without Playwright auto-scrolling the target into view.
+      await button.evaluate(el => el.click());
+      await button.and(row.locator('[aria-current="page"]')).waitFor({ state: 'attached', timeout: 3000 });
+      assert.equal(await other.evaluate(el => el.scrollLeft), initial);
+      assert.ok(await button.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const nav = el.parentElement.getBoundingClientRect();
+        return box.left >= nav.left - 1 && box.right <= nav.right + 1;
+      }), `selected ${end} section must be visible`);
+    }
+  }
+}
+
 async function main() {
   fs.mkdirSync(output, { recursive: true });
   const report = { ...evidence(root), passed: false, scenarios: [], errors: [] };
@@ -83,6 +170,7 @@ async function main() {
       await page.screenshot({ path: path.join(output, `headers-${width}.png`), fullPage: true });
       await page.screenshot({ path: path.join(output, `viewport-${width}.png`) });
       report.scenarios.push({ width, headers: metrics.length });
+      if (width === 390 || width === 1440) await checkWaves(page, width, report);
       await page.close();
     }
     assert.deepEqual(report.errors, []);
@@ -92,6 +180,6 @@ async function main() {
     await browser?.close();
     await server.close();
   }
-  console.log('Header action alignment, typography and interactions passed at seven widths.');
+  console.log('Headers passed at seven widths. Waves sliders passed in light and dark at 390px and 1440px.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

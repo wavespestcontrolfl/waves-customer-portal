@@ -3672,3 +3672,9 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 **Known cost** Schedule's five admin sections are about 49px wider than a 390px phone at 16px, so that row scrolls sideways; the selected section is kept in view.
 **Also in this change** The unused `Icon:` entries were removed from the section lists. Social media, Newsletter and Reviews use the shared second row instead of their own yellow icon buttons. The money pages (Recovery, Banking, Taxes) follow the same rule. A short main row spreads across the full width; a second row is centred when it fits.
 **Revisit if** staff miss sections that start off screen on Schedule.
+
+## 2026-12-20 — One current staff admin layout reference
+
+The [admin UI contract](admin-ui-consistency-contract.md) governs new work and refreshes. The older monochrome styling and December 1 typography restrictions remain historical. The [slider rules](admin-ui-consistency-contract.md#sliders) incorporate #9969 and #9974. Section navigation and action rows serve different purposes.
+
+The contract also records the single mobile title (#9787), create placement (#9967, #9973), search and retained filters (#9920, #9971) and shared dictation mic (#9968). Keep the existing workflow when applying these rules. A list that already handles every filter through search or sections needs no extra Filters button.

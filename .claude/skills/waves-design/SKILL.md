@@ -10,7 +10,7 @@ Authoritative specs (this skill is the map, those are the law):
   append new entries at bottom, never edit old ones (see **2026-12-15** and
   **2026-12-19 Waves Admin V2 unification** entries)
 - `docs/design/admin-ui-consistency-contract.md` — the admin contract; its
-  **Phone-first standard (owner 2026-12-19)** section governs every new,
+  **Phone-first standard** section governs every new,
   refreshed or audited `/admin/*` screen
 - `client/src/styles/admin-waves.css` + `client/src/styles/admin-dark.css` +
   `client/src/styles/ui-workspace.css` — canonical Waves Admin V2 light & dark tokens
@@ -48,7 +48,7 @@ const D = {
 Fonts: DM Sans (body), JetBrains Mono (numbers/code), Montserrat (tech
 portal headings).
 
-Match what the file you're editing already uses.
+Keep legacy styling during unrelated fixes. Use the current admin contract for a planned refresh.
 
 ## Admin V2 architecture (shipped, default for everyone)
 
@@ -81,13 +81,14 @@ calling any export here dead. The
 `export default function ...Page()` component is gone from each — do not
 resurrect it, and do not delete these files as "dead code".
 
-## Rules for Tier 1 V2 work (updated 2026-12-19)
+## Rules for Tier 1 V2 work (updated 2026-12-20)
 
 - Visual-refresh PRs are **strict 1:1** on data, endpoints, metrics, and
   behavior. Content changes and visual changes never share a PR. One
   exception: a phone-first standard pass on one section (contract rules 2
   to 9: buttons, sliders, header text, search, sections) is a single visual
   change and ships as one PR.
+- **Phone layout:** Follow the [header](../../../docs/design/admin-ui-consistency-contract.md#header-placement), [slider](../../../docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](../../../docs/design/admin-ui-consistency-contract.md#search-and-dictation) rules. Use a single visible title and put creation above tabs. Use text-only section rows, distinct from action buttons. Prefer the shared search, filter and mic controls. Apply the contract's regression checks when migrating files.
 - **Waves Admin V2 palette across all new and refreshed `/admin/*` screens:**
   - Use `components/ui` primitives inside `<UiSurface density="comfortable">` (or `touch` for field-heavy panels) and semantic tokens from `admin-waves.css` (`--waves-navy`, `--waves-ocean`, `--waves-ice`, `--surface-*`, `--text-*`, `--border-*`).
   - Use **Waves blues** for navigation, active selections, progress fills, and section emphasis; `14px` rounded cards (`Card` / `ui-card`).
