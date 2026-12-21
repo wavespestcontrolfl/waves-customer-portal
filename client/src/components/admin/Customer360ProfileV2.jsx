@@ -102,6 +102,7 @@ import ActionSlider from "./ActionSlider";
 import CallBridgeLink, { callViaBridge } from "./CallBridgeLink";
 import CustomerRequestsPanel from "./CustomerRequestsPanel";
 import CustomerMovingCardV2 from "./CustomerMovingCardV2";
+import { useProfileCallApproval } from "./showAdminDialog";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import CustomerGeocodeReviewPanel, { confirmDiscardDraft } from "./CustomerGeocodeReviewPanel";
 import CustomerPropertiesPanelV2 from "./CustomerPropertiesPanelV2";
@@ -10038,9 +10039,9 @@ export default function Customer360ProfileV2({
     setProfileReloadKey,
     setData,
     profileCustomerId,
-    profileVersion,
-    profileActionErr,
+    profileVersion, profileActionErr,
   } = useCustomerProfileRecord({ customerId, customerIdRef, isAdmin, lastMutation });
+  useProfileCallApproval(data, customerId, isAdmin, loading);
   const resolveAddressReview = async () => {
     try {
       await reloadCustomer();

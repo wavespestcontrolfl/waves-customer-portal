@@ -19,6 +19,11 @@ function emailRoute(active = true) {
   </Route></Routes></BrowserRouter>;
 }
 function mount(active = true) { return render(emailRoute(active)); }
+// Trash asks first, in the page; Archive acts at once.
+async function pressEmailAction(label) {
+  fireEvent.click(screen.getByRole("button", { name: label, exact: true }));
+  if (label === "Trash") fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Move to Trash" }));
+}
 async function open(mail = a) {
   fireEvent.click(await screen.findByRole("button", { name: (name) => name.startsWith("Open email:") && name.includes(mail.subject) }));
   return screen.findByRole("textbox", { name: "Reply", exact: true });
@@ -145,6 +150,19 @@ describe("Email workspace feedback and request ownership", () => {
     expect(screen.getByRole("textbox", { name: "Reply", exact: true })).toHaveValue("Keep the selected reply");
   });
 
+  it.each([[-900, true], [300, false]])("brings an opened email's top into view only when it starts above the screen (top %s)", async (top, expected) => {
+    const scrolled = [];
+    const rect = Element.prototype.getBoundingClientRect;
+    Element.prototype.scrollIntoView = function scrollIntoView(options) { scrolled.push(`${this.getAttribute("aria-label")} ${options?.block}`); };
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function boundingRect() {
+      return this.getAttribute("aria-label") === "Selected email" ? { top, bottom: top + 400, left: 0, right: 390, width: 390, height: 400, x: 0, y: top } : rect.call(this);
+    });
+    try {
+      mount(); await open();
+      expect(scrolled.includes("Selected email start")).toBe(expected);
+    } finally { delete Element.prototype.scrollIntoView; }
+  });
+
   it("returns to the inbox when a retained message cannot be refreshed", async () => {
     const view = mount();
     fireEvent.change(await open(), { target: { value: "Keep this reply" } });
@@ -224,13 +242,14 @@ describe("Email workspace feedback and request ownership", () => {
     overrides.set(endpoint, () => new Promise((resolve) => { finish = resolve; }));
     mount(); fireEvent.change(await open(), { target: { value: "Retained reply" } });
     const button = screen.getByRole("button", { name: label, exact: true });
-    fireEvent.click(button); fireEvent.click(button);
-    expect(button).toBeDisabled(); expect(calls(endpoint)).toHaveLength(1);
+    await pressEmailAction(label);
+    await waitFor(() => expect(button).toBeDisabled()); fireEvent.click(button);
+    expect(calls(endpoint)).toHaveLength(1);
     await act(async () => finish(await response({}, 503)));
     await screen.findByText(label === "Archive" ? "Could not archive the email. Try again." : "Could not move the email to trash. Try again.");
     expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue("Retained reply");
     overrides.delete(endpoint);
-    fireEvent.click(button);
+    await pressEmailAction(label);
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Reply" })).not.toBeInTheDocument());
     expect(window.location.search).not.toContain("id=");
   });
@@ -564,5 +583,45 @@ describe("Email workspace feedback and request ownership", () => {
     } finally {
       window.matchMedia = origMatchMedia;
     }
+  });
+});
+
+describe("Email actions that can drop mail ask first", () => {
+  const question = () => screen.findByRole("dialog", { name: "Confirmation" });
+  const noQuestion = () => waitFor(() => expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument());
+
+  it("moves an email to Trash only after Move to Trash; Cancel sends nothing", async () => {
+    mount(); await open(a);
+    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
+    const asked = await question();
+    expect(within(asked).getByText("Move this email to Trash? Gmail deletes Trash for good after 30 days.")).toBeInTheDocument();
+    fireEvent.click(within(asked).getByRole("button", { name: "Cancel" }));
+    await noQuestion();
+    expect(calls(`/message/${a.id}/trash`)).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
+    fireEvent.click(within(await question()).getByRole("button", { name: "Move to Trash" }));
+    await waitFor(() => expect(calls(`/message/${a.id}/trash`)).toHaveLength(1));
+  });
+
+  it("blocks a sender only after Block sender, and the question names the address", async () => {
+    mount(); await open(a);
+    fireEvent.click(screen.getByRole("button", { name: "Block sender" }));
+    const asked = await question();
+    expect(within(asked).getByText(`Block ${a.from_address}? Future emails from this sender go to Trash.`)).toBeInTheDocument();
+    expect(calls("/block")).toHaveLength(0);
+    fireEvent.click(within(asked).getByRole("button", { name: "Block sender" }));
+    await waitFor(() => expect(calls("/block")).toHaveLength(1));
+    expect(JSON.parse(calls("/block")[0][1].body)).toMatchObject({ email_address: a.from_address, domain: null });
+  });
+
+  it("leaving the Email tab dismisses an open question, and coming back does not restore it", async () => {
+    const view = mount(); await open(a);
+    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
+    await question();
+    view.rerender(emailRoute(false));
+    await noQuestion();
+    view.rerender(emailRoute(true));
+    expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
+    expect(calls(`/message/${a.id}/trash`)).toHaveLength(0);
   });
 });

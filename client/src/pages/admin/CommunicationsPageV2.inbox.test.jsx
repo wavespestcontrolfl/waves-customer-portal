@@ -33,6 +33,8 @@ const pileTab = (name) => screen.getByRole("tab", { name: PILES[name] });
 const pile = async (name) => { fireEvent.click(pileTab(name)); await tick(); };
 const searchBox = () => screen.getByRole("searchbox", { name: "Search texts by name, phone, or message" });
 const chatIsOpen = () => Boolean(screen.queryByRole("button", { name: "Back" }));
+// Text back keeps the chat open; Back returns to the list.
+const back = () => fireEvent.click(screen.getByRole("button", { name: "Back" }));
 const markAll = () => screen.queryByRole("button", { name: "Mark all read" });
 const setup = (route = "/") => render(<SmsTab active />, { wrapper: ({ children }) => <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter> });
 const setupWithOwner = (id, props = {}) => render(<MemoryRouter><Routes><Route element={<Outlet context={{ user: { id, role: "admin" } }} />}><Route path="*" element={<SmsTab active {...props} />} /></Route></Routes></MemoryRouter>);
@@ -80,6 +82,21 @@ it("shows a recoverable load error instead of an empty inbox", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Try again" })); await tick();
   expect(screen.getByText("Please check the gate")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it.each(["thread", "log"])("dismisses a callback if the text %s changes linked accounts", async (view) => {
+  messages[0].linkedCustomerId = "account-a";
+  setup(); await tick();
+  if (view === "log") await pile("log");
+  fireEvent.click(screen.getByText("Please check the gate")); await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Call back" })); await tick(0);
+  const approval = screen.getByRole("dialog", { name: "Confirmation" });
+  await tick(30000);
+  expect(approval).toBeVisible();
+  messages = messages.map((m) => ({ ...m, linkedCustomerId: "account-b" }));
+  await tick(30000);
+  expect(approval).not.toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/communications/call"))).toBe(false);
 });
 
 it("retains messages on a failed refresh and recovers with new messages", async () => {
@@ -132,6 +149,7 @@ it("keeps refreshed arrivals first in the log and uses the latest inbound for AI
   setup(); await tick();
   fireEvent.click(screen.getByText("Please check the gate"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  back();
   messages = [{ ...inbound("new", "The gate is now open"), createdAt: "2024-07-01T12:02:00Z" }, ...messages];
   await tick(30000);
   await pile("log");
@@ -438,11 +456,13 @@ it("restores each conversation's own text and attachments when switching custome
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [new File(["test"], "gate.png", { type: "image/png" })] } });
   await tick();
   expect(screen.getByRole("button", { name: "Remove gate.png" })).toBeInTheDocument();
+  back();
   fireEvent.click(screen.getByText("Please check the lawn"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   expect(field).toHaveValue("");
   expect(screen.queryByRole("button", { name: "Remove gate.png" })).not.toBeInTheDocument();
   fireEvent.change(field, { target: { value: "Lawn reply" } });
+  back();
   fireEvent.click(screen.getByText("Please check the gate"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   expect(field).toHaveValue("Gate reply");
@@ -451,9 +471,11 @@ it("restores each conversation's own text and attachments when switching custome
   fireEvent.click(screen.getByRole("button", { name: "Send", exact: true })); await tick();
   const request = fetch.mock.calls.find(([url]) => String(url).endsWith("/communications/sms"));
   expect(JSON.parse(request[1].body)).toMatchObject({ to: "+19415550100", body: "Gate reply", replyToMessageId: "a", mediaUrls: [attachment.url] });
+  back();
   fireEvent.click(screen.getByText("Please check the gate"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   expect(field).toHaveValue("");
+  back();
   fireEvent.click(screen.getByText("Please check the lawn"));
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
   expect(field).toHaveValue("Lawn reply");
@@ -1660,6 +1682,7 @@ it("keeps a reply in place across both read-only details and closes on a recipie
   expect(fetch.mock.calls.slice(start).every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
   expect(mockNavigate).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Text back" }));
+  back();
   await tick();
   let finish;
   read.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));

@@ -25,3 +25,11 @@
   .ui-switch:not(.tech-field, .tech-field *) > span {
   background-color: currentColor;
 }
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog)
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea).ui-control:disabled:not(.tech-field, .tech-field *) {
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-tertiary);
+  /* Disabled selects otherwise dim the already muted text a second time. */
+  opacity: 1;
+}

@@ -211,7 +211,8 @@ async function nativeSubscribe(req, res, next) {
         role: technician.role,
         platform: 'ios',
         device_token: token,
-        subscription_data: JSON.stringify({ token, topic: STAFF_APP_BUNDLE_ID, environment, reg, ...(sessionExp ? { session_exp: sessionExp } : {}) }),
+        subscription_data: JSON.stringify({ token, topic: STAFF_APP_BUNDLE_ID, environment, reg,
+          session_exp: sessionExp ?? undefined, session_jti: req.staffToken?.jti, session_sid: req.staffToken?.sid }),
         device_info: 'Waves Admin (iPhone)',
         active: true,
         staff_token_version: Number(technician.auth_token_version),
@@ -301,7 +302,9 @@ router.get('/subscription-status', async (req, res, next) => {
 // A technician receives (and so can mute) only the alert types the registry
 // marks techVisible; the Push Settings page lists nothing else for a technician
 // login (owner 2026-11-04). An admin sees every type, as before.
-const techMayMute = (key) => TRIGGER_REGISTRY?.[key]?.techVisible === true;
+// Personal delivery only. Never register these with the shared admin broadcast dispatcher.
+const WIN_PREFERENCE = { key: 'tech_wins', label: 'Sales, reviews and commissions · Keep Bell on for browser alerts', group: 'Scoreboard', priority: 'low' };
+const techMayMute = (key) => key === WIN_PREFERENCE.key || TRIGGER_REGISTRY?.[key]?.techVisible === true;
 
 function rowUpdatedAtMs(row) {
   if (!row?.updated_at) return 0;
@@ -348,6 +351,7 @@ router.get('/preferences', async (req, res, next) => {
       .filter((t) => !t.ownerOnly || ownerAccess);
     const triggers = req.techRole === 'admin' ? visibleTriggers : visibleTriggers.filter((t) => techMayMute(t.key));
 
+    if (req.techRole === 'technician') triggers.push(WIN_PREFERENCE);
     const rows = await readAdminPreferencesRows(adminUserId);
 
     const byKey = new Map(rows.map((r) => [r.trigger_key, r]));

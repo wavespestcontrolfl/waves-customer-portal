@@ -66,7 +66,6 @@ describe('VisitBriefPanel', () => {
   });
   it.each(['sms', 'call'])('keeps pending %s state through route failure and retry', async (action) => {
     vi.useFakeTimers();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     let finish;
     const request = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
     const { rerender } = render(<SelectedVisit request={request} />);
@@ -76,7 +75,8 @@ describe('VisitBriefPanel', () => {
       fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Pending fixture message' } });
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Send' })); });
     } else {
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /Call/ })); });
+      fireEvent.click(screen.getByRole('button', { name: /Call/ }));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Call now' })); });
     }
 
     rerender(<SelectedVisit request={request} error="Route connection unavailable" />);
@@ -245,12 +245,13 @@ describe('VisitBriefPanel', () => {
     it('Wrong code asks first, reports the entry through the visit and refreshes the route', async () => {
       const request = vi.fn().mockResolvedValue({ id: 'entry-1', status: 'needs_confirm' });
       const onGateChanged = vi.fn();
-      const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true);
       panel(gateStop(), { request, onGateChanged });
       fireEvent.click(screen.getByRole('button', { name: 'Wrong code' }));
+      expect(await screen.findByText(/Report "Gate: 4242 \(neighborhood\)" as not working/)).toBeInTheDocument();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
       expect(request).not.toHaveBeenCalled();
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Wrong code' })); });
-      expect(confirm).toHaveBeenCalledTimes(2);
+      fireEvent.click(screen.getByRole('button', { name: 'Wrong code' }));
+      await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Report wrong' })); });
       expect(request).toHaveBeenCalledWith(
         '/admin/neighborhood-access/visits/svc-1/entries/entry-1/wrong',
         { method: 'POST', body: '{"code":"4242"}' },
@@ -262,9 +263,9 @@ describe('VisitBriefPanel', () => {
     it('a code the office changed meanwhile is refused and the route refreshes', async () => {
       const request = vi.fn().mockRejectedValue(Object.assign(new Error('That code was changed. Check your route for the new one.'), { status: 409, code: 'entry_changed' }));
       const onGateChanged = vi.fn();
-      vi.spyOn(window, 'confirm').mockReturnValue(true);
       panel(gateStop(), { request, onGateChanged });
-      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Wrong code' })); });
+      fireEvent.click(screen.getByRole('button', { name: 'Wrong code' }));
+      await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'Report wrong' })); });
       expect(screen.getByRole('alert')).toHaveTextContent('That code was changed');
       expect(onGateChanged).toHaveBeenCalledTimes(1);
     });

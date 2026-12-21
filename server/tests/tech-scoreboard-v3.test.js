@@ -195,7 +195,8 @@ describe('Lean Scoreboard v3 parked-push guard & Thu/Fri recaps', () => {
       },
     });
     expect(notice.body).not.toMatch(/\$/);
-    expect(notice.body).toMatch(/88% of your weekly pace bar\. 10% current origination rate/);
+    expect(notice.body).toContain('88% of your weekly pace bar.');
+    expect(notice.body).not.toMatch(/rate|origination|10%/);
 
     delete process.env.GATE_TECH_REWARDS_SCOREBOARD;
     const darkConn = makePushConn();

@@ -205,13 +205,14 @@ const SETTINGS_FIELDS = {
   targetGrossMarginPct: 'target_gross_margin_pct',
   targetRpmh: 'target_rpmh',
 };
+const OVH_MAX = 99999999.99; // numeric(10, 2)
 const OVH_FIELDS = {
-  ovhOfficePayroll: 'ovh_office_payroll',
-  ovhRent: 'ovh_rent',
-  ovhInsurance: 'ovh_insurance',
-  ovhSoftware: 'ovh_software',
-  ovhVehicleFixed: 'ovh_vehicle_fixed',
-  ovhOtherGa: 'ovh_other_ga',
+  ovhOfficePayroll: { col: 'ovh_office_payroll', max: OVH_MAX },
+  ovhRent: { col: 'ovh_rent', max: OVH_MAX },
+  ovhInsurance: { col: 'ovh_insurance', max: OVH_MAX },
+  ovhSoftware: { col: 'ovh_software', max: OVH_MAX },
+  ovhVehicleFixed: { col: 'ovh_vehicle_fixed', max: OVH_MAX },
+  ovhOtherGa: { col: 'ovh_other_ga', max: OVH_MAX },
 };
 // Owner-time allowance inputs (services/monthly-financial-snapshot.js): the column and its largest value,
 // numeric(6,2) and numeric(8,2). The Settings form (SettingsPage.jsx OWNER_OFFICE_FIELDS_UI) mirrors these limits.
@@ -221,7 +222,7 @@ const OWNER_OFFICE_FIELDS = {
   ownerOfficeHourlyRate: { col: 'owner_office_hourly_rate', max: 999999.99 },
   ownerFieldHourlyRate: { col: 'owner_field_hourly_rate', max: 999999.99 },
 };
-const OWNER_OFFICE_NUMBER = /^\d+(\.\d{1,2})?$/;
+const STRICT_NONNEG_NUMBER = /^\d+(\.\d{1,2})?$/;
 
 // DATE cell → 'YYYY-MM-DD' via LOCAL getters (node-postgres parses DATE
 // columns to local-midnight Dates; toISOString/String() would drift or fail).
@@ -232,38 +233,28 @@ function effectiveDateStr(v) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-// Copies each sent field of `fields` onto `row`: a finite number ≥ 0, or null to clear it.
-// Returns { touched } (any field present) or { error }.
-function applyNullableNumbers(row, body, fields) {
+// Strict nullable decimal check shared by both operating overhead (numeric(10,2)) and
+// owner-time fields (numeric(6,2)/numeric(8,2)): null clears; otherwise the value must
+// be plain digits with at most two decimals, from 0 to the column's max. A numeric
+// prefix like "12oops", an exponent, a third decimal, or an out-of-range value is
+// refused with a 400 — never coerced and never left for Postgres to 500 on.
+function applyStrictNullableNumbers(row, body, fields) {
   let touched = false;
-  for (const [key, col] of Object.entries(fields)) {
+  for (const [key, { col, max }] of Object.entries(fields)) {
     if (body[key] === undefined) continue;
     touched = true;
-    const v = body[key] === null ? null : (typeof body[key] === 'number' ? body[key] : parseFloat(body[key]));
-    if (v !== null && (!Number.isFinite(v) || v < 0)) return { error: `${key} must be a number ≥ 0 (or null to clear)` };
-    row[col] = v;
-  }
-  return { touched };
-}
-
-// The owner-time fields, strictly: null clears; otherwise the value is read as written (a number or a string)
-// and must be plain digits with at most two decimals, from 0 to the column's largest value. A numeric prefix
-// like "12oops", an exponent, a third decimal or a value too big for the column is refused here (a 400), never
-// coerced and never left for the database to fail on (a 500).
-function applyOwnerOfficeTime(row, body) {
-  for (const [key, { col, max }] of Object.entries(OWNER_OFFICE_FIELDS)) {
-    if (body[key] === undefined) continue;
     if (body[key] === null) { row[col] = null; continue; }
     const text = ['number', 'string'].includes(typeof body[key]) ? String(body[key]).trim() : '';
-    if (!OWNER_OFFICE_NUMBER.test(text) || Number(text) > max) {
+    if (!STRICT_NONNEG_NUMBER.test(text) || Number(text) > max) {
       return { error: `${key} must be a number from 0 to ${max} with at most two decimals (or null to clear)` };
     }
     row[col] = Number(text);
   }
-  return {};
+  return { touched };
 }
 
 function buildSettingsRow(latest, body, todayStr, now = new Date()) {
+  const { countEnteredOverhead } = require('../services/ebitda-bridge');
   // Carry EVERY prior value forward (minus row identity/bookkeeping), then
   // overlay only the fields this request explicitly sent.
   const carried = { ...(latest || {}) };
@@ -277,11 +268,12 @@ function buildSettingsRow(latest, body, todayStr, now = new Date()) {
     if (!Number.isFinite(v) || v < 0) return { error: `${key} must be a number ≥ 0` };
     row[col] = v;
   }
-  // Both blocks take a number ≥ 0 or null (a deliberate clear); only the overhead block stamps overhead_entered_at.
-  const overhead = applyNullableNumbers(row, body, OVH_FIELDS);
+  // Both blocks take a strict non-negative decimal or null (a deliberate clear).
+  // Clearing all six overhead fields clears overhead_entered_at too.
+  const overhead = applyStrictNullableNumbers(row, body, OVH_FIELDS);
   if (overhead.error) return { error: overhead.error };
-  if (overhead.touched) row.overhead_entered_at = now;
-  const ownerTime = applyOwnerOfficeTime(row, body);
+  if (overhead.touched) row.overhead_entered_at = countEnteredOverhead(row) > 0 ? now : null;
+  const ownerTime = applyStrictNullableNumbers(row, body, OWNER_OFFICE_FIELDS);
   if (ownerTime.error) return { error: ownerTime.error };
 
   // Vehicle deduction method election (Schedule C line 9) — server-owned

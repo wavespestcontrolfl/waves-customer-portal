@@ -421,6 +421,13 @@ export function pickFirstAskOptOutReason(reasons, confirm) {
   return firstAskOptOutChoices(reasons).find(([message]) => confirm(message))?.[1] ?? null;
 }
 
+export async function pickFirstAskOptOutReasonAsync(reasons, confirmAsync) {
+  for (const [message, reason] of firstAskOptOutChoices(reasons)) {
+    if (await confirmAsync(message)) return reason;
+  }
+  return null;
+}
+
 // What the box does when toggled. A first ask turned off needs a confirmed reason; cancelling
 // keeps it on. `pickOptOutReason()` returns the reason or null. Returns the next
 // { requestReview, reviewOptOutReason }.

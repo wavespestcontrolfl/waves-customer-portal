@@ -1,7 +1,8 @@
+// admin-ui-standard: v1
 import { useCallback, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { ActionFeedback, Badge, Button, Card, CardBody, CardHeader, CardTitle, UiSurface } from "../ui";
-import { ChevronDown, ChevronRight, Phone, MessageSquare, RefreshCw, Calendar } from "lucide-react";
+import { ActionFeedback, Badge, Button, Card, CardBody, CardTitle, UiSurface, buttonStyles } from "../ui";
+import { ChevronDown } from "lucide-react";
 import { adminFetch } from "../../utils/admin-fetch";
 
 function candidateActionUrl(item, block) {
@@ -97,40 +98,24 @@ export default function FillOpenHoursPanel() {
 
   return (
     <UiSurface as={Card} className="mb-4" data-testid="fill-open-hours-panel">
-      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          type="button"
-          onClick={toggle}
-          aria-expanded={open}
-          className="flex items-center gap-2 text-left bg-transparent border-0 p-0 cursor-pointer min-h-[44px]"
-        >
-          {open ? <ChevronDown className="w-4 h-4 text-ink-secondary" /> : <ChevronRight className="w-4 h-4 text-ink-secondary" />}
+      <button
+        type="button"
+        onClick={toggle}
+        aria-expanded={open}
+        className="flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 border-0 bg-transparent px-4 py-3 text-left u-focus-ring"
+      >
+        <span className="flex flex-wrap items-center gap-2">
           <CardTitle>Fill Open Hours</CardTitle>
-          <span className="text-sm text-ink-secondary">
-            nearby quotes, leads &amp; visits to pull forward
-          </span>
-        </button>
-        <div className="flex items-center gap-2">
-          {board ? (
-            <Badge tone="neutral">{board.totalOpenHours}h open ({board.slots} slots)</Badge>
-          ) : null}
-          {open ? (
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={loading || refreshing}
-              onClick={() => void loadBoard("POST")}
-              className="text-sm min-h-[36px]"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 mr-1 ${refreshing ? "animate-spin" : ""}`} />
-              {refreshing ? "Refreshing…" : "Refresh"}
-            </Button>
-          ) : null}
-        </div>
-      </CardHeader>
+          {board && <Badge tone="neutral">{board.totalOpenHours}h open ({board.slots} slots)</Badge>}
+        </span>
+        <ChevronDown size={18} aria-hidden className={`shrink-0 text-ink-secondary ${open ? "rotate-180" : ""}`} />
+      </button>
 
       {open ? (
-        <CardBody>
+        <CardBody className="pt-0">
+          <Button className="mb-3 max-md:w-full" disabled={loading || refreshing} onClick={() => void loadBoard("POST")}>
+            {refreshing ? "Refreshing…" : "Refresh"}
+          </Button>
           {error ? (
             <ActionFeedback error onRetry={() => void loadBoard("GET")} className="mb-3">
               {error}
@@ -144,90 +129,63 @@ export default function FillOpenHoursPanel() {
           ))}
           {loading && !board ? <ActionFeedback>Checking open route hours and nearby matches…</ActionFeedback> : null}
           {board && blocks.length === 0 ? (
-            <p className="text-sm text-ink-secondary m-0">No open route blocks of 1+ hour in the next 7 days.</p>
+            <p className="m-0 text-14 text-ink-secondary">No open route blocks of 1+ hour in the next 7 days.</p>
           ) : null}
           {blocks.length > 0 ? (
             <div className="space-y-3">
-              <div className="flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="Open hours fill filters">
-                {filterOptions.map((opt) => {
-                  const active = filter === opt.key;
-                  return (
-                    <button
-                      key={opt.key}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setFilter(opt.key)}
-                      className={active
-                        ? "px-3 py-1.5 rounded-full text-sm font-semibold border border-ink-primary bg-ink-primary text-white cursor-pointer"
-                        : "px-3 py-1.5 rounded-full text-sm font-medium border border-line-subtle bg-surface-primary text-ink-primary hover:bg-surface-subtle cursor-pointer"}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+              <div className="u-scroll-strip flex gap-2" role="group" aria-label="Open hours fill filters">
+                {filterOptions.map((opt) => (
+                  <Button key={opt.key} aria-pressed={filter === opt.key} className="shrink-0" onClick={() => setFilter(opt.key)}>
+                    {opt.label}
+                  </Button>
+                ))}
               </div>
               {blocks.map((block) => {
                 const items = visibleBlockItems(block, filter);
                 return (
-                <div key={`${block.day}-${block.techId}-${block.startMin}`} className="border border-line-subtle rounded-lg p-3 bg-surface-subtle">
+                <div key={`${block.day}-${block.techId}-${block.startMin}`} className="text-14 md:rounded-[10px] md:border md:border-solid md:border-[var(--border-default)] md:bg-[var(--surface-page)] md:p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                    <div className="text-sm font-semibold text-ink-primary">
+                    <div className="font-semibold text-zinc-900">
                       {block.dayLabel} &middot; {block.techName} &middot; {block.startLabel}&ndash;{block.endLabel}
                     </div>
                     <Badge tone="neutral">{block.openSpan} open</Badge>
                   </div>
                   {items.length === 0 ? (
                     fillError || winbackFailed ? null : (
-                      <p className="text-sm text-ink-secondary m-0">No close fit matched this block yet.</p>
+                      <p className="m-0 text-ink-secondary">No close fit matched this block yet.</p>
                     )
                   ) : (
                     <div className="space-y-2">
                       {items.map((item) => {
                         const kindBadge = candidateKindBadge(item.kind);
                         return (
-                        <div key={`${item.kind}-${item.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-line-subtle bg-surface-primary px-3 py-2">
+                        <div key={`${item.kind}-${item.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-solid border-[var(--border-default)] bg-[var(--surface-primary)] px-3 py-2">
                           <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2 text-sm font-medium text-ink-primary">
+                            <div className="flex flex-wrap items-center gap-2 font-medium text-zinc-900">
                               <span>
                                 {item.name} &middot; {item.label}
                                 {item.priceLabel ? ` · ${item.priceLabel}` : item.priceDollars != null ? ` · $${item.priceDollars}` : ""}
                               </span>
                               {kindBadge ? <Badge tone="neutral">{kindBadge}</Badge> : null}
                             </div>
-                            <div className="text-sm text-ink-secondary">
+                            <div className="text-ink-secondary">
                               +{item.addedDriveMin} min drive &middot; {item.lengthMin} min stop
                               {item.from ? ` · currently ${item.from.dayLabel}${item.from.startLabel ? ` ${item.from.startLabel}` : ""}` : ""}
                               {item.inRain ? " · rain-safe" : ""}
                             </div>
                           </div>
-                          <div className="flex flex-wrap items-center gap-2">
+                          <div className="u-scroll-strip flex max-w-full gap-2">
                             {item.phone ? (
-                              <a
-                                href={`tel:${item.phone}`}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-zinc-300 bg-white text-sm font-medium text-ink-primary no-underline hover:bg-zinc-50"
-                              >
-                                <Phone className="w-3.5 h-3.5" />
+                              <a href={`tel:${item.phone}`} className={buttonStyles({ density: "comfortable", className: "shrink-0 no-underline" })}>
                                 Call
                               </a>
                             ) : null}
                             {item.phone ? (
-                              <button
-                                type="button"
-                                onClick={() => navigate(composerUrl(item))}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-zinc-300 bg-white text-sm font-medium text-ink-primary hover:bg-zinc-50 cursor-pointer"
-                              >
-                                <MessageSquare className="w-3.5 h-3.5" />
-                                Draft text
-                              </button>
+                              <Button className="shrink-0" onClick={() => navigate(composerUrl(item))}>Draft text</Button>
                             ) : null}
-                            <button
-                              type="button"
-                              onClick={() => navigate(candidateActionUrl(item, block))}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-zinc-300 bg-white text-sm font-medium text-ink-primary hover:bg-zinc-50 cursor-pointer"
-                            >
-                              <Calendar className="w-3.5 h-3.5" />
+                            <Button className="shrink-0" onClick={() => navigate(candidateActionUrl(item, block))}>
                               {candidateActionLabel(item.kind)}
-                            </button>
+                            </Button>
                           </div>
                         </div>
                         );

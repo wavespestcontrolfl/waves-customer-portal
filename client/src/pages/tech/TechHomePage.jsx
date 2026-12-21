@@ -283,10 +283,10 @@ function usesDispatchCompletion(service) {
 // `sheet` adds &completeSheet=1: Dispatch opens the visit as its Complete
 // button does, for the sheet only Dispatch has (the Waves Assessment).
 const TERMINAL_SERVICE_STATUSES = new Set(["completed", "cancelled", "skipped", "no_show"]);
-function openTypedCompletion(service, { sheet = false } = {}) {
+function openTypedCompletion(service, { sheet = false, onTerminal = null } = {}) {
   const status = String(service?.status || "");
   if (TERMINAL_SERVICE_STATUSES.has(status) && !service?.visitCloseoutPacket && !recordlessVisitNeedsCloseout(service)) {
-    alert(`This visit is already ${status} — nothing to complete.`);
+    onTerminal?.(`This visit is already ${status} — nothing to complete.`);
     return;
   }
   // On the visit's own day: Dispatch looks for the visit in the day it loads,
@@ -464,6 +464,7 @@ import {
   TERMINAL_STATUSES as TERMINAL_STATUSES_VISIT,
 } from './routeStops';
 import useWavesBridgeCall from './useWavesBridgeCall';
+import useLockedConfirm from '../../hooks/useLockedConfirm';
 import {
   ArrivalAlertSheets, buildArrivalAlertProps, buildCloseActiveDetailSheet, computeArrivalAlertView,
   isEnRouteShownInVisit, RainOutResultBanner, TodayEnRouteFeedbackToast, useTrackingFeedState, VisitArrivalBanner,
@@ -1052,6 +1053,8 @@ export default function TechHomePage({ section = 'today' }) {
   const [callBridgeBusy, setCallBridgeBusy] = useState(false);
   const { trackingFeed, setTrackingFeed, alertFeedPending, pinnedAlertService, handleActiveFlowChange, clearPinnedAlert } = useTrackingFeedState(alertVisitId, detailService, fetchSchedule);
   const callBridge = useWavesBridgeCall({ techLine, request: techRequest, onBusyChange: setCallBridgeBusy });
+  const [, confirmDialog, confirm] = useLockedConfirm();
+  const notifyTerminalVisit = useCallback((msg) => void confirm(msg, { title: 'Visit already closed', confirmLabel: 'OK', cancelLabel: null }), [confirm]);
   const todayET = etDateString();
   const routePending = Boolean(busyStopId || enRouteState.pendingId || onSiteState.pendingId || noticeReplySending);
   const { feedLive, alertTarget, readyAlertFor, activeSheetService, activeSheetStop, activeSheetAlertTarget } = computeArrivalAlertView({ alertVisitId, detailService, pinnedAlertService, stops, trackingFeed, alertFeedPending, todayET, loading, scheduleError, routeNotice, routePending });
@@ -1096,12 +1099,12 @@ export default function TechHomePage({ section = 'today' }) {
   // would mint a duplicate project for the same visit.
   // Mirrors ProjectDetail's dirty state so editor and browser navigation
   // cannot silently discard report edits.
-  const closeProjectEditor = useCallback(() => {
-    if (projectEditorDirty && !confirm('Discard unsaved report edits?')) return;
+  const closeProjectEditor = useCallback(async () => {
+    if (projectEditorDirty && !(await confirm('Discard unsaved report edits?', { title: 'Discard report edits?', confirmLabel: 'Discard', cancelLabel: 'Keep editing' }))) return;
     setProjectEditorDirty(false);
     setContinueProjectId(null);
     fetchSchedule();
-  }, [fetchSchedule, projectEditorDirty]);
+  }, [fetchSchedule, projectEditorDirty, confirm]);
   const [projectTypesRegistry, setProjectTypesRegistry] = useState(null);
   useEffect(() => {
     if (!continueProjectId || projectTypesRegistry) return;
@@ -1156,8 +1159,8 @@ export default function TechHomePage({ section = 'today' }) {
       lawn_reservice: setLawnReserviceFastService, tree_shrub: setTreeShrubFastService, lawn: openLawnSheet, pest: setFastCompleteService,
     }[kind];
     if (open) open(service);
-    else openTypedCompletion(service, { sheet: kind === 'assessment' });
-  }, [stationMapOff, stationSheetOn, openLawnSheet]);
+    else openTypedCompletion(service, { sheet: kind === 'assessment', onTerminal: notifyTerminalVisit });
+  }, [stationMapOff, stationSheetOn, openLawnSheet, notifyTerminalVisit]);
   // A visit that is neither typed nor pest control, routed as admin Dispatch
   // routes it (handleComplete): a visit that completes through a project opens
   // the project editor; any other takes Dispatch's own choice above. The
@@ -1190,9 +1193,9 @@ export default function TechHomePage({ section = 'today' }) {
   // deep link, which handles those first; any other takes Dispatch's own
   // choice (openDispatchChoice).
   const openTypedVisit = useCallback((service) => {
-    if (closesOutAsVisit(service) || isProjectBackedCompletion(service)) openTypedCompletion(service);
+    if (closesOutAsVisit(service) || isProjectBackedCompletion(service)) openTypedCompletion(service, { onTerminal: notifyTerminalVisit });
     else openDispatchChoice(service);
-  }, [openDispatchChoice]);
+  }, [openDispatchChoice, notifyTerminalVisit]);
   // A saved attempt on this device opens the sheet that made it, before any
   // normal eligibility decision: a successful /complete may already have made
   // the row terminal while its saved body still needs the same-key retry.
@@ -1512,7 +1515,7 @@ export default function TechHomePage({ section = 'today' }) {
             // A lane visit's too: its own completion form (the lane's places,
             // findings and actions), never the project editor, whose bed bug
             // form is retired (codex local r1 on #5629).
-            openTypedCompletion(raw);
+            openTypedCompletion(raw, { onTerminal: notifyTerminalVisit });
           }}
           // Details opens the appointment details sheet over this visit; the fast
           // sheet stays mounted (suspended) so its entries survive (owner 2026-10-09).
@@ -1559,7 +1562,7 @@ export default function TechHomePage({ section = 'today' }) {
           onFullForm={() => {
             const raw = treeShrubFastService;
             setTreeShrubFastService(null);
-            openTypedCompletion(raw);
+            openTypedCompletion(raw, { onTerminal: notifyTerminalVisit });
           }}
           // Details opens the appointment details sheet over this visit; the fast
           // sheet stays mounted (suspended) so its entries survive (owner 2026-10-09).
@@ -1604,7 +1607,7 @@ export default function TechHomePage({ section = 'today' }) {
           onFullForm={() => {
             const raw = lawnReserviceFastService;
             setLawnReserviceFastService(null);
-            openTypedCompletion(raw);
+            openTypedCompletion(raw, { onTerminal: notifyTerminalVisit });
           }}
           // Details opens the appointment details sheet over this visit; the fast
           // sheet stays mounted (suspended) so its entries survive (owner 2026-10-09).
@@ -1633,7 +1636,7 @@ export default function TechHomePage({ section = 'today' }) {
           onFullForm={() => {
             const raw = lawnFastService;
             setLawnFast(null);
-            openTypedCompletion(raw);
+            openTypedCompletion(raw, { onTerminal: notifyTerminalVisit });
           }}
           // Details opens the appointment details sheet over this visit; the fast
           // sheet stays mounted (suspended) so its entries survive (owner 2026-10-09).
@@ -1774,12 +1777,8 @@ export default function TechHomePage({ section = 'today' }) {
       )}
 
       <RainOutResultBanner message={rainOutResult} />
-      <TodayEnRouteFeedbackToast
-        enRouteState={enRouteState} stacked={Boolean(rainOutResult)}
-        customerName={customerNameOf(schedule.find((r) => String(r.id) === String(enRouteState.serviceId)))}
-        hidden={isEnRouteShownInVisit({ selectedVisit, section, loading, scheduleError, selectedTargetService, enRouteState, visitActionService })}
-        onDismiss={() => setEnRouteState({ pendingId: null, message: '', isError: false })}
-      />
+      <TodayEnRouteFeedbackToast enRouteState={enRouteState} stacked={Boolean(rainOutResult)} customerName={customerNameOf(schedule.find((r) => String(r.id) === String(enRouteState.serviceId)))} hidden={isEnRouteShownInVisit({ selectedVisit, section, loading, scheduleError, selectedTargetService, enRouteState, visitActionService })} onDismiss={() => setEnRouteState({ pendingId: null, message: '', isError: false })} />
+      {callBridge.confirmDialog}{confirmDialog}
     </div>
   );
 }

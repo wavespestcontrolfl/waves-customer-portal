@@ -786,7 +786,7 @@ function OpenOffer({ token, data, outdated, onApplied, onRefused, onReload, onRe
         </p>
         <OfferDocuments data={data} />
         <p style={{ ...BODY_STYLE, borderTop: '1px solid var(--border, #E2E8F0)', paddingTop: 12 }}>
-          Please don&rsquo;t give notice at your current job until you have signed this offer.
+          Please don&rsquo;t give notice at your current job until you have signed this offer with a start date and received written clearance from the owner.
         </p>
         <TextConsent token={token} initial={data.textConsent} version={data.version} snapshot={data} onPending={setConsentPending} onStale={onRecheck} onUnknown={markUnknown} onSnapshot={onApplied} onRefused={onRefused} onInvalid={onInvalid} onRead={onRead} locked={blocked} />
         <SignBlock

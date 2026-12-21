@@ -273,7 +273,7 @@ router.post('/gates/:name/preview', adminAuthenticate, requireAdmin, gateFlipEna
       return res.status(400).json({ error: "value must be 'true' or 'false'.", code: 'invalid_value' });
     }
     const { executeOpsTool } = require('../services/intelligence-bar/ops-tools');
-    const result = await executeOpsTool('set_railway_gate', { gate_name: gate.name, value });
+    const result = await executeOpsTool('set_railway_gate', { gate_name: gate.name, value }, { allowBlackoutPreview: true });
     if (result?.configured === false) return res.status(503).json({ error: result.message, code: 'railway_not_configured' });
     if (result?.already_set) return res.json({ alreadySet: true, message: result.message });
     if (!result?.preview) return res.status(400).json({ error: result?.error || 'The change could not be prepared.', code: result?.code || null });
@@ -315,7 +315,7 @@ const GATE_FLIP_STATUS = { written: 200, outcome_unknown: 202, target_changed: 4
 
 function checkGateFlipBlackout(req, res) {
   const blackoutWindow = activeRestartBlackoutWindow();
-  if (!blackoutWindow) return { blocked: false, blackoutOverride: null };
+  if (!blackoutWindow) return { blocked: false, blackoutOverride: null, overrideReason: null };
   const overrideBlackout = req.body?.overrideBlackout === true;
   const overrideReason = typeof req.body?.overrideReason === 'string'
     ? req.body.overrideReason.trim().slice(0, 500)
@@ -326,12 +326,17 @@ function checkGateFlipBlackout(req, res) {
       code: 'blackout_window',
       blackoutWindow,
     });
-    return { blocked: true, blackoutOverride: null };
+    return { blocked: true, blackoutOverride: null, overrideReason: null };
   }
   return {
     blocked: false,
     blackoutOverride: { window: blackoutWindow.key, label: blackoutWindow.label, reason: overrideReason },
+    overrideReason,
   };
+}
+
+function settingsGateCardPins(row) {
+  return row && row.tool_name === 'set_railway_gate' && row.context === 'settings_gate_flip' ? row.params : {};
 }
 
 router.post('/gates/:name/commit', adminAuthenticate, requireAdmin, gateFlipEnabled, requireFullAccess, async (req, res, next) => {
@@ -347,20 +352,20 @@ router.post('/gates/:name/commit', adminAuthenticate, requireAdmin, gateFlipEnab
     // claim below returns this same card with its params hash re-checked, so
     // the gate name checked here is the one written.
     const row = id ? await PendingActions.getPendingRow(id, actor).catch(() => null) : null;
-    const pins = row?.tool_name === 'set_railway_gate' ? row.params : {};
+    const pins = settingsGateCardPins(row);
     if (pins._verified_railway_gate_name !== req.params.name) {
       return res.status(409).json({ error: 'This change card is no longer valid. Open the switch again for a fresh one.', code: 'stale_card' });
     }
     if (pins._verified_railway_gate_value === 'true' && req.body?.confirmName !== req.params.name) {
       return res.status(400).json({ error: 'Type the gate name exactly to turn it on.', code: 'confirm_name_mismatch' });
     }
-    const claim = await PendingActions.claimForConfirm(id, actor);
+    const claim = await PendingActions.claimForConfirm(id, actor, { requiredContext: 'settings_gate_flip' });
     if (claim.error) {
       return res.status(409).json({ error: 'This change card was already used or has expired. Open the switch again for a fresh one.', code: claim.error });
     }
     const { executeOpsTool, recordGateFlipAudit } = require('../services/intelligence-bar/ops-tools');
     const verified = Object.fromEntries(Object.entries(claim.action.params).filter(([k]) => k.startsWith('_verified_')));
-    const result = await executeOpsTool('set_railway_gate', { confirmed: true, ...verified });
+    const result = await executeOpsTool('set_railway_gate', { confirmed: true, ...verified }, { blackoutOverrideReason: blackoutCheck.overrideReason });
     await PendingActions.recordResult(id, result);
     const outcome = await recordGateFlipAudit({
       via: 'settings_page',

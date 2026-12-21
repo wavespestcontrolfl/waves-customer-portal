@@ -60,7 +60,7 @@ const LOOKBACK_DAYS = 60;
 const AUDIT_ACTION = 'payroll.tech_rewards_lines_synced';
 const CHOICE_AUDIT_ACTION = 'payroll.season_prize_choice_changed';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PRIZE_CHOICES = Object.freeze(['cash', 'paid_days_off']);
+const PRIZE_CHOICES = Object.freeze(['cash']);
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -273,18 +273,14 @@ async function checkWaitOf(trx, run, technicianId, line) {
   return problem ? { reason: 'no_paycheck', week: null } : null;
 }
 
-// ---- Busy-season top prize payout choice ('cash' vs 'paid_days_off')
+// ---- Busy-season top prize payout choice (cash only; paid_days_off retired owner 2026-12-20)
 
-async function getSeasonPrizeChoice(conn, technicianId, year) {
-  const row = await conn('tech_rewards_season_prize_choices')
-    .where({ technician_id: technicianId, season_year: year })
-    .first('choice');
-  return row ? row.choice : 'cash';
+async function getSeasonPrizeChoice() {
+  return 'cash';
 }
 
 /**
- * Record whether a technician takes the September busy-season top prize as $500 flat cash
- * or 2 paid days off. Refuses switching away from cash if a finalized check already paid the $500 line.
+ * Record a technician's September busy-season top prize payout choice (cash only; paid_days_off retired).
  */
 async function setSeasonPrizeChoice(technicianId, year, choice, actor = null, conn = db) {
   if (typeof technicianId !== 'string' || !UUID_RE.test(technicianId)) {
@@ -296,29 +292,17 @@ async function setSeasonPrizeChoice(technicianId, year, choice, actor = null, co
     throw new PayrollError(400, `Season year must be an integer from ${FIRST_SEASON_YEAR} to 2100.`);
   }
   if (!PRIZE_CHOICES.includes(choice)) {
-    throw new PayrollError(400, 'Pick cash or paid_days_off.');
+    throw new PayrollError(400, 'Only cash is supported for the busy-season top prize.');
   }
   const actorId = (actor && typeof actor === 'object' ? actor.id : actor) || null;
   return conn.transaction(async (trx) => {
     await lockPayrollMutations(trx);
     const tech = await trx('technicians').where({ id: techId }).first('id');
     if (!tech) throw new PayrollError(404, 'Technician not found.');
-    const sourceId = sourceIdOf(TOP_PRIZE, techId, String(yr));
-    const paid = await trx('payroll_pay_lines')
-      .where({ technician_id: techId, kind: TOP_PRIZE, source_type: SOURCE_TYPE, source_id: sourceId, status: 'paid' })
-      .first('id');
-    if (paid && choice !== 'cash') {
-      throw new PayrollError(409, `The busy-season top prize for ${yr} is already paid. Void that pay run first.`);
-    }
     await trx('tech_rewards_season_prize_choices')
       .insert({ technician_id: techId, season_year: yr, choice, updated_by: actorId })
       .onConflict(['technician_id', 'season_year'])
       .merge({ choice, updated_by: actorId, updated_at: trx.fn.now() });
-    if (choice === 'paid_days_off') {
-      await trx('payroll_pay_lines')
-        .where({ technician_id: techId, kind: TOP_PRIZE, source_type: SOURCE_TYPE, source_id: sourceId, status: 'open' })
-        .del();
-    }
     await recordAuditEvent({
       trx, critical: true, actor_type: 'admin', actor_id: actorId,
       action: CHOICE_AUDIT_ACTION, resource_type: 'technicians', resource_id: techId,
@@ -337,12 +321,13 @@ function monthWithinTenure(yearMonth, hireDate) {
 }
 
 async function readPriorGoldStreak(conn, technicianId, yearMonth, hireDate) {
+  const year = yearMonth.slice(0, 4);
   const prev1 = v2Calc.previousYearMonth(yearMonth);
-  if (!monthWithinTenure(prev1, hireDate)) return 0;
+  if (prev1.slice(0, 4) !== year || !monthWithinTenure(prev1, hireDate)) return 0;
   const p1 = await scorecardV2Monthly().readMonthlyScorecard(technicianId, prev1, {}, conn);
   if (!p1.complete || p1.tier !== 'gold') return 0;
   const prev2 = v2Calc.previousYearMonth(prev1);
-  if (!monthWithinTenure(prev2, hireDate)) return 1;
+  if (prev2.slice(0, 4) !== year || !monthWithinTenure(prev2, hireDate)) return 1;
   const p2 = await scorecardV2Monthly().readMonthlyScorecard(technicianId, prev2, {}, conn);
   return p2.complete && p2.tier === 'gold' ? 2 : 1;
 }
@@ -428,19 +413,12 @@ async function readSeasonScores(conn, payDate) {
           figures.set(sourceId, await readMonthlySnapshotOrNull(snapshot, tech.id, ym, tech.hire_date));
         }
       }
-      const paidOffChoices = topPrizeDue.length
-        ? new Set((await snapshot('tech_rewards_season_prize_choices')
-          .where({ choice: 'paid_days_off' })
-          .whereIn('season_year', topPrizeDue.map((d) => Number(d.key)))
-          .select('technician_id', 'season_year'))
-          .map((row) => `${row.technician_id}:${row.season_year}`))
-        : new Set();
       for (const { key: yearStr } of topPrizeDue) {
         const year = Number(yearStr);
         const seasonEnd = v2Calc.seasonWindowV2(year).end;
         for (const tech of techs) {
           const sourceId = sourceIdOf(TOP_PRIZE, tech.id, yearStr);
-          if (settled.has(sourceId) || paidOffChoices.has(`${tech.id}:${year}`) || (tech.hire_date && tech.hire_date > seasonEnd)) continue;
+          if (settled.has(sourceId) || (tech.hire_date && tech.hire_date > seasonEnd)) continue;
           figures.set(sourceId, await readTopPrizeSnapshotOrNull(snapshot, tech.id, year, tech.hire_date));
         }
       }
@@ -495,7 +473,6 @@ async function priceSeasonTopPrize(trx, cand, tech, run, { seasonScores, conflic
   const year = Number(cand.key);
   const season = v2Calc.seasonWindowV2(year);
   if (tech.hire_date && tech.hire_date > season.end) return { skip: 'hired_after_season' };
-  if ((await getSeasonPrizeChoice(trx, tech.id, year)) === 'paid_days_off') return { skip: 'chose_paid_days_off' };
   const sourceId = sourceIdOf(TOP_PRIZE, tech.id, cand.key);
   const scored = await verifySnapshotUnderLock(
     sourceId, seasonScores, () => readTopPrizeSnapshotOrNull(trx, tech.id, year, tech.hire_date),
@@ -806,20 +783,10 @@ async function waitNotes(conn, runId) {
   const techs = new Map((await recipients(conn).whereIn('technicians.id', waits.map((w) => w.technician_id))
     .select([...techColumns(conn), 'technicians.name']))
     .map((tech) => [tech.id, readTech(tech)]));
-  const topPrizeYears = [...new Set(waits.filter((w) => w.kind === TOP_PRIZE).map((w) => Number(keyOf(w)?.key)).filter(Boolean))];
-  const paidOffChoices = topPrizeYears.length
-    ? new Set((await conn('tech_rewards_season_prize_choices')
-      .where({ choice: 'paid_days_off' })
-      .whereIn('season_year', topPrizeYears)
-      .whereIn('technician_id', waits.map((w) => w.technician_id))
-      .select('technician_id', 'season_year'))
-      .map((r) => `${r.technician_id}:${r.season_year}`))
-    : new Set();
   const notes = [];
   for (const w of waits) {
     const tech = techs.get(w.technician_id);
     if (!tech || paid.has(w.source_id)) continue;
-    if (w.kind === TOP_PRIZE && paidOffChoices.has(`${w.technician_id}:${keyOf(w)?.key}`)) continue;
     const line = describeWaitLine(w, tech, row);
     if (line) {
       const state = row.status === 'draft' ? `waits: ${WAIT_WORDS[w.reason](w)}` : 'was not on this pay run';

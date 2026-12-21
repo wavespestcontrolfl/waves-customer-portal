@@ -255,6 +255,18 @@ describe("Pest Pressure score actions and refreshes", () => {
     expect(disabledAlert.textContent).not.toContain("overrides_disabled");
   });
 
+  it("refuses a blank override score on the client without calling PUT", async () => {
+    mount();
+    const overrideButtons = await screen.findAllByRole("button", { name: "Override" });
+    fireEvent.click(overrideButtons[0]);
+    const scoreInput = await screen.findByLabelText("New displayed score (0–5)");
+    fireEvent.change(scoreInput, { target: { value: "" } });
+    fireEvent.change(screen.getByPlaceholderText(/Why are you overriding this score/), { target: { value: "Blank check" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save override" }));
+    expect(await screen.findByText("Score must be a number between 0 and 5.")).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url, opts]) => String(url).includes("/override") && opts?.method === "PUT")).toHaveLength(0);
+  });
+
   it("clears token and redirects with ?next= on 401", async () => {
     const removeItem = vi.fn();
     vi.stubGlobal("localStorage", { getItem: () => "expired-pp", removeItem, length: 0, key: () => null });

@@ -185,6 +185,10 @@ The page registers the token under its own sign-in at
 the row names this app's bundle and APNs environment (the signing profile's
 `aps-environment`: development-signed installs, Debug or Release, use the
 sandbox), and `server/services/apns.js` sends to the matching topic and host.
+When the same staff session renews silently, the page asks the app for its
+token again. The reply refreshes the existing sign-up with the new session
+expiry. During a customer hand-off the app waits until hand-back. To refresh
+an older registration, reopen the staff page in Waves Admin with a connection.
 The page sets the icon badge with `{ type: 'badge', count }`. A tap on an
 alert opens its portal page: the app sends a cancelable `wavesadmin:openlink`
 event (`{ url }`) to the main view, and a signed-in staff page takes it and

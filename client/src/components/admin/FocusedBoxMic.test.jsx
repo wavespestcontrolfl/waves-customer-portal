@@ -169,13 +169,13 @@ describe("FocusedBoxMic", () => {
     expect(document.activeElement).toBe(box);
 
     await act(async () => { fireEvent.click(mic); });
-    const stop = await screen.findByRole("button", { name: "Stop dictation" });
+    const stop = await screen.findByRole("button", { name: "Finish dictation" });
     expect(screen.getByText("Send")).toBeDisabled();
     // Focus moves away mid-recording: the mic stays pinned for the stop tap.
     await act(async () => { box.blur(); });
-    expect(screen.getByRole("button", { name: "Stop dictation" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Finish dictation" })).toBeInTheDocument();
     await act(async () => { fireEvent.click(stop); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Transcribing" })).toBeDisabled());
+    await waitFor(() => expect(screen.getByTestId("dictation-uploading-status")).toHaveTextContent("Writing your words…"));
     expect(clipRequests[0]).toContain(`customer_id=${CUSTOMER}`);
     expect(clipRequests[0]).toContain(`service_id=${VISIT}`);
 
@@ -183,7 +183,8 @@ describe("FocusedBoxMic", () => {
     await waitFor(() => expect(box).toHaveValue("Hello world"));
     expect(onChange).toHaveBeenCalledWith("Hello world");
     await waitFor(() => expect(screen.getByText("Send")).toBeEnabled());
-    expect(screen.queryByRole("button", { name: /Stop dictation|Transcribing/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Finish dictation/ })).toBeNull();
+    expect(screen.queryByTestId("dictation-uploading-status")).toBeNull();
   });
 
   it("drops the words and says so when the box left the page", async () => {
@@ -195,9 +196,9 @@ describe("FocusedBoxMic", () => {
     await mount(<Host />);
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    const stop = await screen.findByRole("button", { name: "Stop dictation" });
+    const stop = await screen.findByRole("button", { name: "Finish dictation" });
     await act(async () => { fireEvent.click(stop); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Transcribing" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByTestId("dictation-uploading-status")).toHaveTextContent("Writing your words…"));
     await act(async () => { fireEvent.click(screen.getByText("Close")); });
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "lost words" }) }); });
     expect(await screen.findByRole("status")).toHaveTextContent(/closed before the words came back/);
@@ -214,7 +215,7 @@ describe("FocusedBoxMic", () => {
     await mount(<textarea aria-label="notes" defaultValue="" />);
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    const stop = await screen.findByRole("button", { name: "Stop dictation" });
+    const stop = await screen.findByRole("button", { name: "Finish dictation" });
     await act(async () => { fireEvent.click(stop); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     await act(async () => { rejectClip(new TypeError("Load failed")); });
@@ -239,7 +240,7 @@ describe("FocusedBoxMic", () => {
     const box = screen.getByLabelText("notes");
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     fireEvent.change(box, { target: { value: "Start plus newer edit" } });
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "um dictated tail" }) }); });
@@ -264,7 +265,7 @@ describe("FocusedBoxMic", () => {
     await mount(<textarea aria-label="quick sms" data-dictation-channel="sms" data-dictation-customer-id="11111111-1111-4111-8111-111111111111" data-dictation-phone="+19415550123" defaultValue="" />);
     await focusBox("quick sms");
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     expect(clipRequests[0]).toContain("customer_id=11111111-1111-4111-8111-111111111111");
     expect(clipRequests[0]).toContain("channel=sms");
@@ -290,7 +291,7 @@ describe("FocusedBoxMic", () => {
     );
     await focusBox("field one");
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     await act(async () => { rejectClip(new TypeError("Load failed")); });
     expect(await screen.findByTestId("focused-mic-retry-bar")).toBeInTheDocument();
@@ -298,7 +299,7 @@ describe("FocusedBoxMic", () => {
     // Switching to field two and starting a new recording targets field two (not field one).
     await focusBox("field two");
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(2));
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "um clean field two" }) }); });
     await waitFor(() => expect(screen.getByLabelText("field two")).toHaveValue("um clean field two"));
@@ -316,7 +317,7 @@ describe("FocusedBoxMic", () => {
     await mount(<input aria-label="sms search" placeholder="Search all SMS by name, phone, or message text…" defaultValue="" />);
     await focusBox("sms search");
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(clipRequests).toHaveLength(1));
     expect(clipRequests[0]).toContain("channel=search");
   });
@@ -329,20 +330,20 @@ describe("FocusedBoxMic", () => {
     expect(await screen.findByTestId("dictation-recording-status")).toHaveTextContent("0:00");
     const meter = screen.getByTestId("dictation-mic-level");
     expect(meter).toBeInTheDocument();
-    expect(meter.innerHTML).toContain("bg-current");
+    expect(meter.querySelectorAll(".ui-talk-bar__bar").length).toBeGreaterThan(10);
     expect(meter.innerHTML).not.toContain("bg-zinc-900");
     expect(meter.innerHTML).not.toContain("bg-red-500");
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
     expect(clipRequests).toHaveLength(0);
     expect(screen.getByLabelText("notes")).toHaveValue("Keep me");
-    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish dictation" })).toBeNull();
 
     // Option+Shift+D toggles recording on; Escape cancels without uploading.
     await act(async () => { fireEvent.keyDown(document, { altKey: true, shiftKey: true, code: "KeyD", key: "Î" }); });
-    expect(await screen.findByRole("button", { name: "Stop dictation" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Finish dictation" })).toBeInTheDocument();
     await act(async () => { fireEvent.keyDown(window, { key: "Escape" }); });
     expect(clipRequests).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish dictation" })).toBeNull();
   });
 
   it("Escape cancels an active recording inside a real Dialog without closing the dialog", async () => {
@@ -355,11 +356,11 @@ describe("FocusedBoxMic", () => {
     );
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    expect(await screen.findByRole("button", { name: "Stop dictation" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Finish dictation" })).toBeInTheDocument();
     await act(async () => { fireEvent.keyDown(screen.getByLabelText("notes"), { key: "Escape" }); });
     expect(onClose).not.toHaveBeenCalled();
     expect(clipRequests).toHaveLength(0);
-    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish dictation" })).toBeNull();
   });
 
   it("holds a Send button in the box's own dialog until the words land, but not Cancel", async () => {
@@ -377,8 +378,8 @@ describe("FocusedBoxMic", () => {
     await focusBox();
     screen.getByLabelText("notes").setSelectionRange(5, 5);
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Transcribing" })).toBeInTheDocument());
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await waitFor(() => expect(screen.getByTestId("dictation-uploading-status")).toHaveTextContent("Writing your words…"));
 
     await act(async () => { fireEvent.click(screen.getByText("Send follow-up")); });
     await act(async () => { fireEvent.click(screen.getByText("Save and close")); });
@@ -386,9 +387,8 @@ describe("FocusedBoxMic", () => {
     await act(async () => { fireEvent.keyDown(screen.getByLabelText("notes"), { key: "Enter", metaKey: true }); });
     expect(send).not.toHaveBeenCalled();
     expect(await screen.findByRole("status")).toHaveTextContent(/wait for the words/);
-    // Enter on a focused Cancel or on the mic is a click for the browser; the key guard leaves it alone.
+    // Enter on a focused Cancel button is a click for the browser; the key guard leaves it alone.
     expect(fireEvent.keyDown(screen.getByText("Cancel"), { key: "Enter" })).toBe(true);
-    expect(fireEvent.keyDown(screen.getByRole("button", { name: "Transcribing" }), { key: "Enter" })).toBe(true);
     await act(async () => { fireEvent.click(screen.getByText("Cancel")); });
     expect(cancel).toHaveBeenCalledTimes(1);
 
@@ -435,8 +435,8 @@ describe("FocusedBoxMic", () => {
     await focusBox();
     screen.getByLabelText("notes").setSelectionRange(5, 5);
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Stop dictation" })); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Transcribing" })).toBeInTheDocument());
+    await act(async () => { fireEvent.click(await screen.findByRole("button", { name: "Finish dictation" })); });
+    await waitFor(() => expect(screen.getByTestId("dictation-uploading-status")).toHaveTextContent("Writing your words…"));
     await act(async () => { fireEvent.click(screen.getByText("Save")); });
     expect(save).not.toHaveBeenCalled();
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "world" }) }); });
@@ -476,10 +476,11 @@ describe("FocusedBoxMic", () => {
     await mount(<Host />);
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await screen.findByRole("button", { name: "Stop dictation" });
+    await screen.findByRole("button", { name: "Finish dictation" });
     await act(async () => { closeBox(); });
     expect(await screen.findByRole("status")).toHaveTextContent(/closed before the words came back/);
-    expect(screen.queryByRole("button", { name: /Stop dictation|Transcribing/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Finish dictation/ })).toBeNull();
+    expect(screen.queryByTestId("dictation-uploading-status")).toBeNull();
     expect(clipRequests).toHaveLength(0);
     // The hold is gone: Send in the same dialog works at once.
     await act(async () => { fireEvent.click(screen.getByText("Send message")); });
@@ -491,7 +492,7 @@ describe("FocusedBoxMic", () => {
     await mount(<textarea aria-label="notes" />);
     await focusBox();
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    await screen.findByRole("button", { name: "Stop dictation" });
+    await screen.findByRole("button", { name: "Finish dictation" });
     expect(screen.queryByTestId("dictation-live-words")).toBeNull();
     live.text = "gate is on the left";
     await act(async () => { screen.getByLabelText("notes").dispatchEvent(new Event("input", { bubbles: true })); });
@@ -565,7 +566,7 @@ describe("FocusedBoxMic", () => {
     await focusBox();
     box.setSelectionRange(5, 5);
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    const stop = await screen.findByRole("button", { name: "Stop dictation" });
+    const stop = await screen.findByRole("button", { name: "Finish dictation" });
     await act(async () => { fireEvent.click(stop); });
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "world" }) }); });
     await waitFor(() => expect(box).toHaveValue("Hello world"));
@@ -588,7 +589,7 @@ describe("FocusedBoxMic", () => {
     await focusBox();
     box.setSelectionRange(5, 5);
     await act(async () => { fireEvent.click(await screen.findByRole("button", { name: MIC })); });
-    const stop = await screen.findByRole("button", { name: "Stop dictation" });
+    const stop = await screen.findByRole("button", { name: "Finish dictation" });
     await act(async () => { fireEvent.click(stop); });
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "world" }) }); });
     await waitFor(() => expect(box).toHaveValue("Hello world"));

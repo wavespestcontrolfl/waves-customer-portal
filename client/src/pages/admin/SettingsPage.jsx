@@ -15,11 +15,15 @@ import {
   X,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import IntegrationHealthSection from "../../components/admin/IntegrationHealthSection";
+import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
+import IntegrationsHubTab from "../../components/admin/integrations/IntegrationsHubTab";
+import {
+  INTEGRATION_CATEGORIES,
+  normalizeCategoryKey,
+} from "../../components/admin/integrations/integrationsHubCatalog";
 import PortalUsageTab from "../../components/admin/PortalUsageTab";
 import ReferralPartnersCard from "../../components/admin/ReferralPartnersCard";
 import CostCardsSection from "./CostCardsSection";
-import TokensTab from "./knowledge-base/TokensTab";
 import { trackAdminPageView } from "../../lib/adminUsage";
 import { handleAdminUnauthorized } from "../../lib/adminAuth";
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
@@ -121,21 +125,6 @@ function AccountProfileCard({ user }) {
   );
 }
 
-function stripUrlSearchParams(keys) {
-  if (typeof window === "undefined" || !window.history?.replaceState) return;
-  const url = new URL(window.location.href);
-  let changed = false;
-  for (const key of keys) {
-    if (url.searchParams.has(key)) {
-      url.searchParams.delete(key);
-      changed = true;
-    }
-  }
-  if (!changed) return;
-  const next = `${url.pathname}${url.search}${url.hash}`;
-  window.history.replaceState(window.history.state, "", next);
-}
-
 function Toggle({ checked, onChange, label, description }) {
   return (
     <div className="flex min-h-14 items-center justify-between gap-4 border-b border-hairline border-zinc-200 py-3 last:border-b-0">
@@ -215,7 +204,6 @@ function trackSettingsTab(leafKey) {
 
 const SETTINGS_PANELS = {
   "link-library": LinkLibraryTab,
-  "integrations": IntegrationsTab,
   "gates": FeatureGatesTab,
   "service-reports": ServiceCoverageSettingsTab,
   "blackout-days": BlackoutDaysTab,
@@ -224,8 +212,45 @@ const SETTINGS_PANELS = {
   "operating-costs": OperatingCostsSettingsTab,
 };
 
+function getSecondaryHeaderProps({ shownTab, activeGroup, searchParams, setSearchParams, selectTab }) {
+  if (shownTab === "integrations") {
+    const category = normalizeCategoryKey(searchParams.get("category"));
+    const onCategoryChange = (nextKey) => {
+      const next = new URLSearchParams(searchParams);
+      next.set("tab", "integrations");
+      if (nextKey === "all") next.delete("category");
+      else next.set("category", nextKey);
+      setSearchParams(next);
+    };
+    return {
+      category,
+      onCategoryChange,
+      headerProps: {
+        secondarySections: INTEGRATION_CATEGORIES,
+        secondaryActiveKey: category,
+        onSecondaryChange: onCategoryChange,
+        secondaryAriaLabel: "Integration category",
+      },
+    };
+  }
+  const secondarySections = activeGroup.tabs.length > 1
+    ? activeGroup.tabs.map((leafKey) => ({ key: leafKey, label: SETTINGS_LEAF_META[leafKey]?.label || leafKey }))
+    : [];
+  return {
+    category: "all",
+    onCategoryChange: null,
+    headerProps: {
+      secondarySections,
+      secondaryActiveKey: shownTab,
+      onSecondaryChange: selectTab,
+      secondaryAriaLabel: "Settings page",
+    },
+  };
+}
+
 export default function SettingsPage() {
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
   const [health, setHealth] = useState(null);
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -343,10 +368,12 @@ export default function SettingsPage() {
   const shownTab = !isAdminRole && OWNER_ONLY_SETTINGS_LEAVES.includes(tab) ? "general" : tab;
   const Panel = SETTINGS_PANELS[shownTab];
   const activeGroup = visibleGroups.find((g) => g.tabs.includes(shownTab)) || visibleGroups[0];
+  const secondaryNav = getSecondaryHeaderProps({ shownTab, activeGroup, searchParams, setSearchParams, selectTab });
 
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px] text-ui-body text-ink-primary staff-settings">
       {dialog}
+      <AdminMobileActionSlot slotRef={setMobileActionSlot} />
       <AdminCommandHeader
         variant="workspace"
         title="Settings"
@@ -358,17 +385,7 @@ export default function SettingsPage() {
           if (g) selectTab(g.tabs[0]);
         }}
         navGridClassName="grid-cols-2 md:grid-cols-4 xl:grid-cols-4"
-        secondarySections={
-          activeGroup.tabs.length > 1
-            ? activeGroup.tabs.map((leafKey) => ({
-                key: leafKey,
-                label: SETTINGS_LEAF_META[leafKey]?.label || leafKey,
-              }))
-            : []
-        }
-        secondaryActiveKey={shownTab}
-        onSecondaryChange={selectTab}
-        secondaryAriaLabel="Settings page"
+        {...secondaryNav.headerProps}
         secondaryNavGridClassName="grid-cols-2 md:grid-cols-4"
       />
       {shownTab === "general" && (
@@ -450,6 +467,9 @@ export default function SettingsPage() {
         </div>
       )}
       {Panel && <Panel />}
+      {shownTab === "integrations" && (
+        <IntegrationsHubTab category={secondaryNav.category} onCategoryChange={secondaryNav.onCategoryChange} hideInlineCategoryNav mobileActionTarget={mobileActionSlot} />
+      )}
       {shownTab === "system" && <SystemTab health={health} />}
       {shownTab === "usage" && <PortalUsageTab canAdmin={isAdminRole} />}
     </UiSurface>
@@ -1018,13 +1038,14 @@ function VisitTimelineSettingsCard() {
 // adjusted-EBITDA bridge's authoritative overhead once entered; until then the
 // bridge falls back to pricing assumptions and says so). Deliberately separate
 // from the pricing inputs: a pricing tweak must never rewrite the P&L view.
+const OVH_MAX = 99999999.99;
 const OVH_FIELDS_UI = [
-  { key: "ovhOfficePayroll", col: "ovh_office_payroll", label: "Office payroll", hint: "admin/CSR wages — NOT tech labor (that's in job costs)" },
-  { key: "ovhRent", col: "ovh_rent", label: "Rent / storage", hint: "office, warehouse, storage units" },
-  { key: "ovhInsurance", col: "ovh_insurance", label: "Business insurance", hint: "GL, workers' comp, umbrella" },
-  { key: "ovhSoftware", col: "ovh_software", label: "Software & subscriptions", hint: "portal hosting, phones, SaaS" },
-  { key: "ovhVehicleFixed", col: "ovh_vehicle_fixed", label: "Vehicles (fixed)", hint: "payments, insurance, registration — fuel rides in job drive costs" },
-  { key: "ovhOtherGa", col: "ovh_other_ga", label: "Other G&A", hint: "banking, professional fees, misc overhead" },
+  { key: "ovhOfficePayroll", col: "ovh_office_payroll", label: "Office payroll", hint: "admin/CSR wages — NOT tech labor (that's in job costs)", max: OVH_MAX },
+  { key: "ovhRent", col: "ovh_rent", label: "Rent / storage", hint: "office, warehouse, storage units", max: OVH_MAX },
+  { key: "ovhInsurance", col: "ovh_insurance", label: "Business insurance", hint: "GL, workers' comp, umbrella", max: OVH_MAX },
+  { key: "ovhSoftware", col: "ovh_software", label: "Software & subscriptions", hint: "portal hosting, phones, SaaS", max: OVH_MAX },
+  { key: "ovhVehicleFixed", col: "ovh_vehicle_fixed", label: "Vehicles (fixed)", hint: "payments, insurance, registration — fuel rides in job drive costs", max: OVH_MAX },
+  { key: "ovhOtherGa", col: "ovh_other_ga", label: "Other G&A", hint: "banking, professional fees, misc overhead", max: OVH_MAX },
 ];
 
 // The owner's own office time (company_financials owner_office_*): hours a month x an
@@ -1042,6 +1063,22 @@ const OWNER_OFFICE_NUMBER = /^\d+(\.\d{1,2})?$/;
 const ALL_COST_FIELDS_UI = [...OVH_FIELDS_UI, ...OWNER_OFFICE_FIELDS_UI];
 // An owner rate is a placeholder until he sets a final one: the help line names the figure in the box (stored or typed).
 const rateHelp = (f, value) => (f.rate && Number(value) > 0 ? `${f.hint}. $${Number(value)} an hour is a placeholder, not a final rate.` : f.hint);
+
+function overheadSaveFeedback(result, fallbackRow) {
+  const savedRow = (result && result.settings) || fallbackRow;
+  const count = OVH_FIELDS_UI.filter((f) => savedRow[f.col] != null).length;
+  if (count === OVH_FIELDS_UI.length) {
+    return "Saved. All 6 operating costs are entered — the dashboard's EBITDA bridge switches to these entered costs on its next refresh.";
+  }
+  return `Saved (${count} of ${OVH_FIELDS_UI.length} entered). The dashboard keeps pricing estimates until all ${OVH_FIELDS_UI.length} are filled — type 0 for a real zero.`;
+}
+
+function overheadStatusSummary(row, enteredAt) {
+  const count = OVH_FIELDS_UI.filter((f) => row[f.col] != null).length;
+  const stamp = enteredAt ? ` Last entered ${enteredAt}.` : "";
+  if (count === OVH_FIELDS_UI.length) return `${count} of ${OVH_FIELDS_UI.length} entered.${stamp}`;
+  return `${count} of ${OVH_FIELDS_UI.length} entered.${stamp} The dashboard keeps pricing estimates until all ${OVH_FIELDS_UI.length} are filled — type 0 for a real zero.`;
+}
 
 function OperatingCostsSettingsTab() {
   const [row, setRow] = useState(null); // latest company_financials row
@@ -1107,10 +1144,8 @@ function OperatingCostsSettingsTab() {
       if (result?.settings) setRow(result.settings);
       // Clear only what this save sent: a figure typed while it ran stays
       // "Unsaved" instead of being dropped.
-      setDirty((current) => Object.fromEntries(
-        Object.entries(current).filter(([key, value]) => value !== submitted[key]),
-      ));
-      setMessage({ text: "Saved. The dashboard's EBITDA bridge switches to these entered costs on its next refresh.", error: false });
+      setDirty((current) => Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== submitted[key])));
+      setMessage({ text: overheadSaveFeedback(result, row), error: false });
     } catch (err) {
       setMessage({ text: err.message || "Could not save operating costs.", error: true });
     } finally {
@@ -1146,12 +1181,10 @@ function OperatingCostsSettingsTab() {
             <p className="mt-1 text-ui-body text-ink-secondary">
               Real monthly overhead for the dashboard's adjusted-EBITDA bridge. Separate from the
               pricing assumptions on purpose — job pricing and the company P&amp;L must not rewrite
-              each other. Until these are entered, the bridge approximates from pricing settings
-              and labels itself accordingly.
+              each other. Until all 6 are entered, the bridge keeps pricing estimates and labels
+              itself accordingly.
             </p>
-            <p className="mt-2 text-ui-caption text-ink-secondary">
-              {enteredAt ? `Last entered ${enteredAt}.` : "Never entered — the bridge is running on pricing assumptions."}
-            </p>
+            <p className="mt-2 text-ui-caption text-ink-secondary">{overheadStatusSummary(row, enteredAt)}</p>
           </div>
           <Button onClick={save} loading={saving} disabled={Object.keys(dirty).length === 0}>
             <Save size={15} aria-hidden /> {saving ? "Saving..." : "Save costs"}
@@ -1169,10 +1202,11 @@ function OperatingCostsSettingsTab() {
               <Field label={f.label} help={f.hint} className="min-w-0 flex-1 sm:max-w-md">
                 <Input
                   type="number"
-                  step="any"
+                  step="0.01"
                   min="0"
+                  max={f.max}
                   value={valueOf(f)}
-                  placeholder="0"
+                  placeholder="Enter amount or 0"
                   onChange={(ev) => setDirty((d) => ({ ...d, [f.key]: ev.target.value }))}
                   className="u-nums"
                 />
@@ -2221,25 +2255,18 @@ function ServiceCoverageSettingsTab() {
           <Card>
             <CardHeader><CardTitle>Map privacy and notes</CardTitle></CardHeader>
             <CardBody>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Default layout">
-                <Select value={config.defaultLayout || "split"} onChange={(event) => update({ defaultLayout: event.target.value })}>
-                  <option value="split">Map right / list left</option>
-                  <option value="map_top">Map top / list below</option>
-                  <option value="list_only">List only</option>
-                  <option value="map_only">Map only</option>
-                </Select>
-              </Field>
+            <div className="max-w-xs">
               <Field label="Map precision">
-                <Select value={config.mapPrecisionMode || "exact"} onChange={(event) => update({ mapPrecisionMode: event.target.value })}>
+                <Select
+                  value={config.mapPrecisionMode === "hidden" ? "hidden" : "exact"}
+                  onChange={(event) => update({ mapPrecisionMode: event.target.value })}
+                >
                   <option value="exact">Exact pins</option>
-                  <option value="approximate">Approximate zones</option>
                   <option value="hidden">Hide map</option>
                 </Select>
               </Field>
             </div>
             <Toggle checked={config.showInaccessibleReasonsToCustomer !== false} onChange={(value) => update({ showInaccessibleReasonsToCustomer: value })} label="Show inaccessible reasons" />
-            <Toggle checked={!!config.showTechnicianNotesToCustomer} onChange={(value) => update({ showTechnicianNotesToCustomer: value })} label="Show technician notes" description="Default should stay off for internal-only notes." />
             </CardBody>
           </Card>
 
@@ -2265,6 +2292,8 @@ function ServiceCoverageSettingsTab() {
           showMap={config.showMap !== false && config.mapPrecisionMode !== "hidden"}
           showList={config.showList !== false}
           showSummary={config.showSummaryCounts !== false}
+          showAddress={config.showAddress !== false}
+          showServiceDate={config.showServiceDate !== false}
           statusLabels={config.statusLabels || {}}
           serviceLine={serviceLine === "default" ? "pest" : serviceLine}
         />
@@ -2274,7 +2303,7 @@ function ServiceCoverageSettingsTab() {
   );
 }
 
-function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showList, showSummary, statusLabels, serviceLine }) {
+function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showList, showSummary, showAddress = true, showServiceDate = true, statusLabels, serviceLine }) {
   const sampleItems = serviceLine === "lawn"
     ? [
       { label: "A", area: "Front Lawn", description: "Lawn treatment completed.", status: "completed" },
@@ -2297,10 +2326,12 @@ function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showLi
       <div className="rounded-md border-hairline border-[color:var(--border-default)] bg-[var(--surface-hover)] p-4">
         <h4 className="text-22 leading-[1.3] font-medium text-ink-primary">{title || "Service Coverage"}</h4>
         <p className="mt-1 text-ui-body text-ink-secondary">{intro}</p>
-        <div className="mt-3 text-ui-caption text-ink-secondary u-nums">
-          <div>12312 Cedar Pass Trl, Parrish, FL 34219</div>
-          <div>Sunday, May 17, 2026</div>
-        </div>
+        {(showAddress || showServiceDate) && (
+          <div className="mt-3 text-ui-caption text-ink-secondary u-nums">
+            {showAddress && <div>742 Sample Palm Way, Bradenton, FL 34202</div>}
+            {showServiceDate && <div>Sunday, May 17, 2026</div>}
+          </div>
+        )}
         {showSummary && (
           <div className="mt-3 flex flex-wrap gap-2">
             {["Completed: 2", "Inspected: 0", "Inaccessible: 0", "Needs Attention: 0"].map((chip) => (
@@ -2348,237 +2379,4 @@ function ServiceCoverageAdminPreview({ title, intro, disclaimer, showMap, showLi
   );
 }
 
-// Per-location Google Business Profile OAuth connect. Each location authorizes
-// its own Google account, so this lists all four with a Connect button. The
-// click fetches the consent URL with the admin bearer token (a top-level
-// redirect can't carry that header), then navigates the browser to Google.
-function GbpConnectSection() {
-  const [locations, setLocations] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [busy, setBusy] = useState(null);
-  // Shown in the card, not in a blocking browser alert.
-  const [connectError, setConnectError] = useState(null);
 
-  const [oauthBanner] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    const status = params.get("gbpOAuth");
-    return {
-      justConnected: status === "success" ? params.get("location") : null,
-      oauthFailed: status === "error",
-    };
-  });
-
-  useEffect(() => {
-    stripUrlSearchParams(["gbpOAuth", "location"]);
-  }, []);
-
-  const load = () => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/gbp/locations")
-      .then((d) => setLocations(d.locations || []))
-      // A failed read is not "no locations": say so, with a retry.
-      .catch((e) => {
-        setLocations([]);
-        setLoadError(e.message || "Request failed.");
-      })
-      .finally(() => setLoading(false));
-  };
-  useEffect(load, []);
-
-  const connect = async (id) => {
-    setBusy(id);
-    setConnectError(null);
-    try {
-      const d = await adminFetch(
-        `/admin/settings/google/auth-url?location=${encodeURIComponent(id)}`,
-      );
-      if (d.url) {
-        window.location.href = d.url; // off to Google's consent screen
-        return;
-      }
-      setConnectError(d.error || "Could not start Google connection");
-    } catch (e) {
-      setConnectError("Connect failed: " + e.message);
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Google Business Profile — per-location connection</CardTitle>
-        <p className="mt-1 text-ui-body text-ink-secondary">
-        Each location authorizes its own Google account. Connect a location to
-        enable auto-posting (newsletters, updates) and review replies for that
-        profile. Sign in as the Google account that manages that location.
-        </p>
-      </CardHeader>
-      <CardBody>
-      {oauthBanner.justConnected && (
-        <ActionFeedback className="mb-3">Connected {oauthBanner.justConnected}. Status below may take a moment to refresh.</ActionFeedback>
-      )}
-      {oauthBanner.oauthFailed && (
-        <ActionFeedback error className="mb-3">
-          Google Business Profile connection didn't complete. Please try again.
-        </ActionFeedback>
-      )}
-      {connectError && <ActionFeedback error className="mb-3">{connectError}</ActionFeedback>}
-      {loading ? (
-        <ActionFeedback className="min-h-16">Loading…</ActionFeedback>
-      ) : loadError ? (
-        <ActionFeedback error onRetry={load} className="min-h-16">
-          Could not load the Google Business Profile locations. {loadError}
-        </ActionFeedback>
-      ) : (
-        <div className="divide-y divide-zinc-200">
-          {locations.map((loc) => (
-            <div key={loc.id} className="flex min-h-16 flex-wrap items-center gap-3 py-3">
-              <div className="min-w-0 flex-1">
-                <div className="font-medium text-ink-primary">{loc.name}</div>
-                <div className="mt-1" title={loc.authError || ""}>
-                  <Badge tone={loc.authError ? "alert" : loc.hasCredentials ? "strong" : "neutral"} dot>
-                    {loc.hasCredentials ? "Connected" : loc.authError ? "Auth error — reconnect" : "Not connected"}
-                  </Badge>
-                </div>
-              </div>
-              <Button onClick={() => connect(loc.id)} loading={busy === loc.id}>
-                {busy === loc.id ? "Opening…" : loc.hasCredentials ? "Reconnect" : "Connect"}
-              </Button>
-            </div>
-          ))}
-        </div>
-      )}
-      </CardBody>
-    </Card>
-  );
-}
-
-// LinkedIn is a single owned company page (unlike GBP's four locations), so this
-// is one Connect button + status. Click fetches the consent URL with the admin
-// bearer token, then navigates the browser to LinkedIn.
-function LinkedInConnectSection() {
-  const [status, setStatus] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(null);
-  const [busy, setBusy] = useState(false);
-  // Shown in the card, not in a blocking browser alert.
-  const [connectError, setConnectError] = useState(null);
-
-  const [oauthBanner] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return {
-      justConnected: params.get("linkedinOAuth") === "success",
-      oauthFailed: params.get("linkedinOAuth") === "error",
-    };
-  });
-
-  useEffect(() => {
-    stripUrlSearchParams(["linkedinOAuth"]);
-  }, []);
-
-  const load = () => {
-    setLoading(true);
-    setLoadError(null);
-    adminFetch("/admin/settings/linkedin/status")
-      .then((d) => setStatus(d))
-      // A failed read is not "Not configured": say so, with a retry.
-      .catch((e) => {
-        setStatus(null);
-        setLoadError(e.message || "Request failed.");
-      })
-      .finally(() => setLoading(false));
-  };
-  useEffect(load, []);
-
-  const connect = async () => {
-    setBusy(true);
-    setConnectError(null);
-    try {
-      const d = await adminFetch("/admin/settings/linkedin/auth-url");
-      if (d.url) {
-        window.location.href = d.url; // off to LinkedIn's consent screen
-        return;
-      }
-      setConnectError(d.error || "Could not start LinkedIn connection");
-    } catch (e) {
-      setConnectError("Connect failed: " + e.message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const connected = !!status?.connected;
-  // OAuth succeeded but the authorizing member doesn't administer the configured
-  // company page — every company-page post will 403, so flag it instead of green.
-  const orgMismatch = connected && status?.orgVerified === false;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>LinkedIn — company page connection</CardTitle>
-        <p className="mt-1 text-ui-body text-ink-secondary">
-        Authorize the Waves LinkedIn Company Page to enable posting (blog shares,
-        updates) from the marketing tools. Sign in as an admin of the page.
-        </p>
-      </CardHeader>
-      <CardBody>
-      {oauthBanner.justConnected && (
-        <ActionFeedback className="mb-3">LinkedIn connected. Status below may take a moment to refresh.</ActionFeedback>
-      )}
-      {oauthBanner.oauthFailed && (
-        <ActionFeedback error className="mb-3">
-          LinkedIn connection didn't complete. Please try again — sign in as an
-          admin of the Waves company page.
-        </ActionFeedback>
-      )}
-      {connectError && <ActionFeedback error className="mb-3">{connectError}</ActionFeedback>}
-      {loading ? (
-        <ActionFeedback className="min-h-16">Loading…</ActionFeedback>
-      ) : loadError ? (
-        <ActionFeedback error onRetry={load} className="min-h-16">
-          Could not load the LinkedIn connection status. {loadError}
-        </ActionFeedback>
-      ) : !status?.configured ? (
-        <p className="text-ui-body text-ink-secondary">
-          Not configured — set LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET in Railway.
-        </p>
-      ) : (
-        <div className="flex min-h-16 flex-wrap items-center gap-3 py-2">
-          <div className="min-w-0 flex-1">
-            <div className="font-medium text-ink-primary">Waves Pest Control</div>
-            <div className={cn("mt-1 text-ui-caption", orgMismatch ? "text-alert-fg" : "text-ink-secondary")}>
-              {orgMismatch
-                ? "Connected, but this account doesn't administer the configured company page — Reconnect as a page admin"
-                : connected
-                  ? "Connected"
-                  : "Not connected"}
-              {connected && !orgMismatch && status?.tokenExpiresAt
-                ? ` · token expires ${formatETDate(status.tokenExpiresAt)}`
-                : ""}
-              {connected && !orgMismatch && !status?.hasRefreshToken
-                ? " · no refresh token (re-auth ~60 days)"
-                : ""}
-            </div>
-          </div>
-          <Button onClick={connect} loading={busy}>
-            {busy ? "Opening…" : connected ? "Reconnect" : "Connect"}
-          </Button>
-        </div>
-      )}
-      </CardBody>
-    </Card>
-  );
-}
-
-function IntegrationsTab() {
-  return (
-    <div className="space-y-5">
-      <GbpConnectSection />
-      <LinkedInConnectSection />
-      <IntegrationHealthSection />
-      <TokensTab />
-    </div>
-  );
-}

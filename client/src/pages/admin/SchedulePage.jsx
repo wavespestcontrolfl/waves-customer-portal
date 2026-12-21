@@ -15847,7 +15847,7 @@ export function CompletionPanel({
     reviewTiming,
     reviewCustomAt,
     visitComposer.reviewCustomNote,
-    visitComposer.reviewDelayDays, visitComposer.reviewChannel, visitComposer.reviewFollowupCount,
+    visitComposer.reviewDelayDays, visitComposer.reviewFollowupCount,
     visitComposer.followups,
     oneTimeRecapOnly,
     offerInspectionCredit,
