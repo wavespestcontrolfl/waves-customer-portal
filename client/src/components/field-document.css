@@ -240,7 +240,7 @@ html[data-glass-theme] .waves-field-document-body p,
 .waves-field-document-body th {
   padding: 9px 12px;
   border-bottom: 2px solid var(--field-navy) !important;
-  background: var(--field-paper) !important;
+  background: var(--field-soft) !important;
   color: var(--field-navy) !important;
   font-weight: 700;
   text-align: left;
@@ -430,6 +430,27 @@ html[data-glass-theme] .waves-field-document-body [data-glass='soft']::before {
   .waves-field-document .doc-photo-grid,
   .waves-field-document-body .doc-photo-grid {
     grid-template-columns: minmax(0, 1fr) !important;
+  }
+}
+
+@media not print {
+  /* Internal staff sheets adapt to Admin/Field dark mode on screen while printing white paper. */
+  html.admin-app[data-admin-theme="dark"] :is(.waves-field-document, .waves-field-document-body) {
+    --field-navy: #e2ecf8 !important;
+    --field-blue: #38bdf8 !important;
+    --field-gold: #fbbf24 !important;
+    --field-ink: #f4f5f6 !important;
+    --field-muted: #b4bac4 !important;
+    --field-rule: #2c313a !important;
+    --field-soft: #22262c !important;
+    --field-warm: rgba(245, 158, 11, 0.14) !important;
+    --field-paper: #181b1f !important;
+    --field-canvas: #111315 !important;
+    box-shadow: none;
+  }
+
+  html.admin-app[data-admin-theme="dark"] :is(.waves-field-document, .waves-field-document-body) a {
+    color: #7dd3fc;
   }
 }
 

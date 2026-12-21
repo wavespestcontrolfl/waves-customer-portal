@@ -5,12 +5,8 @@ const { getLogoBuffer } = require('./brand-logo');
 const { PDF_COLORS: C, PDF_SPACE: S, PDF_TYPE: T } = require('./pdf-tokens');
 const { etDateString, formatETTime } = require('../../utils/datetime-et');
 const {
-  WAVES_ADDRESS_LINE,
   WAVES_BRAND_NAME,
   WAVES_BUSINESS_NAME,
-  WAVES_FL_LICENSE_LINE,
-  WAVES_SUPPORT_PHONE_DISPLAY,
-  WAVES_WEBSITE_HOST,
 } = require('../../constants/business');
 
 const FONT_SANS = '-apple-system,BlinkMacSystemFont,"Segoe UI","Helvetica Neue","Liberation Sans",Arial,sans-serif';
@@ -198,10 +194,9 @@ function buildContentCss() {
     `.copy table{width:100%;border-collapse:collapse;border:1px solid ${PALETTE.border};margin:10px 0 14px;font-size:8.75pt;line-height:1.45;font-variant-numeric:tabular-nums}`,
     `.copy .staff-table-wrap table{margin:0}`,
     `.copy thead{display:table-header-group}.copy tr{break-inside:avoid-page;page-break-inside:avoid}`,
-    `.copy th{padding:7px 10px;background:${C.navy};color:${C.white};text-align:left;font-size:8.25pt;font-weight:600;letter-spacing:.01em}`,
-    `.copy th strong,.copy th em,.copy th a{color:${C.white}}.copy th a{text-decoration-color:${C.headerSub}}.copy th code{background:rgba(255,255,255,.16);color:${C.white}}`,
+    `.copy th{padding:7px 10px;background:${C.soft};border-bottom:2px solid ${C.navy};color:${C.navy};text-align:left;font-size:8.25pt;font-weight:700;letter-spacing:.01em}`,
+    `.copy th strong,.copy th em,.copy th a{color:${C.navy}}.copy th a{text-decoration-color:${C.blue}}.copy th code{background:${C.white};color:${C.navy}}`,
     `.copy td{padding:6.5px 10px;border-bottom:1px solid ${PALETTE.hairline};color:${PALETTE.ink};vertical-align:top}`,
-    `.copy tbody tr:nth-child(even) td{background:${PALETTE.surface}}`,
     `.copy tbody tr:last-child td{border-bottom:0}`,
     `a{color:${C.navy};text-decoration-color:${C.blue};text-underline-offset:2px}`,
     `.citation{margin-top:10px;padding:8px 12px;border:1px solid ${PALETTE.citeBorder};border-left:3.5px solid ${C.gold};border-radius:6px;background:${C.warm};font-size:8.5pt;line-height:1.42;overflow-wrap:anywhere;break-inside:avoid-page}`,
@@ -243,8 +238,8 @@ function mastheadHtml(detail, { issued, kind, timing, logoUri }) {
   return [
     `<header class="mast">`,
     `<div class="brand">`,
-    `<div class="brand-left">${logoImg}<div><strong class="brand-name">${escapeHtml(WAVES_BRAND_NAME)}</strong><span class="brand-legal">${escapeHtml(WAVES_BUSINESS_NAME)} · ${escapeHtml(WAVES_FL_LICENSE_LINE)}</span></div></div>`,
-    `<div class="brand-contact"><strong class="brand-phone">${escapeHtml(WAVES_SUPPORT_PHONE_DISPLAY)}</strong><div>${escapeHtml(WAVES_WEBSITE_HOST)}</div><div>${escapeHtml(WAVES_ADDRESS_LINE)}</div></div>`,
+    `<div class="brand-left">${logoImg}<div><strong class="brand-name">${escapeHtml(WAVES_BRAND_NAME)}</strong><span class="brand-legal">Controlled staff document</span></div></div>`,
+    `<div class="brand-contact"><strong class="brand-phone">${escapeHtml(WAVES_BUSINESS_NAME)}</strong><div>Employee Record &amp; Policy</div></div>`,
     `</div>`,
     `<div class="title-row"><div class="title-copy"><div class="kind-tag">${escapeHtml(kind)}</div><h1>${escapeHtml(rendered.title)}</h1></div><div class="status-pill ${statusClass}"><span class="dot"></span><span>${statusLabel}</span></div></div>`,
     previewBanner,
