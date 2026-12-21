@@ -148,13 +148,16 @@ function ownerProfitMetric({ window }, rates = {}) {
   const sde = sumColumn(window, 'sde');
   const officeMonths = window.filter((r) => num(r.owner_allowance) > 0).length;
   const fieldMonths = window.filter((r) => num(r.owner_field_allowance) > 0).length;
+  // Counted months whose profit lacks the owner's office or field pay: there the margin is overstated.
+  const missingMonths = window.filter((r) => r.owner_paid_profit != null
+    && !(num(r.owner_allowance) > 0 && num(r.owner_field_allowance) > 0)).length;
   return {
     marginPct: pctOf(profit.total, revenue.total),
     ownerPaidProfit: round2(profit.total),
     sde: round2(sde.total),
     monthsCounted: profit.months,
     sdeMonthsCounted: sde.months,
-    ownerPay: { officeMonths, fieldMonths, months: window.length },
+    ownerPay: { officeMonths, fieldMonths, months: window.length, missingMonths },
     basis: 'EBITDA (P&L net income with depreciation and interest added back) less the owner\'s own time: office hours x office rate '
       + 'and field hours x field wage. The books hold no pay for the owner. SDE is the same EBITDA before any owner pay. '
       + `${timeCounted('office time', window, 'owner_allowance')} ${timeCounted('field time', window, 'owner_field_allowance')} `

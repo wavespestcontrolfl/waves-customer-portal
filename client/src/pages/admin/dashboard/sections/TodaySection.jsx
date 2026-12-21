@@ -197,7 +197,7 @@ export default function TodaySection({
         pending={pending}
         onRetry={onRetry}
       />
-      <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} kpiTargets={kpiTargets} onRetry={onRetry} />
+      <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <AdvisorPrioritiesCard
         data={weeklyBi?.advisorPriorities ?? null}

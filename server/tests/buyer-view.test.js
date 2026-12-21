@@ -142,7 +142,8 @@ describe('the other tiles', () => {
     const rows = run(1, 12, (n) => (n === 1 ? { owner_paid_profit: null, owner_field_allowance: null } : { owner_field_allowance: 50, owner_allowance: n > 9 ? 40 : 0 }));
     const metric = view.ownerProfitMetric(view.splitWindows(rows));
     expect(metric).toMatchObject({ marginPct: 20, ownerPaidProfit: 2200, sde: 3600, monthsCounted: 11, sdeMonthsCounted: 12 });
-    expect(metric.ownerPay).toEqual({ officeMonths: 3, fieldMonths: 11, months: 12 });
+    // Months 2-9 carry a profit figure without office pay: 8 counted months overstate it.
+    expect(metric.ownerPay).toEqual({ officeMonths: 3, fieldMonths: 11, months: 12, missingMonths: 8 });
   });
 
   test('office cost per stop is sum over sum, not an average of monthly ratios; a year with no stops has none', () => {
