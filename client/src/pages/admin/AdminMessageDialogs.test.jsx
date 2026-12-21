@@ -82,7 +82,8 @@ it.each([["voicemail", "voicemail"], ["history", "calls"], ["re-sorted voicemail
     await act(async () => {
       fireEvent.change(screen.getByLabelText("Sort call history"), { target: { value: "source_asc" } });
     });
-    if (view === "voicemail") rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    // The Voicemail tab reads its own list (?voicemail=1) once it opens.
+    if (view === "voicemail") await act(async () => { rerender(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>); });
     const filtered = source === "re-sorted voicemail";
     const buttons = screen.getAllByRole("button", { name: "Call back" });
     expect(buttons).toHaveLength(1);

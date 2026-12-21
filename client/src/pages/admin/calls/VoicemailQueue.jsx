@@ -1,6 +1,7 @@
 // Communications -> Voicemail tab (owner 2026-12-21): every voicemail, Open or Done. Mark done and
 // Reopen (/admin/voicemail/:id/done) send nothing to a customer; a call back, text back or answered call
-// counts as done too (/admin/voicemail/returned). onChanged re-reads the tab count (/admin/voicemail/summary).
+// counts as done too (/admin/voicemail/returned). onChanged re-reads the tab count (/admin/voicemail/summary)
+// and the list (loadState, CallLogTabV2 useVoicemailList).
 import React, { useEffect, useState } from "react";
 import { ActionFeedback, Button, Card, CardBody } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
@@ -26,20 +27,30 @@ function useReturned(voicemails, refreshKey) {
   return returned;
 }
 
-function useVoicemailDone(onChanged, returned) {
-  // id -> done stamp (string) or null, over what the call list last loaded.
+// A row's newest Mark done or Reopen, as ms.
+const writtenAt = (r) => Math.max(Date.parse(r?.voicemail_done_at) || 0, Date.parse(r?.voicemail_reopened_at) || 0);
+
+function useVoicemailDone(onChanged, returned, reload) {
+  // id -> { doneAt, at }: this screen's last write, kept only until the list catches up with it, so a later
+  // return or another screen's change shows.
   const [overrides, setOverrides] = useState({});
   const [savingId, setSavingId] = useState(null);
   const [notice, setNotice] = useState(null);
-  const doneAt = (c) => (c.id in overrides ? overrides[c.id] : c.voicemail_done_at || returned[c.id]?.at || null);
+  const doneAt = (c) => {
+    const mine = overrides[c.id];
+    if (mine && writtenAt(c) < mine.at) return mine.doneAt;
+    const back = returned[c.id]?.at;
+    return c.voicemail_done_at || (Date.parse(back) > writtenAt(c) ? back : null);
+  };
   const setDone = async (c, done, name) => {
     setSavingId(c.id);
     setNotice(null);
     try {
       const row = await adminFetch(`/admin/voicemail/${encodeURIComponent(c.id)}/done`, { method: done ? "POST" : "DELETE" });
-      setOverrides((prev) => ({ ...prev, [c.id]: row?.voicemail_done_at || null }));
+      setOverrides((prev) => ({ ...prev, [c.id]: { doneAt: row?.voicemail_done_at || null, at: writtenAt(row) } }));
       setNotice(done ? { call: c, text: `Voicemail from ${name} marked done.` } : null);
       onChanged?.();
+      reload();
     } catch (err) {
       setNotice({ error: true, text: err?.message || "Could not save. Try again." });
     } finally {
@@ -50,12 +61,12 @@ function useVoicemailDone(onChanged, returned) {
 }
 
 export default function VoicemailQueue({
-  voicemails, awaitingTranscript, deadAirCount, showDeadAir, onToggleDeadAir, displayName, renderRow, onChanged, refreshKey,
+  voicemails, awaitingTranscript, deadAirCount, showDeadAir, onToggleDeadAir, displayName, renderRow, onChanged, refreshKey, loadState,
 }) {
   const [showDone, setShowDone] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const returned = useReturned(voicemails, refreshKey);
-  const { doneAt, setDone, savingId, notice } = useVoicemailDone(onChanged, returned);
+  const { doneAt, setDone, savingId, notice } = useVoicemailDone(onChanged, returned, loadState.reload);
   // A return shows only while it is what makes the row done (not after Reopen or a manual stamp).
   const returnLabel = (c) => (doneAt(c) === returned[c.id]?.at ? RETURN_LABEL[returned[c.id]?.via] : null);
   const open = voicemails.filter((c) => !doneAt(c));
@@ -67,6 +78,8 @@ export default function VoicemailQueue({
       {savingId === c.id ? "Saving…" : doneAt(c) ? "Reopen" : "Mark done"}
     </Button>
   );
+  if (!loadState.loaded) return loadState.error ? <ActionFeedback error onRetry={loadState.reload}>Could not load voicemail.</ActionFeedback>
+    : <div className="p-10 text-center text-ink-tertiary text-14">Loading voicemail…</div>;
   return (
     <Card>
       <CardBody>
@@ -104,6 +117,7 @@ export default function VoicemailQueue({
             )}
           </ActionFeedback>
         )}
+        {loadState.error && <ActionFeedback error onRetry={loadState.reload} className="mb-3">Could not load voicemail.</ActionFeedback>}
         {shown.length === 0 ? (
           <div className="p-5 text-center text-14 text-ink-tertiary">
             {showDone ? "No voicemails marked done." : "No open voicemails."}

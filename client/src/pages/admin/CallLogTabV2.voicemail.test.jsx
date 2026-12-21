@@ -79,6 +79,58 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(screen.getAllByText(/: counted as done/)).toHaveLength(1);
   });
 
+  it("reads its own 30-day voicemail list, apart from the Calls page and search", async () => {
+    const older = { ...CALLS[0], id: "44444444-4444-4444-8444-444444444444", first_name: "Olive", last_name: "Older" };
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("/ai/admin/calls?voicemail=1")) return ok({ calls: [older] });
+      return ok(path.includes("/ai/admin/calls?") ? { calls: CALLS } : {});
+    }));
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    expect(await screen.findByText("Olive Older")).toBeInTheDocument();
+    expect(screen.queryByText("Nora Open")).not.toBeInTheDocument();
+    expect(fetch.mock.calls.map(([u]) => String(u))).toContain("/api/ai/admin/calls?voicemail=1&days=30&limit=1000&include_month=0");
+  });
+
+  it("says the voicemail list failed to load instead of showing an empty inbox, and retries", async () => {
+    let fail = true;
+    vi.stubGlobal("fetch", vi.fn(async (url) => {
+      const path = String(url);
+      if (path.includes("/ai/admin/calls?voicemail=1") && fail) return { ok: false, status: 500, headers: new Headers(), json: async () => ({ error: "down" }) };
+      return ok(path.includes("/ai/admin/calls?") ? { calls: CALLS } : {});
+    }));
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    expect(await screen.findByText("Could not load voicemail.")).toBeInTheDocument();
+    expect(screen.queryByText("No open voicemails.")).not.toBeInTheDocument();
+    expect(screen.queryByText(/open · .* done/)).not.toBeInTheDocument();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load voicemail.")).not.toBeInTheDocument();
+  });
+
+  it("after a Reopen, the reloaded list wins over this screen's write: a later return counts it done again", async () => {
+    const reopenedAt = new Date(Date.now() + 1000).toISOString();
+    let row = { ...CALLS[0], voicemail_done_at: now };
+    // A call back logged after the Reopen (the server's /returned only reports those).
+    const returned = [{ id: row.id, via: "call", at: new Date(Date.now() + 5000).toISOString() }];
+    vi.stubGlobal("fetch", vi.fn(async (url, opts = {}) => {
+      const path = String(url);
+      if (path.includes("/admin/voicemail/returned")) return ok({ returned });
+      if (path.includes("/admin/voicemail/") && opts.method === "DELETE") {
+        row = { ...row, voicemail_done_at: null, voicemail_reopened_at: reopenedAt };
+        return ok({ id: row.id, voicemail_done_at: null, voicemail_reopened_at: reopenedAt });
+      }
+      if (path.includes("/ai/admin/calls?voicemail=1")) return ok({ calls: [row] });
+      return ok(path.includes("/ai/admin/calls?") ? { calls: CALLS } : {});
+    }));
+    render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    fireEvent.click(within(await screen.findByRole("group", { name: "Filter voicemail" })).getByRole("button", { name: /Done/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "Reopen" }));
+    expect(await screen.findByText("Called back: counted as done")).toBeInTheDocument();
+    expect(screen.getByText("0 open · 1 done")).toBeInTheDocument();
+  });
+
   it("keeps voicemail out of the Calls view: no voicemail card and no Voicemail filter", async () => {
     stubFetch([]);
     render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
