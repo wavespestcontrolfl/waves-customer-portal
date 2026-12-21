@@ -18,30 +18,30 @@
 
 .staff-clause-toc {
   margin-top: 16px;
-  border-top: 1px solid #D5DEE5;
+  border-top: 1px solid var(--field-rule, #D5DEE5);
   padding-top: 12px;
 }
 
 .staff-clause-toc > summary {
   cursor: pointer;
   font-weight: 600;
-  color: #04395E;
+  color: var(--field-navy, #04395E);
   padding: 6px 0;
 }
 
 .staff-document-reader-body {
-  border-top: 1px solid #D5DEE5;
-  border-right: 1px solid #D5DEE5;
-  border-bottom: 1px solid #D5DEE5;
+  border-top: 1px solid var(--field-rule);
+  border-right: 1px solid var(--field-rule);
+  border-bottom: 1px solid var(--field-rule);
   border-radius: 10px;
   box-shadow: 0 10px 30px rgba(4, 57, 94, 0.08);
-  color: #1E293B;
+  color: var(--field-ink);
   font-variant-numeric: tabular-nums;
 }
 
 .staff-document-reader-body .field-document-masthead {
   position: relative;
-  border-bottom: 1.5px solid #D5DEE5;
+  border-bottom: 1.5px solid var(--field-rule);
 }
 
 .staff-document-reader-body .field-document-masthead::after {
@@ -59,9 +59,9 @@
   margin-bottom: 8px;
   padding: 3px 10px;
   border-radius: 5px;
-  background: #E6F4FB;
-  border: 1px solid #BAE6FD;
-  color: #065A8C;
+  background: var(--field-soft);
+  border: 1px solid var(--field-rule);
+  color: var(--field-navy);
   font-weight: 700;
   text-transform: capitalize;
 }
@@ -70,7 +70,7 @@
   padding: 10px 14px;
   border-left: 3.5px solid var(--field-blue);
   border-radius: 6px;
-  background: #F8FAFC;
+  background: var(--field-soft);
   color: var(--field-navy);
   font-weight: 600;
 }
@@ -89,7 +89,7 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
   padding: 0 0 8px 12px !important;
   border-top: 0 !important;
   border-left: 3.5px solid var(--field-blue) !important;
-  border-bottom: 1.5px solid #E2E8F0 !important;
+  border-bottom: 1.5px solid var(--field-rule) !important;
   background: transparent !important;
   color: var(--field-navy) !important;
   letter-spacing: -0.01em !important;
@@ -98,7 +98,7 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
 .staff-document-reader-prose {
   padding: 0 0 16px;
   overflow-wrap: anywhere;
-  color: #1E293B;
+  color: var(--field-ink);
 }
 
 .staff-document-reader-prose > div > :first-child {
@@ -163,7 +163,7 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
 .staff-document-reader-prose .staff-table-wrap {
   margin: 16px 0;
   overflow-x: auto;
-  border: 1px solid #CBD5E1;
+  border: 1px solid var(--field-rule);
   border-radius: 8px;
 }
 
@@ -174,32 +174,28 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
 
 .staff-document-reader-prose table thead th {
   padding: 10px 12px;
-  border-bottom: 0 !important;
-  background: var(--field-navy) !important;
-  color: #FFFFFF !important;
-  font-weight: 600;
+  border-bottom: 2px solid var(--field-navy) !important;
+  background: var(--field-soft) !important;
+  color: var(--field-navy) !important;
+  font-weight: 700;
 }
 
 .staff-document-reader-prose table thead th strong,
 .staff-document-reader-prose table thead th em,
 .staff-document-reader-prose table thead th a {
-  color: #FFFFFF;
-  text-decoration-color: #B8D4EA;
+  color: var(--field-navy);
+  text-decoration-color: var(--field-blue);
 }
 
 .staff-document-reader-prose table thead th code {
-  background: rgba(255, 255, 255, 0.16);
-  color: #FFFFFF;
+  background: var(--field-paper);
+  color: var(--field-navy);
 }
 
 .staff-document-reader-prose table tbody td {
   padding: 10px 12px;
-  border-bottom: 1px solid #E2E8F0 !important;
-  color: #1E293B;
-}
-
-.staff-document-reader-prose table tbody tr:nth-child(even) td {
-  background: #F8FAFC;
+  border-bottom: 1px solid var(--field-rule) !important;
+  color: var(--field-ink);
 }
 
 .staff-document-reader-prose table tbody tr:last-child td {
@@ -215,7 +211,7 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
 .staff-document-reader-body .staff-document-reader-citation {
   margin: 14px 0 0;
   padding: 10px 14px;
-  border: 1px solid #E7E0CE;
+  border: 1px solid var(--field-rule);
   border-left: 3.5px solid var(--field-gold);
   border-radius: 6px;
   background: var(--field-warm);
