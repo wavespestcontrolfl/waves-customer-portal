@@ -89,12 +89,13 @@ import {
 } from "../../lib/sms-inbox-order";
 import {
   SmsTriageActionButton,
+  NewTextButton,
+  SmsListControls,
   SmsThreadSectionHeader,
   SmsThreadRowTriageButton,
   SmsWaitBadge,
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
-import PhoneInboxControls, { phoneInboxSections } from "../../components/admin/PhoneInboxControls";
 import PartnerHeadsUpBar, { usePartnerReferralHeadsUp } from "../../components/admin/PartnerHeadsUpBar";
 const LINK_SHEET_GROUP_CAPTIONS = {
   customer: "Personal links — each one is looked up for this recipient",
@@ -111,7 +112,7 @@ import React, {
   useMemo,
   useRef,
 } from "react";
-import { createPortal } from "react-dom";
+import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
 import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES, reviewEmailNote } from "../../lib/composerLinks";
@@ -169,7 +170,6 @@ import {
   Textarea,
   Select,
   cn,
-  SearchInput,
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -1470,98 +1470,11 @@ export function isStaffComposerActive(s) {
     window.location.search : ""),
   ].some(Boolean);
 }
-// Mark all read covers older texts too. Both layouts require a whole-list
-// snapshot, even when the current filter already changed during a refresh.
+// Mark all read covers older texts too. It needs a whole-list snapshot,
+// even when the current filter already changed during a refresh.
 function canMarkInboxRead({ smsIsTechnicianRole, hasMessages, smsSearch, statusFilter, smsLoadedScope }) {
-  return !smsIsTechnicianRole && hasMessages && !smsSearch.trim()
-    && (statusFilter === "all" || statusFilter === "unread")
+  return !smsIsTechnicianRole && hasMessages && !smsSearch.trim() && statusFilter === "unread"
     && smsLoadedScope?.search === "" && smsLoadedScope.statusFilter !== "unanswered";
-}
-
-function SmsInboxToolbar({ active, mobileActionTarget, phone, filters, search, composerForcedOpen, composerOpen, onToggleCompose, refreshing, onRefresh, loadError }) {
-  const toggle = <Button variant="primary" className="md:hidden staff-inbox-new-text" aria-expanded={composerOpen} aria-controls="sms-compose-v2" onClick={onToggleCompose}>
-    {composerForcedOpen ? "View composer" : composerOpen ? "Hide composer" : "New text"}
-  </Button>;
-  const compose = active && mobileActionTarget ? createPortal(toggle, mobileActionTarget) : toggle;
-  const feedback = loadError && <ActionFeedback error onRetry={onRefresh}>{loadError}</ActionFeedback>;
-  if (phone) return <>
-    <PhoneInboxControls compose={compose} search={search} filters={filters} refreshing={refreshing} onRefresh={onRefresh} />
-    {feedback}
-    {filters.listReadError && <ActionFeedback error className="mb-3">{filters.listReadError}</ActionFeedback>}
-  </>;
-  return <div className="mb-3 flex flex-wrap items-center gap-3 staff-inbox-toolbar">
-    {compose}
-    <Button variant="secondary" disabled={refreshing} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh messages"}</Button>
-    <span className="hidden md:inline text-14 text-ink-secondary">Updates automatically while this inbox is open.</span>
-    {feedback}
-  </div>;
-}
-
-function ConversationFilters({ count, canMarkAllRead, statusFilter, chipCounts, markAllReadFromList, bulkReadBusy, listReadError, onFilter }) {
-  return (
-    <>
-      <div className="flex items-center justify-between mb-3">
-        <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
-          Conversations
-          <span className="ml-2 u-nums">
-            ({count})
-          </span>{" "}
-        </div>{" "}
-        {canMarkAllRead && (
-          <button
-            type="button"
-            onClick={markAllReadFromList}
-            disabled={bulkReadBusy}
-            className="u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 disabled:hover:bg-white"
-          >
-            Mark all read
-          </button>
-        )}
-      </div>
-      {listReadError && <ActionFeedback error className="mb-3">{listReadError}</ActionFeedback>}
-      <div className="mb-3">
-        <label htmlFor="sms-thread-filter" className="sr-only">
-          Filter conversations
-        </label>
-        <Select
-          id="sms-thread-filter"
-          value={statusFilter}
-          onChange={(e) => onFilter(e.target.value)}
-        >
-          {[
-            { key: "all", label: "All", count: chipCounts.all },
-            { key: "unread", label: "Unread", count: chipCounts.unread },
-            {
-              key: "unanswered",
-              label: "Unanswered",
-              count: chipCounts.unanswered,
-            },
-            { key: "unknown", label: "Unknown", count: chipCounts.unknown },
-            { key: "spam", label: "Spam", count: chipCounts.spam },
-          ].map((opt) => (
-            <option key={opt.key} value={opt.key}>
-              {opt.label} ({opt.count})
-            </option>
-          ))}
-        </Select>
-      </div>
-    </>
-  );
-}
-
-function inboxLayout({ outlet, customer, smsView, threads, search, ...options }) {
-  const phone = outlet?.phoneLists && outlet.user?.role === "admin" && !customer && smsView === "threads";
-  const filters = { ...options, count: threads.length, canMarkAllRead: canMarkInboxRead(options) };
-  const sections = phone ? phoneInboxSections(threads, options.statusFilter) : null;
-  return {
-    toolbar: { phone, filters, search },
-    search: !phone && <div className="mb-3">
-      <SearchInput {...search} aria-label="Search texts by name, phone, or message" />
-    </div>,
-    listClass: phone ? "phone-inbox-list" : "p-5",
-    filters: phone ? !threads.length && sections[0] : <ConversationFilters {...filters} />,
-    section: (index) => phone ? sections[index] : <SmsThreadSectionHeader statusFilter={options.statusFilter} threads={threads} index={index} />,
-  };
 }
 
 function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage }) {
@@ -1886,6 +1799,7 @@ export function SmsTab({
   const smsRequestRef = useRef(null);
   const deepLinkRequestRef = useRef(0);
   const composerRef = useRef(null);
+  const toInputRef = useRef(null);
   const [composeOpen, setComposeOpen] = useState(false);
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
@@ -3766,20 +3680,6 @@ export function SmsTab({
     return true;
   });
 
-  const chipCounts = useMemo(() => {
-    let unread = 0,
-      unanswered = 0,
-      unknown = 0,
-      spam = 0;
-    threads.forEach((t) => {
-      if (t.unread) unread++;
-      if (matchesReplyFilter(t, true)) unanswered++;
-      if (!t.customerName) unknown++;
-      if (t.spamTagged) spam++;
-    });
-    return { all: threads.length, unread, unanswered, unknown, spam };
-  }, [threads]);
-
   // Mark spam: tag the sender. Nothing is removed: its texts stay in the
   // inbox, marked read with a Spam tag and no alerts, and calls still ring.
   // Only offered on threads with no customer behind them; the server refuses a
@@ -3995,21 +3895,26 @@ export function SmsTab({
     ...recipientIdentity, active, customer, thread: activeThread, threads, context: threadAssist.context,
     recipient: translationRecipientRef.current, busy: [sending, uploading, hearing].some(Boolean),
   });
-  const toggleCompose = () => (composerForcedOpen ? composerRef.current?.scrollIntoView?.({ block: "nearest" }) : setComposeOpen((open) => !open));
-
-  const layout = inboxLayout({
-    outlet: smsOutletContext, customer, smsView, threads: filteredThreads, hasMessages: inboxRows.length > 0,
-    smsIsTechnicianRole, smsSearch, statusFilter, smsLoadedScope, chipCounts, markAllReadFromList, bulkReadBusy, listReadError,
-    search: { value: smsSearch, onChange: (e) => {
-      smsSearchRef.current = e.target.value.trim();
-      setSmsSearch(e.target.value);
-    } },
-    onFilter: (nextFilter) => {
-      statusFilterRef.current = nextFilter;
-      setStatusFilter(nextFilter);
-      void loadData(smsSearchRef.current, { statusFilter: nextFilter });
-    },
-  });
+  // "New text" opens the form with the To field ready to type in. An iPhone shows
+  // its keyboard only when the focus moves inside the tap itself.
+  const toggleCompose = () => {
+    flushSync(() => setComposeOpen(!composeOpen));
+    if (!composeOpen) toInputRef.current?.focus();
+  };
+  // The Log lists every text, so it reads the list behind "All".
+  const choosePile = (next) => {
+    setSmsView(next === "log" ? "log" : "threads");
+    // As main's Log View did, the Log reuses the loaded list: only the Unanswered rows or one-line previews need a fresh read.
+    const fresh = next === "log" ? statusFilterRef.current === "unanswered" || inboxRows.some((m) => m.inboxPreview) : next !== statusFilterRef.current;
+    if (!fresh) return;
+    const nextFilter = next === "log" ? "all" : next;
+    statusFilterRef.current = nextFilter;
+    setStatusFilter(nextFilter);
+    void loadData(smsSearchRef.current, { statusFilter: nextFilter });
+  };
+  const canMarkAllRead = canMarkInboxRead({ smsIsTechnicianRole, hasMessages: inboxRows.length > 0, smsSearch, statusFilter, smsLoadedScope });
+  // "All" lists the texts that wait for a reply first.
+  const waiting = filteredThreads.filter((t) => statusFilter === "all" && t.needsReply).length;
 
   return (
     <div className={customer ? undefined : "staff-inbox-sms"}>
@@ -4020,9 +3925,7 @@ export function SmsTab({
       )}
       {!customer && (
         <>
-          <SmsInboxToolbar {...layout.toolbar} active={active} mobileActionTarget={mobileActionTarget} composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose}
-            refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
-            loadError={smsLoadError} />
+          <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} />
           <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
         </>
       )}
@@ -4071,6 +3974,7 @@ export function SmsTab({
         {!customer && <>
         <Field label="To">
         <Input
+          ref={toInputRef}
           type="text"
           aria-label="Search by name or enter phone number"
           disabled={sending || uploading || hearing}
@@ -4665,38 +4569,13 @@ export function SmsTab({
         </fieldset>
       </Card>
       {!customer && <>
-      {/* View toggle — desktop power-user feature; mobile just shows Conversations */}
-      <div className="hidden md:flex items-center gap-3 mb-3 flex-wrap">
-        {" "}
-        <div className="flex border-hairline border-zinc-300 rounded-sm p-0.5 bg-white">
-          {" "}
-          <button
-            type="button"
-            onClick={returnToThreads}
-            aria-pressed={smsView === "threads" || smsView === "conversation"}
-            className="ui-btn-secondary border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 normal-case tracking-normal rounded-xs u-focus-ring transition-colors"
-          >
-            Conversations
-          </button>{" "}
-          <button
-            type="button"
-            onClick={() => {
-              setSmsView("log");
-              setActiveThread(null);
-              if (statusFilterRef.current === "unanswered" || inboxRows.some((m) => m.inboxPreview)) {
-                statusFilterRef.current = "all";
-                setStatusFilter("all");
-                void loadData(smsSearchRef.current, { statusFilter: "all" });
-              }
-            }}
-            aria-pressed={smsView === "log"}
-            className="ui-btn-secondary border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 normal-case tracking-normal rounded-xs u-focus-ring transition-colors"
-          >
-            Log View
-          </button>{" "}
-        </div>{" "}
-      </div>
-      {layout.search}
+      <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError} shown={filteredThreads.length}
+        refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+        markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
+        search={{ value: smsSearch, onChange: (e) => {
+          smsSearchRef.current = e.target.value.trim();
+          setSmsSearch(e.target.value);
+        } }} />
       {pendingRead && (
         <div
           role="status"
@@ -4722,11 +4601,11 @@ export function SmsTab({
           />{" "}
         </Card>
       ) : smsView === "threads" ? (
-        <Card className={layout.listClass}>
-          {layout.filters}
+        <Card className="phone-inbox-list">
+          <ConversationReadError error={listReadError} />
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filteredThreads.length === 0 ? (
-              <div className="p-5 text-center text-13 text-ink-secondary">
+              <div className="p-5 text-center text-14 text-ink-secondary">
                 {smsLoadError ? "Messages are unavailable. Try refreshing the inbox." : "No conversations found."}
               </div>
             ) : (
@@ -4736,7 +4615,7 @@ export function SmsTab({
                 const initials = getInitials(displayName);
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
-                    {layout.section(i)}
+                    <SmsThreadSectionHeader waiting={waiting} index={i} />
                     <div
                       data-place-id={t.messages.at(-1).id} data-place-name={t.customerName}
                       data-place-detail={timeAgo(t.lastTimestamp)}
@@ -4785,43 +4664,20 @@ export function SmsTab({
       ) : (
         <Card className="p-5">
           {" "}
-          <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-            {" "}
-            <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
-              SMS log
-            </div>{" "}
-            <div className="flex gap-2">
-              {" "}
-              <select
-                value={dirFilter}
-                onChange={(e) => setDirFilter(e.target.value)}
-                className="bg-white border-hairline border-zinc-300 rounded-xs py-2 md:py-1 px-2 text-16 md:text-12 text-zinc-900 min-h-[44px] md:min-h-0 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-              >
-                {" "}
-                <option value="all">All directions</option>{" "}
-                <option value="inbound">Inbound</option>{" "}
-                <option value="outbound">Outbound</option>{" "}
-              </select>{" "}
-              <select
-                value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value)}
-                className="bg-white border-hairline border-zinc-300 rounded-xs py-2 md:py-1 px-2 text-16 md:text-12 text-zinc-900 min-h-[44px] md:min-h-0 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-              >
-                {" "}
-                <option value="all">All types</option>
-                {messageTypes.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>{" "}
-            </div>{" "}
-          </div>{" "}
+          <div className="mb-3 grid grid-cols-2 gap-2 md:ml-auto md:max-w-md">
+            <Select aria-label="Direction" value={dirFilter} onChange={(e) => setDirFilter(e.target.value)}>
+              <option value="all">All directions</option>
+              <option value="inbound">Inbound</option>
+              <option value="outbound">Outbound</option>
+            </Select>
+            <Select aria-label="Type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+              <option value="all">All types</option>
+              {messageTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+            </Select>
+          </div>
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filtered.length === 0 ? (
-              <div className="p-5 text-center text-13 text-ink-secondary">
-                No messages found.
-              </div>
+              <div className="p-5 text-center text-14 text-ink-secondary">No messages found.</div>
             ) : (
               filtered.map((m) => (
                 <SmsLogItemV2
