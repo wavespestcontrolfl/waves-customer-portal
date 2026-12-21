@@ -830,7 +830,7 @@ describe('CreateProjectModal WDO one-page create-and-sign', () => {
     fireEvent.click(screen.getByText('mock-sign-saved'));
     fireEvent.click(await screen.findByRole('button', { name: 'Invoice now, report after payment' }));
 
-    expect(await screen.findByText(/Connection dropped while sending\. Open the report on the State Forms page to verify status before retrying\. Tap Save for later\./i)).toBeTruthy();
+    expect(await screen.findByText(/Connection dropped while sending\. Open the report on the Forms page to verify status before retrying\. Tap Save for later\./i)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Invoice now, report after payment' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Send invoice & report' })).toBeNull();
     expect(onCreated).not.toHaveBeenCalled();

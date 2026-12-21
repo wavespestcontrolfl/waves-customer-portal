@@ -1,11 +1,13 @@
+// admin-ui-standard: v1
 import React from "react";
 import { cn } from "../../../components/ui";
 
-// Count chips: All / Active / Needs attention / Idle. The counts come from
-// the server for the whole scope (an area or every lane), not from the rows
-// currently shown, so a chip never reads 0 because a filter hid its rows.
-// The alert variant is reserved for "Needs attention" while it is the active
-// chip AND its count is above zero — red nowhere else on this surface.
+// Count chips: All / Active / Needs attention / Idle, one swipe row on a
+// phone. The counts come from the server for the whole scope (an area or
+// every lane), not from the rows currently shown, so a chip never reads 0
+// because a filter hid its rows. The alert variant is reserved for "Needs
+// attention" while it is the active chip AND its count is above zero — red
+// nowhere else on this surface.
 
 export const STATUS_CHIPS = [
   { key: "all", label: "All" },
@@ -30,16 +32,16 @@ export default function StatusStrip({ value, counts, onChange }) {
             onClick={() => onChange(chip.key)}
             aria-pressed={active}
             className={cn(
-              "inline-flex items-center gap-1.5 h-8 px-3 rounded-md border-hairline text-13 font-medium transition-colors u-focus-ring",
+              "inline-flex h-11 cursor-pointer items-center gap-1.5 rounded-md border-hairline px-4 text-14 font-medium transition-colors u-focus-ring",
               alert
                 ? "bg-alert-bg text-alert-fg border-alert-fg"
                 : active
-                  ? "bg-zinc-900 text-white border-zinc-900"
+                  ? "bg-[var(--waves-ice)] text-[var(--waves-ocean)] border-[var(--waves-ice-border)] font-semibold"
                   : "bg-surface-card text-ink-secondary border-zinc-200 hover:bg-surface-hover"
             )}
           >
             {chip.label}
-            <span className={cn("text-11 u-nums", alert ? "text-alert-fg" : active ? "text-zinc-300" : "text-ink-tertiary")}>{count === null ? "" : count}</span>
+            <span className="u-nums">{count === null ? "" : count}</span>
           </button>
         );
       })}
