@@ -318,7 +318,7 @@ function TemplateIssuesPanel({ issues, loading, onOpenTemplate }) {
                     <td className="py-3 pr-4 whitespace-nowrap">
                       <button
                         type="button"
-                        className="inline-flex min-h-11 items-center text-left text-zinc-900 hover:text-sky-700 sm:min-h-0"
+                        className="inline-flex min-h-11 min-w-11 items-center text-left text-zinc-900 hover:text-sky-700"
                         onClick={() => onOpenTemplate(issue.template_key)}
                       >
                         {issue.template_key || "-"}
@@ -381,7 +381,7 @@ function SuppressionsPanel({
           </Button>
         </CardHeader>
         <CardBody className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_180px_180px_auto] gap-2">
+          <div className="grid grid-cols-1 lg:grid-cols-2 xl:grid-cols-[1fr_208px_180px_auto] gap-2">
             <Input
               value={form.email}
               onChange={(e) => onForm({ ...form, email: e.target.value })}
@@ -417,7 +417,7 @@ function SuppressionsPanel({
             onChange={(e) => onForm({ ...form, reason: e.target.value })}
             placeholder="Reason"
           />
-          <div className="grid grid-cols-1 md:grid-cols-[1fr_180px_180px] gap-2">
+          <div className="grid grid-cols-1 lg:grid-cols-[1fr_180px_180px] gap-2">
             <SearchInput
               aria-label="Filter by email"
               value={filter.email}
@@ -482,13 +482,13 @@ function SuppressionsPanel({
                           <div>
                             <a
                               href={`/admin/customers?customerId=${encodeURIComponent(s.customer.id)}`}
-                              className="inline-flex min-h-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500 sm:min-h-0"
+                              className="inline-flex min-h-11 min-w-11 items-center text-zinc-900 underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-500"
                             >
                               {[s.customer.first_name, s.customer.last_name].filter(Boolean).join(" ") || "Unnamed customer"}
                             </a>
                             {s.customer.phone ? (
                               <div className="text-ui-caption text-ink-tertiary">
-                                <a href={`tel:${s.customer.phone}`}>{s.customer.phone}</a>
+                                <a className="inline-flex min-h-11 min-w-11 items-center" href={`tel:${s.customer.phone}`}>{s.customer.phone}</a>
                               </div>
                             ) : null}
                           </div>
