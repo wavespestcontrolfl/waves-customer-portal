@@ -50,13 +50,15 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 describe("statement sends ask first and name the real recipient", () => {
   it.each([
-    ["open", "Close & send", "Close & send", "/close", { send: true }, "ap-live@example.invalid"],
-    ["finalized", "Send to AP", "Send to AP", "/send", { force: true }, "ap-frozen@example.invalid"],
-    ["sent", "Resend", "Resend", "/send", {}, "ap-frozen@example.invalid"],
-    ["sent", "Send reminder now", "Send reminder", "/followups/send-now", {}, "ap-frozen@example.invalid"],
-  ])("%s statement: %s sends nothing until confirmed", async (status, button, confirmLabel, path, body, recipient) => {
+    ["open", "Close & send", "Close & send", "/close", { send: true }, "ap-live@example.invalid", "Statement closed and sent to ap-live@example.invalid."],
+    ["finalized", "Send to AP", "Send to AP", "/send", { force: true }, "ap-frozen@example.invalid", "Statement sent to ap-frozen@example.invalid."],
+    ["sent", "Resend", "Resend", "/send", {}, "ap-frozen@example.invalid", "Statement sent to ap-frozen@example.invalid."],
+    ["sent", "Send reminder now", "Send reminder", "/followups/send-now", {}, "ap-frozen@example.invalid", "Reminder sent."],
+  ])("%s statement: %s sends nothing until confirmed", async (status, button, confirmLabel, path, body, recipient, done) => {
     const statement = STATEMENTS[status];
-    const fetch = stubSheet({ statement });
+    // The send routes answer with the delivery's recipient object, as the server builds it.
+    const delivery = { ok: true, recipient: { email: recipient, company: "Example Builders LLC", count: 2 }, total: statement.total };
+    const fetch = stubSheet({ statement, post: (url) => response(url.endsWith("/send-now") ? { ok: true } : { delivery }) });
     await openStatement(statement);
 
     fireEvent.click(await screen.findByRole("button", { name: button }));
@@ -70,6 +72,7 @@ describe("statement sends ask first and name the real recipient", () => {
     dialog = await confirmDialog();
     fireEvent.click(dialog.getByRole("button", { name: confirmLabel }));
     await waitFor(() => expect(posts(fetch)).toEqual([[`/api/admin/payers/41/statements/${statement.id}${path}`, body]]));
+    expect(await screen.findByText(done)).toBeInTheDocument();
   });
 
   it("asks before Close only and before Stop, and sends the optional stop reason", async () => {

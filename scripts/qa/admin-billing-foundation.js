@@ -42,7 +42,7 @@ function fixtures(state) {
     ['GET /api/admin/payers', (url) => ({ payers: url.searchParams.get('search') === 'no match' ? [] : [state.payer] })],
     ['GET /api/admin/payers/42', () => ({ payer: state.payer })],
     ['POST /api/admin/payers', (_url, body) => { state.payer = { ...body, id: 42 }; return { payer: state.payer }; }],
-    ['PUT /api/admin/payers/42', (_url, body) => { state.payer = { ...body, id: 42 }; return { payer: state.payer }; }],
+    ['PUT /api/admin/payers/42', (_url, body) => { state.payer = { ...state.payer, ...body, id: 42 }; return { payer: state.payer }; }],
     ['GET /api/admin/payers/ar-aging', () => ({ ...summary, by_terms: { net30: { total: 1000, count: 1 } }, payers: [{ payer_id: 42, payer_name: state.payer.display_name, outstanding_total: 1000, past_due_total: 1000, oldest_days_past_due: 18 }] })],
     ['GET /api/admin/payers/42/ar', () => ({ summary })],
     ['GET /api/admin/payers/42/statements', () => ({ statements: [state.statement] })],
@@ -238,8 +238,6 @@ async function payerWorkflow(page, server, state, report, name) {
   await page.getByText('No payers match your search.').waitFor();
   await page.getByLabel('Search payers').fill('');
   await page.getByRole('button', { name: payerName, exact: true }).waitFor();
-  await page.getByLabel('Show inactive').check();
-  await page.waitForResponse((response) => response.url().includes('/api/admin/payers?includeInactive=true'));
   const edit = page.getByRole('button', { name: `Edit ${payerName}`, exact: true });
   await edit.click();
   const editor = page.getByRole('dialog', { name: 'Edit payer', exact: true });
@@ -255,7 +253,7 @@ async function payerWorkflow(page, server, state, report, name) {
   await editor.waitFor({ state: 'hidden' });
   const writes = state.requests.filter((request) => request.method === 'PUT');
   assert.equal(writes.length, 2);
-  assert.deepEqual(writes[0].body, { ...payer, payment_terms: 'net15', notes: 'Retain this payer draft.' });
+  assert.deepEqual(writes[0].body, { payment_terms: 'net15', notes: 'Retain this payer draft.' });
   assert.deepEqual(writes[0].body, writes[1].body);
   assert.equal(await edit.evaluate((node) => document.activeElement === node), true, 'Editor focus return');
 

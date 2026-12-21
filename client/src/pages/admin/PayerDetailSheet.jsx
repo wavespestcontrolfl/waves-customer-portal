@@ -124,7 +124,8 @@ function successText(label, d) {
   const delivery = d?.delivery;
   if (delivery?.skipped) return "Statement closed. It was already sent, so it did not go again.";
   if (delivery?.pending) return `${label}. The email was already on its way.`;
-  return delivery?.recipient ? `${label} to ${delivery.recipient}.` : `${label}.`;
+  const to = delivery?.recipient?.email;
+  return to ? `${label} to ${to}.` : `${label}.`;
 }
 
 // Where a send goes: the AP email frozen on the statement when it was closed.
