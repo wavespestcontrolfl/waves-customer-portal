@@ -14,10 +14,12 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Field,
   SearchInput,
   Select,
   Textarea,
 } from "../../../components/ui";
+import MobileListFilters from "../../../components/admin/MobileListFilters";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { CATEGORIES, formatDate, parseArray } from "./config";
 
@@ -311,6 +313,52 @@ function BrowseToolbar({ view, isMobile, onSwitchView, onOpenCreate }) {
 
 function BrowseFilters({ isMobile, view, searchQuery, setSearchQuery, filterCategory, setFilterCategory, filterStatus, setFilterStatus }) {
   const controlDensity = isMobile ? "touch" : undefined;
+  const showStatus = view !== "ops-rules";
+  const categorySelect = (
+    <Select
+      aria-label="Category"
+      density={controlDensity}
+      value={filterCategory}
+      onChange={(event) => setFilterCategory(event.target.value)}
+    >
+      <option value="">All Categories</option>
+      {CATEGORIES.map((category) => (
+        <option key={category} value={category}>{category}</option>
+      ))}
+    </Select>
+  );
+  const statusSelect = showStatus ? (
+    <Select
+      aria-label="Status"
+      density={controlDensity}
+      value={filterStatus}
+      onChange={(event) => setFilterStatus(event.target.value)}
+    >
+      <option value="">All Status</option>
+      <option value="active">Active</option>
+      <option value="flagged">Flagged</option>
+      <option value="archived">Archived</option>
+    </Select>
+  ) : null;
+  if (isMobile) {
+    const activeFilterCount = Number(Boolean(filterCategory)) + Number(Boolean(showStatus && filterStatus));
+    return (
+      <MobileListFilters
+        className="mb-3"
+        search={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchLabel="Search knowledge base"
+        activeFilterCount={activeFilterCount}
+        onClearFilters={() => {
+          setFilterCategory("");
+          if (showStatus) setFilterStatus("");
+        }}
+      >
+        <Field label="Category">{categorySelect}</Field>
+        {statusSelect && <Field label="Status">{statusSelect}</Field>}
+      </MobileListFilters>
+    );
+  }
   return (
     <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,180px)_minmax(0,160px)]">
       <SearchInput
@@ -320,30 +368,8 @@ function BrowseFilters({ isMobile, view, searchQuery, setSearchQuery, filterCate
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
       />
-      <Select
-        aria-label="Category"
-        density={controlDensity}
-        value={filterCategory}
-        onChange={(event) => setFilterCategory(event.target.value)}
-      >
-        <option value="">All Categories</option>
-        {CATEGORIES.map((category) => (
-          <option key={category} value={category}>{category}</option>
-        ))}
-      </Select>
-      {view !== "ops-rules" && (
-        <Select
-          aria-label="Status"
-          density={controlDensity}
-          value={filterStatus}
-          onChange={(event) => setFilterStatus(event.target.value)}
-        >
-          <option value="">All Status</option>
-          <option value="active">Active</option>
-          <option value="flagged">Flagged</option>
-          <option value="archived">Archived</option>
-        </Select>
-      )}
+      {categorySelect}
+      {statusSelect}
     </div>
   );
 }

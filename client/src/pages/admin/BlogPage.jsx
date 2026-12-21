@@ -8,6 +8,8 @@ import {
   Newspaper,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import MobileListFilters from "../../components/admin/MobileListFilters";
+import useIsMobile from "../../hooks/useIsMobile";
 
 // Content Engine is folded into this page as the Autopilot tab rather than
 // living as its own Marketing nav item; rendered `embedded` so its own
@@ -250,6 +252,80 @@ function PostPager({ offset, shown, total, onPage }) {
   );
 }
 
+function PostListFilters({
+  search, onSearchChange, filterTag, onTagChange, filterCity, onCityChange,
+  tags, cities, onClearFilters, statusText,
+}) {
+  const isMobile = useIsMobile();
+  const selectStyle = {
+    padding: "6px 10px",
+    borderRadius: 6,
+    border: `1px solid ${D.border}`,
+    background: D.bg,
+    color: D.text,
+    fontSize: isMobile ? 16 : 14,
+    ...(isMobile ? { width: "100%", minHeight: 44 } : {}),
+  };
+  const topicSelect = (
+    <select aria-label="Topic" value={filterTag} onChange={(e) => onTagChange(e.target.value)} style={selectStyle}>
+      <option value="">All Topics</option>
+      {tags.map((t) => <option key={t} value={t}>{t}</option>)}
+    </select>
+  );
+  const citySelect = (
+    <select aria-label="City" value={filterCity} onChange={(e) => onCityChange(e.target.value)} style={selectStyle}>
+      <option value="">All Cities</option>
+      {cities.map((c) => <option key={c} value={c}>{c}</option>)}
+    </select>
+  );
+  if (isMobile) {
+    const labelStyle = { display: "grid", gap: 4, fontSize: 14, fontWeight: 500, color: D.text };
+    return (
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+        <MobileListFilters
+          search={search}
+          onSearchChange={onSearchChange}
+          searchLabel="Search posts"
+          activeFilterCount={Number(Boolean(filterTag)) + Number(Boolean(filterCity))}
+          onClearFilters={onClearFilters}
+        >
+          <label style={labelStyle}><span>Topic</span>{topicSelect}</label>
+          <label style={labelStyle}><span>City</span>{citySelect}</label>
+        </MobileListFilters>
+        <span style={{ fontSize: 14, color: D.muted }}>{statusText}</span>
+      </div>
+    );
+  }
+  return (
+    <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+      <span className="relative block min-w-0 w-full sm:w-64">
+        <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+        <input
+          value={search}
+          onChange={(e) => onSearchChange(e.target.value)}
+          type="search"
+          aria-label="Search posts"
+          enterKeyHint="search"
+          autoComplete="off"
+          style={{
+            padding: "8px 12px 8px 40px",
+            minHeight: 44,
+            borderRadius: 10,
+            border: `1px solid ${D.inputBorder}`,
+            background: D.card,
+            color: D.text,
+            fontSize: 16,
+            width: "100%",
+          }}
+        />
+      </span>
+      {topicSelect}
+      {citySelect}
+      <span style={{ fontSize: 14, color: D.muted, marginLeft: "auto" }}>{statusText}</span>
+    </div>
+  );
+}
+
 function PostList({ status, onSelectPost }) {
   const [posts, setPosts] = useState([]);
   const [counts, setCounts] = useState({});
@@ -292,94 +368,37 @@ function PostList({ status, onSelectPost }) {
   const tags = [...new Set(posts.map((p) => p.tag).filter(Boolean))].sort();
   const cities = [...new Set(posts.map((p) => p.city).filter(Boolean))].sort();
   // A filter change starts again from the first page.
-  const refilter = (setter) => (e) => {
-    setter(e.target.value);
+  const refilterValue = (setter) => (value) => {
+    setter(value);
     setOffset(0);
   };
+  const statusText = error
+    ? "Posts unavailable"
+    : loading
+      ? "Loading…"
+      : postRangeLabel({ offset, shown: posts.length, total });
 
   // The filter bar stays mounted while a request is in flight: unmounting
   // it took keyboard focus out of Search after the first letter (BLOG-08).
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
       {/* Filters */}
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          flexWrap: "wrap",
-          alignItems: "center",
+      <PostListFilters
+        search={search}
+        onSearchChange={refilterValue(setSearch)}
+        filterTag={filterTag}
+        onTagChange={refilterValue(setFilterTag)}
+        filterCity={filterCity}
+        onCityChange={refilterValue(setFilterCity)}
+        tags={tags}
+        cities={cities}
+        onClearFilters={() => {
+          setFilterTag("");
+          setFilterCity("");
+          setOffset(0);
         }}
-      >
-        {" "}
-        <span className="relative block min-w-0 w-full sm:w-64">
-          <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-          <input
-            value={search}
-            onChange={refilter(setSearch)}
-            type="search"
-            aria-label="Search posts"
-            enterKeyHint="search"
-            autoComplete="off"
-            style={{
-              padding: "8px 12px 8px 40px",
-              minHeight: 44,
-              borderRadius: 10,
-              border: `1px solid ${D.inputBorder}`,
-              background: D.card,
-              color: D.text,
-              fontSize: 16,
-              width: "100%",
-            }}
-          />
-        </span>
-        <select
-          value={filterTag}
-          onChange={refilter(setFilterTag)}
-          style={{
-            padding: "6px 10px",
-            borderRadius: 6,
-            border: `1px solid ${D.border}`,
-            background: D.bg,
-            color: D.text,
-            fontSize: 14,
-          }}
-        >
-          {" "}
-          <option value="">All Topics</option>
-          {tags.map((t) => (
-            <option key={t} value={t}>
-              {t}
-            </option>
-          ))}
-        </select>{" "}
-        <select
-          value={filterCity}
-          onChange={refilter(setFilterCity)}
-          style={{
-            padding: "6px 10px",
-            borderRadius: 6,
-            border: `1px solid ${D.border}`,
-            background: D.bg,
-            color: D.text,
-            fontSize: 14,
-          }}
-        >
-          {" "}
-          <option value="">All Cities</option>
-          {cities.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>{" "}
-        <span style={{ fontSize: 14, color: D.muted, marginLeft: "auto" }}>
-          {error
-            ? "Posts unavailable"
-            : loading
-              ? "Loading…"
-              : postRangeLabel({ offset, shown: posts.length, total })}
-        </span>{" "}
-      </div>
+        statusText={statusText}
+      />
       {/* Post Cards */}
       {loading ? (
         <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>

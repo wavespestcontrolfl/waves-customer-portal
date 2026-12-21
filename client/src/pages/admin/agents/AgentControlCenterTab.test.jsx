@@ -6,7 +6,7 @@
 // notes, and the alert colour only where the server says attention.
 
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
@@ -97,14 +97,7 @@ beforeEach(() => {
 });
 
 describe("AgentControlCenterTab", () => {
-  it("uses a mobile-sized retry target after a failed read", async () => {
-    adminFetch.mockRejectedValueOnce(new Error("Unavailable"));
-    renderTab();
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(retry).toHaveClass("h-11", "md:h-8");
-  });
-
-  it("reads once per URL scope and renders the server counts, cards, and dashes with reasons", async () => {
+  it("reads once per URL scope and renders the server counts, a compact card, and the rest in the detail sheet", async () => {
     renderTab("/admin/agents?tab=overview&area=sms&window=today&status=attention");
     expect(await screen.findByText("SMS reply draft")).toBeInTheDocument();
     expect(adminFetch).toHaveBeenCalledTimes(1);
@@ -116,20 +109,25 @@ describe("AgentControlCenterTab", () => {
     expect(within(strip).getByRole("button", { name: /Needs attention/ })).toHaveTextContent("1");
     expect(within(strip).getByRole("button", { name: /^Idle/ })).toHaveTextContent("1");
 
-    // an active lane: numbers as sent, cost / verification dashed with the phase reason
+    // an active lane's card: three numbers as sent, the model, nothing dashed with a phase reason
     const card = screen.getByText("SMS reply draft").closest("[data-lane]");
     expect(card).toHaveAttribute("data-status", "active");
     expect(within(card).getByText("6")).toBeInTheDocument();
-    expect(within(card).getByText("+5 vs prior")).toBeInTheDocument();
     expect(within(card).getByText("700 ms")).toBeInTheDocument();
-    expect(within(card).getByText("p95 9.0 s")).toBeInTheDocument();
     expect(within(card).getByText("33%")).toBeInTheDocument();
-    expect(within(card).getByText("fallback 50%")).toBeInTheDocument();
-    expect(within(card).getByText("arrives with cost tracking")).toBeInTheDocument();
-    expect(within(card).getAllByText("arrives with verification")).toHaveLength(2);
-    expect(within(card).getByText(/Runs on/)).toHaveTextContent("Runs on claude-sonnet-5 · Backup gpt-5.6-terra · Judged");
-    expect(within(card).getByRole("link", { name: /Runs/ })).toHaveAttribute("href", "/admin/agents?tab=activity");
-    expect(within(card).queryByRole("list", { name: "Attention reasons" })).toBeNull();
+    expect(within(card).getByText("claude-sonnet-5")).toBeInTheDocument();
+    expect(screen.queryByText(/arrives with/)).toBeNull();
+    // the sheet carries the detail and the two ways on
+    fireEvent.click(within(card).getByRole("button"));
+    const sheet = await screen.findByRole("dialog", { name: "SMS reply draft details" });
+    expect(within(sheet).getByText("+5 vs prior")).toBeInTheDocument();
+    expect(within(sheet).getByText("p95 9.0 s")).toBeInTheDocument();
+    expect(within(sheet).getByText("fallback 50%")).toBeInTheDocument();
+    expect(within(sheet).getByText("gpt-5.6-terra")).toBeInTheDocument();
+    expect(within(sheet).getByText("Judged")).toBeInTheDocument();
+    expect(within(sheet).queryByRole("list", { name: "Attention reasons" })).toBeNull();
+    fireEvent.click(within(sheet).getByRole("button", { name: "Change model" }));
+    expect(screen.getByTestId("search")).toHaveTextContent("?tab=models&lane=sms_draft");
     // scoped to one area: the calls-area lane is not grouped in
     expect(screen.queryByText("Call transcription")).toBeNull();
   });
@@ -137,33 +135,35 @@ describe("AgentControlCenterTab", () => {
   it("dashes every ledger metric of an unrecordable lane with the policy reason", async () => {
     renderTab("/admin/agents?tab=overview");
     const audio = (await screen.findByText("Call transcription")).closest("[data-lane]");
-    expect(within(audio).getByText("audio — no per-call row")).toBeInTheDocument();
-    expect(within(audio).getAllByText("not recorded")).toHaveLength(2);
-    expect(within(audio).getByText("No activity in this window")).toBeInTheDocument();
-    expect(within(audio).getByText(/Runs on/)).toHaveTextContent("Backup gpt-5.6-terra · Unchecked");
+    expect(within(audio).getAllByText("—")).toHaveLength(3);
+    fireEvent.click(within(audio).getByRole("button"));
+    const sheet = await screen.findByRole("dialog", { name: "Call transcription details" });
+    expect(within(sheet).getByText("audio — no per-call row")).toBeInTheDocument();
+    expect(within(sheet).getAllByText("not recorded")).toHaveLength(2);
+    expect(within(sheet).getByText("No activity in this window")).toBeInTheDocument();
+    expect(within(sheet).getByText("Unchecked")).toBeInTheDocument();
+    // the card focused itself before opening, so closing the sheet returns focus to it (WebKit)
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(within(audio).getByRole("button")).toHaveFocus());
   });
 
-  it("marks an attention lane with the server's reason, lists it in the attention section, and keeps red off the others", async () => {
+  it("marks an attention lane with the server's reason and keeps red off the others", async () => {
     renderTab("/admin/agents?tab=overview&status=attention");
-    await screen.findByRole("heading", { name: "Needs attention" });
+    await screen.findByText("SMS intent");
     const card = document.querySelector('[data-lane="sms_intent"]');
     expect(card).toHaveAttribute("data-status", "attention");
     expect(card.className).toContain("border-l-alert-fg");
-    expect(within(card).getByRole("list", { name: "Attention reasons" })).toHaveTextContent("3 of 6 calls failed in the last hour");
-    const section = screen.getByRole("heading", { name: "Needs attention" }).closest("section");
-    expect(within(section).getByText("SMS intent")).toBeInTheDocument();
-    expect(within(section).queryByText("SMS reply draft")).toBeNull();
+    expect(within(card).getByText("3 of 6 calls failed in the last hour")).toBeInTheDocument();
     // the active chip is the alert variant only here: attention, active, count > 0
     const strip = screen.getByRole("group", { name: "Lane status" });
     expect(within(strip).getByRole("button", { name: /Needs attention/ }).className).toContain("bg-alert-bg");
     expect(within(strip).getByRole("button", { name: /^All/ }).className).not.toContain("alert");
-    expect(screen.getByText("SMS reply draft").closest("[data-lane]").className).not.toContain("alert");
-  });
-
-  it("does not render the attention section on other filters", async () => {
-    renderTab("/admin/agents?tab=overview");
-    await screen.findByText("SMS intent");
-    expect(screen.queryByRole("heading", { name: "Needs attention" })).toBeNull();
+    const other = screen.getByText("SMS reply draft").closest("[data-lane]");
+    expect(other.className).not.toContain("alert");
+    expect(other.innerHTML).not.toContain("alert");
+    fireEvent.click(within(card).getByRole("button"));
+    const sheet = await screen.findByRole("dialog", { name: "SMS intent details" });
+    expect(within(sheet).getByRole("list", { name: "Attention reasons" })).toHaveTextContent("3 of 6 calls failed in the last hour");
   });
 
   it("lets only the newest scope's response paint: a slower earlier read never overwrites it", async () => {
@@ -175,12 +175,12 @@ describe("AgentControlCenterTab", () => {
     adminFetch.mockImplementationOnce(async () => ({ ...PAYLOAD, counts: { ...PAYLOAD.counts, all: 7 } }));
     fireEvent.click(screen.getByRole("button", { name: /^Idle/ }));
     fireEvent.click(screen.getByRole("button", { name: /^All/ }));
-    const summary = () => screen.getByText(/lanes ·/).textContent;
+    const summary = () => screen.getByRole("button", { name: /^All/ }).textContent;
     await screen.findAllByText("7");
-    expect(summary()).toContain("7 lanes");
+    expect(summary()).toBe("All7");
     resolveSlow({ ...PAYLOAD, counts: { ...PAYLOAD.counts, all: 99 }, lanes: [] });
     await new Promise((r) => setTimeout(r, 0));
-    expect(summary()).toContain("7 lanes");
+    expect(summary()).toBe("All7");
     expect(screen.queryAllByText("99")).toHaveLength(0);
     expect(screen.getByText("SMS reply draft")).toBeInTheDocument();
   });
@@ -200,10 +200,10 @@ describe("AgentControlCenterTab", () => {
     expect(screen.queryByText("SMS reply draft")).not.toBeInTheDocument();
     // a failed read for the next scope shows the error, not the Idle lanes
     adminFetch.mockRejectedValueOnce(new Error("boom"));
-    fireEvent.click(screen.getByRole("button", { name: "30D" }));
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("boom");
     expect(screen.queryByText("Call transcription")).not.toBeInTheDocument();
-    expect(screen.queryByText(/lanes ·/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^All/ })).toHaveTextContent(/^All$/);
   });
 
   it("writes ?status= and ?window= to the URL (defaults never litter it) and refetches", async () => {
@@ -211,10 +211,10 @@ describe("AgentControlCenterTab", () => {
     await screen.findByText("SMS reply draft");
     fireEvent.click(screen.getByRole("button", { name: /^Idle/ }));
     expect(screen.getByTestId("search")).toHaveTextContent("?tab=overview&status=idle");
-    fireEvent.click(screen.getByRole("button", { name: "30D" }));
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
     expect(screen.getByTestId("search")).toHaveTextContent("?tab=overview&status=idle&window=30d");
     fireEvent.click(screen.getByRole("button", { name: /^All/ }));
-    fireEvent.click(screen.getByRole("button", { name: "7D" }));
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     expect(screen.getByTestId("search")).toHaveTextContent("?tab=overview");
     expect(adminFetch).toHaveBeenCalledWith("/admin/agents/control/lanes?window=7d&status=idle");
     expect(adminFetch).toHaveBeenCalledWith("/admin/agents/control/lanes?window=30d&status=idle");
@@ -233,9 +233,11 @@ describe("AgentControlCenterTab", () => {
     expect(screen.getByText(/The call ledger is not recording/)).toBeInTheDocument();
     expect(screen.getByText(/fallback rates are not available/)).toBeInTheDocument();
     expect(screen.getByText(/No prior window to compare with/)).toBeInTheDocument();
-    expect(within(card).getByText("fallback — (chain recorder off)")).toBeInTheDocument();
+    fireEvent.click(within(card).getByRole("button"));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByText("fallback — (chain recorder off)")).toBeInTheDocument();
     // never a cross-provider total: input and output, the two counts every provider agrees on
-    expect(within(card).getByText("600 in · 120 out")).toBeInTheDocument();
+    expect(within(sheet).getByText("600 in · 120 out")).toBeInTheDocument();
   });
 
   it("shows the fetch error with a retry action", async () => {
@@ -250,24 +252,24 @@ describe("AgentControlCenterTab", () => {
 describe("metricCells", () => {
   it("dashes with the honest reason for every missing number", () => {
     const cells = metricCells(lane({ calls: 0, okRate: null, p50LatencyMs: null, p95LatencyMs: null, tokens: null, deltaVsPrior: null }), { chainRecording: true });
-    expect(cells.map((c) => c.label)).toEqual(["Calls", "Cost", "Duration", "Errors", "Corrections", "Verified"]);
+    expect(cells.map((c) => c.label)).toEqual(["Calls", "Duration", "Errors"]);
     expect(cells[0]).toEqual({ label: "Calls", value: "0", sub: null });
+    expect(cells[1].reason).toBe("no calls in window");
     expect(cells[2].reason).toBe("no calls in window");
-    expect(cells[3].reason).toBe("no calls in window");
     const unknown = metricCells(lane({ calls: 2, okRate: null, tokens: { input: 0, cachedInput: 0, cacheWrite: 0, output: 0, reasoning: 0, unknownRows: 2 }, deltaVsPrior: null }), {});
     expect(unknown[0].sub).toBe("2 without usage");
-    expect(unknown[3].reason).toBe("no outcome recorded");
+    expect(unknown[2].reason).toBe("no outcome recorded");
   });
 
   it("shows the estimated cost only once the cost phase sends one, and says what it could not price", () => {
-    // no cost phase: the phase reason, as before
-    expect(metricCells(lane(), {})[1]).toEqual({ label: "Cost", reason: "arrives with cost tracking" });
+    // no cost phase: no Cost cell at all
+    expect(metricCells(lane(), {}).map((c) => c.label)).not.toContain("Cost");
     const priced = { cost: { source: "openrouter_list_prices", estimate: true, priced: true, pricesFetchedAt: "2026-09-01T11:40:00.000Z" } };
-    expect(metricCells(lane({ estCostUsd: 3.4567, unpricedCalls: 0 }), priced)[1]).toEqual({ label: "Cost", value: "$3.46", sub: "estimate" });
-    expect(metricCells(lane({ estCostUsd: 0.004, unpricedCalls: 2 }), priced)[1]).toEqual({ label: "Cost", value: "< $0.01", sub: "est. · 2 unpriced" });
-    expect(metricCells(lane({ estCostUsd: 0, unpricedCalls: 0 }), priced)[1].value).toBe("$0.00");
+    expect(metricCells(lane({ estCostUsd: 3.4567, unpricedCalls: 0 }), priced)[3]).toEqual({ label: "Cost", value: "$3.46", sub: "estimate" });
+    expect(metricCells(lane({ estCostUsd: 0.004, unpricedCalls: 2 }), priced)[3]).toEqual({ label: "Cost", value: "< $0.01", sub: "est. · 2 unpriced" });
+    expect(metricCells(lane({ estCostUsd: 0, unpricedCalls: 0 }), priced)[3].value).toBe("$0.00");
     // phase on but nothing to show: the reason names why
-    expect(metricCells(lane({ ledger: "unrecordable", unrecordableReason: "audio" }), priced)[1].reason).toBe("not in the ledger");
-    expect(metricCells(lane(), { cost: { ...priced.cost, priced: false } })[1].reason).toBe("waiting for the first price pull");
+    expect(metricCells(lane({ ledger: "unrecordable", unrecordableReason: "audio" }), priced)[3].reason).toBe("not in the ledger");
+    expect(metricCells(lane(), { cost: { ...priced.cost, priced: false } })[3].reason).toBe("waiting for the first price pull");
   });
 });

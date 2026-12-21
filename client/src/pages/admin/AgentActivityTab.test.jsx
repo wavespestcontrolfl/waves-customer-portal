@@ -80,8 +80,14 @@ describe("AgentActivityTab", () => {
     adminFetch.mockResolvedValue(FEED);
     renderTab();
     expect(await screen.findByText("How to Get Rid of Ghost Ants")).toBeInTheDocument();
-    expect(screen.getByText("Awaiting review")).toBeInTheDocument();
-    expect(screen.getByText("Failed")).toBeInTheDocument();
+    // each status shows twice: the row's badge and its count chip
+    expect(screen.getAllByText("Awaiting review")).toHaveLength(2);
+    expect(screen.getAllByText("Failed")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: /^Failed/ })).toHaveTextContent("Failed1");
+    // search matches what the old Agent dropdown selected
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "blog content" } });
+    expect(screen.queryByText("impact verdict digest")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search" }), { target: { value: "" } });
     // Review link (desktop + mobile variants both point at the review tab)
     const reviewLinks = screen.getAllByRole("link", { name: "Review" });
     expect(reviewLinks.length).toBeGreaterThan(0);
@@ -220,7 +226,7 @@ describe("AgentActivityTab", () => {
     adminFetch.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }));
     adminFetch.mockResolvedValueOnce({ ...FEED, items: [FEED.items[1]], summary: { ...FEED.summary, total: 1 } });
     renderTab();
-    fireEvent.change(screen.getByLabelText(/Window/), { target: { value: "168" } });
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     expect(await screen.findByText("impact verdict digest")).toBeInTheDocument();
     // the stale 24h response lands late and must not replace the 7d rows
     resolveFirst(FEED);
@@ -232,10 +238,10 @@ describe("AgentActivityTab", () => {
     adminFetch.mockResolvedValue(FEED);
     renderTab();
     await screen.findByText("How to Get Rid of Ghost Ants");
-    fireEvent.change(screen.getByLabelText(/Status/), { target: { value: "failed" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Failed/ }));
     expect(screen.queryByText("How to Get Rid of Ghost Ants")).not.toBeInTheDocument();
     expect(screen.getByText("impact verdict digest")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText(/Window/), { target: { value: "168" } });
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
     await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith("/admin/agents/activity?hours=168"));
   });
 

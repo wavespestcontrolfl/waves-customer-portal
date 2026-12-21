@@ -378,6 +378,28 @@ function autoPackSharedOpts(initiatedBy, windowStart, parseHHMM, maxConsecutive)
   return { maxConsecutiveSharedHours: maxConsecutive, targetHour: startMin == null ? null : Math.floor(startMin / 60) };
 }
 
+function canDeferWholeDaySharedCheck(opts) {
+  return opts.deferSharedArrivalCheckToCaller === true && Boolean(opts.trx) && isNightWriter(opts.initiatedBy);
+}
+
+function isCallerTrxDeferral(options) {
+  return options?.deferSharedArrivalCheckToCaller === true && Boolean(options?.trx);
+}
+
+async function resolveNonOverlappingReturnClash(opts, endMin, deferWholeDay) {
+  const { trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, sharedHourAllowed } = opts;
+  const needsLateReturnCheck = sharedHourAllowed && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
+  if (!needsLateReturnCheck || deferWholeDay) return { blocked: false, cleared: false, routeOrder: null };
+  const { verifyNonOverlappingReturnCutoff } = require('./scheduling/shared-arrival-windows');
+  const { candidateStop } = await loadSharedCandidateStop(trx, {
+    service, serviceId, keptTechId, updates, occupancyGateEnd,
+  });
+  const verdict = await verifyNonOverlappingReturnCutoff(trx, {
+    dateStr: newDateStr, techId: keptTechId, candidateStop, serviceId, excludeServiceIds,
+  });
+  return { blocked: verdict.fits !== true, cleared: false, routeOrder: null };
+}
+
 async function resolveSharedArrivalRebookerClash(opts) {
   const {
     trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, occupancyClash, sharedHourAllowed,
@@ -387,22 +409,15 @@ async function resolveSharedArrivalRebookerClash(opts) {
   if (!sharedHourAllowed && !coVisitSameHourAllowed) return NOOP;
   const hasClash = Array.isArray(occupancyClash) && occupancyClash.length > 0;
   const { parseHHMM } = require('./scheduling/window-rules');
-  const endMin = parseHHMM(occupancyGateEnd);
-  const needsLateReturnCheck = sharedHourAllowed && !hasClash && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
-  if (!hasClash && !needsLateReturnCheck) return NOOP;
+  const deferWholeDay = canDeferWholeDaySharedCheck(opts);
+  if (!hasClash) return resolveNonOverlappingReturnClash(opts, parseHHMM(occupancyGateEnd), deferWholeDay);
   const {
-    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, canShareHour, verifyTechDaySharedHours, verifyNonOverlappingReturnCutoff,
+    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, canShareHour, verifyTechDaySharedHours,
   } = require('./scheduling/shared-arrival-windows');
-  if (hasClash && occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return NOOP;
+  if (occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return NOOP;
   const { coords, candidateStop } = await loadSharedCandidateStop(trx, {
     service, serviceId, keptTechId, updates, occupancyGateEnd,
   });
-  if (!hasClash) {
-    const verdict = await verifyNonOverlappingReturnCutoff(trx, {
-      dateStr: newDateStr, techId: keptTechId, candidateStop, serviceId, excludeServiceIds,
-    });
-    return { blocked: verdict.fits !== true, cleared: false, routeOrder: null };
-  }
   if (!coords) return NOOP;
   if (coVisitSameHourAllowed) {
     const clearedCoVisit = await tryClearCoVisitRebookerClash(trx, {
@@ -411,6 +426,10 @@ async function resolveSharedArrivalRebookerClash(opts) {
     if (clearedCoVisit) return clearedCoVisit;
   }
   if (!sharedHourAllowed || !canShareHour(candidateStop)) return NOOP;
+  // Atomic full-day repack shifts neighbors before calling reschedule() inside one trx
+  // and immediately enforces assertNoClash() under the new planned route_order. Deferring
+  // the redundant whole-day simulation avoids reading stale pre-repack route_order values.
+  if (deferWholeDay) return { blocked: false, cleared: true, routeOrder: null };
   const verdict = await verifyTechDaySharedHours(trx, {
     dateStr: newDateStr,
     techId: keptTechId,
@@ -2907,8 +2926,8 @@ class SmartRebooker {
         // Present means exact; [] asserts clear under the occupancy lock.
         assertConflictSnapshot(snapshot, options);
         const sharedCheck = await resolveSharedArrivalRebookerClash({
-          trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd,
-          excludeServiceIds: probeExcludeIds, occupancyClash, sharedHourAllowed, coVisitSameHourAllowed, initiatedBy,
+          trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds: probeExcludeIds,
+          occupancyClash, sharedHourAllowed, coVisitSameHourAllowed, initiatedBy, deferSharedArrivalCheckToCaller: isCallerTrxDeferral(options),
         });
         sharedRouteOrder = sharedCheck.routeOrder;
         if (shouldRejectOccupancy(occupancyClash, sharedCheck)) {

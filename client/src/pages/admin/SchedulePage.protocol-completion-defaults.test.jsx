@@ -89,7 +89,6 @@ beforeEach(() => {
   localStorage.clear();
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
   vi.stubGlobal('scrollTo', vi.fn());
-  vi.stubGlobal('alert', vi.fn());
 });
 
 afterEach(() => {
@@ -351,10 +350,9 @@ it('a restored draft with an automatic row waits for the card answer before it c
   const waiting = await screen.findAllByRole('button', { name: /Loading protocol card/ });
   expect(waiting.every((button) => button.disabled)).toBe(true);
   // Generate waits too: the card answer decides which actions the report may name.
-  const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
   await act(async () => fireEvent.click(await screen.findByRole('button', { name: /Generate AI Service Report/i })));
-  expect(alertSpy).toHaveBeenCalledWith('The protocol card is still loading. Try again in a moment.');
-  alertSpy.mockRestore();
+  expect(screen.getByRole('dialog', { name: 'Confirmation' }).textContent).toContain('The protocol card is still loading. Try again in a moment.');
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'OK' })); });
   await act(async () => { answer(); await pending; });
   expect(await screen.findByText(NO_CARD_NOTE)).toBeTruthy();
   await waitFor(() => expect(screen.queryAllByRole('button', { name: /Loading protocol card/ })).toHaveLength(0));
@@ -576,25 +574,21 @@ it('a chips-only pre-retirement draft restored after its profile went untyped dr
     aiReportUsed: true,
     typedNextStepChips: ['Monitor activity'],
   }));
-  const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
   stubFetchWithImmediateDefaults();
-  try {
-    await act(async () => {
-      render(
-        <CompletionPanel
-          service={visit}
-          products={cockroachCatalog}
-          onClose={() => {}}
-          onSubmit={vi.fn().mockResolvedValue({})}
-        />,
-      );
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-    await waitFor(() => expect(alertSpy).toHaveBeenCalled());
-    await waitFor(() => expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy());
-  } finally {
-    alertSpy.mockRestore();
-  }
+  await act(async () => {
+    render(
+      <CompletionPanel
+        service={visit}
+        products={cockroachCatalog}
+        onClose={() => {}}
+        onSubmit={vi.fn().mockResolvedValue({})}
+      />,
+    );
+  });
+  fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
+  expect(await screen.findByRole('dialog', { name: 'Confirmation' })).toBeTruthy();
+  await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'OK' })); });
+  await waitFor(() => expect(screen.getByText(/the draft\s+was cleared/)).toBeTruthy());
 });
 
 it('a removed companion whose saved draft held only retired chips still drops the stale generated report (pre-push audit #5116)', async () => {

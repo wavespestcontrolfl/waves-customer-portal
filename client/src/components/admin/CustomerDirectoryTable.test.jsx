@@ -9,29 +9,29 @@ afterEach(cleanup);
 
 function directory() {
   const customer = { id: "fixture-a", firstName: "Avery", lastName: "Sample" };
-  const onEdit = vi.fn();
+  const onDelete = vi.fn();
   render(
     <main tabIndex={-1}>
       <button type="button">Outside</button>
-      <CustomerDirectoryTable customers={[customer]} canEdit onEdit={onEdit} />
+      <CustomerDirectoryTable customers={[customer]} canEdit onDelete={onDelete} />
     </main>,
   );
   const trigger = screen.getByLabelText("Actions for Avery Sample");
   const menu = trigger.closest("details");
   menu.open = true;
-  return { customer, onEdit, trigger, menu };
+  return { customer, onDelete, trigger, menu };
 }
 
 it("keeps a WebKit pointer action available when its containing main receives focus", () => {
-  const { customer, onEdit, trigger, menu } = directory();
-  const action = screen.getByRole("button", { name: "Edit customer" });
+  const { customer, onDelete, trigger, menu } = directory();
+  const action = screen.getByRole("button", { name: "Delete customer" });
   fireEvent.pointerDown(action);
   screen.getByRole("main").focus();
   expect(menu.open).toBe(true);
   fireEvent.pointerUp(action);
   fireEvent.click(action);
-  expect(onEdit).toHaveBeenCalledTimes(1);
-  expect(onEdit).toHaveBeenCalledWith(customer);
+  expect(onDelete).toHaveBeenCalledTimes(1);
+  expect(onDelete).toHaveBeenCalledWith(customer.id, "Avery Sample");
   expect(menu.open).toBe(false);
   expect(trigger).toHaveFocus();
 });
@@ -40,39 +40,28 @@ it("keeps an iOS Safari tap available when main receives focus after the pointer
   // iOS order: pointerdown → pointerup → compat mousedown focuses <main>
   // (focusin) → click. The menu must survive that focusin or the click
   // lands on nothing.
-  const { customer, onEdit, trigger, menu } = directory();
-  const action = screen.getByRole("button", { name: "Edit customer" });
+  const { customer, onDelete, trigger, menu } = directory();
+  const action = screen.getByRole("button", { name: "Delete customer" });
   fireEvent.pointerDown(action);
   fireEvent.pointerUp(action);
   screen.getByRole("main").focus();
   expect(menu.open).toBe(true);
   fireEvent.click(action);
-  expect(onEdit).toHaveBeenCalledTimes(1);
-  expect(onEdit).toHaveBeenCalledWith(customer);
+  expect(onDelete).toHaveBeenCalledTimes(1);
+  expect(onDelete).toHaveBeenCalledWith(customer.id, "Avery Sample");
   expect(menu.open).toBe(false);
   expect(trigger).toHaveFocus();
 });
 
-it("opens the profile from a phone tap on Open profile", () => {
-  const onOpen = vi.fn();
-  render(
-    <main tabIndex={-1}>
-      <CustomerDirectoryTable customers={[{ id: "fixture-b", firstName: "Blake", lastName: "Sample" }]} onOpen={onOpen} />
-    </main>,
-  );
-  const menu = screen.getByLabelText("Actions for Blake Sample").closest("details");
-  menu.open = true;
-  const action = screen.getByRole("button", { name: "Open profile" });
-  fireEvent.pointerDown(action);
-  fireEvent.pointerUp(action);
-  screen.getByRole("main").focus();
-  fireEvent.click(action);
-  expect(onOpen).toHaveBeenCalledWith("fixture-b");
+it("shows no actions menu when a row has no action to offer", () => {
+  render(<CustomerDirectoryTable customers={[{ id: "fixture-b", firstName: "Blake", lastName: "Sample" }]} onOpen={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "Open Blake Sample customer profile" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Actions for Blake Sample")).not.toBeInTheDocument();
 });
 
 it("still dismisses on an outside pointer or keyboard focus change after a pointer action", () => {
   const { menu } = directory();
-  const action = screen.getByRole("button", { name: "Edit customer" });
+  const action = screen.getByRole("button", { name: "Delete customer" });
   fireEvent.pointerDown(action);
   fireEvent.pointerCancel(action);
   screen.getByRole("button", { name: "Outside" }).focus();
@@ -89,7 +78,7 @@ it("still dismisses on an outside pointer or keyboard focus change after a point
 
 it("dismisses with Escape and returns focus to the row actions trigger", () => {
   const { trigger, menu } = directory();
-  const action = screen.getByRole("button", { name: "Edit customer" });
+  const action = screen.getByRole("button", { name: "Delete customer" });
   action.focus();
   fireEvent.keyDown(action, { key: "Escape" });
   expect(menu.open).toBe(false);
@@ -129,8 +118,6 @@ it("omits hidden record columns and spans inline rows across the visible columns
       sortBy="lastName"
       sortDir="asc"
       visibleColumns={["customer", "attention", "actions"]}
-      editingId="fixture-columns"
-      editor={<div>Edit fixture</div>}
     />,
   );
 
@@ -142,7 +129,6 @@ it("omits hidden record columns and spans inline rows across the visible columns
   expect(screen.queryByText("Nov 10")).not.toBeInTheDocument();
   expect(screen.getByText("1 overdue invoice")).toBeInTheDocument();
   expect(screen.getByTestId("did-you-mean").closest("td")).toHaveAttribute("colspan", "3");
-  expect(screen.getByText("Edit fixture").closest("td")).toHaveAttribute("colspan", "3");
 });
 
 // Messages opens the in-place panel via onMessage; hides without phone or for a non-admin without a customer id.
@@ -195,13 +181,13 @@ it("distinguishes same-name phone results by the address and available phone end
 
 it("waits for a phone menu to open before building actions and preserves focus on dismissal", async () => {
   const customer = { id: "one", firstName: "Jordan", lastName: "Brooks" };
-  const onOpen = vi.fn();
-  render(<CustomerDirectoryTable compact canEdit customers={[customer]} onOpen={onOpen} />);
+  const onDelete = vi.fn();
+  render(<CustomerDirectoryTable compact canEdit customers={[customer]} onDelete={onDelete} />);
   const trigger = screen.getByLabelText("Actions for Jordan Brooks");
   expect(trigger.closest("details").querySelector(".ui-action-menu")).toBeNull();
   fireEvent.click(trigger);
-  fireEvent.click(await screen.findByRole("button", { name: "Open profile" }));
-  expect(onOpen).toHaveBeenCalledWith("one");
+  fireEvent.click(await screen.findByRole("button", { name: "Delete customer" }));
+  expect(onDelete).toHaveBeenCalledWith("one", "Jordan Brooks");
   expect(trigger.closest("details").open).toBe(false);
   expect(trigger).toHaveFocus();
 });

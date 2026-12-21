@@ -28,6 +28,7 @@ import useRecords from "../../pages/admin/service-library/useRecords";
 import { cleanSearchInput } from "@search-query";
 import { filterAndRankServices } from "@service-search";
 import { rankDiscounts } from "../../lib/catalog-search";
+import MobileListFilters from "./MobileListFilters";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -419,7 +420,7 @@ function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel
 
 // ── All Services view ───────────────────────────────────────────────────
 // Lists only the categories the shown services use, each with its count.
-function CategoryFilter({ services, value, onChange }) {
+function CategoryFilter({ id, services, value, onChange, ...rest }) {
   const counts = {};
   for (const s of services) {
     const key = s.category || "other";
@@ -432,10 +433,11 @@ function CategoryFilter({ services, value, onChange }) {
   ];
   return (
     <Select
+      id={id}
       value={value}
       onChange={(e) => onChange(e.target.value)}
       aria-label="Category"
-      className="mb-3"
+      {...rest}
     >
       <option value="">All Categories ({services.length})</option>
       {keys.map((key) => (
@@ -469,6 +471,51 @@ const STATUSES = {
   all: { label: "All", fits: (s) => !s.is_archived },
   archived: { label: "Archived", params: { is_archived: "true" }, fits: (s) => s.is_archived },
 };
+
+function ServiceListFilters({
+  query, onQueryChange, services, category, onCategoryChange,
+  status, onStatusChange, disabled,
+}) {
+  const activeFilterCount = Number(Boolean(category)) + Number(status !== "active");
+  return (
+    <MobileListFilters
+      className="mb-3"
+      search={query}
+      onSearchChange={onQueryChange}
+      searchLabel="Search All Services"
+      activeFilterCount={activeFilterCount}
+      onClearFilters={() => {
+        onCategoryChange("");
+        if (status !== "active") onStatusChange("active");
+      }}
+      disabled={disabled}
+    >
+      <Field label="Category">
+        <CategoryFilter services={services} value={category} onChange={onCategoryChange} />
+      </Field>
+      <div className="space-y-1.5">
+        <div className="ui-label">Status</div>
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Service status">
+          {Object.entries(STATUSES).map(([key, { label }]) => (
+            <Button
+              key={key}
+              variant="secondary"
+              aria-pressed={status === key}
+              onClick={() => onStatusChange(key)}
+              className={
+                status === key
+                  ? "w-full px-2 waves-pill-selected underline underline-offset-4"
+                  : "w-full px-2"
+              }
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </MobileListFilters>
+  );
+}
 
 function AllServicesView({ onSecondaryNav }) {
   const [query, setQuery] = useState("");
@@ -539,32 +586,19 @@ function AllServicesView({ onSecondaryNav }) {
           />{" "}
         </div>
       )}
-      <SearchBar
-        value={query}
-        onChange={setQuery}
-        label="Search All Services"
+      <ServiceListFilters
+        query={query}
+        onQueryChange={setQuery}
+        services={shown}
+        category={shownCategory}
+        onCategoryChange={setCategory}
+        status={status}
+        onStatusChange={(key) => {
+          setStatus(key);
+          setExpandedId(null);
+        }}
+        disabled={saving}
       />
-      <CategoryFilter services={shown} value={shownCategory} onChange={setCategory} />
-      <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">
-        {Object.entries(STATUSES).map(([key, { label }]) => (
-          <Button
-            key={key}
-            variant="secondary"
-            aria-pressed={status === key}
-            onClick={() => {
-              setStatus(key);
-              setExpandedId(null);
-            }}
-            className={
-              status === key
-                ? "w-full px-1 waves-pill-selected underline underline-offset-4"
-                : "w-full px-1"
-            }
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
       {loadError ? (
         <div
           role="alert"

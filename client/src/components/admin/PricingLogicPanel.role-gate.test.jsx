@@ -42,7 +42,7 @@ async function renderPanel() {
 }
 
 describe("PricingLogicPanel role gate", () => {
-  it("technician sees read-only values: no edit affordance, no Raw JSON toggle", async () => {
+  it("technician sees read-only values: no edit affordance, no text editing", async () => {
     mockGetAdminUser.mockReturnValue({ role: "technician" });
     await renderPanel();
 
@@ -50,13 +50,13 @@ describe("PricingLogicPanel role gate", () => {
     fireEvent.click(cell);
     // No input appears — the cell never enters edit mode for a technician.
     expect(document.querySelector("input[type='number']")).toBeNull();
-    expect(screen.queryByText("Raw JSON")).toBeNull();
+    expect(screen.queryByText("Edit as text")).toBeNull();
   });
 
   it("admin keeps the full editing surface", async () => {
     mockGetAdminUser.mockReturnValue({ role: "admin" });
     await renderPanel();
-    expect(screen.getByText("Raw JSON")).toBeInTheDocument();
+    expect(screen.getByText("Edit as text")).toBeInTheDocument();
 
     const cell = screen.getByTitle("Click to edit");
     fireEvent.click(cell);

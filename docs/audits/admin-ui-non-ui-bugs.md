@@ -27,7 +27,7 @@ Separate follow-up register requested by the owner. Keep functional/data defects
 - **Fix and validation:** Canonical client helpers preserve date-only fields, use Eastern verification defaults, and serialize selected noon Eastern as an explicit UTC instant. Eight component tests plus four existing date-helper tests passed under both UTC and Eastern process timezones (24 executions). Synthetic desktop/phone captures confirm January 1 purchase dates and the Eastern evening default. Final-head CI and Codex review passed; no live calibration or database migration was run.
 ## ADMIN-BUG-005 — A second Equipment toast is dismissed early by the previous toast's timer
 
-- **Status:** Open; not changed by the Equipment UI migration. `showToast` behaves the same way before and after the migration.
+- **Status:** Fixed in `EquipmentPage.jsx` (admin audit 2026-12-19, equipment lane). `EquipmentMaintenancePage.jsx` carries the same pattern; the lane's next pull request fixes it there.
 - **Priority:** P3 — a confirmation can vanish in well under a second, so the operator can miss what was saved. No data is affected.
 - **Found:** September 11, 2026, on the integrated Equipment series; `client/src/pages/admin/EquipmentPage.jsx`.
 - **Source:** `EquipmentPage.jsx`, `showToast`: `setToast(m); setTimeout(() => setToast(""), 3500);`. Each call starts a new dismissal timer and never clears the one the previous toast started.
@@ -35,7 +35,7 @@ Separate follow-up register requested by the owner. Keep functional/data defects
 - **Actual:** The earlier toast's timer fires against whatever message is showing. Measured in the synthetic browser run at fixture head `19d8b544a`: `Mileage logged` stayed on screen 284ms in desktop Chromium and 322ms in touch WebKit, and `Costs recalculated from current inventory prices` 2470ms and 2420ms — against the intended 3500ms. An earlier run of the same fixture measured `Mileage logged` at 348ms/337ms and `Maintenance recorded` at 1775ms, so how short the window gets depends on run timing, not on which message it is. The timeline is recorded per browser in `.tmp/admin-equipment-foundation/report.json` under `state.toasts`.
 - **Expected:** Each toast is readable for its own full interval; a newer toast replaces the older one and restarts the countdown.
 - **Evidence:** MutationObserver timeline of every `role="status"` render in both browsers, plus the code path above. Frontend only; no database, provider or live record was involved. A one-line `clearTimeout` on a ref would fix it, but the fix is a behavior change and does not belong in a strict 1:1 presentation slice.
-- **Fix and validation:** Not fixed. The QA fixture no longer depends on the defect: it asserts against the recorded toast timeline instead of racing the on-screen lifetime, so the register entry is what tracks the defect itself.
+- **Fix and validation:** `showToast` keeps its timer on a ref and clears it before it starts the next one. `EquipmentPage.search.test.jsx` ("a second save inside 3.5 seconds keeps its message for its own full time") pins the timing with fake timers.
 
 ## ADMIN-BUG-006 — A failed fleet-card detail read is silent
 
