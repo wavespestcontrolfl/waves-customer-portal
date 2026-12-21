@@ -15,21 +15,22 @@ describe('Wave 2 admin alert guards', () => {
     const redact = (s) => triggerPrivate.redactSensitiveText(s);
 
     test('redacts Florida Loop, Trace, Pointe, Landing, Crossing, Cove, Grove, prefix Avenida/Calle/Via/VIA, and unit tails', () => {
-      expect(redact('8532 Anthirium Loop, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
-      expect(redact('17922 Cherished Loop, 34211')).toBe('[address], 34211');
-      expect(redact('1234 Avenida Del Sol, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
-      expect(redact('800 Calle Miramar, Sarasota, FL 34242')).toBe('[address], Sarasota, FL 34242');
+      expect(redact('8532 Fixture Loop, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
+      expect(redact('17922 Example Loop, 34211')).toBe('[address], 34211');
+      expect(redact('1234 Avenida Del Mar, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
+      expect(redact('800 Calle Sol, Sarasota, FL 34242')).toBe('[address], Sarasota, FL 34242');
       expect(redact('123 calle luna, Sarasota, FL')).toBe('[address], Sarasota, FL');
       expect(redact('123 Calle LUNA, Sarasota FL')).toBe('[address], Sarasota FL');
-      expect(redact('410 Via Roma, Sarasota, FL 34231')).toBe('[address], Sarasota, FL 34231');
-      expect(redact('123 VIA ROMA, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
-      expect(redact('123 VIA ROMA APT 4B, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
-      expect(redact('915 Pelican Pointe Apt 4B, Bradenton, FL 34212')).toBe('[address], Bradenton, FL 34212');
+      expect(redact('410 Via Exemplo, Sarasota, FL 34231')).toBe('[address], Sarasota, FL 34231');
+      expect(redact('123 VIA EXEMPLO, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
+      expect(redact('123 VIA EXEMPLO APT 4B, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
+      expect(redact('915 Sample Pointe Apt 4B, Bradenton, FL 34212')).toBe('[address], Bradenton, FL 34212');
       expect(redact('123 Example Loop Apt #4B, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
+      expect(redact('123 Example  Street, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
       expect(redact('123 Oak Ridge West Blvd Unit 4B, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
       expect(redact('123 45 St W, Bradenton, FL 34209')).toBe('[address], Bradenton, FL 34209');
       expect(redact('123 NW 42 Street, Sarasota, FL 34234')).toBe('[address], Sarasota, FL 34234');
-      expect(redact('620 Cypress Trace #12, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
+      expect(redact('620 Mock Trace #12, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
     });
 
     test('redactStructuredAddress drops arbitrary street names and unit segments while preserving locality', () => {
@@ -52,6 +53,7 @@ describe('Wave 2 admin alert guards', () => {
     test('leaves ordinary prose, area measurements, clock times, lowercase via phrases, and post-street instructions untouched', () => {
       expect(redact('Lawn is 1000 sq ft and sent 2 via email')).toBe('Lawn is 1000 sq ft and sent 2 via email');
       expect(redact('Monday at 8:00 AM at 421 Spring Loop')).toBe('Monday at 8:00 AM at [address]');
+      expect(redact('2 dogs outside at 123 Example Loop')).toBe('2 dogs outside at [address]');
       expect(redact('2 dogs please do not spray at 123 Example Loop')).toBe('2 dogs please do not spray at [address]');
       expect(redact('123 Main St do not place bait')).toBe('[address] do not place bait');
       expect(redact('421 Spring Ave fleas in yard')).toBe('[address] fleas in yard');
@@ -102,15 +104,15 @@ describe('Wave 2 admin alert guards', () => {
       }
     });
 
-    test('suppresses unknown-sender office bell when From matches ADAM_PHONE', async () => {
-      process.env.ADAM_PHONE = '+19415993489';
+    test('suppresses unknown-sender office bell and marks handled so webhook skips fallback Activity alert when From matches ADAM_PHONE', async () => {
+      process.env.ADAM_PHONE = '+19415550142';
       const triggers = require('../services/notification-triggers');
       const spy = jest.spyOn(triggers, 'triggerNotification').mockResolvedValue({ bellWritten: true });
       try {
-        const rung = await delivery.ringUnknownOfficeText({
-          From: '+19415993489',
-          To: '+19412975749',
-          MessageSid: 'SM-adam-cell-test',
+        const handled = await delivery.ringUnknownOfficeText({
+          From: '+19415550142',
+          To: '+19415550100',
+          MessageSid: 'SM-owner-cell-test',
           message: 'shakedown test',
           customer: null,
           staffSender: false,
@@ -119,7 +121,7 @@ describe('Wave 2 admin alert guards', () => {
           isAiNumber: false,
           numberConfig: { type: 'location', label: 'Parrish (Pest)' },
         });
-        expect(rung).toBe(false);
+        expect(handled).toBe(true);
         expect(spy).not.toHaveBeenCalled();
       } finally {
         spy.mockRestore();

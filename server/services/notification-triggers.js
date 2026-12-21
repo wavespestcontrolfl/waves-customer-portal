@@ -61,10 +61,13 @@ const UNIT_TAIL_PART = '(?:(?:,\\s*|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMEN
 // cannot bridge into the street match.
 const STREET_SUFFIXES = 'Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr';
 const DIR_TOKEN = '(?:North|South|East|West|N|S|E|W|NE|NW|SE|SW)';
-// Lazy 1-5 token street body allows numbered streets ("123 45 St W", "123 NW 42 Street")
-// and stops at the first suffix so instructions ("123 Main St do not place bait") survive,
-// while an optional bounded compound-suffix extension handles "123 Oak Ridge West Blvd".
-const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+[A-Za-z0-9'.-]+(?:\\s+[A-Za-z0-9'.-]+){0,4}?\\s(?:${STREET_SUFFIXES})\\b(?:(?:\\s+${DIR_TOKEN})?\\s+(?:${STREET_SUFFIXES})\\b)?(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
+// Numbered streets ("123 45 St W", "123 NW 42 Street") allow digits only in the
+// first street token (optionally preceded by a directional/route prefix), while
+// subsequent words must be alpha so prose ("2 dogs outside at 123 Example Loop")
+// cannot bridge into a later house number. Lazy matching stops at the first
+// suffix so instructions ("123 Main St do not place bait") survive, with a
+// bounded compound-suffix extension for "123 Oak Ridge West Blvd".
+const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+[A-Za-z'.-]+){0,3}?\\s+(?:${STREET_SUFFIXES})\\b(?:(?:\\s+${DIR_TOKEN})?\\s+(?:${STREET_SUFFIXES})\\b)?(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
 // Prefix streets take one name token (plus optional Spanish connector) so
 // trailing customer instructions ("123 Via Roma Cancel Visit, thanks" /
 // "123 Via Roma Do Not Spray") always survive intact. Unambiguous Spanish

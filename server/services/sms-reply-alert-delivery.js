@@ -315,16 +315,18 @@ async function resolveUnknownOfficeSource(From, To, fallbackSource, arrivedAtMs 
   return fallbackSource;
 }
 
-// True when the ring landed (a bell row written or refreshed, or a push sent): the caller then skips the quiet row.
-// False when the text is not eligible, or the ring failed (the quiet row stays as the fallback).
+// True when handled (bell/push landed, OR suppressed for an internal test/owner phone
+// so ringInboundNotifications does not fall through to the Activity alert).
+// False when the text is not eligible, or the ring failed (quiet fallback stays).
 // Never throws.
 async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0, displayNameOverride = null, skipHouseholdLink = false, allowTrackingLines = false, ...rest }) {
   try {
+    if (!rest.customer && From && require('./internal-test-customers').isInternalTestContact({ phone: From })) return true;
     if (!isRingableUnknownText({ ...rest, From, message, mediaCount, allowTrackingLines })) return false;
     const arrivedAtMs = await receivedAtMs(MessageSid);
     const source = await resolveUnknownOfficeSource(From, rest.To, officeLineWords(rest.numberConfig), arrivedAtMs);
     const stats = await ringTrackingLineTextBell({ From, toPhone: rest.To, MessageSid, source, message, arrivedAtMs, displayNameOverride, skipHouseholdLink });
-    return isBellDelivered(stats);
+    return isBellDelivered(stats) || Boolean(stats && !stats.error && stats.suppressed);
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office text ring failed', { code: err?.code || err?.name || 'error' });
     return false;
