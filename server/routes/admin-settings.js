@@ -27,7 +27,9 @@ const {
   mergeCallRoutingConfig,
 } = require('../services/call-routing-config');
 const { STAFF_CALL_RING_KEY, getStaffRingState, updateStaffRingToggle } = require('../services/staff-call-ring');
-const { isEnabled, settingsGateFlipLive } = require('../config/feature-gates');
+const { isEnabled, settingsGateFlipLive, voiceGptLiveProductionLive } = require('../config/feature-gates');
+const { RELAY_WS_PATH } = require('../services/voice-agent/relay-protocol');
+const { isRelayAttached } = require('../services/voice-agent/relay-server');
 const {
   listGates,
   gateSetting,
@@ -37,6 +39,7 @@ const {
 } = require('../services/gate-list');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const { decideVoiceRoute } = require('../services/voice-route-decision');
+const { classifyAgentEndpoint, isAgentEndpointReachable } = require('../services/voice-agent-endpoint');
 
 // Each pending OAuth attempt is its own row keyed by `${PREFIX}${stateNonce}`,
 // so connecting several locations in a row (or two admins/tabs at once) can't
@@ -648,9 +651,15 @@ router.get('/call-routing/status', adminAuthenticate, requireAdmin, async (req, 
     const row = await db('system_settings').where({ key: CALL_ROUTING_CONFIG_KEY }).first();
     const config = mergeCallRoutingConfig(row?.value);
     const gateEnabled = isEnabled('voiceAiAgent');
-    const agentConfigured = !!config.agentEndpoint;
+    const handoffKind = classifyAgentEndpoint(config, {
+      relayAttached: isRelayAttached(),
+      gptLiveReady: Boolean(voiceGptLiveProductionLive?.() && process.env.OPENAI_API_KEY),
+      relayPath: RELAY_WS_PATH,
+    });
+    const agentConfigured = isAgentEndpointReachable(handoffKind);
+    const effectiveConfig = agentConfigured ? config : { ...config, agentEndpoint: '' };
     // What an inbound call would do RIGHT NOW, before staff are dialed.
-    const initial = decideVoiceRoute({ phase: 'initial', gateEnabled, config, now: new Date() });
+    const initial = decideVoiceRoute({ phase: 'initial', gateEnabled, config: effectiveConfig, now: new Date() });
 
     let effectiveMode;
     if (!gateEnabled) effectiveMode = 'disabled';
@@ -732,7 +741,11 @@ router.post('/call-routing/reset', adminAuthenticate, requireAdmin, async (req, 
   try {
     const beforeRow = await db('system_settings').where({ key: CALL_ROUTING_CONFIG_KEY }).first();
     const beforeConfig = mergeCallRoutingConfig(beforeRow?.value);
-    const afterConfig = mergeCallRoutingConfig(DEFAULT_CALL_ROUTING_CONFIG);
+    const afterConfig = mergeCallRoutingConfig({
+      ...DEFAULT_CALL_ROUTING_CONFIG,
+      ...(beforeConfig.daytimeOverflowSec !== undefined ? { daytimeOverflowSec: beforeConfig.daytimeOverflowSec } : {}),
+      ...(beforeConfig.v2StagedPickup === true ? { v2StagedPickup: true } : {}),
+    });
 
     await db('system_settings')
       .insert({

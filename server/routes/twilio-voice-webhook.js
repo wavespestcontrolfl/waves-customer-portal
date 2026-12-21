@@ -21,6 +21,7 @@ const { recordTouchpoint, syncVoiceMessageForCall } = require('../services/conve
 const { tryClaimInboundWebhook, releaseInboundWebhook } = require('../services/messaging/inbound-dedupe');
 const { getCallRoutingConfig } = require('../services/call-routing-config');
 const { decideVoiceRoute } = require('../services/voice-route-decision');
+const { classifyAgentEndpoint, isLiveEndpoint } = require('../services/voice-agent-endpoint');
 const { buildRelayTwiML, RELAY_WS_PATH } = require('../services/voice-agent/relay-protocol');
 const { isRelayAttached } = require('../services/voice-agent/relay-server');
 
@@ -1352,51 +1353,16 @@ function spanishSelected(reqBody) {
 // must NOT be trusted, or it would leak the secret and hand the call off-site.
 // Trust only this portal's own public origin (PUBLIC_PORTAL_URL / PORTAL_URL /
 // RAILWAY_PUBLIC_DOMAIN) plus loopback for local dev.
-function trustedRelayHostnames() {
-  const set = new Set(['localhost', '127.0.0.1']);
-  for (const env of [process.env.PUBLIC_PORTAL_URL, process.env.PORTAL_URL, process.env.RAILWAY_PUBLIC_DOMAIN]) {
-    if (!env) continue;
-    try {
-      const h = new URL(/^[a-z]+:\/\//i.test(env) ? env : `https://${env}`).hostname;
-      if (h) set.add(h);
-    } catch { /* ignore unparseable env */ }
-  }
-  return set;
-}
-function isTrustedRelayUrl(endpoint, matchesPath) {
-  let url;
-  try {
-    url = new URL(endpoint);
-  } catch {
-    return false;
-  }
-  const secureWs = url.protocol === 'wss:';
-  const localDevWs = url.protocol === 'ws:' && /^(localhost|127\.0\.0\.1)$/.test(url.hostname);
-  if (!(secureWs || localDevWs)) return false;
-  if (!matchesPath(url.pathname)) return false;
-  return trustedRelayHostnames().has(url.hostname); // host must be OUR portal origin
-}
-function isRelayEndpoint(endpoint) {
-  return isTrustedRelayUrl(endpoint, (pathname) => pathname === RELAY_WS_PATH);
-}
-function isLiveEndpoint(endpoint) {
-  return isTrustedRelayUrl(endpoint, (pathname) => pathname === '/ws/voice-live' || pathname === '/ws/voice-live/');
-}
 function gptLiveProductionConfigured() {
   const gates = require('../config/feature-gates');
   return Boolean(gates.voiceGptLiveProductionLive?.()) && Boolean(process.env.OPENAI_API_KEY);
 }
 function agentHandoffKind(config) {
-  const endpoint = String(config?.agentEndpoint || '').trim();
-  if (!endpoint) return 'none';
-  if (/^wss?:\/\//i.test(endpoint)) {
-    if (!isRelayAttached()) return 'relay_disabled';
-    const prodReady = gptLiveProductionConfigured();
-    if (isLiveEndpoint(endpoint)) return prodReady ? 'gpt_live' : 'relay_disabled';
-    if (isRelayEndpoint(endpoint)) return prodReady ? 'gpt_live' : 'relay';
-    return 'relay_disabled';
-  }
-  return 'dial';
+  return classifyAgentEndpoint(config, {
+    relayAttached: isRelayAttached(),
+    gptLiveReady: gptLiveProductionConfigured(),
+    relayPath: RELAY_WS_PATH,
+  });
 }
 
 // Hand the live call to a DIAL-reachable AI voice agent (PSTN number or SIP

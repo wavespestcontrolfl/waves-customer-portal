@@ -3,7 +3,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
-import PushSettingsV2 from './PushSettingsV2';
+import PushSettingsV2, { OWNER_QUIET_MUTED_PUSH_KEYS } from './PushSettingsV2';
 
 vi.mock('../../lib/push-subscribe.js', () => ({
   isPushEnabled: vi.fn(async () => true),
@@ -198,4 +198,11 @@ it('shows Quiet owner preset only for owner logins and mutes routine pushes whil
   expect(byKey.payment_succeeded).toMatchObject({ push_enabled: false, sound_enabled: false, bell_enabled: true });
   expect(byKey.payment_failed).toMatchObject({ push_enabled: true, sound_enabled: true, bell_enabled: true });
   expect(byKey.card_spend_alert).toMatchObject({ push_enabled: true, sound_enabled: true, bell_enabled: true });
+});
+
+it('excludes retired non-registry keys from OWNER_QUIET_MUTED_PUSH_KEYS', () => {
+  expect(OWNER_QUIET_MUTED_PUSH_KEYS.has('unknown_missed_call')).toBe(false);
+  expect(OWNER_QUIET_MUTED_PUSH_KEYS.has('review_received')).toBe(false);
+  expect(OWNER_QUIET_MUTED_PUSH_KEYS.has('low_inventory')).toBe(false);
+  expect(OWNER_QUIET_MUTED_PUSH_KEYS.has('live_call_next_step')).toBe(true);
 });
