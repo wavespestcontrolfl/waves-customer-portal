@@ -181,10 +181,53 @@ router.post('/auto-sync', requireAdmin, (req, res) => {
 // ═══════════════════════════════════════════
 // TOKEN HEALTH
 // ═══════════════════════════════════════════
-router.get('/tokens/status', async (req, res, next) => {
+const TOKEN_ERROR_SECRET_RE = /(Bearer\s+\S+|(?:access_token|refresh_token|api_key|token|key|secret)=[^&\s]+)/gi;
+
+function sanitizeTokenError(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
+  return value.replace(TOKEN_ERROR_SECRET_RE, '[redacted]').slice(0, 200);
+}
+
+function sanitizeTokenUrl(value) {
+  if (typeof value !== 'string' || !value.trim()) return null;
   try {
-    const tokens = await KBService.getTokenStatus();
-    res.json({ tokens });
+    const parsed = new URL(value.trim());
+    if (parsed.protocol !== 'https:') return null;
+    for (const key of [...parsed.searchParams.keys()]) {
+      if (/token|key|secret|auth/i.test(key)) parsed.searchParams.delete(key);
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+function formatTokenStatusRow(row) {
+  const rawMeta = typeof row.metadata === 'string'
+    ? (() => { try { return JSON.parse(row.metadata); } catch { return {}; } })()
+    : (row.metadata && typeof row.metadata === 'object' ? row.metadata : {});
+  const metadata = {};
+  if (typeof rawMeta.ttl === 'string' && rawMeta.ttl.trim()) metadata.ttl = rawMeta.ttl.trim();
+  const authUrl = sanitizeTokenUrl(rawMeta.authUrl);
+  if (authUrl) metadata.authUrl = authUrl;
+  const refreshUrl = sanitizeTokenUrl(rawMeta.refreshUrl);
+  if (refreshUrl) metadata.refreshUrl = refreshUrl;
+  return {
+    id: row.id ?? null,
+    platform: row.platform ?? null,
+    env_var_name: row.env_var_name ?? null,
+    status: row.status ?? null,
+    last_error: sanitizeTokenError(row.last_error),
+    expires_at: row.expires_at ?? null,
+    last_verified_at: row.last_verified_at ?? null,
+    metadata,
+  };
+}
+
+router.get('/tokens/status', requireAdmin, async (req, res, next) => {
+  try {
+    const rows = await KBService.getTokenStatus();
+    res.json({ tokens: (rows || []).map(formatTokenStatusRow) });
   } catch (err) { next(err); }
 });
 

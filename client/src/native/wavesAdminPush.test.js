@@ -10,8 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../lib/adminFetch', () => ({ adminFetch: vi.fn(async () => ({ ok: true, status: 200 })) }));
 
 import { adminFetch } from '../lib/adminFetch';
-import { onInAppAlertTap, registerInAppPush, releaseInAppPush, setInAppBadge } from './wavesAdminPush';
+import { isSameStaffSessionRenewal, subscribeAdminTokenRefresh } from '../lib/adminAuth';
+import { onInAppAlertTap, registerInAppPush as startPush, releaseInAppPush, setInAppBadge } from './wavesAdminPush';
 
+const registerInAppPush = () => startPush({ subscribeAdminTokenRefresh, isSameStaffSessionRenewal });
 const TOKEN = 'ab'.repeat(32);
 const SIGN_UP_KEY = 'waves_admin_push_signup';
 
@@ -51,8 +53,16 @@ describe('registerInAppPush', () => {
     expect(() => cleanup()).not.toThrow();
   });
 
+  it('does not ask the app to register without a staff sign-in', () => {
+    const postMessage = installApp();
+    const cleanup = registerInAppPush();
+    expect(postMessage).not.toHaveBeenCalled();
+    cleanup();
+  });
+
   it('asks the app for its token and registers it, with its own sign-up id, under the page sign-in', async () => {
     const postMessage = installApp();
+    localStorage.setItem('waves_admin_token', 'staff-jwt');
     const cleanup = registerInAppPush();
     expect(postMessage).toHaveBeenCalledWith({ type: 'registerPush' });
 
@@ -97,6 +107,7 @@ describe('registerInAppPush', () => {
   it('retries a failed sign-up when the connection comes back, and stops on a refusal', async () => {
     vi.useFakeTimers();
     installApp();
+    localStorage.setItem('waves_admin_token', 'staff-jwt');
     adminFetch
       .mockRejectedValueOnce(new TypeError('offline'))
       .mockResolvedValueOnce({ ok: false, status: 401 });
@@ -162,6 +173,7 @@ describe('releaseInAppPush (sign-out)', () => {
 
   it('ignores a token that arrives after sign-out', async () => {
     installApp();
+    localStorage.setItem('waves_admin_token', 'staff-jwt');
     const cleanup = registerInAppPush();
     await releaseInAppPush();
     answer({ token: TOKEN, environment: 'sandbox' });

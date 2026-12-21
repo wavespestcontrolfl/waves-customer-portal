@@ -71,7 +71,8 @@
  * Not built: monthly-membership dues (payments with no invoice) are not counted; the owner adds a
  * manual commission pay line for them.
  */
-const { readSalesPilotStart, PILOT_END_DATE } = require('./dynamic-sales-ladder');
+const { readSalesPilotStart, OFFER_V11_EFFECTIVE_ON } = require('./dynamic-sales-ladder');
+const { loadMilestonePlanEvents, syncMilestoneAutoRefunds, buildMilestoneEntries } = require('./payroll-commission-milestones');
 const { recordAuditEvent } = require('./audit-log');
 const { stackDocumentDiscounts } = require('./discount-stack');
 const { roundDiv } = require('./payroll-calc');
@@ -116,24 +117,36 @@ const rowsOf = (result) => (result && result.rows) || [];
  * and every self-booked website quote-wizard estimate credited to a W-2 print slot (first
  * non-cancelled booked visit by weekEnd) that has none.
  */
-async function addSales(trx, weekEnd) {
-  const start = await readSalesPilotStart(trx);
-  // Never mint an immutable fallback for a sale still awaiting verification in the pilot.
-  // Prepayments need the separate visit-based split, never the ordinary full-cash flow.
-  const terms = (date) => `
+function salesRateTermsSql(date, unverifiedNonRecurringSql = "e.accepted_service_mode = 'one_time'") {
+  // Exclude recurring 2-half milestone plans & unverified 2027+ recurring sales; 2027+ non-recurring fallback is 500 bps.
+  return `
       LEFT JOIN commission_plan_events p ON p.estimate_id = e.id
       CROSS JOIN LATERAL (SELECT CASE
-        WHEN ${date} BETWEEN ?::date AND ?::date THEN
+        WHEN p.id IS NOT NULL AND p.is_recurring
+             AND (COALESCE(p.first_year_value_cents, 0) > 0
+                  OR ${date} >= ?::date
+                  OR (?::date IS NOT NULL AND ${date} >= ?::date AND p.is_annual_prepay)) THEN NULL
+        WHEN ?::date IS NOT NULL AND ${date} >= ?::date THEN
           CASE WHEN p.accepted_on = ${date} AND p.customer_id = e.customer_id
-                 AND p.technician_id = t.id AND NOT p.is_annual_prepay
-                 AND p.locked_rate_bps IN (1000, 1300, 1600, 2000)
-                 AND (p.locked_rate_bps = 1000 OR
+                 AND p.technician_id = t.id
+                 AND p.locked_rate_bps IN (500, 750, 1000, 1250, 1300, 1500, 1600, 2000)
+                 AND (p.locked_rate_bps = 500 OR
                       (p.is_recurring AND NOT p.quality_floor_applied AND
-                        (p.service_category IN ('pest', 'mosquito') OR
-                         (p.service_category = 'lawn' AND p.locked_rate_bps <= 1300))))
+                        (p.service_category IN ('pest', 'mosquito', 'termite', 'rodent') AND p.locked_rate_bps <= 1500)) OR
+                      (${date} < ?::date AND p.locked_rate_bps IN (1000, 1300, 1600, 2000) AND
+                        (p.locked_rate_bps = 1000 OR (p.is_recurring AND NOT p.quality_floor_applied AND
+                          (p.service_category IN ('pest', 'mosquito') OR (p.service_category = 'lawn' AND p.locked_rate_bps <= 1300))))))
                THEN p.locked_rate_bps END
+        WHEN ${date} >= ?::date THEN
+          CASE WHEN (p.id IS NOT NULL AND NOT p.is_recurring) OR (p.id IS NULL AND ${unverifiedNonRecurringSql})
+               THEN CASE WHEN coalesce(p.locked_rate_bps, 500) = 500 THEN 500 END END
         WHEN coalesce(p.locked_rate_bps, 1000) = 1000 THEN 1000
       END AS bps) rate`;
+}
+
+async function addSales(trx, weekEnd) {
+  const start = await readSalesPilotStart(trx);
+  const terms = salesRateTermsSql;
   const accepted = await trx.raw(`
     INSERT INTO commission_sales (estimate_id, technician_id, customer_id, accepted_on, window_end, rate_bps)
     SELECT e.id, e.sold_by_technician_id, e.customer_id, d.accepted_on,
@@ -145,7 +158,7 @@ async function addSales(trx, weekEnd) {
      WHERE rate.bps IS NOT NULL AND e.accepted_at IS NOT NULL AND t.employment_type = 'w2' AND d.accepted_on <= ?::date
        AND NOT EXISTS (SELECT 1 FROM commission_sales s WHERE s.estimate_id = e.id)
     ON CONFLICT (estimate_id) DO NOTHING
-    RETURNING id`, [STAFF_TIME_ZONE, start, PILOT_END_DATE, weekEnd]);
+    RETURNING id`, [STAFF_TIME_ZONE, OFFER_V11_EFFECTIVE_ON, start, start, start, start, OFFER_V11_EFFECTIVE_ON, OFFER_V11_EFFECTIVE_ON, weekEnd]);
 
   // Lock uncredited self-booked quote_wizard estimates before reading sold_by_technician_id
   // so an overlapping admin Sold by edit (setEstimateSoldBy also locks estimates FOR UPDATE)
@@ -177,12 +190,15 @@ async function addSales(trx, weekEnd) {
       FROM estimates e
       JOIN technicians t ON t.id = e.sold_by_technician_id
       JOIN LATERAL (
-        SELECT (MIN(ss.created_at) AT TIME ZONE ?)::date AS booked_on
+        SELECT (MIN(ss.created_at) AT TIME ZONE ?)::date AS booked_on,
+               BOOL_OR(COALESCE(ss.is_recurring, FALSE)
+                 OR (NULLIF(TRIM(COALESCE(ss.recurring_pattern, '')), '') IS NOT NULL
+                     AND LOWER(TRIM(ss.recurring_pattern)) NOT IN ('one_time', 'once'))) AS has_recurring_visit
           FROM scheduled_services ss
          WHERE ss.source_estimate_id = e.id
            AND ss.status <> 'cancelled'
       ) d ON d.booked_on IS NOT NULL
-      ${terms('d.booked_on')}
+      ${terms('d.booked_on', "(NOT d.has_recurring_visit AND e.accepted_service_mode IS DISTINCT FROM 'recurring')")}
      WHERE rate.bps IS NOT NULL AND e.id = ANY(?::uuid[])
        AND e.accepted_at IS NULL
        AND e.source = 'quote_wizard'
@@ -192,7 +208,7 @@ async function addSales(trx, weekEnd) {
        AND d.booked_on <= ?::date
        AND NOT EXISTS (SELECT 1 FROM commission_sales s WHERE s.estimate_id = e.id)
     ON CONFLICT (estimate_id) DO NOTHING
-    RETURNING id`, [STAFF_TIME_ZONE, start, PILOT_END_DATE, lockedIds, weekEnd]);
+    RETURNING id`, [STAFF_TIME_ZONE, OFFER_V11_EFFECTIVE_ON, start, start, start, start, OFFER_V11_EFFECTIVE_ON, OFFER_V11_EFFECTIVE_ON, lockedIds, weekEnd]);
 
   const ids = [...rowsOf(accepted), ...rowsOf(selfBooked)].map((s) => s.id);
   if (ids.length) await trx.raw(`
@@ -970,11 +986,11 @@ function desiredLines(entries, paidByEntry, sourceIds, weekEnd) {
       kind: 'commission',
       amount_cents: Number(amount),
       earned_week_start: staffWeekStartForWorkDate(entry.payment_on),
-      covers_from: staffWeekStartForWorkDate(entry.accepted_on),
-      covers_to: entry.payment_on,
+      covers_from: entry.covers_from || staffWeekStartForWorkDate(entry.accepted_on),
+      covers_to: entry.covers_to || entry.payment_on,
       source_type: SOURCE_TYPE,
       source_id: sourceIds.get(entry.id) || `${entry.id}:1`,
-      note: noteOf(entry),
+      note: entry.custom_note || noteOf(entry),
       created_by: null,
     });
   }
@@ -1029,9 +1045,9 @@ const loadEntries = (trx) => trx('commission_entries as n')
     trx.raw("to_char(s.accepted_on, 'YYYY-MM-DD') as accepted_on"));
 
 /** Makes the open ledger lines match the entries. Returns the ids of the lines removed and the source ids of the lines added. */
-async function syncLines(trx, weekEnd, lock) {
+async function syncLines(trx, weekEnd, lock, milestoneEntries = []) {
   const [entries, { open, closed }] = await Promise.all([loadEntries(trx), loadLedgerLines(trx, lock)]);
-  const entriesByTech = group(entries, (e) => e.technician_id);
+  const entriesByTech = group([...entries, ...milestoneEntries], (e) => e.technician_id);
   const openByTech = group(open, (l) => l.technician_id);
   const closedByTech = group(closed, (l) => l.technician_id);
   const removed = [];
@@ -1077,6 +1093,46 @@ async function audit(trx, actorId, weekEnd, metadata) {
   });
 }
 
+async function attributedDepositRefundCents(trx, invoices, sale, to) {
+  const applications = [...invoices.values()].filter((inv) => !VOIDED_INVOICE.includes(inv.status))
+    .flatMap((invoice) => [...depositApplications(invoice)].map(([estimateId, cents]) => ({ estimateId, invoice, cents })));
+  if (!applications.length) return 0n;
+  const ledgers = await depositLedgers(trx, applications.map((a) => a.estimateId));
+  let total = 0n;
+  for (const { estimateId, invoice, cents } of applications) {
+    const paid = applicationPayment(estimateId, invoice, cents, ledgers.get(estimateId), sale, null);
+    if (paid.deposit_unbacked || paid.payment_on > to) continue;
+    const ref = refundedNow(paid);
+    const denom = (invoice.preTax + invoice.tax) * invoice.share.all;
+    if (ref > 0n && denom > 0n) total += roundDiv(ref * invoice.preTax * invoice.share.own, denom);
+  }
+  return total;
+}
+
+async function attributedRefundCentsForEstimate(trx, ev, weekEnd) {
+  const sale = { estimate_id: ev.estimate_id, customer_id: ev.customer_id, accepted_on: ev.accepted_on, window_end: ev.window_end };
+  const lineage = await lineageOf(trx, sale);
+  const invoices = await estimateInvoices(trx, sale, lineage);
+  if (!invoices.size) return 0;
+  const to = sale.window_end < weekEnd ? sale.window_end : weekEnd;
+  let total = await attributedDepositRefundCents(trx, invoices, sale, to);
+  const statementIds = [...new Set([...invoices.values()].map((i) => i.payer_statement_id).filter(Boolean).map(String))];
+  const payments = await loadNewPayments(trx, { customerIds: lineage.customerIds, statementIds }, sale, weekEnd, []);
+  if (!payments.length) return Number(total);
+  const customerInvoices = await trx('invoices').whereIn('customer_id', lineage.customerIds)
+    .select('id', 'customer_id', 'invoice_number', 'stripe_payment_intent_id');
+  const totals = await statementTotals(trx, statementIds);
+  for (const p of payments) {
+    const ref = refundedNow(p);
+    if (ref <= 0n) continue;
+    for (const { invoice, part, of } of paidInvoices(p, invoices, customerInvoices, totals)) {
+      const denom = (invoice.preTax + invoice.tax) * invoice.share.all * (of == null ? 1n : of);
+      if (denom > 0n) total += roundDiv(ref * (part == null ? 1n : part) * invoice.preTax * invoice.share.own, denom);
+    }
+  }
+  return Number(total);
+}
+
 /**
  * Makes the commission ledger and its open pay lines match the payments, for the pay run of the week ending
  * `weekEnd`. Take it inside the pay run's transaction, after the payroll lock and before the run is worked out.
@@ -1093,7 +1149,10 @@ async function syncCommissionLines(trx, { weekEnd, lock = false, actorId = null 
   const today = todayEt();
   const salesAdded = await addSales(trx, weekEnd);
   const loadedSales = await loadSales(trx, weekEnd);
-  const employmentByTech = await loadEmploymentStateByTech(trx, loadedSales.map((s) => s.technician_id));
+  const milestoneEvents = await loadMilestonePlanEvents(trx, weekEnd);
+  await syncMilestoneAutoRefunds(trx, milestoneEvents, weekEnd, today, attributedRefundCentsForEstimate);
+  const techIds = [...new Set([...loadedSales.map((s) => s.technician_id), ...milestoneEvents.map((e) => e.technician_id)])];
+  const employmentByTech = await loadEmploymentStateByTech(trx, techIds);
   let entriesAdded = 0;
   let entriesUpdated = 0;
   for (const sale of loadedSales) {
@@ -1101,7 +1160,8 @@ async function syncCommissionLines(trx, { weekEnd, lock = false, actorId = null 
     entriesAdded += done.added;
     entriesUpdated += done.updated;
   }
-  const { removed, added } = await syncLines(trx, weekEnd, lock);
+  const milestoneEntries = buildMilestoneEntries(milestoneEvents, employmentByTech, weekEnd);
+  const { removed, added } = await syncLines(trx, weekEnd, lock, milestoneEntries);
   if (removed.length || added.length) {
     await audit(trx, actorId, weekEnd, {
       removed_count: removed.length, added_count: added.length, removed_line_ids: removed, added_entry_line_ids: added,

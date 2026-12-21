@@ -210,6 +210,8 @@ describe('paybackMonthsFor / CAC payback', () => {
     // Blended: paid LTV 17000 / paid spend 500 = 34 → 12/34; CAC = 500/12 ≈ 42.
     expect(out.headline.blendedPaybackMonths).toBe(0.4);
     expect(out.headline.blendedCac).toBe(42);
+    // Paid lifetime value 17000 over 12 paid customers ≈ 1417; organic's 8000 stays out.
+    expect(out.headline.blendedLtv).toBe(1417);
     expect(out.headline.paidSpend).toBe(500);
   });
 
@@ -218,6 +220,7 @@ describe('paybackMonthsFor / CAC payback', () => {
       sources: [src('organic', 'Organic', null, 0, 20, 8000)],
     });
     expect(out.headline.blendedCac).toBeNull();
+    expect(out.headline.blendedLtv).toBeNull();
     expect(out.headline.blendedPaybackMonths).toBeNull();
   });
 });

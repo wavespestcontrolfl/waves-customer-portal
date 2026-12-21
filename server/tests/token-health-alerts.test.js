@@ -5,7 +5,7 @@
 //   April, 232 were closed by the 30-day retention sweep.
 // - A failure that stood wrote a new bell row every morning (one platform: 80 mornings in a row).
 jest.mock('../models/db', () => {
-  const query = { where: jest.fn().mockReturnThis(), whereNull: jest.fn().mockReturnThis(), whereRaw: jest.fn().mockReturnThis(), select: jest.fn(async () => []), first: jest.fn(async () => null), insert: jest.fn(async () => []), update: jest.fn(async () => 1), whereNotIn: jest.fn().mockReturnThis(), del: jest.fn(async () => 0), orderBy: jest.fn(async () => []) };
+  const query = { where: jest.fn().mockReturnThis(), whereIn: jest.fn().mockReturnThis(), whereNull: jest.fn().mockReturnThis(), whereRaw: jest.fn().mockReturnThis(), select: jest.fn(async () => []), first: jest.fn(async () => null), insert: jest.fn(async () => []), update: jest.fn(async () => 1), whereNotIn: jest.fn().mockReturnThis(), del: jest.fn(async () => 0), orderBy: jest.fn(async () => []) };
   const db = jest.fn(() => query); db._query = query; db.fn = { now: () => new Date() }; db.raw = jest.fn();
   return db;
 });
@@ -84,7 +84,7 @@ describe('settleTokenAlerts: one bell row per failing platform, closed when the 
 
   test('the rows of the platforms that passed are closed; a failing or unconfigured platform keeps its row', async () => {
     episodes.closeAdminAlertKeys.mockResolvedValue(1);
-    await settleTokenAlerts([healthy('openai'), healthy('stripe'), failed('linkedin', 'expired', 'HTTP 401'), { platform: 'beehiiv', status: 'not_configured', lastError: 'Missing', expiresAt: null }]);
+    await settleTokenAlerts([healthy('openai'), healthy('stripe'), failed('linkedin', 'expired', 'HTTP 401'), { platform: 'dataforseo', status: 'not_configured', lastError: 'Missing', expiresAt: null }]);
     expect(episodes.closeAdminAlertKeys).toHaveBeenCalledTimes(1);
     const [conn, keys, reason, opts] = episodes.closeAdminAlertKeys.mock.calls[0];
     expect(conn).toBe(db);
@@ -155,7 +155,7 @@ describe('runDailyCheck: the scheduled 7 AM run and the owner\'s alert row', () 
   });
 
   test('every check passed: the rows earlier mornings wrote are retired and no row is written', async () => {
-    jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([healthy('openai'), { platform: 'beehiiv', status: 'not_configured', lastError: 'Missing', expiresAt: null }]);
+    jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([healthy('openai'), { platform: 'dataforseo', status: 'not_configured', lastError: 'Missing', expiresAt: null }]);
     expect(await TokenHealthService.runDailyCheck()).toEqual({ failures: 0, total: 2 });
     expect(retireIfClean).toHaveBeenCalledWith('owner-alert:credential-check');
     expect(recordOwnerAlert).not.toHaveBeenCalled();
@@ -178,5 +178,41 @@ describe('runDailyCheck: the scheduled 7 AM run and the owner\'s alert row', () 
     });
     expect(fields.dedupeKey).toMatch(/^owner-alert:credential-check:\d{4}-\d{2}-\d{2}$/);
     expect(fields.text).toBe('Token Alert: 2 credential(s) need attention:\n- openai: error — HTTP 503\n- linkedin: expired — HTTP 401');
+  });
+});
+
+describe('retired Beehiiv integration removal', () => {
+  test('beehiiv is excluded from KNOWN_PLATFORMS and checkSingle returns unknown platform without fetching', async () => {
+    const fetchSpy = jest.spyOn(global, 'fetch');
+    expect(TokenHealthService.KNOWN_PLATFORMS.has('beehiiv')).toBe(false);
+    const res = await TokenHealthService.checkSingle('beehiiv');
+    expect(res).toEqual({
+      platform: 'beehiiv',
+      status: 'error',
+      lastError: 'Unknown platform: beehiiv',
+      expiresAt: null,
+    });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  test('KBService.getTokenStatus filters token_credentials to KNOWN_PLATFORMS and preserves DB errors', async () => {
+    const KBService = require('../services/knowledge-base');
+    db._query.orderBy.mockResolvedValueOnce([{ platform: 'stripe', status: 'healthy' }]);
+    const rows = await KBService.getTokenStatus();
+    expect(rows).toEqual([{ platform: 'stripe', status: 'healthy' }]);
+    expect(db).toHaveBeenCalledWith('token_credentials');
+    expect(db._query.whereIn).toHaveBeenCalledWith('platform', expect.not.arrayContaining(['beehiiv']));
+    expect(db._query.whereIn).toHaveBeenCalledWith('platform', expect.arrayContaining(['stripe', 'sendgrid']));
+
+    db._query.orderBy.mockRejectedValueOnce(new Error('db unavailable'));
+    await expect(KBService.getTokenStatus()).rejects.toThrow('db unavailable');
+  });
+
+  test('appointment-tagger has no live Beehiiv API calls', () => {
+    const fs = require('fs');
+    const path = require('path');
+    const src = fs.readFileSync(path.join(__dirname, '../services/appointment-tagger.js'), 'utf8');
+    expect(src).not.toContain('api.beehiiv.com');
+    expect(src).not.toContain('BEEHIIV_API_KEY');
   });
 });

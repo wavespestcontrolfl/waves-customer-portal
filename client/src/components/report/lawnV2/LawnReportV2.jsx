@@ -625,7 +625,7 @@ function BaselinePhotoCaption({ show, count }) {
   );
 }
 
-export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, lead = false, photoSet = null, baselineNote }) {
+export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, photoSet = null, baselineNote }) {
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
   // opens the expanders too, not only ?mode=pdf/static (codex P1 #5517 r1).
@@ -697,13 +697,9 @@ export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, 
           ) : null}
         </div>
       ) : null}
-      {summary && lead ? (
-        <details open={printOpen} style={{ marginTop: 12 }}>
-          <summary className="lawn-detail-summary" style={{ cursor: 'pointer', fontSize: 14, fontWeight: 700, color: MUTED }}>Technician notes</summary>
-          <p className="sr-v2-body" style={{ margin: '8px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p>
-        </details>
+      {summary ? (
+        <p className="sr-v2-body lawn-photo-summary" style={{ margin: '12px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p>
       ) : null}
-      {summary && !lead ? <p className="sr-v2-body" style={{ margin: '12px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p> : null}
       <BaselinePhotoCaption show={baselineNote} count={set.length + pics.length} />
     </Frame>
   );

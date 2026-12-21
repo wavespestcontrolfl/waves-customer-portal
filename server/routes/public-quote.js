@@ -90,7 +90,8 @@ async function wizardDraftConsumedState(trx, estimateId, archivedAt) {
   const hasAnyBooking = consumedBy.length > 0;
   const hasLiveBooking = consumedBy.some((row) => row.status !== 'cancelled');
   const hasCommissionSale = hasLiveBooking
-    || Boolean(await trx('commission_sales').where({ estimate_id: estimateId }).first('id'));
+    || Boolean(await trx('commission_sales').where({ estimate_id: estimateId }).first('id'))
+    || Boolean(await trx('commission_plan_events').where({ estimate_id: estimateId }).first('id'));
   if (archivedAt && !hasAnyBooking) return 'staff_archived';
   if (hasLiveBooking || hasCommissionSale) return 'consumed_keep_immutable';
   return 'refreshable';

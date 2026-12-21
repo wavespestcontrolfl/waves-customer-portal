@@ -18,6 +18,9 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A discount opens from its row in the list. The row starts with its name.
+const openRow = async (name) => fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${name}`) }));
+
 // A server that refuses a save made on an older copy than its own. `theySave` is someone else's save.
 function stubSharedDiscount(opened) {
   let row = { ...opened, updated_at: "2026-12-19T15:00:00.000Z" };
@@ -54,11 +57,7 @@ describe("DiscountsSection", () => {
       name: "+ New Discount",
     });
     expect(createButton).toHaveClass("ui-action");
-    expect(
-      (await screen.findByText("+ New Discount", { selector: "strong" })).parentElement,
-    ).toHaveTextContent(
-      "No discounts yet. Click + New Discount to add your first one.",
-    );
+    expect(await screen.findByRole("status")).toHaveTextContent("No discounts found");
     fireEvent.click(createButton);
     fireEvent.change(screen.getByRole("textbox", { name: "Key" }), {
       target: { value: "summer-25" },
@@ -78,7 +77,8 @@ describe("DiscountsSection", () => {
       ([, request]) => request?.method === "POST",
     );
     expect(url).toBe("/api/admin/discounts");
-    expect(JSON.parse(options.body)).toMatchObject({
+    const sent = JSON.parse(options.body);
+    expect(sent).toMatchObject({
       discount_key: "summer-25",
       name: "Summer 25",
       discount_type: "percentage",
@@ -89,8 +89,22 @@ describe("DiscountsSection", () => {
       is_active: true,
       show_in_estimates: true,
       show_in_invoices: true,
-      show_in_scheduling: false,
     });
+    // Nothing reads these three, so the form neither shows nor sends them.
+    for (const key of ["show_in_scheduling", "color", "icon"]) expect(sent).not.toHaveProperty(key);
+  });
+
+  // Preview could only answer "No applicable discounts": it counted auto-apply and assigned
+  // discounts, and Waves has neither. The form has no boxes for fields nothing reads.
+  it("has no Preview, and no Color, Icon or Show in Scheduling boxes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [] })));
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "+ New Discount" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["List", "Create", "Stats"]);
+    expect(screen.queryByLabelText("Color")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Icon (emoji)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Show in Scheduling" })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("/calculate"))).toBe(false);
   });
 
   it("shows a statistics failure and retries to genuine zero results", async () => {
@@ -144,7 +158,7 @@ describe("DiscountsSection", () => {
     );
     render(<DiscountsSection />);
     fireEvent.click(screen.getByRole("tab", { name: "Stats" }));
-    fireEvent.click(screen.getByRole("tab", { name: "Catalog" }));
+    fireEvent.click(screen.getByRole("tab", { name: "List" }));
     fireEvent.click(screen.getByRole("tab", { name: "Stats" }));
     await act(async () =>
       pending[1]({
@@ -163,7 +177,7 @@ describe("DiscountsSection", () => {
     expect(screen.getByText("$20.00")).toBeInTheDocument();
   });
 
-  it("keeps the existing catalog retry label and request", async () => {
+  it("says when the discounts did not load, and reads them again on Try again", async () => {
     vi.stubGlobal(
       "fetch",
       vi
@@ -173,12 +187,53 @@ describe("DiscountsSection", () => {
     );
 
     render(<DiscountsSection />);
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(
-      screen.queryByRole("button", { name: "Try again" }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(retry);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Discounts unavailable: down");
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+    expect(await screen.findByRole("status")).toHaveTextContent("No discounts found");
+  });
+
+  // The list was a table that faded a discount that is off, its working buttons too, and had no search.
+  it("lists the discounts that are on first, says which one is off, and finds it by name", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => [
+          { id: 1, name: "Fixture Off", discount_type: "fixed_amount", amount: "5.00", is_active: false, times_applied: 2, total_discount_given: "10.00" },
+          { id: 2, name: "Fixture On", discount_type: "percentage", amount: "15.00", is_active: true, requires_military: true },
+        ],
+      })),
+    );
+    render(<DiscountsSection />);
+    const rows = await screen.findAllByRole("button", { name: /^Fixture/ });
+    expect(rows.map((row) => row.textContent)).toEqual([
+      "Fixture On15% · Military · Used 0 · $0.00 given",
+      "Fixture OffOff · −$5.00 · Used 2 · $10.00 given",
+    ]);
+    expect(rows[1].closest(".opacity-50")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search discounts" }), { target: { value: "fixture off" } });
+    expect(screen.getAllByRole("button", { name: /^Fixture/ })).toHaveLength(1);
+    await openRow("Fixture Off");
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Fixture Off");
+    expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
+  });
+
+  it("comes back from a discount to its own row", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({
+        ok: true,
+        json: async () => [
+          { id: 1, name: "Fixture Autumn", discount_type: "percentage", amount: "5.00", is_active: true },
+          { id: 2, name: "Fixture Winter", discount_type: "percentage", amount: "9.00", is_active: true },
+        ],
+      })),
+    );
+    render(<DiscountsSection />);
+    await openRow("Fixture Winter");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("button", { name: /^Fixture Winter/ })).toHaveFocus();
   });
 
   describe("when the server refuses", () => {
@@ -198,7 +253,7 @@ describe("DiscountsSection", () => {
     it("shows why a save failed and keeps the edits open", async () => {
       stubRefusal("Percentage discounts cannot exceed 100");
       render(<DiscountsSection />);
-      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      await openRow("Summer");
       const amount = screen.getByRole("spinbutton", { name: "Amount (%)" });
       fireEvent.change(amount, { target: { value: "120" } });
       fireEvent.click(screen.getByRole("button", { name: "Update" }));
@@ -210,16 +265,19 @@ describe("DiscountsSection", () => {
     it("says when a discount could not be switched off", async () => {
       stubRefusal("Discount is locked");
       render(<DiscountsSection />);
-      fireEvent.click(await screen.findByRole("button", { name: "On" }));
+      await openRow("Summer");
+      fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+      fireEvent.click(screen.getByRole("button", { name: "Update" }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Discount is locked");
-      expect(screen.getByRole("button", { name: "On" })).toBeEnabled();
+      expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
+      expect(JSON.parse(writes()[0][1].body)).toEqual({ is_active: false });
     });
   });
 
   it("never saves a dollar amount onto a discount someone else made a percentage", async () => {
     const { saves, theySave } = stubSharedDiscount({ id: 7, discount_key: "summer", name: "Summer", discount_type: "fixed_amount", amount: "10.00", is_active: true });
     render(<DiscountsSection />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await openRow("Summer");
     theySave({ discount_type: "percentage" });
     fireEvent.change(screen.getByRole("spinbutton", { name: "Amount ($)" }), { target: { value: "50" } });
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
@@ -242,7 +300,7 @@ describe("DiscountsSection", () => {
   it("shows a cleared priority as a blank, so 100 can be saved again", async () => {
     const { saves } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: true, priority: null });
     render(<DiscountsSection />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await openRow("Summer");
     const priority = screen.getByRole("spinbutton", { name: "Priority (lower = first)" });
     expect(priority).toHaveValue(null);
     fireEvent.change(priority, { target: { value: "100" } });
@@ -253,7 +311,7 @@ describe("DiscountsSection", () => {
   it("shows a blank 'Show in Estimates' as on, as the estimator reads it, and can switch it off", async () => {
     const { saves } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: true, show_in_estimates: null });
     render(<DiscountsSection />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await openRow("Summer");
     const shown = screen.getByRole("checkbox", { name: "Show in Estimates" });
     expect(shown).toBeChecked();
     fireEvent.click(shown);
@@ -264,15 +322,18 @@ describe("DiscountsSection", () => {
   it("does not switch on a discount whose terms someone else changed, and shows the new terms", async () => {
     const { saves, theySave } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: false });
     render(<DiscountsSection />);
-    const off = await screen.findByRole("button", { name: "Off" });
+    await openRow("Summer");
     theySave({ amount: "80.00" });
-    fireEvent.click(off);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This discount changed since you opened it.");
-    expect(await screen.findByText(/80/)).toBeInTheDocument();
     expect(saves).toEqual([]);
 
-    await waitFor(() => expect(screen.getByRole("button", { name: "Off" })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Off" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Load the latest" }));
+    expect(await screen.findByRole("spinbutton", { name: "Amount (%)" })).toHaveValue(80);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+    fireEvent.click(screen.getByRole("button", { name: "Update" }));
     await waitFor(() => expect(saves).toEqual([{ is_active: true }]));
   });
 
@@ -291,7 +352,7 @@ describe("DiscountsSection", () => {
         }),
       );
       render(<DiscountsSection />);
-      fireEvent.click((await screen.findAllByRole("button", { name: "Edit" }))[0]);
+      await openRow("Summer");
       fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Summer sale" } });
       fireEvent.click(screen.getByRole("button", { name: "Update" }));
       const loadLatest = await screen.findByRole("button", { name: "Load the latest" });
@@ -332,28 +393,13 @@ describe("DiscountsSection", () => {
       ),
     );
     render(<DiscountsSection />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await openRow("Summer");
     fireEvent.change(screen.getByRole("textbox", { name: "Code" }), { target: { value: "TAKEN" } });
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("promo code already exists");
     await waitFor(() => expect(screen.getByRole("button", { name: "Update" })).toBeEnabled());
     expect(screen.queryByRole("button", { name: "Load the latest" })).not.toBeInTheDocument();
-  });
-
-  it("opens no form while a discount is being switched", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn((_url, options) =>
-        options?.method
-          ? new Promise(() => {})
-          : Promise.resolve({ ok: true, json: async () => [{ id: 7, name: "Summer", discount_type: "percentage", amount: 8, is_active: true }] }),
-      ),
-    );
-    render(<DiscountsSection />);
-    fireEvent.click(await screen.findByRole("button", { name: "On" }));
-    for (const name of ["+ New Discount", "Edit", "On"])
-      expect(screen.getByRole("button", { name })).toBeDisabled();
   });
 
   it("creates one discount on a double tap, and locks the form until the server has answered", async () => {
@@ -370,14 +416,14 @@ describe("DiscountsSection", () => {
     fireEvent.click(create);
     expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
     expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
-    for (const [role, name] of [["button", "Cancel"], ["tab", "Catalog"], ["tab", "Preview"]])
+    for (const [role, name] of [["button", "Cancel"], ["tab", "List"], ["tab", "Stats"]])
       expect(screen.getByRole(role, { name })).toBeDisabled();
   });
 
-  it.each([["button", "Cancel"], ["tab", "Catalog"]])("leaves a refusal behind with its form (%s %s)", async (role, name) => {
+  it.each([["button", "Cancel"], ["tab", "List"]])("leaves a refusal behind with its form (%s %s)", async (role, name) => {
     const { theySave } = stubSharedDiscount({ id: 7, name: "Summer", discount_type: "percentage", amount: "8.00", is_active: true });
     render(<DiscountsSection />);
-    fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    await openRow("Summer");
     theySave({ amount: "9.00" });
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Summer Sale" } });
     fireEvent.click(screen.getByRole("button", { name: "Update" }));
@@ -385,7 +431,7 @@ describe("DiscountsSection", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("This discount changed since you opened it.");
 
     fireEvent.click(screen.getByRole(role, { name }));
-    expect(await screen.findByRole("button", { name: "Edit" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Summer/ })).toBeInTheDocument();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -401,16 +447,18 @@ describe("DiscountsSection", () => {
       }),
     );
     await act(async () => render(<DiscountsSection />));
-    const tapOn = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "On" })));
-    await tapOn();
+    fireEvent.click(screen.getByRole("button", { name: /^Summer/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+    const update = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Update" })));
+    await update();
     act(() => vi.advanceTimersByTime(10000));
     expect(screen.getByRole("alert")).toHaveTextContent("Error: down");
 
     refuse = false;
-    await tapOn();
+    await update();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.getByText("Summer is off")).toBeInTheDocument();
+    expect(screen.getByText("Discount updated")).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(3000));
-    expect(screen.queryByText("Summer is off")).not.toBeInTheDocument();
+    expect(screen.queryByText("Discount updated")).not.toBeInTheDocument();
   });
 });
