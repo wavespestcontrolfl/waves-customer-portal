@@ -25,6 +25,7 @@ const CompletionRecap = require('../completion-recap');
 const {
   reportNoteRejection, fixedReportNote, ownNoteText, noteAsRead, readStoredCodes, MAX_OWN_NOTE_INPUT_CHARS,
 } = require('./report-own-note');
+const { stripOfficeNoteForCustomer } = require('../../utils/closeout-voice-split');
 
 const REPORT_OWN_NOTE_VERSION = 'report_own_note_v1';
 // The technician waits on the sheet for the text: one budget for both tries.
@@ -224,6 +225,7 @@ function noteToSend(note, storedCodes) {
 async function cleanReportNote({
   note, serviceType, areasServiced, visitOutcome, catalogRows = null, db = null, storedCodes = null, customerId = null,
 } = {}) {
+  const safeNote = stripOfficeNoteForCustomer(note);
   let codes = Array.isArray(storedCodes) ? storedCodes : null;
   // The fixed sentence names the service and the areas only when the codes on
   // file were read and neither holds one; else it names the outcome alone.
@@ -243,12 +245,12 @@ async function cleanReportNote({
     // then the catalog, only for a note that will be sent.
     if (!codes) codes = await within(readStoredCodes(db, customerId), deadline - Date.now());
     if (codes === LATE) { codes = null; return fixed('timeout'); }
-    const { said, skip } = noteToSend(note, codes);
+    const { said, skip } = noteToSend(safeNote, codes);
     if (skip) return fixed(skip);
     const rows = catalogRows || await within(CompletionRecap.readCatalogScreenRows(db), deadline - Date.now());
     if (rows === LATE) return fixed('timeout');
     const rejection = (text) => reportNoteRejection({
-      note, text, catalogRows: rows, storedCodes: codes,
+      note: safeNote, text, catalogRows: rows, storedCodes: codes,
     });
     // A cached note is served only if it passes today's screens (a new product).
     const cached = cachedClean(said);

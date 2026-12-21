@@ -1303,6 +1303,7 @@ app.use('/api/tech/sos', require('./routes/tech-sos'));
 app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);
+app.use('/api/admin/mic-test', require('./routes/admin-mic-test'));
 app.use('/api/admin', require('./routes/admin-billing-health'));
 
 // Health check. Public and unauthenticated (Railway probes it), so it must

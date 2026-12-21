@@ -17,6 +17,8 @@ const {
   RATE_VERSION, selectedRateFacts, rateReviewForDisplay, RATE_FACTS_SCHEMA, RATE_SYSTEM, rateProductSnapshot, sameRateProduct, rateFactsError, rateGateOn, reviewedRates, checkReviewedRateSources,
 } = require('./product-label-rates');
 
+const { preparedRateDraft } = require('./prepared-label-passages');
+
 const REVIEW_MAX_AGE_MS = 7 * 86400000;
 const FIELD_SCHEMA = {
   type: 'object', additionalProperties: false,
@@ -126,8 +128,18 @@ async function productById(id, handle = db, lock = false) {
   return product;
 }
 
-function reviewResponse(kind, review) {
-  return { enabled: true, review: kind === 'rates' ? rateReviewForDisplay(review) : review };
+function withinReviewWindow(draft) {
+  const age = Date.now() - Date.parse(draft.createdAt);
+  return age < REVIEW_MAX_AGE_MS;
+}
+
+function reviewResponse(kind, review, product) {
+  if (kind !== 'rates') return { enabled: true, review };
+  const display = rateReviewForDisplay(review);
+  const draft = review?.draft;
+  const preparedDraft = draft && withinReviewWindow(draft) && sameRateProduct(product, draft.productSnapshot)
+    ? preparedRateDraft(draft) : null;
+  return { enabled: true, review: preparedDraft ? { ...display, preparedDraft } : display };
 }
 
 async function saveReview(trx, product, review, actorId, action, kind) {
@@ -139,7 +151,7 @@ async function saveReview(trx, product, review, actorId, action, kind) {
     resource_type: 'product', resource_id: product.id,
     metadata: { previous: product[spec.column] || null, review }, critical: true, trx,
   });
-  return reviewResponse(kind, review);
+  return reviewResponse(kind, review, product);
 }
 
 async function getLabelReview(productId, kind = 'weather') {
@@ -147,7 +159,7 @@ async function getLabelReview(productId, kind = 'weather') {
   const spec = kindFor(kind);
   const product = await productById(productId);
   const state = await spec.activeState(product);
-  return { ...reviewResponse(kind, product[spec.column] || null), activeCurrent: state?.verified === true, activeReason: state?.reason || null };
+  return { ...reviewResponse(kind, product[spec.column] || null, product), activeCurrent: state?.verified === true, activeReason: state?.reason || null };
 }
 
 async function extractLabelReview(productId, actorId, kind = 'weather') {
@@ -157,8 +169,8 @@ async function extractLabelReview(productId, actorId, kind = 'weather') {
   const snapshot = spec.snapshot(product);
   const priorRevision = product[spec.column]?.revision || null;
   const existing = product[spec.column]?.draft;
-  if (existing && spec.same(product, existing.productSnapshot) && Date.now() - Date.parse(existing.createdAt) < REVIEW_MAX_AGE_MS) {
-    return reviewResponse(kind, product[spec.column]);
+  if (existing && spec.same(product, existing.productSnapshot) && withinReviewWindow(existing)) {
+    return reviewResponse(kind, product[spec.column], product);
   }
   const document = await findEpaLabel(product.epa_reg_number);
   assertEnabled(kind);
@@ -188,14 +200,16 @@ async function extractLabelReview(productId, actorId, kind = 'weather') {
 }
 
 function currentDraft(product, { candidateId, decision, selectedDirections }, spec) {
-  const draft = product[spec.column]?.draft;
+  const original = product[spec.column]?.draft;
+  const draft = decision === 'approve' && spec === KINDS.rates && original?.id !== candidateId
+    ? preparedRateDraft(original) : original;
   if (!draft || draft.id !== candidateId) {
     throw labelError('The candidate or product changed. Reload and read the label again.', 409);
   }
   // An outdated candidate may always be discarded; it may never activate.
   if (decision === 'reject') return draft;
   if (!spec.same(product, draft.productSnapshot)) throw labelError('The product changed. Read the label again.', 409);
-  if (Date.now() - Date.parse(draft.createdAt) >= REVIEW_MAX_AGE_MS || !Number.isFinite(Date.parse(draft.createdAt))) {
+  if (!withinReviewWindow(draft)) {
     throw labelError('This candidate is older than seven days. Read the label again.', 409);
   }
   if (spec !== KINDS.rates) return draft;

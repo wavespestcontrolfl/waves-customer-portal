@@ -174,7 +174,7 @@ import {
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import SmsDictationAssist, { SmsMicButton, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
+import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
@@ -4251,22 +4251,29 @@ export function SmsTab({
           onRunAction={runSuggestedAction}
         />
         <div>
-          <Field label="Message">
-          <Textarea
-            ref={smsComposerRef}
-            aria-label="Text message"
-            name="smsMessage"
-            data-own-mic="true"
-            placeholder={listening ? "Listening…" : "Type your message…"}
-            value={msgBody}
-            onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
-            readOnly={rewritingSms || sending}
-            rows={3}
-            className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 resize-y focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
-          />
-          </Field>
+          <SmsTalkComposer
+            dict={smsDict}
+            hasDraft={Boolean(msgBody.trim())}
+            dictationSupported={dictationSupported}
+            disabled={rewritingSms || smsDict.busy}
+            onToggle={toggleDictation}
+          >
+            <Textarea
+              id="sms-composer-message"
+              ref={smsComposerRef}
+              aria-label="Text message"
+              name="smsMessage"
+              data-own-mic="true"
+              placeholder="Type your message…"
+              value={msgBody}
+              onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
+              readOnly={rewritingSms || sending}
+              rows={3}
+              className="ui-talk-composer__input w-full text-16 md:text-ui-body text-zinc-900"
+            />
+          </SmsTalkComposer>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
-          <div className="mt-2 flex items-center gap-2">
+          <div className={`mt-2 flex items-center gap-2${smsDict.hearing ? " opacity-40" : ""}`}>
             <Button
               variant="secondary"
               onClick={handleRewriteSms}
@@ -4287,14 +4294,6 @@ export function SmsTab({
                 <Sparkles size={16} strokeWidth={2.2} />
               )}
             </Button>
-            {dictationSupported && (
-              <SmsMicButton
-                dictation={smsDict.dictation}
-                listening={listening}
-                disabled={rewritingSms || smsDict.busy}
-                onClick={toggleDictation}
-              />
-            )}
             <Button variant="secondary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
             {/* Insert Link — opens the searchable link library sheet: the
                 per-customer minted links, per-office review links, the whole
