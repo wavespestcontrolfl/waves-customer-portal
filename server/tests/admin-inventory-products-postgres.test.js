@@ -362,6 +362,20 @@ postgres('Inventory products (live Postgres)', () => {
       expect(row).toMatchObject({ shipping_cost: shipping, tax_rate: tax, landed_cost: total });
     });
 
+    test('clearing a pack explicitly removes its unit prices and keeps stated charges', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addOffer(product, {}, saved);
+      const blank = await reprice(product, price.vendor_id);
+      expect(blank.quantity).toBe('32 oz');
+      const row = await reprice(product, price.vendor_id, { quantity: null });
+      expect(row).toMatchObject({
+        quantity: null, price_per_oz: null, normalized_unit_price: null, landed_unit_price: null,
+        shipping_cost: '10.00', tax_rate: '0.0500', landed_cost: '115.50',
+      });
+      const snapshot = await trx('price_snapshots').where({ id: row.latest_snapshot_id }).first();
+      expect(snapshot).toMatchObject({ quantity: null, normalized_unit_price: null, landed_unit_price: null });
+    });
+
     test('a stated free shipment stays free and an estimate alone never becomes a stated cost', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const free = await addOffer(product, {}, { shipping_cost: 0, quantity: '32 oz' });

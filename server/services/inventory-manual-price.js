@@ -28,8 +28,8 @@ function manualDelivery(body, previous) {
   const ship = decimal(shippingCost, twoPlaces, 1000000);
   const tax = decimal(taxRate, fourPlaces, 10);
   if (Number.isNaN(ship) || Number.isNaN(tax)) return null;
-  // The form sends '' for an omitted pack. Knex skips undefined on update.
-  const quantity = previous && !String(body.quantity ?? '').trim() ? previous.quantity : body.quantity;
+  // The form sends '' for an omitted pack. Only an explicit null clears it.
+  const quantity = previous && body.quantity !== null && !String(body.quantity ?? '').trim() ? previous.quantity : body.quantity;
   return { shippingCost: ship, taxRate: tax, quantity: quantity ?? null };
 }
 
