@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from "react";
 import { Button } from "../ui";
+import { SmsThreadRowLikeButton } from "./SmsLikeControls";
 
 export function SmsTriageActionButton({ thread, spamTagged, disabled = false, onTriageThread, triageBusy = false }) {
   if (!onTriageThread || disabled) return null;
@@ -76,9 +77,13 @@ export function SmsThreadRowTriageButton({
   isTechnician = false,
   onDone,
   onMarkRead,
+  onLiked,
+  onLikeError,
 }) {
   if (thread.needsReply && onDone && !isTechnician) {
     return (
+      <>
+      <SmsThreadRowLikeButton thread={thread} displayName={displayName} onDone={onDone} onLiked={onLiked} onError={onLikeError} />
       <button
         type="button"
         disabled={rowBusy}
@@ -91,6 +96,7 @@ export function SmsThreadRowTriageButton({
       >
         Done
       </button>
+      </>
     );
   }
   if (!hasUnseen) return null;

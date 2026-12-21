@@ -124,8 +124,9 @@ function buildServiceHaystack(service, includeDescription) {
   const pickerText = [coreText, aliasNorm, aliasJoined].filter(Boolean).join(' ');
   const descNorm = includeDescription ? normalizeSearchText(service?.description) : '';
   const keyNorm = includeDescription ? normalizeSearchText(service?.service_key) : '';
+  const subNorm = includeDescription ? normalizeSearchText(service?.subcategory) : '';
   const fullText = includeDescription
-    ? [pickerText, descNorm, keyNorm].filter(Boolean).join(' ')
+    ? [pickerText, descNorm, keyNorm, subNorm].filter(Boolean).join(' ')
     : pickerText;
   return { nameNorm, nameJoined, nameWords, nameJoinedWords, coreText, pickerText, fullText };
 }

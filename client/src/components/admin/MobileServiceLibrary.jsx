@@ -1,10 +1,9 @@
 // Mobile-only Service Library views. Rendered inside ServiceLibraryPage's
 // shared workspace header when viewport < 768px:
-//   - All Services     — default searchable active catalog (+ Add Service & Categories)
-//   - Categories       — services grouped by `category`, item counts + subcategory counts
+//   - All Services     — default searchable catalog, filterable by status and `category`
 //   - Discounts        — list from GET /admin/discounts with % / $ suffix
 
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -14,22 +13,22 @@ import {
 import {
   ActionFeedback,
   Button,
-  Card,
-  CardBody,
   Checkbox,
   Field,
   Input,
   Select,
   UiSurface,
+  SearchInput,
 } from "../ui";
-import { SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serviceCategories";
+import { SERVICE_CATEGORIES, SERVICE_CATEGORY_LABELS as CATEGORY_LABELS } from "../../constants/serviceCategories";
 import { changedFields } from "../../lib/formChanges";
 import { buildMobileServicePayload } from "../../lib/serviceLibraryPayload";
 import SaveActions from "../../pages/admin/service-library/SaveActions";
 import useRecords from "../../pages/admin/service-library/useRecords";
-import { cleanSearchInput, matchesRecordQuery } from "@search-query";
+import { cleanSearchInput } from "@search-query";
 import { filterAndRankServices } from "@service-search";
 import { rankDiscounts } from "../../lib/catalog-search";
+import MobileListFilters from "./MobileListFilters";
 
 const API = import.meta.env.VITE_API_URL || "/api";
 
@@ -79,15 +78,12 @@ function saveButtonLabel(saving, isNew) {
   return isNew ? "Create" : "Save";
 }
 
-function SearchBar({ value, onChange, placeholder }) {
+function SearchBar({ value, onChange, label }) {
   return (
-    <Input
-      type="search"
-      inputMode="search"
+    <SearchInput
       value={value}
       onChange={(e) => onChange(e.target.value)}
-      placeholder={placeholder}
-      aria-label={placeholder}
+      aria-label={label}
       className="mb-3"
     />
   );
@@ -137,189 +133,6 @@ function Thumb({ icon }) {
         <img src="/waves-logo.png" alt="" className="w-8 h-8 object-contain" />
       )}
     </div>
-  );
-}
-
-// ── Categories view ─────────────────────────────────────────────────────
-function CategoriesView({ onBack }) {
-  const [services, setServices] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState(false);
-  const [loadAttempt, setLoadAttempt] = useState(0);
-  const [query, setQuery] = useState("");
-  const [expandedKey, setExpandedKey] = useState(null);
-
-  useEffect(() => {
-    let current = true;
-    setLoading(true);
-    setLoadError(false);
-    fetchAllServices(new URLSearchParams({ is_active: "true" }))
-      .then((rows) => {
-        if (current) setServices(rows);
-      })
-      .catch(() => {
-        if (current) setLoadError(true);
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [loadAttempt]);
-
-  const groups = useMemo(() => {
-    // Group services by `category`. Count distinct subcategories within each
-    // and keep the underlying service rows for the expanded panel.
-    const map = new Map();
-    for (const s of services) {
-      const key = s.category || "other";
-      if (!map.has(key)) map.set(key, { key, services: [], subs: new Set() });
-      const g = map.get(key);
-      g.services.push(s);
-      if (s.subcategory) g.subs.add(s.subcategory);
-    }
-    return Array.from(map.values())
-      .map((g) => ({
-        key: g.key,
-        label: CATEGORY_LABELS[g.key] || g.key,
-        itemCount: g.services.length,
-        subCount: g.subs.size,
-        services: g.services,
-        subs: Array.from(g.subs).sort(),
-      }))
-      .filter((g) => matchesRecordQuery([g.label, g.key, ...g.subs], query))
-      .sort((a, b) => b.itemCount - a.itemCount);
-  }, [services, query]);
-
-  return (
-    <div className="mx-auto max-w-[640px] pb-10">
-      {" "}
-      <Header title="Categories" centerTitle onBack={onBack} />{" "}
-      <SearchBar
-        value={query}
-        onChange={setQuery}
-        placeholder="Search Categories"
-      />
-      {loading ? (
-        <div className="p-10 text-center text-ui-body text-ink-secondary">
-          Loading…
-        </div>
-      ) : loadError ? (
-        <ActionFeedback
-          error
-          onRetry={() => setLoadAttempt((attempt) => attempt + 1)}
-          className="my-4"
-        >
-          Could not load categories.
-        </ActionFeedback>
-      ) : groups.length === 0 ? (
-        <div className="p-10 text-center text-ui-body text-ink-secondary">
-          No categories
-        </div>
-      ) : (
-        <div className="flex flex-col gap-2">
-          {groups.map((g) => {
-            const isOpen = expandedKey === g.key;
-            return (
-              <div key={g.key} className="flex flex-col gap-2">
-                {" "}
-                <button
-                  type="button"
-                  onClick={() => setExpandedKey(isOpen ? null : g.key)}
-                  aria-expanded={isOpen}
-                  className={`${rowChrome} justify-between text-left u-focus-ring`}
-                >
-                  {" "}
-                  <Thumb />{" "}
-                  <div className="flex-1 min-w-0">
-                    {" "}
-                    <div className="truncate text-16 font-medium text-ink-primary">
-                      {g.label}
-                    </div>{" "}
-                    <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
-                      {g.subCount} subcategor{g.subCount === 1 ? "y" : "ies"}
-                    </div>{" "}
-                  </div>{" "}
-                  <div className="flex items-center gap-1 text-ui-body text-ink-secondary">
-                    {" "}
-                    <span className="u-nums">
-                      {g.itemCount} item{g.itemCount === 1 ? "" : "s"}
-                    </span>{" "}
-                    <ChevronRight
-                      size={18}
-                      aria-hidden
-                      className={
-                        isOpen
-                          ? "rotate-90 transition-transform"
-                          : "transition-transform"
-                      }
-                    />
-                  </div>{" "}
-                </button>
-                {isOpen && <CategoryDetail group={g} />}
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function CategoryDetail({ group }) {
-  // Group services by subcategory so the panel mirrors how Virginia thinks
-  // about the catalog. "—" header is used when subcategory is null.
-  const bySub = useMemo(() => {
-    const map = new Map();
-    for (const s of group.services) {
-      const k = s.subcategory || "";
-      if (!map.has(k)) map.set(k, []);
-      map.get(k).push(s);
-    }
-    for (const arr of map.values()) {
-      arr.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-    }
-    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-  }, [group]);
-
-  return (
-    <Card className="bg-zinc-50">
-      <CardBody className="space-y-4">
-        {" "}
-        <div className="text-ui-caption text-ink-tertiary">
-          Categories are set per service. Edit a service from{" "}
-          <span className="font-medium text-zinc-900">Catalog</span>{" "}to move it.
-        </div>
-        {bySub.map(([sub, svcs]) => (
-          <div key={sub || "__none__"} className="flex flex-col gap-1">
-            {" "}
-            <div className="text-ui-caption font-medium text-ink-secondary">
-              {sub || "Uncategorized"}
-            </div>
-            {svcs.map((s) => (
-              <div
-                key={s.id}
-                className="flex min-h-11 items-center justify-between rounded-sm border-hairline border-zinc-200 bg-white px-3"
-              >
-                {" "}
-                <span className="truncate text-ui-body text-ink-primary">
-                  {s.name}
-                </span>{" "}
-                <span className="u-nums text-ui-body text-ink-tertiary">
-                  {s.pricing_type === "fixed" && s.base_price
-                    ? `$${Number(s.base_price).toFixed(0)}`
-                    : s.pricing_type === "variable" ||
-                        s.pricing_type === "quoted"
-                      ? "Variable"
-                      : "—"}
-                </span>{" "}
-              </div>
-            ))}
-          </div>
-        ))}
-      </CardBody>
-    </Card>
   );
 }
 
@@ -387,7 +200,7 @@ function DiscountsView({ onBack, onSecondaryNav }) {
       <SearchBar
         value={query}
         onChange={setQuery}
-        placeholder="Search discounts"
+        label="Search discounts"
       />
       {creating && (
         <div className="mb-3">
@@ -606,26 +419,33 @@ function DiscountEditPanel({ discount, saving, setSaving, onLoadLatest, onCancel
 }
 
 // ── All Services view ───────────────────────────────────────────────────
-function ServiceCatalogActions({ showAdd = true, onAdd, onOpenCategories, creating, expandedId }) {
+// Lists only the categories the shown services use, each with its count.
+function CategoryFilter({ id, services, value, onChange, ...rest }) {
+  const counts = {};
+  for (const s of services) {
+    const key = s.category || "other";
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  const known = SERVICE_CATEGORIES.map((c) => c.value);
+  const keys = [
+    ...known.filter((key) => counts[key]),
+    ...Object.keys(counts).filter((key) => !known.includes(key)).sort(),
+  ];
   return (
-    <div className="mb-3 flex gap-2">
-      {showAdd && (
-        <Button
-          variant={creating || expandedId !== null ? "secondary" : "primary"}
-          onClick={onAdd}
-          className="flex-1"
-        >
-          Add Service
-        </Button>
-      )}
-      <Button
-        variant="secondary"
-        onClick={onOpenCategories}
-        className="shrink-0"
-      >
-        Categories
-      </Button>
-    </div>
+    <Select
+      id={id}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      aria-label="Category"
+      {...rest}
+    >
+      <option value="">All Categories ({services.length})</option>
+      {keys.map((key) => (
+        <option key={key} value={key}>
+          {CATEGORY_LABELS[key] || key} ({counts[key]})
+        </option>
+      ))}
+    </Select>
   );
 }
 
@@ -644,22 +464,71 @@ function useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setEx
   return onAdd;
 }
 
-const STATUS_PARAMS = {
-  active: { is_active: "true" },
-  inactive: { is_active: "false" },
-  archived: { is_archived: "true" },
+// Each status button: what it reads, and which rows fit it. The latest copy of an open service may not.
+const STATUSES = {
+  active: { label: "Active", params: { is_active: "true" }, fits: (s) => s.is_active !== false && !s.is_archived },
+  inactive: { label: "Inactive", params: { is_active: "false" }, fits: (s) => s.is_active === false && !s.is_archived },
+  all: { label: "All", fits: (s) => !s.is_archived },
+  archived: { label: "Archived", params: { is_archived: "true" }, fits: (s) => s.is_archived },
 };
 
-function AllServicesView({ onOpenCategories, onSecondaryNav }) {
+function ServiceListFilters({
+  query, onQueryChange, services, category, onCategoryChange,
+  status, onStatusChange, disabled,
+}) {
+  const activeFilterCount = Number(Boolean(category)) + Number(status !== "active");
+  return (
+    <MobileListFilters
+      className="mb-3"
+      search={query}
+      onSearchChange={onQueryChange}
+      searchLabel="Search All Services"
+      activeFilterCount={activeFilterCount}
+      onClearFilters={() => {
+        onCategoryChange("");
+        if (status !== "active") onStatusChange("active");
+      }}
+      disabled={disabled}
+    >
+      <Field label="Category">
+        <CategoryFilter services={services} value={category} onChange={onCategoryChange} />
+      </Field>
+      <div className="space-y-1.5">
+        <div className="ui-label">Status</div>
+        <div className="grid grid-cols-2 gap-2" role="group" aria-label="Service status">
+          {Object.entries(STATUSES).map(([key, { label }]) => (
+            <Button
+              key={key}
+              variant="secondary"
+              aria-pressed={status === key}
+              onClick={() => onStatusChange(key)}
+              className={
+                status === key
+                  ? "w-full px-2 waves-pill-selected underline underline-offset-4"
+                  : "w-full px-2"
+              }
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      </div>
+    </MobileListFilters>
+  );
+}
+
+function AllServicesView({ onSecondaryNav }) {
   const [query, setQuery] = useState("");
   const [expandedId, setExpandedId] = useState(null);
   const [status, setStatus] = useState("active");
+  const [category, setCategory] = useState("");
   const [creating, setCreating] = useState(false);
   const [saving, setSaving] = useState(false);
   const openCreateForm = useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setExpandedId, "add-service", "Add Service");
   // The list is hidden while it is read, and only the newest read counts, so no editor opens on a
   // copy about to be replaced.
-  const fetchShown = useCallback(() => fetchAllServices(STATUS_PARAMS[status]), [status]);
+  const { params, fits } = STATUSES[status];
+  const fetchShown = useCallback(() => fetchAllServices(params), [params]);
   const { records: services, loading, error: loadError, reload: load, showSaved } = useRecords(fetchShown);
   const loadLatest = () => {
     setSaving(true);
@@ -685,21 +554,23 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
   };
 
   const cleanedQuery = cleanSearchInput(query);
+  const shown = services.filter(fits);
   const found = cleanedQuery
-    ? filterAndRankServices(services, cleanedQuery, { includeDescription: true })
-    : [...services].sort((a, b) => (a.name || "").localeCompare(b.name || ""));
-  const list = withOpenRecord(services, found, expandedId);
+    ? filterAndRankServices(shown, cleanedQuery, { includeDescription: true })
+    : shown.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  // A category none of the shown services has is no filter, so the list always matches the dropdown.
+  const shownCategory = shown.some((s) => (s.category || "other") === category) ? category : "";
+  const inCategory = found.filter((s) => !shownCategory || (s.category || "other") === shownCategory);
+  const list = withOpenRecord(services, inCategory, expandedId);
 
   return (
     // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
     <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
-      <ServiceCatalogActions
-        showAdd={!onSecondaryNav}
-        creating={creating}
-        expandedId={expandedId}
-        onAdd={openCreateForm}
-        onOpenCategories={onOpenCategories}
-      />
+      {!onSecondaryNav && (
+        <Button variant={creating || expandedId !== null ? "secondary" : "primary"} onClick={openCreateForm} className="mb-3 w-full">
+          Add Service
+        </Button>
+      )}
       {creating && (
         <div className="mb-3">
           <ServiceEditPanel
@@ -715,36 +586,19 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
           />{" "}
         </div>
       )}
-      <SearchBar
-        value={query}
-        onChange={setQuery}
-        placeholder="Search All Services"
+      <ServiceListFilters
+        query={query}
+        onQueryChange={setQuery}
+        services={shown}
+        category={shownCategory}
+        onCategoryChange={setCategory}
+        status={status}
+        onStatusChange={(key) => {
+          setStatus(key);
+          setExpandedId(null);
+        }}
+        disabled={saving}
       />
-      <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">
-        {[
-          ["active", "Active"],
-          ["inactive", "Inactive"],
-          ["all", "All"],
-          ["archived", "Archived"],
-        ].map(([key, label]) => (
-          <Button
-            key={key}
-            variant="secondary"
-            aria-pressed={status === key}
-            onClick={() => {
-              setStatus(key);
-              setExpandedId(null);
-            }}
-            className={
-              status === key
-                ? "w-full px-1 waves-pill-selected underline underline-offset-4"
-                : "w-full px-1"
-            }
-          >
-            {label}
-          </Button>
-        ))}
-      </div>
       {loadError ? (
         <div
           role="alert"
@@ -782,13 +636,9 @@ function AllServicesView({ onOpenCategories, onSecondaryNav }) {
                     <div className="truncate text-16 font-medium text-ink-primary">
                       {s.name}
                     </div>
-                    {(duration || s.is_archived) && (
-                      <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
-                        {[duration, s.is_archived && "Archived"]
-                          .filter(Boolean)
-                          .join(" · ")}
-                      </div>
-                    )}
+                    <div className="mt-1 truncate text-ui-caption text-ink-tertiary">
+                      {[CATEGORY_LABELS[s.category || "other"] || s.category, duration, s.is_archived && "Archived"].filter(Boolean).join(" · ")}
+                    </div>
                   </div>{" "}
                   <div className="flex items-center gap-2">
                     <span className="u-nums text-ui-body font-medium text-ink-primary">
@@ -1059,7 +909,7 @@ function ServiceEditPanel({ service, saving, setSaving, onLoadLatest, onCancel, 
 
 // ── Root mobile component ───────────────────────────────────────────────
 function resolveMobileView(value) {
-  return value === "categories" || value === "discounts" ? value : "services";
+  return value === "discounts" ? value : "services";
 }
 
 export default function MobileServiceLibrary({
@@ -1079,13 +929,7 @@ export default function MobileServiceLibrary({
     else setView("services");
   };
 
-  let content = (
-    <AllServicesView
-      onOpenCategories={() => setView("categories")}
-      onSecondaryNav={onSecondaryNav}
-    />
-  );
-  if (view === "categories") content = <CategoriesView onBack={() => setView("services")} />;
+  let content = <AllServicesView onSecondaryNav={onSecondaryNav} />;
   if (view === "discounts") content = <DiscountsView onBack={backToCatalog} onSecondaryNav={onSecondaryNav} />;
   return (
     <UiSurface

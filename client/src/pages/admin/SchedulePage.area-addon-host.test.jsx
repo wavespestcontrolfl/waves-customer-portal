@@ -105,7 +105,7 @@ describe("the add-on's product on a host visit", () => {
 
   it("the same product added through the ordinary picker on a pest host keeps the pest rules (no square feet)", async () => {
     await mount(pestHost);
-    fireEvent.change(screen.getByPlaceholderText("Search products..."), { target: { value: "Topchoice" } });
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "Topchoice" } });
     fireEvent.click(await screen.findByText("Topchoice"));
     expect(screen.getByText("Topchoice")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Sq ft")).not.toBeInTheDocument();
@@ -128,7 +128,7 @@ describe("a host row and an add-on row of the SAME product are two rows", () => 
     await act(async () => { render(<CompletionPanel service={service} products={[snapshot, topchoice]} onClose={() => {}} onSubmit={vi.fn()} />); });
   }
   const addHostSnapshot = async () => {
-    fireEvent.change(screen.getByPlaceholderText("Search products..."), { target: { value: "Snapshot" } });
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "Snapshot" } });
     // (the add-on's own picker lists Snapshot too: the search result is the one that is not an <option>)
     fireEvent.click((await screen.findAllByText("Snapshot 2.5TG")).find((el) => el.tagName !== "OPTION"));
   };
@@ -185,7 +185,7 @@ describe("a host row and an add-on row of the SAME product are two rows", () => 
   it("a completed visit is not submitted when the feed could not read its add-ons, and an add-on row is never an off-protocol host product", () => {
     const refusal = pageSource.indexOf("if (service?.areaAddOnsLookupFailed === true && !isIncompleteVisit) {");
     expect(refusal).toBeGreaterThan(0);
-    expect(pageSource.slice(refusal, refusal + 120)).toContain("alert(AREA_ADDONS_LOOKUP_FAILED_MESSAGE);");
+    expect(pageSource.slice(refusal, refusal + 150)).toMatch(/await inform\(AREA_ADDONS_LOOKUP_FAILED_MESSAGE\);\s*return;/);
     expect(refusal).toBeLessThan(pageSource.indexOf("completionProductRowProblem(service, selectedProducts, typeFor)"));
     expect(pageSource).toContain("(p) => !p.areaAddOnKey && !treatmentPlanProductIds.includes(String(p.productId)),");
   });
@@ -342,7 +342,7 @@ describe("the add-on's row starts at the GOVERNED rate, never the catalog defaul
     const own = { ...addOnAsPrimary, serviceType: "Yearly Lawn Insect Preventive", completionProfile: { serviceKey: "area_addon_lawn_insect_preventive", category: "lawn_care", requiresProducts: false },
       areaAddOnOwn: { key: "area_addon_lawn_insect_preventive", governed: { ratePer1000: 0.184, rateUnit: "fl_oz", productName: "Acelepryn Insecticide", productId: "some-other-id", withheld: null } } };
     await mountWith(own);
-    fireEvent.change(screen.getByPlaceholderText("Search products..."), { target: { value: "Acelepryn" } });
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "Acelepryn" } });
     fireEvent.click(await screen.findByText("Acelepryn Insecticide"));
     expect(await screen.findByPlaceholderText("Rate")).toHaveValue(null);
   });
@@ -351,14 +351,14 @@ describe("the add-on's row starts at the GOVERNED rate, never the catalog defaul
     const own = { ...addOnAsPrimary, serviceType: "Yearly Lawn Insect Preventive", completionProfile: { serviceKey: "area_addon_lawn_insect_preventive", category: "lawn_care", requiresProducts: false },
       areaAddOnOwn: { key: "area_addon_lawn_insect_preventive", governed: { ratePer1000: 0.184, rateUnit: "fl_oz", productId: "prod-acel", productName: "Acelepryn Insecticide", withheld: null } } };
     await mountWith(own);
-    fireEvent.change(screen.getByPlaceholderText("Search products..."), { target: { value: "Acelepryn" } });
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "Acelepryn" } });
     fireEvent.click(await screen.findByText("Acelepryn Insecticide"));
     expect(await screen.findByPlaceholderText("Rate")).toHaveValue(0.184);
   });
 
   it("a row on an ordinary visit keeps the catalog prefill exactly as before", async () => {
     await mountWith(lawnHost);
-    fireEvent.change(screen.getByPlaceholderText("Search products..."), { target: { value: "Arena" } });
+    fireEvent.change(screen.getByLabelText("Search products"), { target: { value: "Arena" } });
     fireEvent.click(await screen.findByText("Arena 50 WDG"));
     expect(await screen.findByPlaceholderText("Rate")).toHaveValue(0.29);
   });

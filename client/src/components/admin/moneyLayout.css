@@ -46,9 +46,13 @@
   min-height: 46px; white-space: nowrap; font-size: 14px; font-weight: 500; color: var(--text-secondary); cursor: pointer;
 }
 .money-nav-tab:hover, .money-subnav-tab:hover { color: var(--waves-navy); }
-.money-nav-tab[aria-current="page"] { color: var(--waves-ocean); box-shadow: inset 0 -3px currentColor; }
-.money-subnav { padding: 4px 10px; border-top: 1px solid var(--border-subtle); }
-.money-subnav-tab[aria-current="page"] { background: var(--waves-ice); border-radius: 9px; color: var(--waves-ocean); }
+.money-nav-tab[aria-current="page"] { color: var(--waves-ocean); font-weight: 600; box-shadow: inset 0 -3px currentColor; }
+/* A short main row spreads across the full width; a long one scrolls. The second row is plain words, centred. */
+.money-nav { flex: 1 1 auto; min-width: 0; }
+.money-nav-tab { flex: 1 0 auto; }
+.money-subnav { justify-content: safe center; gap: 20px; padding: 0 10px; border-top: 1px solid var(--border-subtle); }
+.money-subnav-tab { padding: 0 4px; font-weight: 400; }
+.money-subnav-tab[aria-current="page"] { color: var(--waves-ocean); font-weight: 600; box-shadow: inset 0 -2px currentColor; }
 .money-stat-button:focus-visible { outline: 2px solid var(--waves-ocean); outline-offset: -3px; }
 
 /* Summary and detail rows */
@@ -127,7 +131,7 @@
 }
 @media (max-width: 840px) {
   .money-nav-bar { padding: 0; }
-  .money-nav-tab, .money-subnav-tab { padding-inline: 10px; }
+  .money-nav-tab { padding-inline: 10px; font-size: 16px; }
   .money-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .money-stat:nth-child(3) { border-left: 0; }
   .money-stat:nth-child(n + 3) { border-top: 1px solid var(--border-default); }

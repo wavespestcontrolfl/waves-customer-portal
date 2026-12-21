@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
-import { X, Bell, Trash2 } from "lucide-react";
-import { Button } from "../ui";
+import { X, Trash2 } from "lucide-react";
+import { Button, Card, Input, Select, UiSurface } from "../ui";
 import { getAdminAuthToken } from "../../lib/adminAuth";
 
 const REMINDER_OPTIONS = [
@@ -134,65 +134,61 @@ export default function ScheduleBlockModal({
   }
 
   return (
-    <div
+    <UiSurface density="touch"
       className="ui-dialog fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/40"
       role="dialog"
       aria-modal="true"
       aria-labelledby="schedule-block-modal-title"
     >
-      <div className="w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-md border-hairline border-solid border-zinc-200 bg-white shadow-lg">
-        <div className="sticky top-0 z-10 flex items-center justify-between px-4 py-3 border-b border-zinc-200 bg-white">
-          <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-zinc-700" />
-            <h2 id="schedule-block-modal-title" className="text-18 font-semibold text-zinc-900">
-              Schedule Block &amp; Reminder
-            </h2>
-          </div>
-          <Button variant="ghost" density="comfortable"
+      <Card className="w-full max-w-xl max-h-[90dvh] overflow-y-auto shadow-lg [overflow-wrap:anywhere]">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-2 border-b border-[var(--border-default)] bg-surface-card">
+          <h2 id="schedule-block-modal-title" className="text-18 font-semibold text-ink-primary">
+            Schedule Block &amp; Reminder
+          </h2>
+          <Button variant="ghost"
             onClick={onClose}
             aria-label="Close"
-            className="w-11 shrink-0"
+            className="ui-icon-action"
           >
             <X className="w-4 h-4" />
           </Button>
         </div>
 
         <div className="p-4 space-y-5">
-          <p className="text-14 text-zinc-600">
+          <p className="text-14 text-ink-secondary">
             Blocks auto-dispatch, day-replan, and capacity-mode scheduling during this window and sends a phone push banner and portal bell before it starts.
           </p>
 
           {error && (
-            <div role="alert" className="rounded-sm border border-red-200 bg-red-50 px-3 py-2 text-14 text-red-800">
+            <div role="alert" className="text-14 text-alert-fg">
               {error}
             </div>
           )}
 
           <form onSubmit={handleSubmit} className="space-y-3">
             <div>
-              <label htmlFor="block-staff" className="block text-14 font-medium text-zinc-800 mb-1">
+              <label htmlFor="block-staff" className="block text-14 font-medium text-ink-primary mb-1">
                 Who
               </label>
-              <select
+              <Select
                 id="block-staff"
                 value={technicianId}
                 onChange={(e) => setTechnicianId(e.target.value)}
                 required
-                className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
               >
                 {activeStaff.map((t) => (
                   <option key={t.id} value={t.id}>
                     {t.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div>
-              <label htmlFor="block-title" className="block text-14 font-medium text-zinc-800 mb-1">
+              <label htmlFor="block-title" className="block text-14 font-medium text-ink-primary mb-1">
                 Title
               </label>
-              <input
+              <Input
                 id="block-title"
                 type="text"
                 maxLength={80}
@@ -200,111 +196,105 @@ export default function ScheduleBlockModal({
                 placeholder="e.g. CareerSource OJT call"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
               />
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label htmlFor="block-date" className="block text-14 font-medium text-zinc-800 mb-1">
+            <div className="grid grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-[1.3fr_1fr_1fr] gap-3">
+              <div className="min-w-0 min-[380px]:col-span-2 sm:col-span-1">
+                <label htmlFor="block-date" className="block text-14 font-medium text-ink-primary mb-1">
                   Date
                 </label>
-                <input
+                <Input
                   id="block-date"
                   type="date"
                   required
                   value={date}
                   onChange={(e) => setDate(e.target.value)}
-                  className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
                 />
               </div>
               <div>
-                <label htmlFor="block-start" className="block text-14 font-medium text-zinc-800 mb-1">
+                <label htmlFor="block-start" className="block text-14 font-medium text-ink-primary mb-1">
                   Start (ET)
                 </label>
-                <input
+                <Input
                   id="block-start"
                   type="time"
                   required
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
                 />
               </div>
               <div>
-                <label htmlFor="block-end" className="block text-14 font-medium text-zinc-800 mb-1">
+                <label htmlFor="block-end" className="block text-14 font-medium text-ink-primary mb-1">
                   End (ET)
                 </label>
-                <input
+                <Input
                   id="block-end"
                   type="time"
                   required
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
-                  className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
                 />
               </div>
             </div>
 
             <div>
-              <label htmlFor="block-reminder" className="block text-14 font-medium text-zinc-800 mb-1">
+              <label htmlFor="block-reminder" className="block text-14 font-medium text-ink-primary mb-1">
                 Phone &amp; Bell Alert
               </label>
-              <select
+              <Select
                 id="block-reminder"
                 value={reminderMinutes}
                 onChange={(e) => setReminderMinutes(e.target.value)}
-                className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
               >
                 {REMINDER_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
                     {opt.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div>
-              <label htmlFor="block-notes" className="block text-14 font-medium text-zinc-800 mb-1">
+              <label htmlFor="block-notes" className="block text-14 font-medium text-ink-primary mb-1">
                 Notes (optional)
               </label>
-              <input
+              <Input
                 id="block-notes"
                 type="text"
                 maxLength={255}
                 placeholder="Call link, phone number, or prep note"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                className="w-full min-w-0 h-11 rounded-sm border-hairline border-solid border-zinc-300 bg-white px-3 text-16 text-zinc-900"
               />
             </div>
 
-            <div className="pt-1 grid grid-cols-2 gap-2 sm:flex sm:justify-end">
-              <Button type="button" variant="ghost" density="comfortable" onClick={onClose}>
+            <div className="pt-1 flex flex-wrap items-center justify-end gap-2">
+              <Button type="button" variant="ghost" onClick={onClose}>
                 Close
               </Button>
-              <Button type="submit" density="comfortable" disabled={saving || !technicianId}>
+              <Button type="submit" className="flex-1 !px-2 sm:flex-none sm:!px-4" disabled={saving || !technicianId}>
                 {saving ? "Saving..." : "Block Time & Set Alert"}
               </Button>
             </div>
           </form>
 
-          <div className="border-t border-zinc-200 pt-4">
-            <h3 className="text-14 font-semibold text-zinc-900 mb-2">Upcoming Blocks</h3>
+          <div className="border-t border-[var(--border-default)] pt-4">
+            <h3 className="text-16 font-semibold text-ink-primary mb-2">Upcoming Blocks</h3>
             {loading ? (
-              <p className="text-14 text-zinc-500">Loading blocks...</p>
+              <p className="text-14 text-ink-secondary">Loading blocks...</p>
             ) : blocks.length === 0 ? (
-              <p className="text-14 text-zinc-500">No upcoming schedule blocks.</p>
+              <p className="text-14 text-ink-secondary">No upcoming schedule blocks.</p>
             ) : (
-              <ul className="divide-y divide-zinc-200 border-hairline border-solid border-zinc-200 rounded-sm">
+              <ul className="divide-y divide-[var(--border-default)] rounded-[14px] bg-surface-page">
                 {blocks.map((b) => (
                   <li key={b.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
                     <div className="min-w-0">
-                      <p className="text-14 font-medium text-zinc-900 [overflow-wrap:anywhere]">{b.title}</p>
-                      <p className="text-14 text-zinc-600">
+                      <p className="text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">{b.title}</p>
+                      <p className="text-14 text-ink-secondary">
                         {b.date} · {formatTime12(b.start_time)}–{formatTime12(b.end_time)} ET · {b.technician_name}
                       </p>
-                      <p className="text-14 text-zinc-500">
+                      <p className="text-14 text-ink-secondary">
                         {b.reminder_minutes_before == null
                           ? "No alert"
                           : b.reminder_sent_at
@@ -312,11 +302,11 @@ export default function ScheduleBlockModal({
                             : `Alert ${b.reminder_minutes_before}m before`}
                       </p>
                     </div>
-                    <Button variant="ghost" density="comfortable"
+                    <Button variant="ghost"
                       onClick={() => handleDelete(b.id)}
                       disabled={deletingId === b.id}
                       aria-label={`Remove ${b.title}`}
-                      className="w-11 shrink-0"
+                      className="ui-icon-action"
                     >
                       <Trash2 className="w-4 h-4" />
                     </Button>
@@ -326,7 +316,7 @@ export default function ScheduleBlockModal({
             )}
           </div>
         </div>
-      </div>
-    </div>
+      </Card>
+    </UiSurface>
   );
 }

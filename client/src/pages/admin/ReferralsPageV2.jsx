@@ -2,14 +2,9 @@ import { useState, useEffect, useCallback, useId, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { createPortal } from "react-dom";
 import {
-  BarChart3,
   Search,
-  DollarSign,
   Gift,
-  LayoutDashboard,
-  ListChecks,
   Settings,
-  Users,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { getAdminUser } from "../../lib/adminAuth";
@@ -367,28 +362,26 @@ const resultBtnSt = (isMobile, padding) => ({
 // tabs in a sub-row. `tab` still holds the LEAF key, so every {tab === "..."}
 // render block below is unchanged.
 const REFERRALS_TAB_LEAVES = [
-  { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
-  { key: "queue", label: "Queue", Icon: ListChecks },
-  { key: "promoters", label: "Promoters", Icon: Users },
-  { key: "payouts", label: "Payouts", Icon: DollarSign },
-  { key: "analytics", label: "Analytics", Icon: BarChart3 },
-  { key: "settings", label: "Settings", Icon: Settings },
+  { key: "dashboard", label: "Dashboard" },
+  { key: "queue", label: "Queue" },
+  { key: "promoters", label: "Promoters" },
+  { key: "payouts", label: "Payouts" },
+  { key: "analytics", label: "Analytics" },
+  { key: "settings", label: "Settings" },
 ];
 const REFERRALS_TAB_GROUPS = [
   {
     key: "overview",
     label: "Overview",
-    Icon: LayoutDashboard,
     tabs: ["dashboard", "analytics"],
   },
-  { key: "queue", label: "Queue", Icon: ListChecks, tabs: ["queue"] },
+  { key: "queue", label: "Queue", tabs: ["queue"] },
   {
     key: "promoters",
     label: "Promoters",
-    Icon: Users,
     tabs: ["promoters", "payouts"],
   },
-  { key: "settings", label: "Settings", Icon: Settings, tabs: ["settings"] },
+  { key: "settings", label: "Settings", tabs: ["settings"] },
 ];
 const REFERRALS_LEAF_BY_KEY = Object.fromEntries(
   REFERRALS_TAB_LEAVES.map((l) => [l.key, l]),
@@ -1274,7 +1267,7 @@ export default function ReferralsPageV2() {
   return (
     <div>
       {" "}
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         title="Referrals"
         icon={Gift}
         sections={REFERRALS_TAB_GROUPS.map((g) =>
@@ -1285,9 +1278,8 @@ export default function ReferralsPageV2() {
                   loadErrors.queue || loadErrors.inbound
                     ? g.label
                     : `${g.label} (${queue.length + inbound.items.length})`,
-                Icon: g.Icon,
               }
-            : { key: g.key, label: g.label, Icon: g.Icon },
+            : { key: g.key, label: g.label },
         )}
         activeKey={activeGroup.key}
         onSectionChange={(key) => {

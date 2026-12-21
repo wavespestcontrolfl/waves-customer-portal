@@ -398,15 +398,15 @@ describe("Use ticks on the Job tab", () => {
   it("a tick clears the Tank search's product and result, and the next search reads the same ticks", async () => {
     await mount();
     await screen.findByText("Tank");
-    fireEvent.change(screen.getByPlaceholderText("Search a product to mix"), { target: { value: "alp" } });
+    fireEvent.change(screen.getByLabelText("Search a product to mix"), { target: { value: "alp" } });
     fireEvent.click(await screen.findByRole("button", { name: /Fixture alpha/ }));
     expect(await screen.findByText(/1\.5 oz/)).toBeInTheDocument();
     expect(asked("/job-card/mix").at(-1)).not.toContain("selectedConditionalProductIds");
     fireEvent.click(screen.getByLabelText("Use Fixture optional"));
     await waitFor(() => expect(screen.getByLabelText("Use Fixture optional")).not.toBeDisabled());
     expect(screen.queryByText(/1\.5 oz/)).toBeNull();
-    expect(await screen.findByPlaceholderText("Search a product to mix")).toHaveValue("");
-    fireEvent.change(screen.getByPlaceholderText("Search a product to mix"), { target: { value: "alp" } });
+    expect(await screen.findByLabelText("Search a product to mix")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Search a product to mix"), { target: { value: "alp" } });
     fireEvent.click(await screen.findByRole("button", { name: /Fixture alpha/ }));
     await screen.findByText(/1\.5 oz/);
     expect(idsOf(asked("/job-card/mix").at(-1))).toEqual(["opt"]);

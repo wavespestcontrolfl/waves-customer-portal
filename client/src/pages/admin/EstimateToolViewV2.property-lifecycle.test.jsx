@@ -432,7 +432,7 @@ describe('tree & shrub large palms', () => {
     change('Palms on property', '2');
     change('Large palms (canopy over ~15 ft)', '3');
     fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Large palms must be a whole number no greater than the palm count.'));
+    expect(await screen.findByText('Large palms must be a whole number no greater than the palm count.')).toBeInTheDocument();
     expect(callsTo('/calculate-estimate')).toHaveLength(0);
   });
 });

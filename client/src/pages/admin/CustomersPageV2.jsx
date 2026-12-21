@@ -2,41 +2,9 @@ import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLo
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
-// client/src/pages/admin/CustomersPageV2.jsx
-// Monochrome V2 of CustomersPage. Strict 1:1 on data, endpoints, behavior:
-//   - GET  /admin/customers?search=&stage=&tier=&city=&page=&limit=
-//   - POST /admin/customers
-//   - PUT  /admin/customers/:id
-//   - DELETE /admin/customers/:id
-//   - GET  /admin/customers/pipeline/view
-// Scope: Directory view + header chrome + QuickAddModal redesigned.
-// Map and AI Advisor lazy-load CustomerMap and CustomerIntelligenceTab from
-// client/src/components/admin/ (extracted when V1 CustomersPage.jsx retired).
-// Recorded health and retention segments compose with Directory filters.
-//
-// Daily driver: Virginia (CSR) + the owner. ~700 active customers + ~70
-// new leads. The workspace Directory starts at 100 with selectable page sizes;
-// ?tableControls=0 restores the legacy 500-row controls. Search + stage + tier + city
-// filters compose into the query string. Mobile uses a stage-picker UX
-// instead of the desktop Kanban.
-//
-// Audit focus:
-// - Search debounce + abort: on a fast typer, do we cancel inflight
-//   /admin/customers requests so results don't render out of order?
-// - Filter composability: search + stage + tier + city all hit the
-//   same endpoint. Confirm changing one filter clears stale rows
-//   instead of mixing old + new pages.
-// - Pagination at scale: default limit=100 with ~700 customers = 7 pages.
-//   Verify the page state resets when filters change (otherwise
-//   a filter that returns 50 results but page=4 will show empty).
-// - Customer360 panel open/close: clicking a row opens the V2
-//   Customer360ProfileV2 sheet. State management for which customer
-//   is selected — does navigating away (back button) close it?
-// - Inline edit (PUT /admin/customers/:id): optimistic UI vs API
-//   confirmation. If the PUT fails, do we roll back the row?
-// - Quick-add (POST /admin/customers) — phone duplicate check returns
-//   409. Confirm the modal surfaces the conflict cleanly with a
-//   "merge with existing?" path or a clear error.
+// The Customers page: the directory, the open record, and the hidden pipeline, map and signals views.
+// Reads GET /admin/customers (the server searches, filters, sorts and pages) and
+// GET /admin/customers/pipeline/view; deletes with DELETE /admin/customers/:id.
 import { Suspense, useState, useEffect, useRef, useId } from "react";
 import { useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
@@ -48,52 +16,29 @@ import {
   ChevronDown,
   Filter,
   MapPinned,
-  MessageSquare,
-  Phone,
   Plus,
   Search,
   Sparkles,
-  Trash2,
   UserPlus,
   Users,
 } from "lucide-react";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
 import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTable";
-import { canMessageCustomer, useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
-import { confirmDiscardDraft } from "../../components/admin/CustomerGeocodeReviewPanel";
-import { registerLeaveGuard } from "../../lib/navigation-guard";
+import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
+import { DISCARD_DRAFT_MESSAGE } from "../../components/admin/CustomerGeocodeReviewPanel";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
-import AddressAutocomplete from "../../components/AddressAutocomplete";
 
-const Customer360Profile = lazyPanel(
-  () => import("../../components/admin/Customer360ProfileV2"),
-  { dialog: "Customer profile" },
-);
-const MobileNewCustomerSheetLazy = lazyPanel(
-  () => import("../../components/admin/MobileNewCustomerSheet"),
+const NewCustomerDialog = lazyPanel(
+  () => import("../../components/admin/NewCustomerDialog"),
   { dialog: "New customer" },
 );
-
-function MobileNewCustomerSheet({ open, ...props }) {
-  if (!open) return null;
-  return (
-    <Suspense fallback={null}>
-      <MobileNewCustomerSheetLazy open {...props} />
-    </Suspense>
-  );
-}
 import useIsMobile from "../../hooks/useIsMobile";
-import useCustomerEditor from "./useCustomerEditor";
-import {
-  CUSTOMER_TAG_OPTIONS,
-  LEAD_SOURCE_OPTIONS,
-  PROPERTY_LABEL_OPTIONS,
-  normalizeCustomerTag,
-} from "../../lib/customerFormOptions";
 import CustomerHealthGrade from "../../components/admin/CustomerHealthGrade";
 import CustomerHealthFilters from "../../components/admin/CustomerHealthFilters";
-import DidYouMean, { isApproximateRow, splitApproximate } from "../../components/admin/DidYouMean";
-import { Select, Textarea,
+import { splitApproximate } from "../../components/admin/DidYouMean";
+import {
+  Select,
   Button,
   Badge,
   Card,
@@ -112,16 +57,13 @@ import { Select, Textarea,
   Tabs,
   TabList,
   Tab,
-  inputStyles,
   UiSurface,
   useUiDensity,
   cn,
 } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
-import { formatETDateOnly } from "../../lib/timezone";
 import { ARCHIVE_BILLING_NOTE, archiveConfirmMessage } from "../../lib/customerArchiveCopy";
 import {
-  ALL_CUSTOMER_TABLE_COLUMNS,
   CUSTOMER_SECTIONS,
   CUSTOMER_TABLE_COLUMNS,
   CUSTOMER_TABLE_VIEW_DEFAULTS,
@@ -161,7 +103,6 @@ const KANBAN_STAGES = [
   "active_customer",
   "at_risk",
 ];
-const LEAD_SOURCES = LEAD_SOURCE_OPTIONS;
 
 // The Map plots every row matching the directory's current search and
 // filters, in 500-row server pages, up to MAP_MAX_PAGES pages. Pages load one
@@ -457,37 +398,6 @@ function PipelineColumnV2({
 }
 
 // --- Quick Add Modal (V2) ---
-const EMPTY_QUICK_ADD_FORM = {
-  firstName: "",
-  lastName: "",
-  phone: "",
-  email: "",
-  address: "",
-  addressLine2: "",
-  city: "",
-  state: "FL",
-  zip: "",
-  profileLabel: "Primary",
-  customProfileLabel: "",
-  leadSource: "manual_entry",
-  pipelineStage: "new_lead",
-  tags: [],
-  customTag: "",
-  notes: "",
-};
-
-function normalizeQuickAddInitialValues(initialValues = {}) {
-  const values = initialValues || {};
-  return {
-    ...EMPTY_QUICK_ADD_FORM,
-    ...values,
-    state: values.state || EMPTY_QUICK_ADD_FORM.state,
-    tags: Array.isArray(values.tags) ? values.tags : EMPTY_QUICK_ADD_FORM.tags,
-    customTag: "",
-    customProfileLabel: values.customProfileLabel || "",
-  };
-}
-
 function quickAddPresetFromSearchParams(searchParams) {
   const preset = {};
   for (const key of [
@@ -506,495 +416,7 @@ function quickAddPresetFromSearchParams(searchParams) {
   return preset;
 }
 
-// Fields whose edit invalidates a pending phone-match confirmation.
-const PHONE_MATCH_SENSITIVE_FIELDS = new Set([
-  "phone",
-  "address",
-  "addressLine2",
-  "city",
-  "state",
-  "zip",
-]);
-
-function QuickAddModalV2({
-  open,
-  onClose,
-  onCreated,
-  initialValues = null,
-  title = "Add customer",
-}) {
-  const density = useUiDensity();
-  const formId = useId();
-  const [form, setForm] = useState(() =>
-    normalizeQuickAddInitialValues(initialValues),
-  );
-  useEffect(() => {
-    if (open) {
-      setForm(normalizeQuickAddInitialValues(initialValues));
-      setPhoneMatch(null);
-    }
-  }, [open, initialValues]);
-  const [submitting, setSubmitting] = useState(false);
-  // 409 phone-match conflict from POST /admin/customers ({ code, match }) —
-  // the admin picks attach / duplicate / separate account, and we resubmit
-  // with the matching confirm flag.
-  const [phoneMatch, setPhoneMatch] = useState(null);
-
-  const set = (k, v) => {
-    // A pending phone-match confirmation is only valid for the phone/address
-    // the admin saw it for — editing either invalidates it.
-    if (PHONE_MATCH_SENSITIVE_FIELDS.has(k)) setPhoneMatch(null);
-    setForm((p) => ({ ...p, [k]: v }));
-  };
-  const selectedTags = Array.isArray(form.tags) ? form.tags : [];
-  const resolvedProfileLabel =
-    form.profileLabel === "__custom__"
-      ? form.customProfileLabel.trim()
-      : form.profileLabel;
-
-  const addTag = (value) => {
-    const normalized = normalizeCustomerTag(value);
-    if (!normalized) return;
-    setForm((p) => {
-      const tags = Array.isArray(p.tags) ? p.tags : [];
-      return tags.includes(normalized)
-        ? p
-        : { ...p, tags: [...tags, normalized] };
-    });
-  };
-
-  const removeTag = (value) => {
-    setForm((p) => ({
-      ...p,
-      tags: (Array.isArray(p.tags) ? p.tags : []).filter(
-        (tag) => tag !== value,
-      ),
-    }));
-  };
-
-  const addCustomTag = () => {
-    const tag = normalizeCustomerTag(form.customTag);
-    if (!tag) return;
-    addTag(tag);
-    set("customTag", "");
-  };
-
-  const submitCustomer = async (extraFlags = {}) => {
-    setSubmitting(true);
-    try {
-      const body = {
-        ...form,
-        addressLine1: form.address,
-        profileLabel: resolvedProfileLabel || undefined,
-        tags: selectedTags,
-        ...extraFlags,
-      };
-      delete body.customProfileLabel;
-      delete body.customTag;
-      const r = await fetch(`${API_BASE}/admin/customers`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
-      if (!r.ok) {
-        const errorBody = await r.json().catch(() => ({}));
-        // Live phone match (server confirm gate): surface the choice instead
-        // of a failure — the admin resubmits with the chosen confirm flag.
-        if (
-          r.status === 409 &&
-          (errorBody.code === "DUPLICATE_PROFILE" ||
-            errorBody.code === "PHONE_MATCH_CONFIRM")
-        ) {
-          setPhoneMatch(errorBody);
-          return;
-        }
-        throw new Error(errorBody.message || errorBody.error || `HTTP ${r.status}`);
-      }
-      const data = await r.json().catch(() => ({}));
-      setPhoneMatch(null);
-      onCreated(data);
-      onClose();
-    } catch (err) {
-      window.alert("Failed to create customer: " + err.message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!form.firstName.trim() || !form.phone.trim()) return;
-    await submitCustomer();
-  };
-
-  const INPUT_CLS =
-    "block w-full bg-white text-ui-body text-zinc-900 border-hairline border-zinc-300 rounded-sm h-9 px-3 " +
-    "focus:outline-none focus:border-zinc-900 focus:ring-2 focus:ring-zinc-900";
-  const LABEL_CLS = "block ui-label text-zinc-900 mb-1";
-  const FORM_FONT = { fontFamily: "Roboto, Arial, sans-serif" };
-
-  return (
-    <Dialog open={open} onClose={onClose} size="md">
-      {" "}
-      <DialogHeader>
-        {" "}
-        <DialogTitle>{title}</DialogTitle>{" "}
-      </DialogHeader>{" "}
-      <form onSubmit={handleSubmit} style={FORM_FONT}>
-        {" "}
-        <DialogBody className="flex flex-col gap-3">
-          {" "}
-          {phoneMatch && (
-            <div
-              className="rounded-sm border-hairline border-zinc-300 bg-zinc-50 p-3 flex flex-col gap-2"
-              role="status"
-            >
-              <div className="text-ui-body text-zinc-900">
-                This phone belongs to{" "}
-                <strong>{phoneMatch.match?.name || "an existing customer"}</strong>
-                {phoneMatch.match?.address
-                  ? ` at ${phoneMatch.match.address}`
-                  : ""}
-                .{" "}
-                {phoneMatch.code === "DUPLICATE_PROFILE"
-                  ? "They already have a profile at this address — submitting again would create a duplicate."
-                  : "Attach this address to their account as an additional property, or create a separate account."}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="primary"
-                  type="button"
-                  disabled={submitting}
-                  onClick={() =>
-                    submitCustomer(
-                      phoneMatch.code === "DUPLICATE_PROFILE"
-                        ? {
-                            confirmDuplicate: true,
-                            confirmMatchedAccountId: phoneMatch.match?.accountId,
-                          }
-                        : {
-                            confirmAttach: true,
-                            confirmMatchedAccountId: phoneMatch.match?.accountId,
-                          },
-                    )
-                  }
-                >
-                  {phoneMatch.code === "DUPLICATE_PROFILE"
-                    ? "Create duplicate profile"
-                    : "Attach as additional property"}
-                </Button>
-                <Button
-                  variant="ghost"
-                  type="button"
-                  disabled={submitting}
-                  onClick={() =>
-                    submitCustomer({ forceNewAccount: true, ignorePhoneMatch: true })
-                  }
-                >
-                  Create separate account
-                </Button>
-                <Button
-                  variant="ghost"
-                  type="button"
-                  onClick={() => setPhoneMatch(null)}
-                >
-                  Cancel
-                </Button>
-              </div>
-            </div>
-          )}
-          <div className="grid grid-cols-2 gap-3">
-            {" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-firstName`} className={LABEL_CLS}>First name *</label>{" "}
-              <Input
-                id={`${formId}-firstName`}
-                value={form.firstName}
-                onChange={(e) => set("firstName", e.target.value)}
-                className={INPUT_CLS}
-                required
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-lastName`} className={LABEL_CLS}>Last name</label>{" "}
-              <Input
-                id={`${formId}-lastName`}
-                value={form.lastName}
-                onChange={(e) => set("lastName", e.target.value)}
-                className={INPUT_CLS}
-              />{" "}
-            </div>{" "}
-          </div>{" "}
-          <div className="grid grid-cols-2 gap-3">
-            {" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-phone`} className={LABEL_CLS}>Phone *</label>{" "}
-              <Input
-                id={`${formId}-phone`}
-                value={form.phone}
-                onChange={(e) => set("phone", e.target.value)}
-                className={INPUT_CLS}
-                placeholder="+1…"
-                required
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-email`} className={LABEL_CLS}>Email</label>{" "}
-              <Input
-                type="email"
-                id={`${formId}-email`}
-                value={form.email}
-                onChange={(e) => set("email", e.target.value)}
-                className={INPUT_CLS}
-              />{" "}
-            </div>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label htmlFor={`${formId}-address`} className={LABEL_CLS}>Address</label>{" "}
-            <AddressAutocomplete
-              id={`${formId}-address`}
-              value={form.address}
-              onChange={(value) => set("address", value)}
-              onSelect={(parts) => {
-                setPhoneMatch(null);
-                setForm((p) => ({
-                  ...p,
-                  address: parts.line1 || parts.formatted || p.address,
-                  addressLine2: parts.line2 || "",
-                  city: parts.city || p.city,
-                  state: parts.state || p.state || "FL",
-                  zip: parts.zip || p.zip,
-                }));
-              }}
-              className={inputStyles({ density, className: INPUT_CLS })}
-              style={{ height: 36 }}
-            />{" "}
-          </div>{" "}
-          <div>
-            <label htmlFor={`${formId}-addressLine2`} className={LABEL_CLS}>Address line 2</label>
-            <Input
-              id={`${formId}-addressLine2`}
-              value={form.addressLine2}
-              onChange={(e) => set("addressLine2", e.target.value)}
-              className={INPUT_CLS}
-              autoComplete="address-line2"
-              placeholder="Unit, suite, apartment"
-            />
-          </div>
-          <div className="grid grid-cols-[1fr_80px_120px] gap-3">
-            {" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-city`} className={LABEL_CLS}>City</label>{" "}
-              <Input
-                id={`${formId}-city`}
-                value={form.city}
-                onChange={(e) => set("city", e.target.value)}
-                className={INPUT_CLS}
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-state`} className={LABEL_CLS}>State</label>{" "}
-              <Input
-                id={`${formId}-state`}
-                value={form.state}
-                onChange={(e) =>
-                  set("state", e.target.value.toUpperCase().slice(0, 2))
-                }
-                className={INPUT_CLS}
-              />{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-zip`} className={LABEL_CLS}>ZIP</label>{" "}
-              <Input
-                id={`${formId}-zip`}
-                value={form.zip}
-                onChange={(e) => set("zip", e.target.value)}
-                className={INPUT_CLS}
-                inputMode="numeric"
-              />{" "}
-            </div>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label htmlFor={`${formId}-profileLabel`} className={LABEL_CLS}>Property label</label>{" "}
-            <Select
-              id={`${formId}-profileLabel`}
-              value={form.profileLabel}
-              onChange={(e) => set("profileLabel", e.target.value)}
-              className={cn(INPUT_CLS, "cursor-pointer")}
-            >
-              {PROPERTY_LABEL_OPTIONS.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </Select>
-            {form.profileLabel === "__custom__" && (
-              <Input
-                aria-label="Custom property label"
-                value={form.customProfileLabel}
-                onChange={(e) => set("customProfileLabel", e.target.value)}
-                className={cn(INPUT_CLS, "mt-2")}
-                placeholder="Rental - Cape Coral"
-              />
-            )}
-          </div>{" "}
-          <div className="grid grid-cols-2 gap-3">
-            {" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-leadSource`} className={LABEL_CLS}>Lead source</label>{" "}
-              <Select
-                id={`${formId}-leadSource`}
-                value={form.leadSource}
-                onChange={(e) => set("leadSource", e.target.value)}
-                className={cn(INPUT_CLS, "cursor-pointer")}
-              >
-                {LEAD_SOURCES.map((s) => (
-                  <option key={s} value={s}>
-                    {s.replace(/_/g, " ")}
-                  </option>
-                ))}
-              </Select>{" "}
-            </div>{" "}
-            <div>
-              {" "}
-              <label htmlFor={`${formId}-pipelineStage`} className={LABEL_CLS}>Pipeline stage</label>{" "}
-              <Select
-                id={`${formId}-pipelineStage`}
-                value={form.pipelineStage}
-                onChange={(e) => set("pipelineStage", e.target.value)}
-                className={cn(INPUT_CLS, "cursor-pointer")}
-              >
-                {STAGES.map((s) => (
-                  <option key={s.key} value={s.key}>
-                    {s.label}
-                  </option>
-                ))}
-              </Select>{" "}
-            </div>{" "}
-          </div>{" "}
-          <div>
-            {" "}
-            <label htmlFor={`${formId}-tags`} className={LABEL_CLS}>Tags</label>{" "}
-            <div className="flex gap-2">
-              {" "}
-              <Select
-                id={`${formId}-tags`}
-                value=""
-                onChange={(e) => addTag(e.target.value)}
-                className={cn(INPUT_CLS, "cursor-pointer flex-1")}
-              >
-                {" "}
-                <option value="">Add a tag...</option>
-                {CUSTOMER_TAG_OPTIONS.map((option) => (
-                  <option key={option.value} value={option.value}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>{" "}
-              <Input
-                aria-label="Custom tag"
-                value={form.customTag}
-                onChange={(e) => set("customTag", e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === ",") {
-                    e.preventDefault();
-                    addCustomTag();
-                  }
-                }}
-                onBlur={addCustomTag}
-                className={cn(INPUT_CLS, "flex-1")}
-                placeholder="Custom tag"
-              />{" "}
-            </div>
-            {selectedTags.length > 0 && (
-              <div className="flex flex-wrap gap-1.5 mt-2">
-                {selectedTags.map((tag) => (
-                  <button data-ui-text-action
-                    key={tag}
-                    type="button"
-                    onClick={() => removeTag(tag)}
-                    className="inline-flex items-center h-6 px-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50 text-ui-caption text-ink-secondary hover:bg-zinc-100"
-                    title="Remove tag"
-                  >
-                    {tag.replace(/_/g, " ")} ×
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>{" "}
-          <div>
-            {" "}
-            <label htmlFor={`${formId}-notes`} className={LABEL_CLS}>Notes</label>{" "}
-            <Textarea
-              rows={3}
-              id={`${formId}-notes`}
-              value={form.notes}
-              onChange={(e) => set("notes", e.target.value)}
-              className={cn(INPUT_CLS, "h-auto py-2 resize-y")}
-            />{" "}
-          </div>{" "}
-        </DialogBody>{" "}
-        <DialogFooter>
-          {" "}
-          <Button variant="ghost" onClick={onClose} type="button">
-            Cancel
-          </Button>{" "}
-          <Button
-            variant="primary"
-            type="submit"
-            disabled={submitting}
-            className="font-bold"
-          >
-            {submitting ? "Submitting…" : "Submit"}
-          </Button>{" "}
-        </DialogFooter>{" "}
-      </form>{" "}
-    </Dialog>
-  );
-}
-
 // Sortable header cell
-function SortHeaderV2({
-  label,
-  sortKey,
-  currentSort,
-  currentDir,
-  onSort,
-  className,
-}) {
-  const active = currentSort === sortKey;
-  return (
-    <button data-ui-text-action
-      type="button"
-      onClick={() => onSort(sortKey)}
-      style={{ fontWeight: 700 }}
-      className={cn(
-        "inline-flex items-center gap-1 text-ui-caption ui-label text-zinc-900 bg-transparent border-0 p-0 focus:outline-none",
-        className,
-      )}
-    >
-      {label}
-      {active && (
-        <span className="text-ui-caption">{currentDir === "asc" ? "↑" : "↓"}</span>
-      )}
-    </button>
-  );
-}
-
-// --- Command header ---
 const VIEWS = [
   { key: "directory", label: "Directory", Icon: Users },
   { key: "map", label: "Map", Icon: MapPinned },
@@ -1014,7 +436,7 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, co
   const activeConfig = VIEWS.find((v) => v.key === view) || views[0];
 
   return (
-    <AdminCommandHeader hideSectionPicker
+    <AdminCommandHeader
       variant={density === 'legacy' ? 'framed' : 'workspace'}
       title="Customers"
       icon={activeConfig.Icon}
@@ -1063,7 +485,7 @@ function PhoneDirectoryControls({
       <div className="flex items-center gap-2">
         <label className="c360-search-field min-w-0 flex-1">
           <Search size={18} aria-hidden />
-          <Input type="search" aria-label="Customers search" placeholder="Search"
+          <Input type="search" aria-label="Customers search"
             value={search} onChange={(event) => onSearchChange(event.target.value)} />
         </label>
         {filterButton}
@@ -1114,7 +536,7 @@ function DirectoryListOptions({
 }
 
 function CustomerDirectoryToolbar({
-  view, isMobile, enabled, compact, count, onAdd,
+  view, isMobile, compact, count, onAdd,
   search, onSearchChange, activeFilterCount, onFilter, onReset, onClearFilters,
   ...listOptions
 }) {
@@ -1136,27 +558,6 @@ function CustomerDirectoryToolbar({
       )}
     </Button>
   );
-
-  if (!enabled) {
-    return (
-      <div className="customer-directory-tools flex items-center gap-2 mb-4">
-        <label className="c360-search-field min-w-0 flex-1 sm:max-w-md">
-          <Search size={17} aria-hidden />
-          <Input
-            id="customers-search"
-            name="customerSearch"
-            type="search"
-            aria-label="Search customers"
-            value={search}
-            onChange={(event) => onSearchChange(event.target.value)}
-            placeholder="Search customers..."
-            className="pl-10"
-          />
-        </label>
-        {filterButton}
-      </div>
-    );
-  }
 
   const canReset = Boolean(search.trim()) || activeFilterCount > 0;
   if (compact) {
@@ -1255,7 +656,6 @@ async function callCustomer(customer) {
   }
 }
 
-const TABLE_COLS = "1.6fr 2fr 0.3fr 0.6fr 0.9fr";
 const NAME_SORT_KEYS = new Set(["name", "lastName", "firstName"]);
 const NUMBER_SORT_KEYS = new Set([
   "leadScore",
@@ -1271,18 +671,11 @@ const SERVER_SORT_KEYS = {
   monthlyRate: "rate",
   lastContactDate: "last_contact",
 };
-function customerDirectoryPageSize(tableControlsActive, selectedPageSize) {
-  return tableControlsActive ? selectedPageSize : 500;
-}
-
-function customerTableMode(searchParams, { view, workspaceMode, isAdmin, isMobile }) {
-  const tableControlsRequested = searchParams.get("tableControls") !== "0";
-  const workspaceTableControls = tableControlsRequested && workspaceMode;
-  const tableControlsEnabled = workspaceTableControls && view === "directory";
+function customerTableMode(searchParams, { view, isAdmin, isMobile }) {
+  const directory = view === "directory";
   return {
-    tableControlsEnabled,
-    compactDirectory: tableControlsEnabled && isMobile && isAdmin,
-    savedViewsEnabled: searchParams.get("savedViews") === "1" && workspaceTableControls,
+    compactDirectory: directory && isMobile && isAdmin,
+    savedViewsEnabled: searchParams.get("savedViews") === "1",
     showSections: isAdmin && view !== "pipeline",
     linkedSection: isAdmin ? customerSectionFromLink(searchParams) : null,
   };
@@ -1307,10 +700,8 @@ function CustomerSections({ value, onChange }) {
 function customerDirectoryPath(customerId, currentParams) {
   const params = new URLSearchParams();
   if (customerId) params.set("customerId", customerId);
-  for (const key of ["tableControls", "savedViews"]) {
-    const value = currentParams.get(key);
-    if (value !== null) params.set(key, value);
-  }
+  const savedViews = currentParams.get("savedViews");
+  if (savedViews !== null) params.set("savedViews", savedViews);
   const query = params.toString();
   return `/admin/customers${query ? `?${query}` : ""}`;
 }
@@ -1379,27 +770,20 @@ function directoryCounts(exact, suggested, compact, preview, error) {
 function CustomerDirectoryView({
   preview, view, compact, count,
   totalCustomers,
-  workspaceMode,
-  isMobile,
   sortBy,
   sortDir,
   handleSort,
   error,
   loadCustomers,
   filteredSorted,
-  openCustomerProfile,
   onOpenCustomerProfile,
-  startEdit,
   handleDeleteCustomer,
   isAdmin,
-  editingId,
-  customerEditor,
   totalPages,
   page,
   setPage,
   pageSize,
   setPageSize,
-  tableControlsEnabled,
   visibleColumns,
   loading,
   searchActive,
@@ -1416,28 +800,6 @@ function CustomerDirectoryView({
       <>
         {preview || <>
         {count}
-        {/* Desktop table header */}
-        {!workspaceMode && !isMobile && (
-          <div
-            className="grid gap-1.5 px-4 py-2.5 mb-1 text-ui-caption ui-label text-zinc-900"
-            style={{ gridTemplateColumns: TABLE_COLS, fontWeight: 700 }}
-          >
-            {" "}
-            <div className="flex justify-center">
-              {" "}
-              <SortHeaderV2
-                label="Name"
-                sortKey="lastName"
-                currentSort={sortBy}
-                currentDir={sortDir}
-                onSort={handleSort}
-              />{" "}
-            </div>{" "}
-            <div className="text-center">Address</div>{" "}
-            <div className="text-center">Score</div>{" "}
-            <div className="text-center">Next Svc</div> <div />{" "}
-          </div>
-        )}
         {/* Rows */}
         {error ? (
           <Card>
@@ -1472,7 +834,7 @@ function CustomerDirectoryView({
               </div>{" "}
             </CardBody>{" "}
           </Card>
-        ) : workspaceMode ? (
+        ) : (
           <CustomerDirectoryTable
             compact={compact}
             customers={filteredSorted.map((customer) => ({
@@ -1480,7 +842,6 @@ function CustomerDirectoryView({
               address: directoryAddress(customer),
             }))}
             onOpen={onOpenCustomerProfile}
-            onEdit={startEdit}
             onDelete={handleDeleteCustomer}
             // The call bridge is owner-only: no "Call via Waves" menu item for a technician.
             onCall={isAdmin ? callCustomer : undefined}
@@ -1489,213 +850,10 @@ function CustomerDirectoryView({
             sortBy={sortBy}
             sortDir={sortDir}
             onSort={handleSort}
-            editingId={editingId}
-            editor={customerEditor}
-            visibleColumns={tableControlsEnabled ? visibleColumns : ALL_CUSTOMER_TABLE_COLUMNS}
+            visibleColumns={visibleColumns}
           />
-        ) : (
-          filteredSorted.map((c, at) => {
-            return (
-              <div key={c.id} className="mb-2">
-                {isApproximateRow(c) && !isApproximateRow(filteredSorted[at - 1]) && <DidYouMean className="mb-2" />}
-                {isMobile ? (
-                  (() => {
-                    const addr = directoryAddress(c);
-                    return (
-                      <div
-                        data-customer-id={c.id}
-                        data-place-id={c.id} data-place-name={[c.firstName, c.lastName].filter(Boolean).join(" ")}
-                        className="bg-white border-hairline border-zinc-200 rounded-sm px-3 flex items-center gap-3"
-                        style={{ height: 64 }}
-                      >
-                        {" "}
-                        <CustomerHealthGrade score={c.healthScore} />{" "}
-                        <div className="flex-1 min-w-0 flex flex-col gap-0.5">
-                          {" "}
-                          <button data-ui-text-action
-                            type="button"
-                            onClick={() => onOpenCustomerProfile(c.id)}
-                            aria-label={`Open ${c.firstName || ""} ${c.lastName || ""} customer profile`.trim()}
-                            className="text-14 font-medium text-zinc-900 hover:underline truncate text-left bg-transparent border-0 p-0 cursor-pointer u-focus-ring rounded-xs"
-                          >
-                            {c.firstName} {c.lastName}
-                          </button>
-                          {addr ? (
-                            <a
-                              href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(addr)}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                              className="text-ui-caption text-ink-tertiary truncate no-underline hover:text-ink-primary"
-                            >
-                              {addr}
-                            </a>
-                          ) : (
-                            <div className="text-ui-caption text-ink-tertiary">—</div>
-                          )}
-                        </div>
-                        {isAdmin && c.phone && (
-                          <button data-ui-text-action
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void callCustomer(c);
-                            }}
-                            aria-label="Call via Waves"
-                            title="Call via Waves — rings your phone first, press 1 to connect"
-                            className="inline-flex items-center justify-center h-11 w-11 sm:h-9 sm:w-9 border-hairline border-zinc-900 rounded-xs text-white bg-zinc-900 hover:bg-zinc-800"
-                          >
-                            {" "}
-                            <Phone size={16} strokeWidth={1.75} />{" "}
-                          </button>
-                        )}
-                        {canMessageCustomer(c, isAdmin) && (
-                          <button
-                            type="button"
-                            data-ui-text-action
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openCustomerMessages(c);
-                            }}
-                            aria-label="SMS"
-                            className="inline-flex items-center justify-center h-11 w-11 sm:h-9 sm:w-9 border-hairline border-zinc-900 rounded-xs text-white bg-zinc-900 hover:bg-zinc-800"
-                          >
-                            {" "}
-                            <MessageSquare size={16} strokeWidth={1.75} />{" "}
-                          </button>
-                        )}
-                      </div>
-                    );
-                  })()
-                ) : (
-                  <div
-                    onClick={() => onOpenCustomerProfile(c.id)}
-                    onKeyDown={(event) => {
-                      if (event.target !== event.currentTarget) return;
-                      if (event.key === "Enter" || event.key === " ") {
-                        event.preventDefault();
-                        onOpenCustomerProfile(c.id);
-                      }
-                    }}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`Open ${c.firstName || ""} ${c.lastName || ""} customer profile`.trim()}
-                    className="grid gap-1.5 px-4 py-3 items-center bg-white border-hairline border-zinc-200 rounded-sm cursor-pointer hover:bg-zinc-50 transition-colors"
-                    style={{ gridTemplateColumns: TABLE_COLS }}
-                  >
-                    {" "}
-                    <div className="text-ui-body font-medium text-ink-primary text-center">
-                      {c.firstName} {c.lastName}
-                      {c.profileLabel && c.profileLabel !== "Primary" && (
-                        <span className="ml-1 text-ui-caption font-normal text-ink-tertiary">
-                          · {c.profileLabel}
-                        </span>
-                      )}
-                    </div>{" "}
-                    <div className="text-ui-label text-ink-secondary truncate text-center">
-                      {(() => {
-                        const full = directoryAddress(c);
-                        if (!full)
-                          return <span className="text-ink-tertiary">—</span>;
-                        return (
-                          <a
-                            href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(full)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            className="text-zinc-900 hover:underline"
-                          >
-                            {full}
-                          </a>
-                        );
-                      })()}
-                    </div>{" "}
-                    <div className="flex items-center justify-center">
-                      {" "}
-                      <CustomerHealthGrade score={c.healthScore} />{" "}
-                    </div>{" "}
-                    <div className="u-nums text-ui-caption text-ink-secondary text-center">
-                      {c.nextServiceDate ? (
-                        formatETDateOnly(c.nextServiceDate, {
-                          month: "short",
-                          day: "numeric",
-                        })
-                      ) : (
-                        <span className="text-ink-tertiary">—</span>
-                      )}
-                    </div>{" "}
-                    <div className="flex gap-1 justify-end">
-                      {isAdmin && c.phone && (
-                        <button data-ui-text-action
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void callCustomer(c);
-                          }}
-                          aria-label="Call via Waves"
-                          title="Call via Waves — rings your phone first, press 1 to connect"
-                          className="inline-flex items-center justify-center h-6 w-6 border-hairline border-zinc-300 rounded-xs text-ink-secondary bg-white hover:bg-zinc-50"
-                        >
-                          {" "}
-                          <Phone size={12} strokeWidth={1.75} />{" "}
-                        </button>
-                      )}
-                      {canMessageCustomer(c, isAdmin) && (
-                        <button
-                          type="button"
-                          data-ui-text-action
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openCustomerMessages(c);
-                          }}
-                          aria-label="SMS"
-                          title={`SMS ${c.phone}`}
-                          className="inline-flex items-center justify-center h-6 w-6 border-hairline border-zinc-300 rounded-xs text-ink-secondary bg-white hover:bg-zinc-50"
-                        >
-                          {" "}
-                          <MessageSquare size={12} strokeWidth={1.75} />{" "}
-                        </button>
-                      )}
-                      {isAdmin && (
-                        <button data-ui-text-action
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            startEdit(c);
-                          }}
-                          className="h-6 px-2 ui-label border-hairline border-zinc-300 rounded-xs text-ink-secondary bg-white hover:bg-zinc-50"
-                        >
-                          Edit
-                        </button>
-                      )}
-                      {isAdmin && (
-                        <button data-ui-text-action
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleDeleteCustomer(
-                              c.id,
-                              `${c.firstName} ${c.lastName}`,
-                            );
-                          }}
-                          aria-label="Delete customer"
-                          className="inline-flex items-center justify-center h-6 w-6 border-hairline border-alert-fg/30 rounded-xs text-alert-fg bg-white hover:bg-alert-bg"
-                        >
-                          {" "}
-                          <Trash2 size={12} strokeWidth={1.75} />{" "}
-                        </button>
-                      )}
-                    </div>{" "}
-                  </div>
-                )}
-
-                {editingId === c.id && customerEditor}
-              </div>
-            );
-          })
         )}
         {/* Pagination */}
-        {tableControlsEnabled ? (
           <TablePagination
             label="Customers"
             page={page}
@@ -1707,36 +865,6 @@ function CustomerDirectoryView({
             onPageChange={setPage}
             onPageSizeChange={setPageSize}
           />
-        ) : totalPages > 1 && (
-          <div className="flex items-center justify-center gap-3 mt-5 py-3">
-            {" "}
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page <= 1}
-              onClick={() => {
-                const p = Math.max(1, page - 1);
-                setPage(p);
-              }}
-            >
-              ← Previous
-            </Button>{" "}
-            <span className="u-nums text-ui-body text-ink-secondary">
-              Page {page} of {totalPages} ({totalCustomers} total)
-            </span>{" "}
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={page >= totalPages}
-              onClick={() => {
-                const p = Math.min(totalPages, page + 1);
-                setPage(p);
-              }}
-            >
-              Next →
-            </Button>{" "}
-          </div>
-        )}
         </>}
       </>
     )
@@ -2036,7 +1164,6 @@ function CustomerFiltersDialog({
 // editor drafts survive opening a workspace or switching the selected record.
 function CustomersWorkspacePage({
   selectedId,
-  feedbackEnabled,
   onSelect,
   onClose,
   onCustomerMutation,
@@ -2057,7 +1184,6 @@ function CustomersWorkspacePage({
           onClose={onClose}
           onCustomerMutation={onCustomerMutation}
           onDraftActiveChange={onDraftActiveChange}
-          feedbackEnabled={feedbackEnabled}
         />
       ) : (
         children
@@ -2067,57 +1193,9 @@ function CustomersWorkspacePage({
   );
 }
 
-function CustomersOverlayPage({
-  selectedId,
-  feedbackEnabled,
-  onSelect,
-  onClose,
-  onCustomerMutation,
-  onDraftActiveChange,
-  initialTab,
-  tabKey,
-  children,
-  overlays,
-}) {
-  return (
-    <UiSurface density="legacy">
-      {children}
-      {overlays}
-      {selectedId && (
-        <Suspense fallback={null}>
-          <Customer360Profile
-            key={`${selectedId}:${tabKey}`}
-            initialTab={initialTab}
-            customerId={selectedId}
-            onSelectCustomer={onSelect}
-            onClose={onClose}
-            onCustomerMutation={onCustomerMutation}
-            onDraftActiveChange={onDraftActiveChange}
-            feedbackEnabled={feedbackEnabled}
-          />
-        </Suspense>
-      )}
-    </UiSurface>
-  );
-}
-
-const CUSTOMER_PAGE_PRESENTATIONS = { true: CustomersWorkspacePage, false: CustomersOverlayPage };
-
-// App.jsx gives /admin/customers and /admin/customers/new sibling <Route>
-// elements that render the same AdminCustomersPage element, so React keeps
-// this page (and its panels) mounted across a move between them; those two
-// paths get the query-param analysis below instead of counting as an exit.
-const CUSTOMER_ROUTE_PATHS = new Set(["/admin/customers", "/admin/customers/new"]);
 const CUSTOMER_OVERVIEW_ROUTE = { initialTab: "overview", tabKey: "overview" };
 
-// The query params that select which draft-bearing panel is mounted here:
-// `view` (normalised exactly like the `view` this component derives, a few
-// lines down — health/intelligence aliasing needs isAdmin), `customerId`,
-// and the customer360 workspace/overlay mode. Every other param (healthRisk,
-// tab, search/filter/sort/page, …) only changes what's rendered INSIDE an
-// already-mounted panel, so it's deliberately excluded — e.g. the sidebar's
-// "Customers" link from ?healthRisk=at_risk to the bare directory keeps the
-// same queue panel mounted underneath, filters and all.
+// What the URL opens. Every other param only changes what shows inside.
 function customerRouteSignature(searchParams, isAdmin) {
   const rawView = searchParams.get("view");
   const view = new Map([
@@ -2129,85 +1207,21 @@ function customerRouteSignature(searchParams, isAdmin) {
   return {
     view,
     customerId: searchParams.get("customerId") || null,
-    workspaceMode: searchParams.get("customer360") !== "overlay",
     // The profile is keyed on tabKey, which is location.key while
     // tab=comms: every navigation to, from, or within Comms remounts it.
     comms: searchParams.get("tab") === "comms",
   };
 }
 
-// Mirrors CustomerDirectoryView's own mount condition (the queue only
-// renders under view === "directory", and only outside a workspace-mode
-// profile — CustomersWorkspacePage swaps it for Customer360Workspace once a
-// customerId is set) and CustomersWorkspacePage/CustomersOverlayPage's own
-// (a profile is mounted whenever a customerId is set, in either mode).
-function customerPanelsMounted(pathname, sig) {
-  if (!CUSTOMER_ROUTE_PATHS.has(pathname)) return { queue: false, profile: false };
-  return {
-    queue: false,
-    profile: Boolean(sig.customerId),
-  };
-}
-
-// The single predicate every navigation guard below asks: would moving from
-// `current` to `target` (each `{ pathname, params }`) unmount a panel that
-// presently holds an open draft? `draftActive` is this page's own
-// draftActiveRef.current snapshot ({ profile, queue }).
-//
-// Leaving the two customers routes always remounts this whole page, so no
-// query comparison is needed, just "is anything open at all"; a move
-// between those two routes keeps it mounted and is compared like any other
-// same-page change. On the same pathname, a customer360 mode
-// flip swaps CUSTOMER_PAGE_PRESENTATIONS to a different component type
-// (CustomersWorkspacePage <-> CustomersOverlayPage), which unmounts both
-// panels regardless of view/customerId. Otherwise: the queue is lost only
-// when it stops being mounted (customerPanelsMounted above), and the
-// profile is lost when it stops being mounted OR its customerId changes —
-// Customer360Workspace/Customer360Profile are keyed by selectedId
-// (~1665/1698), so switching to a DIFFERENT customer remounts it even
-// though "a profile" stays open in the boolean sense.
-function navigationDiscardsDraft(current, target, { draftActive, isAdmin }) {
-  const hasAnyDraft = Boolean(draftActive.queue || draftActive.profile);
-  const bothCustomerRoutes = CUSTOMER_ROUTE_PATHS.has(current.pathname) && CUSTOMER_ROUTE_PATHS.has(target.pathname);
-  if (target.pathname !== current.pathname && !bothCustomerRoutes) return hasAnyDraft;
-  const sigNow = customerRouteSignature(current.params, isAdmin);
-  const sigNext = customerRouteSignature(target.params, isAdmin);
-  if (sigNow.workspaceMode !== sigNext.workspaceMode) return hasAnyDraft;
-  const mountedNow = customerPanelsMounted(current.pathname, sigNow);
-  const mountedNext = customerPanelsMounted(target.pathname, sigNext);
-  const queueDiscarded = draftActive.queue && mountedNow.queue && !mountedNext.queue;
-  const profileDiscarded = draftActive.profile && mountedNow.profile
-    && (!mountedNext.profile || sigNow.customerId !== sigNext.customerId || sigNow.comms || sigNext.comms);
-  return queueDiscarded || profileDiscarded;
-}
-
-// Any pathname other than the two customers routes is "a different page" as
-// far as navigationDiscardsDraft is concerned — a marker guaranteed never to
-// match a real pathname (those always start with "/") stands in for one
-// without needing to know or guess it (an external origin, a route this
-// page has never heard of, …).
-const ELSEWHERE_PATHNAME = "elsewhere";
-
 function useDirectoryState(options, {
-  outlet, savedList, tableState, query, settledQuery, view, loading, editingId, customers, onOpen,
-  isMobile, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
+  outlet, savedList, tableState, query, settledQuery, view, loading, customers, onOpen,
+  isMobile, loadCustomers, loadPipeline, page, loadAbortRef, loadSeqRef,
 }) {
-  const previousCustomerViewRef = useRef(view);
-
   // Start the first Directory read next tick. StrictMode can cancel the
   // throwaway mount, and search and filter edits still share one debounce.
   useEffect(() => {
-    const previousView = previousCustomerViewRef.current;
-    previousCustomerViewRef.current = view;
     if (view === "pipeline") {
       loadPipeline();
-      return undefined;
-    }
-    // Legacy and overlay Directory reset to page one after a non-directory
-    // view. Do the state transition first so the effect owns the one request.
-    if (view === "directory" && previousView !== "directory"
-      && !tableControlsEnabled && page !== 1) {
-      setPage(1);
       return undefined;
     }
     const t = setTimeout(() => {
@@ -2234,7 +1248,7 @@ function useDirectoryState(options, {
   usePhoneListPosition(outlet, "customers", place, options.active && ready, { query, tableState });
   return {
     initialLoad: !pending && view !== "pipeline" && loading,
-    preview: pending && !editingId && <DirectoryPreview place={place} onOpen={onOpen}
+    preview: pending && <DirectoryPreview place={place} onOpen={onOpen}
       customers={sameDirectory(settledQuery, query) ? customers : []} search={tableState.search} />,
   };
 }
@@ -2271,11 +1285,10 @@ export default function CustomersPageV2() {
   // Map only: a page after the first failed; the rows read so far stay shown.
   const [mapPartialError, setMapPartialError] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const feedbackEnabled = searchParams.get("feedback") === "1";
   // Default is Directory on both mobile and desktop (list-first).
   // Explicit ?view=… URLs win — deep-links still work.
   const customerRoute = customerRouteSignature(searchParams, isAdmin);
-  const { view, customerId: selected360Id, workspaceMode } = customerRoute;
+  const { view, customerId: selected360Id } = customerRoute;
 
   // Usage beacon for the view that actually RENDERS. `view` is taken from
   // the URL unvalidated, and an unknown value matches none of the render
@@ -2304,10 +1317,7 @@ export default function CustomersPageV2() {
   const [pipelineStageMobile, setPipelineStageMobile] = useState("new_lead");
   const [showFilters, setShowFilters] = useState(false);
   const [savedViewApplication, setSavedViewApplication] = useState(0);
-  // Customers defaults to the workspace; ?customer360=overlay is the rollback.
-  // Profile sheets on other surfaces keep their current presentation.
   const {
-    tableControlsEnabled,
     compactDirectory,
     savedViewsEnabled,
     showSections,
@@ -2373,17 +1383,11 @@ export default function CustomersPageV2() {
     scrollTop: 0,
   }));
   const setSelectedPageSize = (value) => setTableField("pageSize", value);
-  const PagePresentation = CUSTOMER_PAGE_PRESENTATIONS[workspaceMode];
   usePublishIntelligenceBarPageData({ customer_id: selected360Id });
-  const pageSize = customerDirectoryPageSize(tableControlsEnabled, selectedPageSize);
+  const pageSize = view === "directory" ? selectedPageSize : MAP_PAGE_SIZE;
   const [totalCustomers, setTotalCustomers] = useState(0);
   const [approximateCount, setApproximateCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const {
-    editingId,
-    startEdit,
-    editor: customerEditor,
-  } = useCustomerEditor(() => loadCustomers(), STAGES, feedbackEnabled);
   const loadSeqRef = useRef(0);
   const loadAbortRef = useRef(null);
 
@@ -2402,28 +1406,18 @@ export default function CustomersPageV2() {
   };
 
   const changeView = (nextView) => {
-    // Switching away from "directory" unmounts the queue panel below
-    // (CustomerDirectoryView only renders it there) exactly like a route
-    // change would — same guardNavigateAway choke point, asked about the
-    // params THIS change actually produces (navigationDiscardsDraft already
-    // says no when nextView === view, so no separate check is needed for it).
     const nextParams = new URLSearchParams(searchParams);
     if (nextView === "directory") nextParams.delete("view");
     else nextParams.set("view", nextView);
-    if (!guardNavigateAway({ pathname: location.pathname, params: nextParams })) return;
     setSearchParams(nextParams);
   };
 
   // A refetch must never unmount the search field, even after zero results.
   const hasLoadedRef = useRef(false);
 
-  const openAddCustomer = (preset = null) => {
-    setQuickAddPreset(preset);
-    setShowAddModal(true);
-  };
+  const openAddCustomer = () => setShowAddModal(true);
 
-  // Quick-add success handler (desktop modal + mobile sheet). Both call
-  // onCreated then onClose; on the /admin/customers/new deep-link route the
+  // The New customer form calls onCreated, then onClose. On the /admin/customers/new deep-link route the
   // close handler must not clobber the just-created profile's URL, so the
   // created ID rides a ref for closeAddCustomer to preserve.
   const createdCustomerIdRef = useRef(null);
@@ -2449,18 +1443,11 @@ export default function CustomersPageV2() {
     }
     if (customer?.id) {
       createdCustomerIdRef.current = String(customer.id);
-      // Deep-link into the newly created profile. The queue panel underneath
-      // the (now-closing) Add Customer modal can still hold an open draft —
-      // route through the same guard as any other directory-level open.
-      guardedOpenCustomerProfile(customer.id);
+      selectCustomer(customer.id);
     }
   };
 
   const closeAddCustomer = () => {
-    // Only the /new route actually changes the page's pathname below —
-    // an ordinary modal dismiss touches no route param and needs no guard.
-    if (isNewCustomerRoute
-      && !guardNavigateAway({ pathname: "/admin/customers", params: new URLSearchParams() })) return;
     const createdId = createdCustomerIdRef.current;
     createdCustomerIdRef.current = null;
     setShowAddModal(false);
@@ -2477,147 +1464,9 @@ export default function CustomersPageV2() {
     }
   };
 
-  const openCustomerProfile = (customerId) => {
-    selectCustomer(customerId);
-  };
-
-  const closeCustomerProfile = () => {
-    selectCustomer(null, { replace: true });
-  };
-
-  // "draft active" reported up from EITHER address-review panel this page
-  // can have open: the embedded profile's own choke point
-  // (Customer360ProfileV2's useCustomerProfileNavigation / Customer360Workspace,
-  // customerId set) or the directory-level queue panel (CustomerDirectoryView,
-  // no customerId — the two never render at once in workspace mode, and in
-  // overlay mode a live draft in either is enough to warn). A ref, not
-  // state, so the guards below read it synchronously with no re-render
-  // dependency, same reasoning as that hook's own draftActiveRef. Neither
-  // browser Back/Forward (changes ?customerId= without ever firing
-  // beforeunload — same-document navigation) nor an in-app link push (the
-  // sidebar/tab bar in AdminLayoutV2, or any other <a href> — also never
-  // fires beforeunload) goes through that hook's own tab/close/switch
-  // guards, so this page needs its own.
-  // Tracked per panel: in overlay mode both can hold a draft at once, and
-  // closing one must not clear the other's warning.
-  const draftActiveRef = useRef({ profile: false, queue: false });
-  const hasOpenDraft = () => draftActiveRef.current.profile;
-  const handleProfileDraftActiveChange = (active) => { draftActiveRef.current.profile = active; };
-  // Sign-out (AdminLayoutV2's handleLogout) navigates from a plain button —
-  // no popstate, no <a href> click — so it reaches none of this page's own
-  // guards below. Register with the shared cross-page registry
-  // (client/src/lib/navigation-guard.js) for the life of this page instead.
-  useEffect(() => registerLeaveGuard(() => !hasOpenDraft() || confirmDiscardDraft()), []);
-  // Single choke point for every OTHER control on this page that can
-  // programmatically change pathname/customerId/view and unmount a
-  // draft-bearing panel with no popstate and no <a> click of its own to
-  // catch (guardHistory/guardLink below cover those) — changeView,
-  // closeAddCustomer's /new → /customers navigate, and opening a profile
-  // straight from the directory (table row, "Open profile" menu item, the
-  // mobile/legacy list, a fresh quick-add). Same shape as this page's own
-  // popstate/link guards and Customer360ProfileV2's guardNavigateAway.
-  // Takes the target location the caller is about to move to and asks the
-  // shared navigationDiscardsDraft predicate (module scope, above) whether
-  // that specific move would lose an open draft — not a blanket
-  // hasOpenDraft(), so switching between two params that mount the SAME
-  // panel (e.g. a filter-only change, or a same-view re-select) never
-  // prompts. NOT used for openCustomerProfile/selectCustomer generally —
-  // the calls that reach it through an already-guarded control (the queue's
-  // own row links, the profile's account-properties customer-switch links,
-  // Customer360Workspace's "All customers") have already resolved their own
-  // confirm before calling it, and this ref only clears once the panel that
-  // owned the draft actually unmounts, not the instant the confirm dialog
-  // closes — checking the predicate again here would double-prompt on the
-  // same navigation.
-  const guardNavigateAway = (target) => {
-    const current = { pathname: location.pathname, params: searchParams };
-    const discards = navigationDiscardsDraft(current, target, { draftActive: draftActiveRef.current, isAdmin });
-    return !discards || confirmDiscardDraft();
-  };
-  // Opening a profile sets customerId — navigationDiscardsDraft's own
-  // per-mode logic (customerPanelsMounted, module scope above) already knows
-  // that replaces the directory (and its queue) only in workspace mode; the
-  // overlay keeps the directory mounted, so there only an open profile
-  // draft would be at stake, and there isn't one yet (no profile is mounted
-  // before this call), so nothing prompts.
-  const guardedOpenCustomerProfile = (customerId) => {
-    const nextParams = new URLSearchParams(searchParams);
-    nextParams.delete("tab");
-    if (customerId) nextParams.set("customerId", String(customerId));
-    else nextParams.delete("customerId");
-    if (guardNavigateAway({ pathname: location.pathname, params: nextParams })) openCustomerProfile(customerId);
-  };
-  // BrowserRouter stamps an index on each history entry. Kept in sync on
-  // every settled render so a declined Back/Forward can step back to the
-  // draft's own entry instead of overwriting the one it popped to.
-  // lastLocationRef is the companion for navigationDiscardsDraft: by the
-  // time a popstate's capture-phase listener runs, window.location already
-  // reflects the POPPED-TO url (the browser applied it before dispatching
-  // the event), so "where we're navigating FROM" has to come from a ref
-  // updated on the previous settled render, exactly like entryIndexRef.
-  const entryIndexRef = useRef(window.history.state?.idx);
-  const lastLocationRef = useRef({ pathname: location.pathname, search: location.search });
-  useEffect(() => {
-    entryIndexRef.current = window.history.state?.idx;
-    lastLocationRef.current = { pathname: location.pathname, search: location.search };
-  }, [location.key]);
-  useEffect(() => {
-    // Same index-restore pattern as EstimateToolViewV2's unsaved-draft guard:
-    // a capture-phase listener runs before the router's own popstate
-    // handler, so a declined pop is undone before the draft can unmount.
-    let restoring = false;
-    const guardHistory = (event) => {
-      if (restoring) { restoring = false; event.stopImmediatePropagation(); return; }
-      const entryIndex = entryIndexRef.current;
-      const nextIndex = event.state?.idx;
-      if (!Number.isInteger(entryIndex) || !Number.isInteger(nextIndex) || entryIndex === nextIndex) return;
-      const current = {
-        pathname: lastLocationRef.current.pathname,
-        params: new URLSearchParams(lastLocationRef.current.search),
-      };
-      const target = { pathname: window.location.pathname, params: new URLSearchParams(window.location.search) };
-      if (!navigationDiscardsDraft(current, target, { draftActive: draftActiveRef.current, isAdmin })) return;
-      if (confirmDiscardDraft()) return;
-      event.stopImmediatePropagation();
-      restoring = true;
-      window.history.go(entryIndex - nextIndex);
-    };
-    // Same-document navigation via a real <a href> (react-router's <Link>,
-    // e.g. AdminLayoutV2's sidebar/tab bar) never fires 'popstate' at all —
-    // it's a push, not a pop — so guardHistory alone misses it. Same
-    // capture-phase anchor-click pattern as EstimateToolViewV2 (guardLink).
-    const guardLink = (event) => {
-      if (!hasOpenDraft()) return;
-      const link = event.target.closest?.("a[href]");
-      // shiftKey/altKey open a new window or trigger a download, same as
-      // _blank/meta/ctrl — none of those unmount this page, so none discard
-      // the draft (no shared modifier-click helper exists in the repo;
-      // AdminLayoutV2/AdminWorkspaceNavigation each inline this same check).
-      if (!link || link.target === "_blank" || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      // tel:/sms:/mailto: hand off to another app and a download link stays
-      // on this page — only a real http(s) page change can unmount a draft.
-      if (link.hasAttribute("download") || !/^https?:$/.test(link.protocol)) return;
-      // A link to another origin is definitely "a different page" —
-      // ELSEWHERE_PATHNAME forces navigationDiscardsDraft's pathname-changed
-      // branch without needing to know that origin's actual route shape.
-      // The router's own settled location, same source as guardHistory.
-      const current = { pathname: lastLocationRef.current.pathname, params: new URLSearchParams(lastLocationRef.current.search) };
-      const target = link.origin === window.location.origin
-        ? { pathname: link.pathname, params: new URLSearchParams(link.search) }
-        : { pathname: ELSEWHERE_PATHNAME, params: new URLSearchParams() };
-      if (!navigationDiscardsDraft(current, target, { draftActive: draftActiveRef.current, isAdmin })) return;
-      if (!confirmDiscardDraft()) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    };
-    window.addEventListener("popstate", guardHistory, true);
-    document.addEventListener("click", guardLink, true);
-    return () => {
-      window.removeEventListener("popstate", guardHistory, true);
-      document.removeEventListener("click", guardLink, true);
-    };
-  }, [isAdmin]);
+  // An address correction in the open record that is not saved yet.
+  const [recordDraft, setRecordDraft] = useState(false);
+  useUnsavedLeaveGuard(recordDraft, DISCARD_DRAFT_MESSAGE);
 
   function loadCustomers(requestedPage) {
     const pg = view === "directory" ? (requestedPage ?? page) : 1;
@@ -2646,8 +1495,7 @@ export default function CustomersPageV2() {
     params.set("sort", SERVER_SORT_KEYS[sortBy] || "name");
     params.set("order", sortDir);
     params.set("page", String(pg));
-    // Legacy, Map and overlay mode keep the single-scroll limit=500 contract.
-    // The workspace Directory uses the selected size (server max: 500).
+    // The Directory uses the selected size, the Map the server's most (500).
     params.set("limit", String(pageSize));
     const isMapLoad = view === "map";
     // Ask for "Did you mean" rows: this page marks them (server gate decides).
@@ -2743,7 +1591,6 @@ export default function CustomersPageV2() {
     sortDir,
     pageSize,
     page,
-    tableControlsEnabled,
     view,
     savedViewController.storageKey,
     savedViewApplication,
@@ -2768,8 +1615,8 @@ export default function CustomersPageV2() {
     onScroll: (value) => setTableState((current) => ({ ...current, scrollTop: value })),
     resetKey: JSON.stringify([customerQueryKey, page]),
   }, {
-    outlet, savedList, tableState, query: customerQueryKey, view, editingId, customers, onOpen: guardedOpenCustomerProfile,
-    isMobile, settledQuery, loadCustomers, loadPipeline, page, setPage, tableControlsEnabled, loadAbortRef, loadSeqRef,
+    outlet, savedList, tableState, query: customerQueryKey, view, customers, onOpen: selectCustomer,
+    isMobile, settledQuery, loadCustomers, loadPipeline, page, loadAbortRef, loadSeqRef,
     loading: loading && !hasLoadedRef.current,
   });
 
@@ -2864,20 +1711,13 @@ export default function CustomersPageV2() {
   };
 
   return (
-    <PagePresentation
+    <CustomersWorkspacePage
       selectedId={selected360Id}
-      feedbackEnabled={feedbackEnabled}
-      // Raw, not guardedOpenCustomerProfile: Customer360ProfileV2's own
-      // guardedSelectCustomer already confirms its local draft before this
-      // ever fires (account-properties/address-neighbor customer switches),
-      // and neither presentation unmounts the queue on a customerId change
-      // in flight from there — workspace mode already dropped it opening
-      // the FIRST profile, overlay mode never unmounts it on customerId at
-      // all. A second check here would double-prompt that same click.
-      onSelect={openCustomerProfile}
-      onClose={closeCustomerProfile}
+      // The open record asks about its own draft before it calls either of these.
+      onSelect={selectCustomer}
+      onClose={() => selectCustomer(null, { replace: true })}
       onCustomerMutation={() => loadCustomers()}
-      onDraftActiveChange={handleProfileDraftActiveChange}
+      onDraftActiveChange={setRecordDraft}
       initialTab={customerProfileRoute.initialTab}
       tabKey={customerProfileRoute.tabKey}
       overlays={
@@ -2900,22 +1740,15 @@ export default function CustomersPageV2() {
             viewOptions={directoryOptions}
           />
 
-          {/* ======================= QUICK ADD (desktop modal / mobile sheet) ======================= */}
-          {isMobile ? (
-            <MobileNewCustomerSheet
-              open={showAddModal}
-              onClose={closeAddCustomer}
-              initialValues={quickAddPreset}
-              onCreated={handleQuickAddCreated}
-            />
-          ) : (
-            <QuickAddModalV2
-              open={showAddModal}
-              onClose={closeAddCustomer}
-              initialValues={quickAddPreset}
-              title="Add customer"
-              onCreated={handleQuickAddCreated}
-            />
+          {showAddModal && (
+            <Suspense fallback={null}>
+              <NewCustomerDialog
+                onClose={closeAddCustomer}
+                onCreated={handleQuickAddCreated}
+                initialValues={quickAddPreset}
+                stages={STAGES}
+              />
+            </Suspense>
           )}
           {attachNotice && (
             <div
@@ -2933,16 +1766,15 @@ export default function CustomersPageV2() {
         compact={compactDirectory}
         view={view}
         onViewChange={changeView}
-        onAddCustomer={() => openAddCustomer()}
+        onAddCustomer={openAddCustomer}
         isAdmin={isAdmin}
       />
       <CustomerDirectoryToolbar
         view={view}
         compact={compactDirectory}
-        onAdd={() => openAddCustomer()}
+        onAdd={openAddCustomer}
         count={counts.toolbar}
         isMobile={isMobile}
-        enabled={tableControlsEnabled}
         search={search}
         onSearchChange={setSearch}
         activeFilterCount={activeFilterCount}
@@ -2993,27 +1825,20 @@ export default function CustomersPageV2() {
         preview={directory.preview}
         view={view}
         totalCustomers={totalCustomers}
-        workspaceMode={workspaceMode}
-        isMobile={isMobile}
         sortBy={sortBy}
         sortDir={sortDir}
         handleSort={handleSort}
         error={error}
         loadCustomers={loadCustomers}
         filteredSorted={filteredSorted}
-        openCustomerProfile={openCustomerProfile}
-        onOpenCustomerProfile={guardedOpenCustomerProfile}
-        startEdit={startEdit}
+        onOpenCustomerProfile={selectCustomer}
         handleDeleteCustomer={handleDeleteCustomer}
         isAdmin={isAdmin}
-        editingId={editingId}
-        customerEditor={customerEditor}
         totalPages={totalPages}
         page={page}
         setPage={setPage}
         pageSize={pageSize}
         setPageSize={setSelectedPageSize}
-        tableControlsEnabled={tableControlsEnabled}
         visibleColumns={visibleColumns}
         loading={loading}
         searchActive={Boolean(search.trim())}
@@ -3028,7 +1853,7 @@ export default function CustomersPageV2() {
         totalCustomers={totalCustomers}
         loading={loading}
         partialError={mapPartialError}
-        openCustomerProfile={guardedOpenCustomerProfile}
+        openCustomerProfile={selectCustomer}
       />
 
       {/* ======================= PIPELINE (V2 monochrome) ======================= */}
@@ -3050,6 +1875,6 @@ export default function CustomersPageV2() {
           <LegacyCustomersPanel exportName="CustomerIntelligenceTab" />{" "}
         </div>
       )}
-    </PagePresentation>
+    </CustomersWorkspacePage>
   );
 }

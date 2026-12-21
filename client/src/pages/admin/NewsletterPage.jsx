@@ -18,6 +18,7 @@
 // History / Subscribers render named exports from ./NewsletterTabs.
 // Automations renders EmailAutomationsPanelV2 directly.
 
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -43,13 +44,10 @@ import { CompactStatSummary, CompactStatItem } from "../../components/admin/Comp
 import {
   Users,
   Zap,
-  FileText,
-  TrendingUp,
   Upload,
   MapPin,
   MailPlus,
   Send,
-  ListFilter,
   Check,
   X,
   Star,
@@ -80,31 +78,26 @@ const TABS = [
     key: "dashboard",
     label: "Dashboard",
     desc: "Overview",
-    Icon: TrendingUp,
   },
   {
     key: "history",
     label: "History",
     desc: "Performance",
-    Icon: FileText,
   },
   {
     key: "subscribers",
     label: "Subscribers",
     desc: "Audience",
-    Icon: Users,
   },
   {
     key: "events",
     label: "Events",
     desc: "Inbox + sources",
-    Icon: ListFilter,
   },
   {
     key: "automations",
     label: "Automations",
     desc: "Drips",
-    Icon: Zap,
   },
 ];
 const TAB_BY_KEY = Object.fromEntries(TABS.map((t) => [t.key, t]));
@@ -121,25 +114,21 @@ const NEWSLETTER_TAB_GROUPS = [
   {
     key: "dashboard",
     label: "Dashboard",
-    Icon: TrendingUp,
     tabs: ["dashboard"],
   },
   {
     key: "history",
     label: "History",
-    Icon: FileText,
     tabs: ["history"],
   },
   {
     key: "automation",
     label: "Automation",
-    Icon: Zap,
     tabs: ["automations", "events"],
   },
   {
     key: "audience",
     label: "Audience",
-    Icon: Users,
     tabs: ["subscribers"],
   },
 ];
@@ -664,6 +653,7 @@ function bulkActionNotice(action, requested, updated, failure) {
 
 function EventInboxView() {
   const [events, setEvents] = useState([]);
+  const { ask, dialog } = useAdminDialogs(events);
   const [counts, setCounts] = useState({});
   const [sources, setSources] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -759,9 +749,7 @@ function EventInboxView() {
     if (selected.size === 0) return;
     if (
       action === "reject" &&
-      !confirm(
-        `Reject ${selected.size} selected event${selected.size === 1 ? "" : "s"}?`,
-      )
+      !(await ask(`Reject ${selected.size} selected event${selected.size === 1 ? "" : "s"}?`, { confirmLabel: "Reject events" }))
     )
       return;
     cancelPendingEventRead();
@@ -815,13 +803,11 @@ function EventInboxView() {
       );
       return;
     }
-    if (
-      !confirm(
-        `Keep "${primary.title}" and merge ${duplicateIds.length} duplicate${duplicateIds.length === 1 ? "" : "s"} into it?\n\n` +
-          `Kept because it's the most complete (image / link). The others will be rejected (removed from the queue) and any planned calendars repointed to the kept event.`,
-      )
-    )
-      return;
+    if (!(await ask(
+      `Keep "${primary.title}" and merge ${duplicateIds.length} duplicate${duplicateIds.length === 1 ? "" : "s"} into it?\n\n` +
+        `Kept because it's the most complete (image / link). The others will be rejected (removed from the queue) and any planned calendars repointed to the kept event.`,
+      { confirmLabel: "Merge events" },
+    ))) return;
     cancelPendingEventRead();
     try {
       const result = await adminFetch("/admin/newsletter/events/merge", {
@@ -834,7 +820,7 @@ function EventInboxView() {
       );
       fetchEvents();
     } catch (e) {
-      alert("Merge failed: " + e.message);
+      setActionStatus("Merge failed: " + e.message);
     }
   };
   const toggleSelect = (id) => {
@@ -860,6 +846,7 @@ function EventInboxView() {
   };
   return (
     <div className="space-y-4 mt-4">
+      {dialog}
       {/* Source Health Strip */}
       <div className="bg-white border-hairline border-zinc-200 rounded-sm">
         <Button
@@ -1378,13 +1365,12 @@ export default function NewsletterPage() {
     <UiSurface density="comfortable" className="space-y-4">
       <div className="space-y-0">
         <AdminMobileActionSlot slotRef={setMobileActionSlot} />
-        <AdminCommandHeader hideSectionPicker
+        <AdminCommandHeader
           title="Newsletter"
           icon={MailPlus}
           sections={NEWSLETTER_TAB_GROUPS.map((g) => ({
             key: g.key,
             label: groupBadgeLabel(g),
-            Icon: g.Icon,
           }))}
           activeKey={activeGroup.key}
           onSectionChange={(key) => {
@@ -1392,38 +1378,21 @@ export default function NewsletterPage() {
             if (g) setTab(g.tabs[0]);
           }}
           ariaLabel="Newsletter section"
+          secondarySections={
+            activeGroup.tabs.length > 1
+              ? activeGroup.tabs.filter((leafKey) => TAB_BY_KEY[leafKey]).map((leafKey) => ({
+                  key: leafKey,
+                  label: tabCounts[leafKey] != null
+                    ? `${TAB_BY_KEY[leafKey].label} (${Number(tabCounts[leafKey]).toLocaleString()})`
+                    : TAB_BY_KEY[leafKey].label,
+                }))
+              : []
+          }
+          secondaryActiveKey={tab}
+          onSecondaryChange={setTab}
           navGridClassName="grid-cols-2 md:grid-cols-4"
           variant="workspace"
         />
-        {/* Leaf sub-tab pill row — only when the active group has >1 leaf. */}
-        {activeGroup.tabs.length > 1 && (
-          <div className="my-4 flex flex-wrap justify-center gap-2">
-            {activeGroup.tabs.map((leafKey) => {
-              const leaf = TAB_BY_KEY[leafKey];
-              if (!leaf) return null;
-              const LeafIcon = leaf.Icon;
-              const active = tab === leafKey;
-              const badge =
-                tabCounts[leafKey] != null
-                  ? ` (${Number(tabCounts[leafKey]).toLocaleString()})`
-                  : "";
-              return (
-                <Button
-                  key={leafKey}
-                  type="button"
-                  onClick={() => setTab(leafKey)}
-                  aria-pressed={active}
-                >
-                  {LeafIcon && (
-                    <LeafIcon size={14} strokeWidth={1.9} aria-hidden />
-                  )}
-                  {leaf.label}
-                  {badge}
-                </Button>
-              );
-            })}
-          </div>
-        )}
         {/* Tab content */}
         {tab === "dashboard" && (
           <DashboardView

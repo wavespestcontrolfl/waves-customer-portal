@@ -1,7 +1,9 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect, useRef } from "react";
 import { cleanSearchInput, matchesRecordQuery } from "@search-query";
-import { ArrowLeft, Leaf } from "lucide-react";
+import { ArrowLeft, Leaf, Plus } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import ActionSlider from "../../components/admin/ActionSlider";
 import {
   ActionFeedback,
   Badge,
@@ -129,10 +131,37 @@ function CapturePhotoTips({ open, onToggle }) {
   );
 }
 
+// The customer search on the list step. While it is on screen the hub header
+// shows New Assessment, which puts the cursor in this search.
+function CustomerSearch({ value, onChange, onSecondaryNav }) {
+  const searchRef = useRef(null);
+  useEffect(() => {
+    if (!onSecondaryNav) return undefined;
+    onSecondaryNav({
+      actions: [
+        { key: "new-assessment", label: "New Assessment", icon: Plus, onClick: () => searchRef.current.focus() },
+      ],
+    });
+    return () => onSecondaryNav(null);
+  }, [onSecondaryNav]);
+  return (
+    <SearchInput
+      ref={searchRef}
+      value={value}
+      onChange={onChange}
+      aria-label="Search today's lawn customers"
+    />
+  );
+}
+
 // `embedded` — rendered as the "Field Assessment" tab inside
 // AssessmentsHubPage: the hub owns the AdminCommandHeader, so skip ours and
-// render the Back action as an inline button instead.
-export default function LawnAssessmentPanel({ embedded = false }) {
+// render the Back action as an inline button instead. With `onSecondaryNav`
+// the hub header also owns New Assessment (same spot as Schedule's Add
+// Appointment): it puts the cursor in the customer search, and tapping a
+// customer starts their assessment.
+export default function LawnAssessmentPanel({ embedded = false, onSecondaryNav }) {
+  const { dialog, inform } = useAdminDialogs();
   // 'profile' step lets the tech edit a customer's turf profile from
   // the lawn-care surface — feeds the WaveGuard plan engine later.
   const [step, setStep] = useState("select"); // select, capture, analyzing, review, history, profile
@@ -289,14 +318,11 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       // tiles match what will be persisted if the tech makes no changes.
       const initialScores = r.adjustedScores || r.displayScores;
       setTechScores({ ...initialScores });
-      setProtocolChecks({
-        irrigation_inches_per_week: "",
-        protocol_field_notes: "",
-      });
+      setProtocolChecks({ irrigation_inches_per_week: "", protocol_field_notes: "" });
       setStep("review");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Analysis failed: " + e.message);
+      inform("Analysis failed: " + e.message);
       setStep("capture");
     } finally {
       setAnalyzing(false);
@@ -350,13 +376,13 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       }
       if (response.confirmed === false) {
         setAssessmentConfirmed(false);
-        alert("Scores saved. Complete the missing scores before confirming.");
+        inform("Scores saved. Complete the missing scores before confirming.");
       } else {
         setAssessmentConfirmed(true);
-        alert("Assessment confirmed.");
+        inform("Assessment confirmed.");
       }
     } catch (e) {
-      alert("Confirm failed: " + e.message);
+      inform("Confirm failed: " + e.message);
     }
     setConfirming(false);
   };
@@ -400,7 +426,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       setStep("history");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Failed to load history: " + e.message);
+      inform("Failed to load history: " + e.message);
     }
   };
 
@@ -434,7 +460,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       setStep("profile");
     } catch (e) {
       if (seq !== viewSeq.current) return;
-      alert("Failed to load turf profile: " + e.message);
+      inform("Failed to load turf profile: " + e.message);
     } finally {
       if (seq === viewSeq.current) setProfileLoading(false);
     }
@@ -465,7 +491,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
           body: JSON.stringify(payload),
         },
       );
-      alert("Turf profile saved");
+      inform("Turf profile saved");
       if (seq !== viewSeq.current) return;
       setCountyTouched(false);
       setGrassTouched(false);
@@ -482,7 +508,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
         ),
       });
     } catch (e) {
-      alert("Save failed: " + e.message);
+      inform("Save failed: " + e.message);
     } finally {
       setProfileSaving(false);
     }
@@ -505,7 +531,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
         bermuda_removal: d.profile?.bermuda_removal === true,
       }));
     } catch (e) {
-      alert("Bermuda removal switch failed: " + e.message);
+      inform("Bermuda removal switch failed: " + e.message);
     } finally {
       setBermudaRemovalSaving(false);
     }
@@ -513,6 +539,12 @@ export default function LawnAssessmentPanel({ embedded = false }) {
 
   const updateProfileField = (key, value) =>
     setTurfProfile((prev) => ({ ...prev, [key]: value }));
+
+  const startAssessment = (c) => {
+    startView();
+    setSelectedCustomer(c);
+    setStep("capture");
+  };
 
   const backToSelect = () => {
     startView();
@@ -528,6 +560,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       density="comfortable"
       className="mx-auto max-w-[1200px] text-ui-body text-ink-primary"
     >
+      {dialog}
       {embedded ? (
         step !== "select" && (
           <Button
@@ -557,10 +590,10 @@ export default function LawnAssessmentPanel({ embedded = false }) {
       {/* STEP 1: Select Customer */}
       {step === "select" && (
         <div>
-          <SearchInput
+          <CustomerSearch
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            aria-label="Search today's lawn customers"
+            onSecondaryNav={onSecondaryNav}
           />{" "}
           <div className="mt-3 grid grid-cols-1 gap-2">
             {filteredCustomers.slice(0, 20).map((c) => (
@@ -573,11 +606,7 @@ export default function LawnAssessmentPanel({ embedded = false }) {
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    startView();
-                    setSelectedCustomer(c);
-                    setStep("capture");
-                  }}
+                  onClick={() => startAssessment(c)}
                   className="min-h-[48px] w-full sm:w-auto flex-1 min-w-0 whitespace-normal [overflow-wrap:anywhere] cursor-pointer rounded-[10px] border-0 bg-transparent p-0 text-left u-focus-ring"
                 >
                   <div className="min-w-0 [overflow-wrap:anywhere] text-ui-body font-medium text-ink-primary">
@@ -601,24 +630,14 @@ export default function LawnAssessmentPanel({ embedded = false }) {
                       Last: {new Date(c.lastAssessment).toLocaleDateString()}
                     </span>
                   )}
-                  <Button
-                    density="touch"
-                    onClick={() => {
-                      setSelectedCustomer(c);
-                      loadTurfProfile(c.id);
-                    }}
-                  >
-                    Profile
-                  </Button>
-                  <Button
-                    density="touch"
-                    onClick={() => {
-                      loadHistory(c.id);
-                      setSelectedCustomer(c);
-                    }}
-                  >
-                    History
-                  </Button>
+                  <ActionSlider
+                    label="Customer actions"
+                    className="max-w-full"
+                    actions={[
+                      { key: "profile", label: "Profile", density: "touch", onClick: () => { setSelectedCustomer(c); loadTurfProfile(c.id); } },
+                      { key: "history", label: "History", density: "touch", onClick: () => { loadHistory(c.id); setSelectedCustomer(c); } },
+                    ]}
+                  />
                 </div>
               </Card>
             ))}

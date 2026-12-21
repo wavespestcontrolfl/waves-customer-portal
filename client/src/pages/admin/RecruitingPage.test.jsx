@@ -833,4 +833,43 @@ describe('RecruitingPage — pre-hire verification checklist', () => {
       revokeUrlSpy.mockRestore();
     }
   });
+
+  it('uses MobileListFilters beside search on phones and preserves stage and query on clear', async () => {
+    vi.stubGlobal('innerWidth', 390);
+    const fetchMock = buildFetchMock();
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<MemoryRouter><RecruitingPage /></MemoryRouter>);
+    await screen.findByText('Jordan Lee');
+
+    const search = screen.getByRole('searchbox', { name: 'Search applicants' });
+    const toggle = screen.getByRole('button', { name: 'Filters' });
+    expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+
+    fireEvent.click(screen.getByRole('tab', { name: /Reviewed/ }));
+    fireEvent.change(search, { target: { value: 'Jordan' } });
+    fireEvent.submit(search.closest('form'));
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByRole('combobox', { name: 'Filter by role' }), { target: { value: 'technician' } });
+    expect(screen.getByRole('button', { name: /^Filters/ })).toHaveTextContent('1');
+
+    await waitFor(() => {
+      const last = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('/admin/careers?')).at(-1);
+      expect(last).toContain('status=reviewed');
+      expect(last).toContain('role=technician');
+      expect(last).toContain('q=Jordan');
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(search).toHaveValue('Jordan');
+    expect(screen.getByRole('combobox', { name: 'Filter by role' })).toHaveValue('');
+    expect(screen.getByRole('tab', { name: /Reviewed/ })).toHaveAttribute('aria-selected', 'true');
+    await waitFor(() => {
+      const last = fetchMock.mock.calls.map(([u]) => String(u)).filter((u) => u.includes('/admin/careers?')).at(-1);
+      expect(last).toContain('status=reviewed');
+      expect(last).toContain('q=Jordan');
+      expect(last).not.toContain('role=');
+    });
+  });
 });

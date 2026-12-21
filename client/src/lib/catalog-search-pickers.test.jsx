@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { rankDiscounts } from './catalog-search';
 import { rankProducts } from './fast-complete-products';
@@ -270,8 +270,8 @@ describe('MobileItemDiscountPickerSheet multi-word search', () => {
   });
 });
 
-describe('MobileServiceLibrary multi-word search across views', () => {
-  it('matches multi-word queries and aliases in All Services and Categories', async () => {
+describe('MobileServiceLibrary multi-word search', () => {
+  it('matches multi-word queries, aliases and subcategories in All Services', async () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async () => ({ ok: true, json: async () => ({ services: SAMPLE_SERVICES }) })),
@@ -287,15 +287,10 @@ describe('MobileServiceLibrary multi-word search across views', () => {
     expect(screen.getByText('Bi-Monthly Pest Control')).toBeInTheDocument();
     expect(screen.queryByText('Bi-Monthly Lawn Care')).not.toBeInTheDocument();
 
-    cleanup();
-    render(<MobileServiceLibrary initialView="categories" />);
-    await screen.findByRole('heading', { name: 'Categories' });
-    await waitFor(() => expect(screen.getByText(/Recurring Turf|Lawn Care/i)).toBeInTheDocument());
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Categories' }), {
-      target: { value: 'recurring turf' },
-    });
-    expect(screen.getByText(/Lawn Care/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Pest Control/i)).not.toBeInTheDocument();
+    // A subcategory still finds its services now that the catalog is the only list.
+    fireEvent.change(input, { target: { value: 'recurring turf' } });
+    expect(screen.getByText('Bi-Monthly Lawn Care')).toBeInTheDocument();
+    expect(screen.queryByText('Bi-Monthly Pest Control')).not.toBeInTheDocument();
   });
 });
 

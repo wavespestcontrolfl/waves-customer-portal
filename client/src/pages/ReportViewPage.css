@@ -3165,6 +3165,30 @@ html[data-glass-theme] .service-report-v1 .lawn-water-cta {
   background: rgba(255, 255, 255, 0.42) !important;
   border-color: rgba(255, 255, 255, 0.65) !important;
 }
+/* Nested boxes inside glass cards use a whisper-white tint with NO nested
+   backdrop-filter (blur-on-blur blurs nothing and slows phones). Accent-left
+   rows keep their 4px left border color intact. */
+html[data-glass-theme] :where(.service-report-v1) :is(.lawn-glass-inner, .applied-product-card, .solution-detail) {
+  background: rgba(255, 255, 255, 0.46) !important;
+  border-top-color: rgba(255, 255, 255, 0.68) !important;
+  border-right-color: rgba(255, 255, 255, 0.68) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.68) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52);
+}
+html[data-glass-theme] :where(.service-report-v1) :is(.lawn-glass-inner:not(.lawn-glass-accent-left), .applied-product-card, .solution-detail) {
+  border-left-color: rgba(255, 255, 255, 0.68) !important;
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner, .applied-product-card, .solution-detail) { background: rgba(255, 255, 255, 0.93) !important; border-top-color: #7C8DA0 !important; border-right-color: #7C8DA0 !important; border-bottom-color: #7C8DA0 !important; }
+  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner:not(.lawn-glass-accent-left), .applied-product-card, .solution-detail) { border-left-color: #7C8DA0 !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner, .applied-product-card, .solution-detail) { background: rgba(255, 255, 255, 0.93) !important; border-top-color: #7C8DA0 !important; border-right-color: #7C8DA0 !important; border-bottom-color: #7C8DA0 !important; }
+  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner:not(.lawn-glass-accent-left), .applied-product-card, .solution-detail) { border-left-color: #7C8DA0 !important; }
+}
+@media (forced-colors: active) {
+  html[data-glass-theme] .service-report-v1 :is(.lawn-glass-inner, .applied-product-card, .solution-detail) { background: Canvas !important; color: CanvasText !important; border-color: CanvasText !important; box-shadow: none !important; }
+}
 /* photo-strip arrows + photo score badges carry the old marketing
    navy inline — remap to the glass navy while the theme is
    mounted (inert in the legacy / pdf render) */
@@ -3189,12 +3213,24 @@ html[data-glass-theme] .service-report-v1 .sr-ink {
   /* a customer printing the glass view still gets the paper document */
   html[data-glass-theme] .service-report-v1 { background: #fff; }
   html[data-glass-theme] .service-report-v1 [data-glass],
-  html[data-glass-theme] .service-report-v1 [data-glass-accent] {
+  html[data-glass-theme] .service-report-v1 [data-glass-accent],
+  html[data-glass-theme] .service-report-v1 .lawn-glass-inner,
+  html[data-glass-theme] .service-report-v1 .applied-product-card,
+  html[data-glass-theme] .service-report-v1 .solution-detail {
     background: #fff !important;
-    border-color: #d4d4d4 !important;
+    border-top-color: #d4d4d4 !important;
+    border-right-color: #d4d4d4 !important;
+    border-bottom-color: #d4d4d4 !important;
     box-shadow: none !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
+  }
+  html[data-glass-theme] .service-report-v1 [data-glass],
+  html[data-glass-theme] .service-report-v1 [data-glass-accent],
+  html[data-glass-theme] .service-report-v1 .lawn-glass-inner:not(.lawn-glass-accent-left),
+  html[data-glass-theme] .service-report-v1 .applied-product-card,
+  html[data-glass-theme] .service-report-v1 .solution-detail {
+    border-left-color: #d4d4d4 !important;
   }
   html[data-glass-theme] .glass-scene-orbs,
   html[data-glass-theme] .glass-scene-grain { display: none !important; }

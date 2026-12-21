@@ -151,8 +151,8 @@ function useGateCodeActions(gate) {
     setBusy(true);
     setNote(null);
     try {
-      await gate.request(`/admin/neighborhood-access/visits/${gate.visitId}/entries${suffix}`, { method: 'POST', body: JSON.stringify(body) });
-      setNote({ ok });
+      const saved = await gate.request(`/admin/neighborhood-access/visits/${gate.visitId}/entries${suffix}`, { method: 'POST', body: JSON.stringify(body) });
+      setNote({ ok: typeof ok === 'function' ? ok(saved) : ok });
       gate.onChanged?.();
       return true;
     } catch (err) {
@@ -172,7 +172,8 @@ function useGateCodeActions(gate) {
       if (!window.confirm(`Report "${alert.text}" as not working? The office will check it.`)) return;
       post(`/${alert.neighborhoodEntryId}/wrong`, { code: alert.neighborhoodEntryCode }, 'Reported. The office will check that code.');
     },
-    add: (code) => post('', { code }, "Saved to this neighborhood's gate codes."),
+    // A home in no neighborhood keeps the code itself (the server says which).
+    add: (code) => post('', { code }, (saved) => (saved?.scope === 'home' ? 'Saved to this home.' : "Saved to this neighborhood's gate codes.")),
   };
 }
 

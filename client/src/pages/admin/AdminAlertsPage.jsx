@@ -266,7 +266,6 @@ export default function AdminAlertsPage() {
   return (
     <UiSurface density="comfortable" className="mx-auto min-h-full max-w-[1300px] pb-36 md:pb-6 text-ui-body text-zinc-900">
       <AdminCommandHeader
-        hideSectionPicker
         title="Alerts"
         icon={Bell}
         sections={SECTIONS}

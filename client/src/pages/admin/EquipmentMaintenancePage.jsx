@@ -1,10 +1,10 @@
-import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox } from "../../components/ui";
+import { Button, Field, Select, Badge, Card, ActionFeedback, Table, THead, TBody, TR, TH, TD, Input, Checkbox, useConfirmDialog } from "../../components/ui";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import useIsMobile from "../../hooks/useIsMobile";
-import { BarChart3, Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
-import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { Truck, Wrench, Droplets, Cog, RotateCw, Syringe, Leaf, ShieldCheck } from "lucide-react";
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { etDateString, formatETDate, formatETDateOnly } from "../../lib/timezone";
+import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
 const API = import.meta.env.VITE_API_URL || "/api";
 // Alert severity → shared Badge tone. Critical and high are genuine alerts
 // (alert tone); medium stays prominent (strong); low is informational (neutral).
@@ -57,19 +57,15 @@ function EquipmentCategoryIcon({
   const Icon = CAT_ICONS[category] || Wrench;
   return <Icon size={size} role="img" aria-label={category || "equipment"} className="inline-block shrink-0 align-middle" />;
 }
-const FLEET_SECTIONS = [{
-  key: "fleet",
-  label: "Fleet",
-  Icon: Truck
-}, {
-  key: "analytics",
-  label: "Analytics",
-  Icon: BarChart3
-}];
+const FLEET_SEARCH_FIELDS = ["name", "make", "model", "asset_tag", "serial_number", "category", "status"];
+// A stored value as words: "in_service" reads "In service".
+const plainWords = value => String(value).replace(/_/g, " ").replace(/^./, c => c.toUpperCase());
 function ConditionBar({
   rating
 }) {
-  const r = rating || 5;
+  // Nobody has rated this asset: a made-up 5/10 would read as a rating.
+  if (rating == null) return <span className="text-14 text-ink-tertiary">Not rated</span>;
+  const r = rating;
   const color = r >= 8 ? "var(--text-primary)" : r >= 5 ? "var(--text-secondary)" : "#C8312F";
   return <div style={{
     display: "flex",
@@ -122,7 +118,8 @@ const TOOL_ALERT_OUTCOMES = {
     outcome: "replaced"
   }, {
     label: "Lost",
-    outcome: "lost"
+    outcome: "lost",
+    sets: "lost"
   }],
   tool_damaged: [{
     label: "Repaired",
@@ -132,7 +129,8 @@ const TOOL_ALERT_OUTCOMES = {
     outcome: "replaced"
   }, {
     label: "Retired",
-    outcome: "retired"
+    outcome: "retired",
+    sets: "retired"
   }]
 };
 const DISMISS_ONLY = [{
@@ -154,8 +152,7 @@ function FleetLoadError({
     </ActionFeedback>;
 }
 export default function EquipmentMaintenancePage({
-  embedded = false,
-  initialTab = "fleet",
+  initialTab: tab = "fleet",
   // A technician reads the fleet; resolving alerts, recording maintenance and
   // logging mileage are owner-only writes (staff allow-list, 2026-10-02).
   // Read-only is the technician view, which also carries no money: no cost,
@@ -166,11 +163,13 @@ export default function EquipmentMaintenancePage({
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState("");
   const [pendingAction, setPendingAction] = useState("");
-  const [tab, setTab] = useState(initialTab);
   const [toast, setToast] = useState("");
+  const toastTimer = useRef(null);
+  // A newer toast restarts the countdown: the older timer must not close it early.
   const showToast = m => {
     setToast(m);
-    setTimeout(() => setToast(""), 3500);
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(""), 3500);
   };
 
   // Fleet state
@@ -181,6 +180,7 @@ export default function EquipmentMaintenancePage({
   const [filterCat, setFilterCat] = useState("");
   const [filterStatus, setFilterStatus] = useState("");
   const [sortBy, setSortBy] = useState("name");
+  const [search, setSearch] = useState("");
   const [expandedId, setExpandedId] = useState(null);
 
   // Analytics state
@@ -197,7 +197,11 @@ export default function EquipmentMaintenancePage({
     setLoading(true);
     try {
       const [eqRes, ovRes, alRes] = await Promise.all([af("/admin/equipment-maintenance"), af("/admin/equipment-maintenance/analytics/overview"), af("/admin/equipment-maintenance/alerts?status=new")]);
-      setEquipment(eqRes.equipment || []);
+      const rows = eqRes.equipment || [];
+      setEquipment(rows);
+      // A filter whose value left the list would hide every card behind "All ...": drop it.
+      setFilterCat(f => rows.some(e => e.category === f) ? f : "");
+      setFilterStatus(f => rows.some(e => e.status === f) ? f : "");
       setOverview(ovRes);
       setAlerts(alRes.alerts || []);
     } catch (e) {
@@ -239,29 +243,29 @@ export default function EquipmentMaintenancePage({
     loadFleet();
   }, [loadFleet]);
   useEffect(() => {
-    setTab(initialTab);
-  }, [initialTab]);
-  useEffect(() => {
     if (tab === "analytics") loadAnalytics();
   }, [tab, loadAnalytics]);
   const filtered = useMemo(() => {
-    let list = [...equipment];
+    let list = equipment.filter(e => matchesEquipmentSearch(e, search, FLEET_SEARCH_FIELDS));
     if (filterCat) list = list.filter(e => e.category === filterCat);
     if (filterStatus) list = list.filter(e => e.status === filterStatus);
     list.sort((a, b) => {
       if (sortBy === "name") return (a.name || "").localeCompare(b.name || "");
-      if (sortBy === "condition") return (a.condition_rating || 0) - (b.condition_rating || 0);
+      // Worst first; an asset nobody has rated goes last.
+      if (sortBy === "condition") return (a.condition_rating ?? 11) - (b.condition_rating ?? 11);
       if (sortBy === "cost") return (b.avg_maintenance_cost || 0) - (a.avg_maintenance_cost || 0);
       return 0;
     });
     return list;
-  }, [equipment, filterCat, filterStatus, sortBy]);
+  }, [equipment, search, filterCat, filterStatus, sortBy]);
   const categories = useMemo(() => [...new Set(equipment.map(e => e.category).filter(Boolean))].sort(), [equipment]);
+  // Only the statuses on the loaded rows: the list never holds a retired, sold or lost item.
+  const statuses = useMemo(() => [...new Set(equipment.map(e => e.status).filter(Boolean))].sort(), [equipment]);
   const dismissAlert = async (id, outcome = null) => {
     if (actionRef.current) return;
     actionRef.current = true;
     setActionError("");
-    setPendingAction(id);
+    setPendingAction(`${id}:${outcome}`);
     try {
       try {
         await af(`/admin/equipment-maintenance/alerts/${id}`, {
@@ -290,15 +294,9 @@ export default function EquipmentMaintenancePage({
 
   // ─── RENDER ─────────────────────────────────────────────────────
   const fleetLoaded = hasFleetData(overview, equipment, alerts);
-  return <div style={embedded ? undefined : {
-    maxWidth: 1300,
-    margin: "0 auto"
-  }}>
-      {actionError && <ActionFeedback error className="mb-4">
-          {actionError}
-        </ActionFeedback>}{" "}
-      {!embedded && <AdminCommandHeader hideSectionPicker title="Fleet" icon={Truck} sections={FLEET_SECTIONS} activeKey={tab} onSectionChange={setTab} ariaLabel="Fleet section" navGridClassName="grid-cols-2" variant="workspace" />}
-      {toast && <Card role="status" className="fixed z-[300] right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] sm:bottom-5 max-w-[calc(100vw-32px)] px-4 py-3">
+  return <div>
+      {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}
+      {toast && <Card role="status" className="pointer-events-none fixed z-[300] right-4 bottom-[calc(80px+env(safe-area-inset-bottom))] sm:bottom-5 max-w-[calc(100vw-32px)] px-4 py-3">
           {toast}
         </Card>}
       {tab === "fleet" && fleetError && <FleetLoadError loaded={fleetLoaded} error={fleetError} onRetry={loadFleet} />}
@@ -314,6 +312,9 @@ export default function EquipmentMaintenancePage({
       readOnly,
       filtered,
       categories,
+      statuses,
+      search,
+      setSearch,
       filterCat,
       setFilterCat,
       filterStatus,
@@ -345,6 +346,41 @@ export default function EquipmentMaintenancePage({
 // ═══════════════════════════════════════════════════════════════════
 // FLEET OVERVIEW TAB
 // ═══════════════════════════════════════════════════════════════════
+// Open alerts. The text sits above its actions, so three buttons never
+// squeeze it on a phone. Lost and Retired change the item's status on the
+// server: both ask first. Only the pressed button shows busy.
+function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {
+  // Every open alert must be reachable: a truck check can report more than
+  // five tools, and each tool alert closes only from its own buttons.
+  const [showAll, setShowAll] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  if (alerts.length === 0) return null;
+  const resolve = async (alert, { label, outcome, sets }) => {
+    if (sets && !(await confirm(`Mark this item as ${sets}?\n${alert.title}`, { confirmLabel: label }))) return;
+    onResolve(alert.id, outcome);
+  };
+  return <Card className="mb-3 p-4">
+      {confirmDialog}
+      <div className="mb-2 text-14 font-medium text-alert-fg">
+        {alerts.length} Active Alert{alerts.length > 1 ? "s" : ""}
+      </div>
+      {(showAll ? alerts : alerts.slice(0, 5)).map(a => <div key={a.id} className="border-b border-zinc-200 py-2">
+          <div className="flex items-start gap-2">
+            <Badge tone={SEVERITY_TONES[a.severity] || "neutral"}>{a.severity}</Badge>
+            <span className="min-w-0 flex-1 text-14 text-ink-primary">
+              {a.title}
+              {a.description && <span className="block text-ink-tertiary">{a.description}</span>}
+            </span>
+          </div>
+          {!readOnly && <div className="u-mobile-slider mt-2 flex gap-2">
+              {(TOOL_ALERT_OUTCOMES[a.alert_type] || DISMISS_ONLY).map(option => <Button key={option.label} onClick={() => resolve(a, option)} disabled={!!resolving} loading={resolving === `${a.id}:${option.outcome}`} type="button" variant={option.outcome == null || option.sets ? "ghost" : "primary"} className="min-w-11">
+                  {option.label}
+                </Button>)}
+            </div>}
+        </div>)}
+      {alerts.length > 5 && !showAll && <Button type="button" variant="ghost" className="mt-2" onClick={() => setShowAll(true)}>Show all {alerts.length} alerts</Button>}
+    </Card>;
+}
 function FleetTab({
   loading,
   overview,
@@ -354,6 +390,9 @@ function FleetTab({
   readOnly,
   filtered,
   categories,
+  statuses,
+  search,
+  setSearch,
   filterCat,
   setFilterCat,
   filterStatus,
@@ -365,10 +404,6 @@ function FleetTab({
   showToast,
   loadFleet
 }) {
-  // Every open alert must be reachable: a truck check can report more than
-  // five tools, and each tool alert closes only from its own buttons.
-  const [showAllAlerts, setShowAllAlerts] = useState(false);
-  const isMobile = useIsMobile(768);
   if (loading) return <div style={{
     color: "#71717A",
     textAlign: "center",
@@ -377,58 +412,7 @@ function FleetTab({
         Loading fleet data...
       </div>;
   return <>
-      {/* Alert Banner */}
-      {alerts.length > 0 && <Card style={{
-      borderColor: "#E4E4E7",
-      padding: 16,
-      marginBottom: 16
-    }} className="p-4 mb-3">
-          {" "}
-          <div style={{
-        fontSize: 14,
-        fontWeight: 500,
-        color: "#C8312F",
-        marginBottom: 8
-      }}>
-            {alerts.length} Active Alert{alerts.length > 1 ? "s" : ""}
-          </div>
-          {(showAllAlerts ? alerts : alerts.slice(0, 5)).map(a => <div key={a.id} style={{
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        padding: "6px 0",
-        borderBottom: `1px solid ${"#E4E4E7"}`
-      }}>
-              {" "}
-              <Badge tone={SEVERITY_TONES[a.severity] || "neutral"}>{a.severity}</Badge>{" "}
-              <span style={{
-          flex: 1,
-          minWidth: 0,
-          fontSize: 14,
-          color: "#27272A"
-        }}>
-                {a.title}
-                {a.description && <span style={{
-            display: "block",
-            fontSize: 14,
-            color: "#71717A"
-          }}>{a.description}</span>}
-              </span>{" "}
-              {!readOnly && (TOOL_ALERT_OUTCOMES[a.alert_type] || DISMISS_ONLY).map(({
-          label,
-          outcome
-        }) => <Button key={label} onClick={() => dismissAlert(a.id, outcome)} disabled={!!resolvingAlert} loading={resolvingAlert === a.id} type="button" variant={outcome == null ? "ghost" : "primary"} className="min-w-11">
-                  {label}
-                </Button>)}{" "}
-            </div>)}
-          {alerts.length > 5 && !showAllAlerts && <div style={{
-        fontSize: 14,
-        color: "#71717A",
-        marginTop: 6
-      }}>
-              <Button type="button" variant="ghost" onClick={() => setShowAllAlerts(true)}>Show all {alerts.length} alerts</Button>
-            </div>}
-        </Card>}
+      <FleetAlerts alerts={alerts} onResolve={dismissAlert} resolving={resolvingAlert} readOnly={readOnly} />
 
       {/* Stats */}
       {overview && <div className="mb-4">
@@ -444,52 +428,23 @@ function FleetTab({
         ]} />
       </div>}
 
-      {/* Filters */}
-      <div style={{
-      display: "flex",
-      flexWrap: "wrap",
-      gap: 8,
-      marginBottom: 16
-    }}>
-        {" "}
-        <Select aria-label="Category" value={filterCat} onChange={e => setFilterCat(e.target.value)} style={{
-          width: "auto",
-          minWidth: 140
-        }}>
-            {" "}
-            <option value="">All Categories</option>
-            {categories.map(c => <option key={c} value={c}>
-                {c}
-              </option>)}
-          </Select>{" "}
-        <Select aria-label="Status" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} style={{
-          width: "auto",
-          minWidth: 130
-        }}>
-            {" "}
-            <option value="">All Statuses</option>{" "}
-            <option value="active">Active</option>{" "}
-            <option value="maintenance">Maintenance</option>{" "}
-            <option value="retired">Retired</option>{" "}
-            <option value="sold">Sold</option>{" "}
-            <option value="lost">Lost</option>{" "}
-          </Select>{" "}
-        <Select aria-label="Sort by" value={sortBy} onChange={e => setSortBy(e.target.value)} style={{
-          width: "auto",
-          minWidth: 130
-        }}>
-            {" "}
-            <option value="name">Sort: Name</option>{" "}
-            <option value="condition">Sort: Condition</option>{" "}
-            {!readOnly && <option value="cost">Sort: Cost</option>}{" "}
-          </Select>{" "}
-      </div>
-      {/* Equipment Grid */}
-      <div style={{
-      display: "grid",
-      gridTemplateColumns: isMobile ? "1fr" : "repeat(auto-fill, minmax(340, 1fr))",
-      gap: 12
-    }}>
+      <EquipmentListFilters search={search} onSearch={setSearch} activeCount={[filterCat, filterStatus].filter(Boolean).length} onClear={() => { setFilterCat(""); setFilterStatus(""); }}>
+        <Select aria-label="Category" value={filterCat} onChange={e => setFilterCat(e.target.value)} className="sm:!w-auto sm:min-w-[140px]">
+          <option value="">All Categories</option>
+          {categories.map(c => <option key={c} value={c}>{c}</option>)}
+        </Select>
+        <Select aria-label="Status" value={filterStatus} onChange={e => setFilterStatus(e.target.value)} className="sm:!w-auto sm:min-w-[130px]">
+          <option value="">All Statuses</option>
+          {statuses.map(st => <option key={st} value={st}>{plainWords(st)}</option>)}
+        </Select>
+        <Select aria-label="Sort by" value={sortBy} onChange={e => setSortBy(e.target.value)} className="sm:!w-auto sm:min-w-[130px]">
+          <option value="name">Sort: Name</option>
+          <option value="condition">Sort: Condition</option>
+          {!readOnly && <option value="cost">Sort: Cost</option>}
+        </Select>
+      </EquipmentListFilters>
+      {/* One column on a phone; cards of at least 340 px on a wide screen. */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-[repeat(auto-fill,minmax(340px,1fr))]">
         {filtered.map(eq => <EquipmentCard key={eq.id} eq={eq} isExpanded={expandedId === eq.id} onToggle={() => setExpandedId(expandedId === eq.id ? null : eq.id)} showToast={showToast} loadFleet={loadFleet} readOnly={readOnly} />)}
       </div>
       {filtered.length === 0 && <div style={{
@@ -646,7 +601,7 @@ function EquipmentCard({
           }}>
                 {overdue ? "OVERDUE: " : "Next: "}
                 {nm.task_name}
-                {nm.next_due_at && <span>({formatETDateOnly(nm.next_due_at)})</span>}
+                {nm.next_due_at && <span> ({formatETDateOnly(nm.next_due_at)})</span>}
               </div>}
           </div>{" "}
           <div style={{
@@ -1041,7 +996,7 @@ function EquipmentCard({
           color: "#09090B",
           marginBottom: 8
         }}>
-                Mileage Log (Last 30 Days)
+                Mileage Log
               </div>{" "}
               <div style={{
           display: "grid",
@@ -1335,7 +1290,7 @@ export function MaintenanceForm({
     actionRef.current = true;
     setActionError("");
     try {
-      if (!form.taskName) return;
+      if (!form.taskName.trim()) return;
       setSaving(true);
       try {
         await af(`/admin/equipment-maintenance/${equipmentId}/records`, {
@@ -1515,7 +1470,7 @@ export function MaintenanceForm({
             {" "}
             <div>
               {" "}
-              <Field label="Follow-up Date" className="min-w-0">
+              <Field label="Follow-up Date" className="min-w-0" error={form.followUpDate ? undefined : "Needed for the reminder"}>
                 <Input type="date" value={form.followUpDate} onChange={e => set("followUpDate", e.target.value)} disabled={saving} />
               </Field>{" "}
             </div>{" "}
@@ -1533,7 +1488,7 @@ export function MaintenanceForm({
       gap: 8
     }}>
         {" "}
-        <Button onClick={submit} disabled={saving || !form.taskName} type="button" variant="primary" loading={saving} className="min-w-11">
+        <Button onClick={submit} disabled={saving || !form.taskName.trim() || (form.followUpNeeded && !form.followUpDate)} type="button" variant="primary" loading={saving} className="min-w-11">
           {"Save Record"}
         </Button>{" "}
       </div>{" "}
@@ -1546,6 +1501,18 @@ export function MaintenanceForm({
 // ═══════════════════════════════════════════════════════════════════
 // LOG MILEAGE FORM
 // ═══════════════════════════════════════════════════════════════════
+// The trip a mileage form describes, and what is wrong with it per field.
+function mileageTrip(form) {
+  const hasStart = String(form.odometerStart) !== "";
+  const totalMiles = (parseInt(form.odometerEnd) || 0) - (parseInt(form.odometerStart) || 0);
+  const personalMiles = parseFloat(form.personalMiles || 0);
+  // A blank start would save with no start reading and the whole end reading as the trip.
+  const startError = !hasStart && form.odometerEnd !== "" ? "Enter the start reading" : undefined;
+  const endError = hasStart && form.odometerEnd !== "" && totalMiles <= 0 ? "Must be above the start reading" : undefined;
+  // Personal miles outside the trip would log negative business miles.
+  const personalError = totalMiles > 0 && !(personalMiles >= 0 && personalMiles <= totalMiles) ? "Must be between 0 and the trip's miles" : undefined;
+  return { totalMiles, personalMiles, startError, endError, personalError, valid: hasStart && totalMiles > 0 && !personalError };
+}
 export function MileageForm({
   vehicleId,
   currentMiles,
@@ -1558,9 +1525,8 @@ export function MileageForm({
   const today = etDateString();
   const [form, setForm] = useState({
     logDate: today,
-    odometerStart: currentMiles || "",
+    odometerStart: currentMiles ?? "",
     odometerEnd: "",
-    businessMiles: "",
     personalMiles: "0",
     fuelGallons: "",
     fuelCost: "",
@@ -1577,14 +1543,14 @@ export function MileageForm({
     ...p,
     [k]: v
   }));
-  const totalMiles = (parseInt(form.odometerEnd) || 0) - (parseInt(form.odometerStart) || 0);
-  const irsDeduction = totalMiles > 0 ? ((totalMiles - parseFloat(form.personalMiles || 0)) * 0.7).toFixed(2) : "0.00";
+  const { totalMiles, personalMiles, startError, endError, personalError, valid } = mileageTrip(form);
+  const irsDeduction = ((totalMiles - personalMiles) * 0.7).toFixed(2);
   const submit = async () => {
     if (actionRef.current) return;
     actionRef.current = true;
     setActionError("");
     try {
-      if (!form.odometerStart || !form.odometerEnd) return;
+      if (!valid) return;
       setSaving(true);
       try {
         await af(`/admin/equipment-maintenance/${vehicleId}/mileage`, {
@@ -1639,19 +1605,19 @@ export function MileageForm({
         </div>{" "}
         <div>
           {" "}
-          <Field label="Odometer Start" className="min-w-0">
+          <Field label="Odometer Start" className="min-w-0" error={startError}>
             <Input type="number" value={form.odometerStart} onChange={e => set("odometerStart", e.target.value)} disabled={saving} />
           </Field>{" "}
         </div>{" "}
         <div>
           {" "}
-          <Field label="Odometer End" className="min-w-0">
+          <Field label="Odometer End" className="min-w-0" error={endError}>
             <Input type="number" value={form.odometerEnd} onChange={e => set("odometerEnd", e.target.value)} disabled={saving} />
           </Field>{" "}
         </div>{" "}
         <div>
           {" "}
-          <Field label="Personal Miles" className="min-w-0">
+          <Field label="Personal Miles" className="min-w-0" error={personalError}>
             <Input type="number" step="0.1" value={form.personalMiles} onChange={e => set("personalMiles", e.target.value)} disabled={saving} />
           </Field>{" "}
         </div>{" "}
@@ -1686,13 +1652,13 @@ export function MileageForm({
           </Field>{" "}
         </div>{" "}
       </div>
-      {totalMiles > 0 && <div style={{
+      {valid && <div style={{
       marginTop: 10,
       fontSize: 14,
       color: "#71717A"
     }}>
           Total: {totalMiles} miles | Business:{" "}
-          {totalMiles - parseFloat(form.personalMiles || 0)} miles | IRS
+          {totalMiles - personalMiles} miles | IRS
           Deduction:{" "}
           <span style={{
         color: "#18181B",
@@ -1701,14 +1667,11 @@ export function MileageForm({
             ${irsDeduction}
           </span>{" "}
         </div>}
-      <div style={{
-      marginTop: 12
-    }}>
-        {" "}
-        <Button onClick={submit} disabled={saving || totalMiles <= 0} type="button" variant="primary" loading={saving} className="min-w-11">
+      <div className="mt-3">
+        <Button onClick={submit} disabled={saving || !valid} type="button" variant="primary" loading={saving} className="min-w-11">
           {"Save Mileage"}
-        </Button>{" "}
-      </div>{" "}
+        </Button>
+      </div>
     </Card>;
 }
 

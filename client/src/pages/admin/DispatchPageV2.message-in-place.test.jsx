@@ -192,7 +192,9 @@ describe('DispatchPageV2 message in place (Phase 1)', () => {
     });
 
     renderDispatch({ role: 'admin' });
-    fireEvent.click(await screen.findByRole('button', { name: /123 Palm Ave/ }));
+    // A done stop is folded to one line: open it, then tap the stop.
+    fireEvent.click(await screen.findByRole('button', { name: /Avery Sample/, expanded: false }));
+    fireEvent.click(screen.getByRole('button', { name: /123 Palm Ave/ }));
     const detailDialog = await screen.findByRole('dialog', { name: 'Appointment details' }, { timeout: 3000 });
 
     const noteInput = within(detailDialog).getByLabelText('Appointment note');

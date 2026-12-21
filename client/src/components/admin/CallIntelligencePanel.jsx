@@ -20,7 +20,7 @@
 //   - the call sound check's notes (caller mood, talk-over, rushed, risky claim).
 import { renderWithDidYouMean } from "./DidYouMean";
 import { useEffect, useRef, useState } from "react";
-import { Badge, Button, Input, Select, cn } from "../ui";
+import { Badge, Button, Input, SearchInput, Select, cn } from "../ui";
 import { adminFetch } from "../../utils/admin-fetch";
 import { etDatetimeLocalToISO, etDatetimeLocalValue, formatETDateTime } from "../../lib/timezone";
 
@@ -330,9 +330,8 @@ export default function CallIntelligencePanel({ callId, onJumpToQuote, onPlayAt,
           </div>
           {relink && (
             <div className="space-y-1.5">
-              <Input
+              <SearchInput
                 aria-label="Search customers by name or phone"
-                placeholder="Search customers by name or phone"
                 value={relink.query}
                 onChange={async (e) => {
                   const query = e.target.value;

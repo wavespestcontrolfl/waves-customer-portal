@@ -2464,10 +2464,10 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
 
   return (
     <section className="service-report-hero" id="service-status">
-      {/* GATE_LAWN_REPORT_STAGE1_FIXES (the server sets lawnStage1Fixes on a lawn report only): the report link can be
-          shared, so the web hero keeps the name and the service address and leaves out the email and phone. The PDF
-          prints its own contact block. Outside the shared template the header keeps the classes and text it had
-          before: no style reads the report-header-* names outside .customer-report-template. */}
+      {/* Owner ruling 2026-12-20: lawn web reports show customer name, email, phone, and service
+          address just like pest, WDO, and other reports. Outside the shared template the header
+          keeps the classes and text it had before: no style reads report-header-* outside
+          .customer-report-template. */}
       <CustomerReportHeader
         className="service-report-hero-copy"
         eyebrow={`Service report${serviceLabel ? ` \u00B7 ${serviceLabel}` : ''}`}
@@ -2476,7 +2476,6 @@ function ServiceStatusCard({ data, mode, resultOverride = null, compact = false 
         customerEmail={data.customerEmail}
         customerPhone={data.customerPhone}
         address={data.serviceAddress}
-        hideContact={data.lawnStage1Fixes === true}
       />
       <div data-glass="card" className="service-status-card">
         <div className="service-status-main">

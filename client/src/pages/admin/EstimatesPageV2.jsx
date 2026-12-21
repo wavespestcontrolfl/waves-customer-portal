@@ -29,6 +29,7 @@ import React, {
 import { lazyPanel } from "../../components/LazyPanel";
 import { Link, useSearchParams, useNavigate, useLocation } from "react-router-dom";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
+import SectionChips from "../../components/admin/SectionChips";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useIntelligenceBarActions } from "../../hooks/useIntelligenceBarPageData";
 import {
@@ -40,7 +41,7 @@ import {
   detectCompetitor,
   isBookedOtherWayEstimate,
 } from "./EstimatePage";
-import { LeadsSection } from "./LeadsTabs";
+import { LEADS_PARTS, LeadsSection, leadsPartFromParams } from "./LeadsTabs";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { MobileActionScope } from "../../components/admin/AdminMobileActionSlot";
 const EstimateToolViewV2 = lazyPanel(() => import("./EstimateToolViewV2"));
@@ -84,7 +85,7 @@ import {
   DialogHeader,
   DialogTitle,
   Field,
-  Input,
+  SearchInput,
   Select,
   TablePagination,
   TableToolbar,
@@ -1335,40 +1336,35 @@ function WorkQueueRail({ value, onChange, counts }) {
     </Card>
   );
 }
+// The page's one tab row. Follow-Up, Sources and Analytics are parts of Leads (`leadsTab` in the address).
+const PIPELINE_SECTIONS = [
+  { key: "leads", label: "Leads" },
+  { key: "followup", label: "Follow-Up" },
+  { key: "estimates", label: "Estimates" },
+  { key: "sources", label: "Sources" },
+  { key: "analytics", label: "Analytics" },
+];
 function PipelineCommandHeader({
   activeTab,
+  leadsPart,
   onTabChange,
   onNewLead,
 }) {
   if (activeTab === "new") return null;
-  const sections = TABS.filter((item) => item.key !== "new");
+  const onLeads = activeTab === "leads";
   const actions = [
-    {
-      key: "create-estimate",
-      label: "Create estimate",
-      icon: FilePlus2,
-      onClick: () => onTabChange("new"),
-      variant: activeTab === "leads" ? "secondary" : "primary",
-    },
-    activeTab === "leads"
-      ? {
-          key: "new-lead",
-          label: "New lead",
-          icon: Plus,
-          onClick: onNewLead,
-        }
-      : null,
+    onLeads && { key: "new-lead", label: "New lead", icon: Plus, onClick: onNewLead },
+    { key: "create-estimate", label: "Create estimate", icon: FilePlus2, onClick: () => onTabChange("new") },
   ].filter(Boolean);
   return (
-    <AdminCommandHeader hideSectionPicker
+    <AdminCommandHeader
       variant="workspace"
-      title="Pipeline"
+      title="Quotes"
       icon={Users}
-      sections={sections}
-      activeKey={activeTab}
+      sections={PIPELINE_SECTIONS}
+      activeKey={(onLeads && leadsPart) || activeTab}
       onSectionChange={onTabChange}
-      ariaLabel="Pipeline section"
-      navGridClassName="grid-cols-2"
+      ariaLabel="Quotes section"
       actions={actions}
     />
   );
@@ -2149,6 +2145,9 @@ function useArchivedDeepLinkReveal({ targetId, token, loading, rows, filter, set
 
 const ESTIMATE_TABLE_PAGE_SIZES = [25, 50, 100, 500];
 
+// The words the pipeline funnel uses for a closed estimate.
+const ESTIMATE_STATUS_SEARCH_WORDS = { accepted: "won", declined: "lost" };
+
 function estimateMatchesTableSearch(estimate, query) {
   const cleaned = cleanSearchInput(query);
   if (!cleaned) return true;
@@ -2157,6 +2156,9 @@ function estimateMatchesTableSearch(estimate, query) {
     estimate.address,
     estimate.customerEmail,
     shortEstimateRef(estimate.id),
+    // Status words, so a typed "sent" or "won" finds what a filter used to.
+    STATUS_CONFIG[estimate.status]?.label,
+    ESTIMATE_STATUS_SEARCH_WORDS[estimate.status],
   ];
   if (tokenizeSearch(cleaned).length) {
     return matchesRecordQuery(fields, cleaned, { phones: [estimate.customerPhone] });
@@ -2867,21 +2869,11 @@ function EstimatePipelineViewV2({
           />
           <div hidden={tableControlsEnabled} className="mb-3 relative">
             {" "}
-            <Input
-              type="search"
+            <SearchInput
               value={search}
               onChange={(ev) => setSearch(ev.target.value)}
-              placeholder="Search by customer name, address, phone, email, or #ref"
               aria-label="Search estimates"
-              className="w-full pl-10 pr-10"
             />{" "}
-            <span
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary pointer-events-none"
-              aria-hidden
-            >
-              {" "}
-              <SlidersHorizontal size={16} strokeWidth={1.75} />{" "}
-            </span>
             {search && (
               <Button
                 type="button"
@@ -3702,17 +3694,14 @@ const TABS = [
   {
     key: "leads",
     label: "Leads",
-    Icon: Users,
   },
   {
     key: "estimates",
     label: "Estimates",
-    Icon: ClipboardList,
   },
   {
     key: "new",
     label: "Create",
-    Icon: FilePlus2,
   },
 ];
 const PREFILL_PARAM_KEYS = [
@@ -5039,24 +5028,20 @@ function EstimatesMobileListView({
       </EstimateTableControls>
       <div hidden={tableControlsEnabled} className="mb-3">
         {" "}
-        <Input
-          type="search"
-          inputMode="search"
+        <SearchInput
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search by customer name or reference"
           aria-label="Search estimates"
-          className="block w-full text-14 h-12"
         />{" "}
+        <SectionChips
+          label="Estimate list"
+          className="mt-3"
+          value={filter}
+          options={filterOptions.map((option) => ({ value: option.key, label: option.label }))}
+          onChange={setFilter}
+        />
         <div className="mt-3 flex items-center gap-2 md:flex-wrap u-mobile-slider">
           {" "}
-          <MobileChipSheet
-            label="Filter"
-            value={filter}
-            onChange={setFilter}
-            options={filterOptions}
-            title="Filter estimates"
-          />{" "}
           <MobileChipSheet
             label="Date"
             value={dateFilter}
@@ -5446,20 +5431,20 @@ function EstimatesWorkspace() {
       moveId: "",
     });
   }, [activeTab, hasPrefill]);
-  const selectTab = useCallback(
-    (key) => {
-      setNewLeadRequest(0);
-      setActiveTab(key);
-      const next = new URLSearchParams(searchParams);
-      PREFILL_PARAM_KEYS.forEach((k) => next.delete(k));
-      if (key === "leads") next.delete("tab");
-      else next.set("tab", key);
-      setSearchParams(next, {
-        replace: false,
-      });
-    },
-    [searchParams, setSearchParams],
-  );
+  const selectTab = useCallback((key) => {
+    const leadsPart = LEADS_PARTS.includes(key) ? key : "";
+    const tab = leadsPart ? "leads" : key;
+    setNewLeadRequest(0);
+    setActiveTab(tab);
+    const next = new URLSearchParams(searchParams);
+    [...PREFILL_PARAM_KEYS, "leadsTab", "followup"].forEach((k) => next.delete(k));
+    // A bell link to Follow-Up also names its lead. The Leads tab then opens on the whole list, not on that one lead.
+    if (leadsPartFromParams(searchParams)) next.delete("lead");
+    if (key === "leads") next.delete("tab");
+    else next.set("tab", tab);
+    if (leadsPart) next.set("leadsTab", leadsPart);
+    setSearchParams(next, { replace: false });
+  }, [searchParams, setSearchParams]);
   return (
     <UiSurface
       density={activeTab === "new" ? "legacy" : "comfortable"}
@@ -5467,7 +5452,7 @@ function EstimatesWorkspace() {
     >
       <MobileActionScope>
       <PipelineCommandHeader
-        activeTab={activeTab}
+        activeTab={activeTab} leadsPart={leadsPartFromParams(searchParams)}
         onTabChange={selectTab}
         onNewLead={() => setNewLeadRequest((value) => value + 1)}
       />

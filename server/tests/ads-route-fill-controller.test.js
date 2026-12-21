@@ -18,32 +18,58 @@ const FOURTEEN_DAYS = [
 const LIMITS = { weekday_limit: 12, saturday_limit: 8, sunday_limit: 5 }; // reserved: 11 / 7 / 4
 
 describe('evaluateLineCapacity14d', () => {
-  test('excludes empty Sundays unless explicit work_days contains 0 (never treats null work_days as Sunday staffing)', () => {
+  test('treats blank work_days as unrestricted (including Sundays when sunday_limit > 0), subtracts booked Sunday stops, and excludes Sundays when off or closed', () => {
+    // Blank work_days (Adam: works any day) with sunday_limit = 5 (reserved 4) counts Sat + Sun and subtracts 3 booked Sunday stops.
     const outNull = routeAreas.evaluateLineCapacity14d({
-      dates: ['2026-12-26', '2026-12-27'], // Sat + Sun
+      dates: ['2026-12-26', '2026-12-27'], // Sat (reserved 7) + Sun (reserved 4) = 11 staffed
       techIds: [T_PEST],
-      workDaysByTech: { [T_PEST]: null }, // null = unrestricted Mon-Sat, NOT Sunday!
+      workDaysByTech: { [T_PEST]: null },
       limits: LIMITS,
-      stops: [],
+      stops: [
+        { technicianId: T_PEST, date: '2026-12-27', done: false },
+        { technicianId: T_PEST, date: '2026-12-27', done: false },
+        { technicianId: T_PEST, date: '2026-12-27', done: false },
+      ],
       tick: '2026-12-25T10',
     }, 'pest');
     expect(outNull).toMatchObject({
-      open_stops: 7, // Sat reserved (8 - 1 = 7) only!
-      staffed_capacity: 7,
-      staffed_tech_days: 1,
-      sunday_open: 4, // Sunday telemetry only (5 - 1 = 4)
+      open_stops: 8, // 7 Sat + (4 - 3) Sun = 8
+      staffed_capacity: 11,
+      booked_stops: 3,
+      staffed_tech_days: 2,
+      sunday_open: 0,
       status: 'ok',
     });
 
-    // Explicit work_days containing 0 DOES staff Sunday when sunday_limit > 0
-    const outExplicitSun = routeAreas.evaluateLineCapacity14d({
+    // Explicit work_days excluding 0 (e.g., Matt Mon-Thu or Adam on days off) excludes Sunday with 0 phantom sunday_open.
+    const outNoSun = routeAreas.evaluateLineCapacity14d({
       dates: ['2026-12-26', '2026-12-27'],
       techIds: [T_PEST],
-      workDaysByTech: { [T_PEST]: [0, 3, 4, 5, 6] },
+      workDaysByTech: { [T_PEST]: [1, 2, 3, 4, 6] },
       limits: LIMITS,
+      stops: [{ technicianId: T_PEST, date: '2026-12-27', done: false }],
+    }, 'pest');
+    expect(outNoSun).toMatchObject({ open_stops: 7, staffed_capacity: 7, booked_stops: 0, staffed_tech_days: 1, sunday_open: 0 });
+
+    // Shop Sunday limit = 0 excludes Sunday even when work_days is blank.
+    const outClosedSun = routeAreas.evaluateLineCapacity14d({
+      dates: ['2026-12-26', '2026-12-27'],
+      techIds: [T_PEST],
+      workDaysByTech: { [T_PEST]: null },
+      limits: { ...LIMITS, sunday_limit: 0 },
       stops: [],
     }, 'pest');
-    expect(outExplicitSun).toMatchObject({ open_stops: 11, staffed_capacity: 11, staffed_tech_days: 2, sunday_open: 0 });
+    expect(outClosedSun).toMatchObject({ open_stops: 7, staffed_capacity: 7, staffed_tech_days: 1, sunday_open: 0 });
+
+    // Overfill on a Sunday (6 stops > 4 reserved) clamps at 0 open without stealing another tech's Saturday/Sunday slots.
+    const outOverfill = routeAreas.evaluateLineCapacity14d({
+      dates: ['2026-12-27'],
+      techIds: [T_PEST, T_LAWN],
+      workDaysByTech: { [T_PEST]: null, [T_LAWN]: [0, 3, 4, 5, 6] },
+      limits: LIMITS,
+      stops: Array.from({ length: 6 }, () => ({ technicianId: T_PEST, date: '2026-12-27', done: false })),
+    }, 'pest');
+    expect(outOverfill).toMatchObject({ open_stops: 4, staffed_capacity: 8, booked_stops: 6, staffed_tech_days: 2, sunday_open: 0 });
   });
 
   test('computes per-tech open stops without letting one overloaded tech steal another tech slots, rolls orphaned stops into unassigned, and ignores other-line staffed tech stops', () => {
