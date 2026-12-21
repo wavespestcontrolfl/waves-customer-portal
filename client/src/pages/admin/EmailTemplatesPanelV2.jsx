@@ -1657,16 +1657,16 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
       setBusy(false);
     }
   };
+
   const deleteTemplate = async (template) => {
-    if (!template?.template_key) return;
-    const message = `Delete the email template “${template.name || template.template_key}”? This can't be undone.`;
-    if (!(await ask(message, { confirmLabel: "Delete template" }))) return;
+    const key = template?.template_key;
+    if (!key || !(await ask(`Delete “${template.name || key}”? This can't be undone.`, { confirmLabel: "Delete template" }))) return;
     setBusy(true);
     setToast("");
     try {
       await adminFetch(`/admin/email-templates/${template.template_key}`, { method: "DELETE" });
-      setTemplates((prev) => prev.filter((row) => row.template_key !== template.template_key));
-      if (selectedKeyRef.current === template.template_key) {
+      setTemplates((prev) => prev.filter((row) => row.template_key !== key));
+      if (selectedKeyRef.current === key) {
         setSelectedKey(null);
         setDetail(null);
       }
