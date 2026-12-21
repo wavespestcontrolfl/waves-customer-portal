@@ -2781,6 +2781,7 @@ const UNIQUE_COLLISION_HANDLERS = {
   // Deliberately NOT customer_turf_profiles — that is operator-authored data
   // and a collision there should abort for a human to reconcile.
   customer_mrr_snapshots: repointRowwiseDropCollisions,
+  customer_plan_snapshots: repointRowwiseDropCollisions,
   customer_ltv: repointRowwiseDropCollisions,
   customer_health_scores: repointRowwiseDropCollisions,
   customer_badges: repointRowwiseDropCollisions,

@@ -4,17 +4,21 @@ jest.mock('../services/mrr-breakdown', () => ({
   // contract is that its tier / per-customer rows come from the same
   // population as the breakdown, so the tests assert against the real chain.
   mrrPopulationQuery: jest.requireActual('../services/mrr-breakdown').mrrPopulationQuery,
+  // Real as well: plan price rows must come from computeRecurringPlans' population.
+  whereRecurringPlanCustomer: jest.requireActual('../services/mrr-breakdown').whereRecurringPlanCustomer,
 }));
 jest.mock('../services/annual-prepay-renewals', () => ({
   getPaymentPendingCustomerIds: jest.fn(async () => new Set()),
 }));
 
-const { MONTHLY_LANE_SQL } = require('../services/billing-lane');
+const { MONTHLY_LANE_SQL, MEMBERSHIP_TIER_SQL } = require('../services/billing-lane');
+const { etMonthStart } = require('../utils/datetime-et');
 const { computeMrrBreakdown } = require('../services/mrr-breakdown');
 const { getPaymentPendingCustomerIds } = require('../services/annual-prepay-renewals');
 const {
   recordMrrSnapshot,
   recordCustomerMrrSnapshots,
+  recordCustomerPlanSnapshots,
   customerRateRows,
   tierBreakdown,
 } = require('../services/mrr-snapshot');
@@ -26,11 +30,15 @@ const {
 //  - mrr_snapshots / customer_mrr_snapshots capture the upsert (insert →
 //    onConflict → merge). `custFail` makes the per-customer merge reject so we
 //    can prove it can't break the aggregate.
-function makeFakeDb({ tierRows = [], customerRows = [], capture = {}, custFail = false, removedCount = 0 } = {}) {
+function makeFakeDb({ tierRows = [], customerRows = [], capture = {}, custFail = false, planFail = false, removedCount = 0 } = {}) {
   function makeCustomers() {
     let grouped = false;
     const b = {
-      where: (a) => { if (typeof a === 'function') a.call(b, b); return b; },
+      where: (a, ...rest) => {
+        if (typeof a === 'function') a.call(b, b);
+        else (capture.wheres = capture.wheres || []).push([a, ...rest]);
+        return b;
+      },
       whereNull: () => b,
       whereRaw: (sql) => { capture.whereRaw = sql; return b; },
       whereNotIn: (col, list) => { capture.tierExcluded = list; return b; },
@@ -66,13 +74,30 @@ function makeFakeDb({ tierRows = [], customerRows = [], capture = {}, custFail =
       };
     },
   };
+  // customer_plan_snapshots: same upsert + prune chain; `planFail` rejects its merge.
+  const planSnapshots = {
+    insert: (rows) => { capture.planRows = rows; return planSnapshots; },
+    onConflict: (cols) => { capture.planConflict = cols; return planSnapshots; },
+    merge: () => (planFail ? Promise.reject(new Error('plan boom')) : Promise.resolve()),
+    where: (cond) => {
+      capture.planPruneWhere = cond;
+      return {
+        whereNotIn: (col, list) => {
+          capture.planPruneKeep = list;
+          return { del: () => { capture.planPruneDel = true; return Promise.resolve(removedCount); } };
+        },
+      };
+    },
+  };
   const db = (table) => {
     const t = String(table);
     if (t.startsWith('customer_mrr_snapshots')) return custSnapshots;
+    if (t.startsWith('customer_plan_snapshots')) return planSnapshots;
     if (t.startsWith('mrr_snapshots')) return snapshots;
     return makeCustomers();
   };
   db.raw = (sql) => ({ sql });
+  db.transaction = (fn) => fn(db); // the month's upsert + prune run in one transaction
   return db;
 }
 
@@ -208,6 +233,68 @@ describe('recordCustomerMrrSnapshots', () => {
   });
 });
 
+describe('recordCustomerPlanSnapshots', () => {
+  const month = etMonthStart();
+
+  test('saves every plan member whatever its billing lane, with the two columns the monthly-dues rule reads', async () => {
+    const { INTERNAL_TEST_CUSTOMERS } = require('../services/internal-test-customers');
+    const capture = {};
+    const out = await recordCustomerPlanSnapshots(month, makeFakeDb({
+      customerRows: [
+        { customer_id: 'c1', monthly_rate: '55.50', waveguard_tier: 'Gold', billing_mode: 'per_application' },
+        { customer_id: 'c2', monthly_rate: '40', waveguard_tier: 'Silver', billing_mode: null },
+        { customer_id: 'c3', monthly_rate: null, waveguard_tier: 'Gold', billing_mode: 'per_visit' },
+      ],
+      capture,
+    }));
+
+    expect(out).toEqual({ period_month: month, count: 3, removed: 0 });
+    // The recurring-plan audience (computeRecurringPlans' filter), not the monthly-dues lane,
+    // and members with no monthly price on file stay in at 0.
+    expect(capture.whereRaw).toBe(MEMBERSHIP_TIER_SQL);
+    expect(capture.wheres).toContainEqual(['c.active', true]);
+    expect(capture.wheres).not.toContainEqual(['c.monthly_rate', '>', 0]);
+    expect(capture.tierExcluded).toEqual(INTERNAL_TEST_CUSTOMERS);
+    expect(capture.planConflict).toEqual(['period_month', 'customer_id']);
+    expect(capture.planRows).toEqual([
+      expect.objectContaining({ period_month: month, customer_id: 'c1', monthly_rate: 55.5, waveguard_tier: 'Gold', billing_mode: 'per_application' }),
+      expect.objectContaining({ period_month: month, customer_id: 'c2', monthly_rate: 40, waveguard_tier: 'Silver', billing_mode: null }),
+      expect.objectContaining({ period_month: month, customer_id: 'c3', monthly_rate: 0, waveguard_tier: 'Gold', billing_mode: 'per_visit' }),
+    ]);
+  });
+
+  test('drops this month\'s rows for plans that ended since the last refresh', async () => {
+    const capture = {};
+    const out = await recordCustomerPlanSnapshots(month, makeFakeDb({
+      customerRows: [{ customer_id: 'c1', monthly_rate: '55', waveguard_tier: 'Gold', billing_mode: null }],
+      capture,
+      removedCount: 2,
+    }));
+    expect(out).toEqual({ period_month: month, count: 1, removed: 2 });
+    expect(capture.planPruneWhere).toEqual({ period_month: month });
+    expect(capture.planPruneKeep).toEqual(['c1']);
+  });
+
+  test('writes and drops nothing when the population read comes back empty', async () => {
+    const capture = {};
+    const out = await recordCustomerPlanSnapshots(month, makeFakeDb({ customerRows: [], capture }));
+    expect(out).toEqual({ period_month: month, count: 0, removed: 0 });
+    expect(capture.planRows).toBeUndefined();
+    expect(capture.planPruneDel).toBeUndefined();
+  });
+
+  test('never writes today\'s prices into another month', async () => {
+    const capture = {};
+    const out = await recordCustomerPlanSnapshots('2026-10-01', makeFakeDb({
+      customerRows: [{ customer_id: 'c1', monthly_rate: '55', waveguard_tier: 'Gold', billing_mode: null }],
+      capture,
+    }));
+    expect(out).toEqual({ period_month: '2026-10-01', count: 0, removed: 0, skipped: 'not_current_month' });
+    expect(capture.planRows).toBeUndefined();
+    expect(capture.planPruneDel).toBeUndefined();
+  });
+});
+
 describe('recordMrrSnapshot', () => {
   beforeEach(() => {
     computeMrrBreakdown.mockResolvedValue({ total: 1000, committed: 800, atRisk: 200, totalCount: 25, atRiskCount: 4 });
@@ -286,5 +373,49 @@ describe('recordMrrSnapshot', () => {
     expect(capture.merged).toBe(true);
     expect(capture.custMerged).toBe(true); // it tried, then rejected internally
     expect(out).toMatchObject({ period_month: '2026-10-01', total: 1000, customerSnapshot: null });
+  });
+
+  test('saves plan prices for the current month beside the MRR rows', async () => {
+    const month = etMonthStart();
+    const capture = {};
+    const out = await recordMrrSnapshot(month, makeFakeDb({
+      tierRows: [{ waveguard_tier: 'Gold', mrr: '600', count: '15' }],
+      customerRows: [{ customer_id: 'c1', monthly_rate: '600', waveguard_tier: 'Gold', billing_mode: 'monthly_membership' }],
+      capture,
+    }));
+    expect(capture.merged).toBe(true);
+    expect(capture.custRows).toHaveLength(1);
+    expect(capture.planRows).toEqual([
+      expect.objectContaining({ period_month: month, customer_id: 'c1', monthly_rate: 600, billing_mode: 'monthly_membership' }),
+    ]);
+    expect(out).toMatchObject({ total: 1000, planSnapshot: { period_month: month, count: 1 } });
+  });
+
+  test('a plan price failure does not stop the MRR snapshot', async () => {
+    const capture = {};
+    const out = await recordMrrSnapshot(etMonthStart(), makeFakeDb({
+      tierRows: [],
+      customerRows: [{ customer_id: 'c1', monthly_rate: '600', waveguard_tier: 'Gold' }],
+      capture,
+      planFail: true,
+    }));
+    expect(capture.merged).toBe(true);
+    expect(capture.custMerged).toBe(true);
+    expect(out).toMatchObject({ total: 1000, customerSnapshot: { count: 1 }, planSnapshot: null });
+  });
+
+  test('a failed pending-prepay lookup still saves plan prices, which never read it', async () => {
+    const month = etMonthStart();
+    getPaymentPendingCustomerIds.mockReset();
+    getPaymentPendingCustomerIds.mockRejectedValueOnce(new Error('prepay table down'));
+    const capture = {};
+    const out = await recordMrrSnapshot(month, makeFakeDb({
+      customerRows: [{ customer_id: 'c1', monthly_rate: '55', waveguard_tier: 'Gold' }],
+      capture,
+    }));
+    expect(out).toEqual({ period_month: month, skipped: 'pending_prepay_unavailable' });
+    expect(capture.row).toBeUndefined(); // the MRR month keeps its previous row
+    expect(capture.planRows).toHaveLength(1);
+    getPaymentPendingCustomerIds.mockImplementation(async () => new Set()); // restore default for later tests
   });
 });
