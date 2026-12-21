@@ -19,17 +19,24 @@ export function captureDialogSession() {
 
 function watchSession(current, resolve) {
   const dismiss = () => resolve(false);
-  const check = () => { if (!current()) dismiss(); };
+  const href = window.location.href;
+  const check = () => { if (!current() || window.location.href !== href) dismiss(); };
   const observer = new MutationObserver(check);
   observer.observe(document.body, { childList: true, subtree: true });
   const unsubscribe = subscribeAdminTokenRefresh(check);
   window.addEventListener("storage", check);
   window.addEventListener("pagehide", dismiss);
+  window.addEventListener("popstate", check);
+  window.addEventListener("hashchange", check);
+  window.navigation?.addEventListener("currententrychange", check);
   return () => {
     observer.disconnect();
     unsubscribe();
     window.removeEventListener("storage", check);
     window.removeEventListener("pagehide", dismiss);
+    window.removeEventListener("popstate", check);
+    window.removeEventListener("hashchange", check);
+    window.navigation?.removeEventListener("currententrychange", check);
   };
 }
 

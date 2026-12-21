@@ -61,7 +61,7 @@ it("cancels a callback and distinguishes canceled routing feedback from an empty
   expect(JSON.parse(writes()[0][1].body)).toMatchObject({ verdict: "deny", wrongFields: ["routing"] });
 });
 
-it("dismisses voicemail approval when polling changes its number while sorted history still has the old number", async () => {
+it.each([["voicemail", 0], ["history", 1]])("dismisses a %s approval when the two feeds disagree on the number", async (_, index) => {
   const now = new Date().toISOString();
   const call = {
     id: "fixture", direction: "inbound", from_phone: "+15555550101", answered_by: "voicemail",
@@ -80,7 +80,7 @@ it("dismisses voicemail approval when polling changes its number while sorted hi
     });
     const buttons = screen.getAllByRole("button", { name: "Call back" });
     expect(buttons).toHaveLength(2);
-    fireEvent.click(buttons[0]);
+    fireEvent.click(buttons[index]);
     expect(screen.getByRole("dialog")).toHaveTextContent("5555550101");
     recent = { ...call, from_phone: "+15555550102" };
     await act(async () => { await vi.advanceTimersByTimeAsync(SUMMARY_POLL_MS); });

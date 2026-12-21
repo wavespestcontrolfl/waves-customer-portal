@@ -73,6 +73,27 @@ it.each([null, "other-account"])("removes the independent call dialog on a staff
   expect(fetch).not.toHaveBeenCalled();
 });
 
+it("dismisses a quick call when navigating within the same staff shell", async () => {
+  render(<div className="admin-shell-v2" />);
+  const original = window.location.href;
+  let result;
+  act(() => { result = callViaBridge(phone, "Fixture"); });
+  await screen.findByRole("button", { name: "Call" });
+  try {
+    await act(async () => {
+      window.history.replaceState(null, "", "/admin/customers?customerId=other");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await result;
+    expect(fetch).not.toHaveBeenCalled();
+  } finally {
+    window.history.replaceState(null, "", original);
+    const cancel = screen.queryByRole("button", { name: "Cancel" });
+    if (cancel) await act(async () => fireEvent.click(cancel));
+  }
+});
+
 it("removes the independent dialog when the staff shell unmounts", async () => {
   const view = render(<div className="admin-shell-v2" />);
   localStorage.setItem("waves_admin_token", "original");
