@@ -156,7 +156,7 @@ function CustomerLine({ customer, isWinner, showPhone = false, matched = null, p
       <div className="flex flex-wrap items-center gap-2">
         <Link
           to={`/admin/customers?customerId=${encodeURIComponent(customer.id)}`}
-          className="break-words text-ui-body font-medium text-ink-primary underline-offset-2 hover:underline u-focus-ring"
+          className="inline-flex min-h-11 items-center break-words text-ui-body font-medium text-ink-primary underline-offset-2 hover:underline u-focus-ring"
         >
           {displayName(customer)}
         </Link>
@@ -494,7 +494,7 @@ export default function DuplicateCustomersPage() {
                         <span className="text-ui-body text-ink-secondary">merged into</span>
                         <Link
                           to={`/admin/customers?customerId=${encodeURIComponent(merge.winnerId)}`}
-                          className="text-ui-body font-medium text-ink-primary underline-offset-2 hover:underline u-focus-ring"
+                          className="inline-flex min-h-11 items-center text-ui-body font-medium text-ink-primary underline-offset-2 hover:underline u-focus-ring"
                         >
                           {merge.winnerName}
                         </Link>
