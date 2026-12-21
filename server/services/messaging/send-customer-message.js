@@ -46,6 +46,7 @@ const { validateRequiredIds, validateIdentityTrust, resolveTrustLevel } = requir
 const { validateNoCustomerEmoji } = require('./validators/voice');
 const { checkSendWindow } = require('./validators/send-window');
 const { checkPayerRecipient } = require('./validators/payer-recipient');
+const { checkWalkupEmailOnlySms } = require('./validators/walkup-email-only');
 const { checkContactCompliance } = require('./compliance-contact-checks');
 const { countSegments } = require('./segment-counter');
 const { normalizeGsmPunctuation } = require('./gsm-normalize');
@@ -320,6 +321,13 @@ async function annualOfferGuardVerdict(input, trx) {
     // silently allow it through as though the offer were unaffected.
     return { ok: false, code: err?.code || 'ANNUAL_OFFER_GUARD_FAILED', reason: err?.message || 'annual offer guard failed', retryable: true };
   }
+}
+
+async function estimateSmsBoundaryVerdict(sendInput, policy, contactState, handoffDb) {
+  const walkupVerdict = await checkWalkupEmailOnlySms(sendInput, policy, contactState, handoffDb);
+  if (!walkupVerdict.ok) return { verdict: walkupVerdict, validator: 'check_walkup_email_only_boundary' };
+  const annualVerdict = await annualOfferGuardVerdict(sendInput, handoffDb);
+  return { verdict: annualVerdict, validator: 'annual_offer_guard_boundary' };
 }
 
 function nextProviderRetryAt(providerOutcome, now = new Date()) {
@@ -606,6 +614,7 @@ function buildValidatorPipeline(sendInput, policy, contactState) {
     { name: 'check_autopay_sms_gate',     fn: () => checkAutopayCustomerSmsGate(sendInput) },
     { name: 'validate_identity_trust',    fn: () => validateIdentityTrust(sendInput, policy, contactState) },
     { name: 'check_payer_recipient',      fn: () => checkPayerRecipient(sendInput, policy) },
+    { name: 'check_walkup_email_only',    fn: () => checkWalkupEmailOnlySms(sendInput, policy, contactState) },
     { name: 'validate_no_customer_emoji', fn: () => validateNoCustomerEmoji(sendInput, policy) },
     { name: 'check_line_type',            fn: () => checkLineType(sendInput, policy, contactState) },
   ];
@@ -1451,8 +1460,8 @@ async function sendCustomerMessageCore(input) {
     if (!callerVerdict.ok) return rememberBoundaryBlock(callerVerdict, 'pre_send_check_boundary');
     const providerVerdict = await runCallerPreProviderCheck();
     if (!providerVerdict.ok) return rememberBoundaryBlock(providerVerdict, 'pre_provider_check_boundary');
-    const annualVerdict = await annualOfferGuardVerdict(sendInput, handoffDb);
-    if (!annualVerdict.ok) return rememberBoundaryBlock(annualVerdict, 'annual_offer_guard_boundary');
+    const { verdict: estSmsVerdict, validator: estSmsValidator } = await estimateSmsBoundaryVerdict(sendInput, policy, contactState, handoffDb);
+    if (!estSmsVerdict.ok) return rememberBoundaryBlock(estSmsVerdict, estSmsValidator);
     // Dispute-hold boundary re-check (round-11 P1): the step-1.5 read ran before policy, contact,
     // suppression, consent and caller checks; a hold committed since must still stop a gated
     // billing notice here. Same coded WAIT outcome; exemptions live in billingHoldBlock.

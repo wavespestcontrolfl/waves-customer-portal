@@ -171,6 +171,7 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       effectiveCustomerId: resolvedIdentity.effectiveCustomerId,
     });
     if (req.techRole !== 'admin') {
+      req._operatorAdjustmentsAllowed = false;
       const origJson = res.json.bind(res);
       res.json = (payload) => {
         const { stripInternalMarginFieldsDeep } = require('./estimate-public');

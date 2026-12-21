@@ -1035,26 +1035,6 @@ function throwWalkupClaimAbort(reason) {
   }
 }
 
-async function isEmailOnlyWalkupPreAccept(conn, est) {
-  if (!est?.id || est.status === 'accepted' || typeof conn !== 'function') return false;
-  const query = conn('tech_walkup_intakes');
-  if (!query || typeof query.where !== 'function') return false;
-  const filtered = query.where({ estimate_id: est.id, typed_by_tech: true });
-  if (!filtered || typeof filtered.first !== 'function') return false;
-  const row = await filtered.first('id', 'estimate_id', 'typed_by_tech');
-  return Boolean(row && row.typed_by_tech === true && String(row.estimate_id) === String(est.id));
-}
-
-async function walkupEmailOnlySmsPreBlock(conn, est) {
-  if (!(await isEmailOnlyWalkupPreAccept(conn, est))) return null;
-  return {
-    ok: false,
-    blocked: true,
-    code: 'EMAIL_ONLY_TYPED_BY_TECH',
-    error: 'Technician-entered walk-up estimates may be sent by email only before acceptance.',
-  };
-}
-
 function walkupEstimateSmsOverrides(options) {
   if (!options?.walkupTechEstimateSend) return {};
   return {
@@ -1084,8 +1064,16 @@ async function mutateManualAttemptOnDb(dbConn, estimateId, attempt, mutator, onL
 
 async function dispatchCustomSenderWithEmailOnlyGuard(dbConn, customSendFn, estimate, sendMethod, options) {
   if (sendMethod === 'email') return customSendFn(estimate, sendMethod, options);
-  const smsBlock = await walkupEmailOnlySmsPreBlock(dbConn, estimate);
-  if (!smsBlock) return customSendFn(estimate, sendMethod, options);
+  const { checkWalkupEmailOnlySms } = require('./messaging/validators/walkup-email-only');
+  const verdict = await checkWalkupEmailOnlySms({
+    channel: 'sms',
+    audience: estimate?.customer_id ? 'customer' : 'lead',
+    estimateId: estimate?.id,
+    customerId: estimate?.customer_id || undefined,
+    to: estimate?.customer_phone,
+  }, null, null, dbConn);
+  if (verdict.ok) return customSendFn(estimate, sendMethod, options);
+  const smsBlock = { ok: false, blocked: true, code: verdict.code, error: verdict.reason };
   if (sendMethod === 'sms') return { sent: false, channels: { sms: smsBlock } };
   const emailOut = await customSendFn(estimate, 'email', options);
   return { ...emailOut, channels: { ...(emailOut?.channels || {}), sms: smsBlock } };
@@ -1383,8 +1371,6 @@ module.exports = {
   hasDurablePriorDeliveryEvidence,
   verifyWalkupDeliveryUnderClaim,
   throwWalkupClaimAbort,
-  isEmailOnlyWalkupPreAccept,
-  walkupEmailOnlySmsPreBlock,
   walkupEstimateSmsOverrides,
   wrapCustomSenderForAttempt,
   validateIntakeInput,

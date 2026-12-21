@@ -263,6 +263,285 @@ function assertLeadDraftReuseAllowed(policyArg, lead, clientDraftId) {
   );
 }
 
+const PRICER_OVERRIDE_KEYS_BY_KIND = Object.freeze({
+  pest: Object.freeze(['pestProgramFloorArmed', 'pestProgramFloorPerVisit']),
+  initialRoach: Object.freeze([
+    'priceOverride', 'initialRoachPriceOverride', 'standaloneRoachPriceOverride',
+    'roachFeeOverride', 'standaloneRoachFeeOverride',
+  ]),
+  lawn: Object.freeze([
+    'useLawnCostFloor', 'costPlusList', 'costPlusBasis', 'costPlusListBasis',
+    'programMinimumMonthly', 'targetLawnGrossMargin', 'routeDriveMinutes',
+    'lawnMaterialCostPerK', 'lawnLaborMinutesBase', 'lawnLaborMinutesPerK',
+  ]),
+  treeShrub: Object.freeze(['knobs', 'floorsArmed']),
+  palm: Object.freeze([
+    'customPricePerPalm', 'palmCustomPricePerPalm', 'legacyComboReplay',
+    'legacyComboPricePerPalmReplay', 'labTestFeeReplay', 'labTestModeReplay',
+    'labTestPalmCountReplay', 'legacyNutritionReplay', 'appsPerYearReplay',
+  ]),
+  mosquito: Object.freeze([]),
+  termiteBait: Object.freeze(['knobs']),
+  trenching: Object.freeze([
+    'customProductCost', 'customProductOzPerFinishedGallon', 'customContainerOz',
+    'customContainerCost', 'customPriceOverride', 'allowWarrantyOverride',
+    'managerOverride', 'customManagerOverride',
+  ]),
+  preSlab: Object.freeze([
+    'customProductOzPer10SqFt', 'customContainerCost', 'customContainerOz',
+    'customFloorBeforeVolumeDiscount', 'customFloorAfterVolumeDiscount',
+    'customPriceOverride', 'knobs', 'preSlabLargeRules',
+  ]),
+  exclusion: Object.freeze([
+    'waiveInspection', 'exclWaiveInspection', 'hasServiceOptIn',
+    'approvedTotalForWaiver', 'approvedTotal', 'specialtyCustomTotal',
+    'frozenMinimum', 'frozenRenewal', 'frozenTileMultiplier',
+    'frozenBarrelPerFt', 'frozenBarrelMinimum',
+  ]),
+  foam: Object.freeze(['cansEstimated', 'knobs']),
+});
+
+const ENGINE_TOP_LEVEL_STRIP_KEYS = Object.freeze([
+  ...ENGINE_PRICE_ADJUSTMENT_KEYS.objectCarriers,
+  ...ENGINE_PRICE_ADJUSTMENT_KEYS.arrayCarriers,
+  ...ENGINE_PRICE_ADJUSTMENT_KEYS.booleanFlags,
+  ...ENGINE_PRICE_ADJUSTMENT_KEYS.valueCarriers,
+  'pestProgramFloorArmed',
+  'modifierOverrides',
+  'nearWaterManualOverride',
+  'commercialPestCadence',
+  'commercialLawnCadence',
+  'lawnMinimumPerVisitAfterDiscount',
+  'treeShrubPricingKnobs',
+  'termitePricingKnobs',
+  'mistingPricingKnobs',
+  'preSlabTermiticidePricingKnobs',
+  'preSlabLargeRulesReplay',
+  'trenchingTermiticidePricingKnobs',
+  'trenchingRenewalReplay',
+  'boraCarePricingKnobs',
+  'foamPricingKnobs',
+  'foamRecurringPricingKnobs',
+  'areaAddOnPricingKnobs',
+  'pluggingV2Replay',
+  'pluggingPricingKnobs',
+  'fleaSizeBasisReplay',
+  'commercialFloorsArmedServices',
+  'commercialFloorsArmed',
+  'legacyCommercialAutoPrice',
+  'legacyCommercialAutoPriceServices',
+  'rodentBaitLegacyReplay',
+  'rodentWaveguardPostureReplay',
+  'wholeHomeSealReplay',
+  'roofStyleReplay',
+  'oneTimePestNoHomeAgeReplay',
+  'pestLargeHomeBracketsReplay',
+  'pestPlanLargeHomeBracketsReplay',
+  'oneTimePestLargeHomeBracketsReplay',
+  'oneTimePestMemberPerkUnclampedReplay',
+  'savedEstimateReplay',
+  'addedServiceKeys',
+  'savedNewServicesV1Keys',
+  'savedStandaloneFireAntPrice',
+  'palmMinPerVisitReplay',
+  'palmAppsPerYearReplay',
+  'palmLegacyComboReplay',
+  'palmLegacyComboPricePerPalmReplay',
+  'palmPricingV2Replay',
+  'palmLegacyNutritionReplay',
+  'palmLabTestFeeReplay',
+  'palmLabTestModeReplay',
+  'palmLabTestPalmCountReplay',
+  'legacyTermiteBaitPercentDiscount',
+  'legacyLawnMinRaiseList',
+  'legacyMosquitoWaterFlat',
+  'legacyBedBugSubcontractFloor',
+]);
+
+const SERVICE_ENTRY_STRIP_KEYS = Object.freeze([
+  ...new Set([
+    ...ENGINE_PRICE_ADJUSTMENT_KEYS.objectCarriers,
+    ...ENGINE_PRICE_ADJUSTMENT_KEYS.arrayCarriers,
+    ...ENGINE_PRICE_ADJUSTMENT_KEYS.booleanFlags,
+    ...ENGINE_PRICE_ADJUSTMENT_KEYS.valueCarriers,
+    ...Object.values(PRICER_OVERRIDE_KEYS_BY_KIND).flat(),
+    'pestProgramFloorArmed',
+    'modifiers',
+    'modifierOverrides',
+    'knobs',
+    'pricingKnobs',
+    'pluggingPricingKnobs',
+    'floorsArmed',
+    'legacyPriceReplay',
+    'legacyBedBugSubcontractFloor',
+    'storyMultiplier',
+    'storyMult',
+    'roofMultiplier',
+    'roofMult',
+    'constructionMultiplier',
+    'constructionMult',
+  ]),
+]);
+
+function isOperatorAdjustmentsAllowed(rawInput, opts) {
+  if (isObj(opts) && opts.operatorAdjustmentsAllowed === false) return false;
+  if (isObj(rawInput) && rawInput.operatorAdjustmentsAllowed === false) return false;
+  return true;
+}
+
+function operatorInput(operatorAdjustmentsAllowed, value) {
+  return operatorAdjustmentsAllowed === false ? undefined : value;
+}
+
+function allowedServiceSpecificCredits(operatorAdjustmentsAllowed, input) {
+  if (operatorAdjustmentsAllowed === false || !isObj(input)) return [];
+  return input.serviceSpecificDiscounts || input.serviceSpecificCredits || [];
+}
+
+function applyAllowedModifierOverrides(modifiers, rawOverrides, operatorAdjustmentsAllowed = true) {
+  if (operatorAdjustmentsAllowed === false || !isObj(rawOverrides)) return;
+  for (const [key, value] of Object.entries(rawOverrides)) {
+    if (key in modifiers && value != null && Number.isFinite(Number(value))) {
+      modifiers[key] = Number(value);
+    }
+  }
+}
+
+function sanitizeServiceEntryForDisallowedAdjustments(svcVal) {
+  if (Array.isArray(svcVal)) {
+    return svcVal.map((item) => (isObj(item) ? sanitizeServiceEntryForDisallowedAdjustments(item) : item));
+  }
+  if (!isObj(svcVal)) return svcVal;
+  const clean = { ...svcVal, operatorAdjustmentsAllowed: false };
+  for (const key of SERVICE_ENTRY_STRIP_KEYS) delete clean[key];
+  return clean;
+}
+
+function sanitizeServicesMapForDisallowedAdjustments(rawServices) {
+  if (!isObj(rawServices)) return {};
+  const out = {};
+  for (const [svcKey, svcVal] of Object.entries(rawServices)) {
+    if (svcKey === 'customLines' || svcKey === 'customItems') continue;
+    out[svcKey] = sanitizeServiceEntryForDisallowedAdjustments(svcVal);
+  }
+  return out;
+}
+
+function prepareEngineInputForAdjustments(rawInput, opts) {
+  const base = isObj(rawInput) ? rawInput : {};
+  if (isOperatorAdjustmentsAllowed(base, opts)) {
+    return { input: base, services: isObj(base.services) ? base.services : {}, operatorAdjustmentsAllowed: true };
+  }
+  const clean = { ...base, operatorAdjustmentsAllowed: false };
+  for (const key of ENGINE_TOP_LEVEL_STRIP_KEYS) delete clean[key];
+  if (isObj(clean.property)) {
+    const cleanProp = { ...clean.property };
+    for (const key of ENGINE_TOP_LEVEL_STRIP_KEYS) delete cleanProp[key];
+    clean.property = cleanProp;
+  }
+  const services = sanitizeServicesMapForDisallowedAdjustments(base.services);
+  clean.services = services;
+  return { input: clean, services, operatorAdjustmentsAllowed: false };
+}
+
+function sanitizePricerOptions(kind, options, property = null, deriveModifiers = null) {
+  if (!isObj(options)) return {};
+  if (options.operatorAdjustmentsAllowed !== false) return options;
+  const clean = { ...options };
+  for (const key of PRICER_OVERRIDE_KEYS_BY_KIND[kind] || []) delete clean[key];
+  if (typeof deriveModifiers === 'function') clean.modifiers = deriveModifiers(property || {});
+  return clean;
+}
+
+function sanitizePreSlabOptions(options) {
+  if (options && typeof options !== 'object') return { volumeDiscount: options };
+  return sanitizePricerOptions('preSlab', options);
+}
+
+function sanitizeTrenchingCall(options, replay, renewalReplay) {
+  if (!isObj(options) || options.operatorAdjustmentsAllowed !== false) {
+    return [isObj(options) ? options : {}, replay, renewalReplay];
+  }
+  return [sanitizePricerOptions('trenching', options), null, null];
+}
+
+function resolveWireMeshMultipliers(options) {
+  if (options?.operatorAdjustmentsAllowed === false) {
+    return { storyMult: 1, roofMult: 1, constructionMult: 1 };
+  }
+  return {
+    storyMult: options?.storyMultiplier || options?.storyMult || 1,
+    roofMult: options?.roofMultiplier || options?.roofMult || 1,
+    constructionMult: options?.constructionMultiplier || options?.constructionMult || 1,
+  };
+}
+
+function allowedPricerKnobs(options, key = 'knobs') {
+  if (!isObj(options) || options.operatorAdjustmentsAllowed === false) return null;
+  return isObj(options[key]) ? options[key] : null;
+}
+
+function allowedPricerFlag(options, key) {
+  return isObj(options) && options.operatorAdjustmentsAllowed !== false && Boolean(options[key]);
+}
+
+function allowedPricerValue(options, key) {
+  if (!isObj(options) || options.operatorAdjustmentsAllowed === false) return undefined;
+  return options[key];
+}
+
+function allowedBedBugSubcontractCost(options) {
+  if (!isObj(options) || options.operatorAdjustmentsAllowed === false) return undefined;
+  return options.subcontractCost ?? options.bedbugSubcontractCost;
+}
+
+function bindGenerateEstimateAdjustments(generateEstimateFn, operatorAdjustmentsAllowed = true) {
+  if (operatorAdjustmentsAllowed !== false) return generateEstimateFn;
+  return (inp, opts) => generateEstimateFn(inp, {
+    ...(isObj(opts) ? opts : {}),
+    operatorAdjustmentsAllowed: false,
+  });
+}
+
+function resolveSaveOperatorAdjustmentsAllowed(policyArg, explicitFlag) {
+  if (explicitFlag === false) return false;
+  const { disallowPriceAdjustments } = resolveSavePolicyFlags(policyArg);
+  if (disallowPriceAdjustments) return false;
+  return true;
+}
+
+function applyAllowedOperatorReplayDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed = true) {
+  if (operatorAdjustmentsAllowed === false || !isObj(v1Input) || !isObj(estimateData)) return;
+  const opAdj = estimateData.operatorPriceAdjustment;
+  if (isObj(opAdj) && !v1Input.manualDiscount && Number(opAdj.value) > 0) {
+    v1Input.manualDiscount = {
+      source: 'agent_operator',
+      type: opAdj.type === 'PERCENT' ? 'PERCENT' : 'FIXED',
+      value: Number(opAdj.value),
+      label: opAdj.label || 'Discount',
+      eligibility: null,
+      eligibilityConfirmed: true,
+      floorBreachAcknowledged: opAdj.floorBreachAcknowledged === true,
+    };
+  }
+  if (!v1Input.manualDiscount) {
+    const { storedManualDiscountForReplay } = require('../estimate-manual-discount-replay');
+    const storedManual = storedManualDiscountForReplay(estimateData);
+    if (storedManual) v1Input.manualDiscount = storedManual;
+  }
+}
+
+function isOperatorSetupFeeWaived(storedReturning, estimateData, operatorAdjustmentsAllowed = true) {
+  if (operatorAdjustmentsAllowed === false || storedReturning) return false;
+  const opAdj = estimateData?.operatorPriceAdjustment;
+  return Boolean(isObj(opAdj) && opAdj.waiveSetupFee === true);
+}
+
+function allowedFirstVisitDiscount(estimateData, operatorAdjustmentsAllowed = true) {
+  if (operatorAdjustmentsAllowed === false) return null;
+  return estimateData?.firstVisitDiscount;
+}
+
 module.exports = {
   ENGINE_PRICE_ADJUSTMENT_KEYS,
   findActiveOperatorPriceAdjustment,
@@ -270,4 +549,22 @@ module.exports = {
   enforceEstimateSavePolicy,
   assertResolvedSavePolicy,
   assertLeadDraftReuseAllowed,
+  isOperatorAdjustmentsAllowed,
+  operatorInput,
+  allowedServiceSpecificCredits,
+  applyAllowedModifierOverrides,
+  prepareEngineInputForAdjustments,
+  sanitizePricerOptions,
+  sanitizePreSlabOptions,
+  sanitizeTrenchingCall,
+  resolveWireMeshMultipliers,
+  allowedPricerKnobs,
+  allowedPricerFlag,
+  allowedPricerValue,
+  allowedBedBugSubcontractCost,
+  bindGenerateEstimateAdjustments,
+  resolveSaveOperatorAdjustmentsAllowed,
+  applyAllowedOperatorReplayDiscounts,
+  isOperatorSetupFeeWaived,
+  allowedFirstVisitDiscount,
 };

@@ -809,7 +809,7 @@ async function extendEstimate({
         });
         if (!body) {
           smsResult = { sent: false, reason: 'template_missing' };
-        } else if (await extensionSmsBlockedPreAccept(db, estimate)) {
+        } else if (require('./estimate-contact-gaps').typedPhoneBlocksPreAcceptSms(estimate)) {
           // A phone the customer typed on the accept card gets no automated text before acceptance.
           smsResult = { sent: false, reason: 'typed_phone_pre_accept' };
         } else {
@@ -922,11 +922,6 @@ async function extendEstimate({
   return { newExpiry, status: revivedStatus || estimate.status, smsResult, emailResult };
 }
 
-async function extensionSmsBlockedPreAccept(dbConn, estimate) {
-  if (require('./estimate-contact-gaps').typedPhoneBlocksPreAcceptSms(estimate)) return true;
-  return require('./tech-walkup-estimates').isEmailOnlyWalkupPreAccept(dbConn, estimate);
-}
-
 module.exports = {
   fixedBidBlocksExtension,
   extensionDeliverableUnderGate,
@@ -937,5 +932,4 @@ module.exports = {
   stripExtendedSiblingReturningWaiversInTx,
   didExtensionIncreasePrice,
   priceSnapshotOf,
-  extensionSmsBlockedPreAccept,
 };

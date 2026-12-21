@@ -1341,7 +1341,7 @@ describe('GUARD 5: additional scope, concurrency, caps & 2h unsent alert sweep',
 describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
   const realPersistence = jest.requireActual('../services/admin-estimate-persistence');
   const { assertNoOperatorPriceAdjustments, assertLeadDraftReuseAllowed } = jest.requireActual('../services/pricing-engine/operator-price-adjustments');
-  const { isEmailOnlyWalkupPreAccept } = jest.requireActual('../services/estimate-follow-up');
+  const { checkWalkupEmailOnlySms } = jest.requireActual('../services/messaging/validators/walkup-email-only');
 
   test('P0-1 & P0-2: rejects engineInputs.serviceSpecificCredits alias AND string "false" boolean coercion on exclWaiveInspection', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
@@ -1591,17 +1591,30 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     mockState.intakes.push(typedIntake);
     const scoped = walkup.buildScopedEstimateBody(typedIntake, { estimateData: {} }, { isAdmin: false });
     expect(scoped.estimateData.walkupTypedByTechEmailOnly).toBeUndefined();
-    expect(await isEmailOnlyWalkupPreAccept(mockDb, {
+    expect(await checkWalkupEmailOnlySms({
+      channel: 'sms',
+      audience: 'customer',
+      estimateId: EST_ID,
+      customerId: CUST_ID,
+      to: '+19415550122',
+    }, null, null, mockDb)).toMatchObject({
+      ok: false,
+      code: 'EMAIL_ONLY_TYPED_BY_TECH',
+    });
+    mockState.estimates.push(makeSendableEstimateRow({
       id: EST_ID,
-      status: 'sent',
+      customer_id: CUST_ID,
       customer_phone: '+19415550122',
-    })).toBe(true);
-    // Once accepted, service-day appointment reminders work normally.
-    expect(await isEmailOnlyWalkupPreAccept(mockDb, {
-      id: EST_ID,
       status: 'accepted',
-      customer_phone: '+19415550122',
-    })).toBe(false);
+    }));
+    // Once accepted, service-day appointment reminders work normally.
+    expect(await checkWalkupEmailOnlySms({
+      channel: 'sms',
+      audience: 'customer',
+      estimateId: EST_ID,
+      customerId: CUST_ID,
+      to: '+19415550122',
+    }, null, null, mockDb)).toEqual({ ok: true });
 
     // P1-2: Office sent the estimate first (intake.send_count is still 0, but estimate.sent_at / deliveryHistory is populated).
     const normalIntake = {
@@ -1915,9 +1928,9 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     const rebound = await walkup.resolveIntakeCustomerBinding(freshIntakeRow, mockDb);
     expect(rebound).toEqual({ effectiveCustomerId: null, identityConflict: true });
 
-    // 7. Office executeEstimateSend (SMS) AND estimate-extension block pre-accept SMS when typed_by_tech === true.
-    const { executeEstimateSend, resolveEstimateSmsPreBlock } = require('../routes/admin-estimates');
-    const { extensionSmsBlockedPreAccept } = require('../services/estimate-extension');
+    // 7. Central messaging validator blocks pre-accept SMS across primary send, follow-up, and extension when typed_by_tech === true.
+    const { executeEstimateSend } = require('../routes/admin-estimates');
+    const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
     const typedEstId = '33333333-3333-4333-8333-333333333399';
     pushSeededIntake({
       id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa99',
@@ -1942,12 +1955,39 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     });
     mockState.estimates.push(typedEst);
 
-    expect(await resolveEstimateSmsPreBlock(mockDb, typedEst, {})).toMatchObject({
+    expect(await checkWalkupEmailOnlySms({
+      channel: 'sms',
+      audience: 'customer',
+      estimateId: typedEstId,
+      customerId: CUST_ID,
+      to: '+19415550155',
+    }, null, null, mockDb)).toMatchObject({
       ok: false,
-      blocked: true,
       code: 'EMAIL_ONLY_TYPED_BY_TECH',
     });
-    expect(await extensionSmsBlockedPreAccept(mockDb, typedEst)).toBe(true);
+
+    const audit = require('../services/messaging/audit');
+    const audSpy = jest.spyOn(audit, 'persistAudit').mockResolvedValue({ id: 'aud-ext-1' });
+    try {
+      const extSmsOutcome = await sendCustomerMessage({
+        to: '+19415550155',
+        body: 'Your Waves quote has been extended.',
+        channel: 'sms',
+        audience: 'customer',
+        purpose: 'estimate_followup',
+        customerId: CUST_ID,
+        estimateId: typedEstId,
+        identityTrustLevel: 'phone_matches_customer',
+        entryPoint: 'admin_estimate_extend',
+      });
+      expect(extSmsOutcome).toMatchObject({
+        sent: false,
+        blocked: true,
+        code: 'EMAIL_ONLY_TYPED_BY_TECH',
+      });
+    } finally {
+      audSpy.mockRestore();
+    }
 
     const officeSmsSpy = jest.fn(async () => ({ sent: true, channels: { sms: { ok: true } } }));
     const officeSmsAttempt = await executeEstimateSend({
@@ -1960,5 +2000,184 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
     expect(officeSmsAttempt.status).toBeGreaterThanOrEqual(400);
     expect(officeSmsAttempt.json.sent).not.toBe(true);
     expect(officeSmsAttempt.json.channels.sms.code).toBe('EMAIL_ONLY_TYPED_BY_TECH');
+  });
+
+  test('R7-P1a: termite modifierOverrides on a tech save prices $696 not $1 (engine ignores operator inputs when operatorAdjustmentsAllowed=false); office save applies it', async () => {
+    const now = new Date('2026-12-20T19:30:00.000Z');
+    const { generateEstimate } = jest.requireActual('../services/pricing-engine/estimate-engine');
+    const termiteOverridePayload = {
+      estimateData: {
+        engineInputs: {
+          homeSqFt: 2304,
+          stories: 1,
+          perimeterLF: 240,
+          modifierOverrides: { termiteConstructionMult: 0.001 },
+          services: {
+            termite: { system: 'trelona', monitoringTier: 'basic' },
+          },
+        },
+      },
+    };
+
+    const intake = pushSeededIntake({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      customer_was_created: true,
+      submitted_first_name: 'Termite',
+      submitted_last_name: 'Guard',
+      submitted_email: 'termite@example.com',
+      submitted_address: '500 Termite Way, Bradenton, FL 34205',
+      consent_phone_normalized: '+19415550188',
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+
+    const recompute = (ed, deps) => realPersistence.serverRecomputeFromEstimateData(ed, {
+      ...deps,
+      needsSync: () => false,
+      withTrustedCatalogPricing: async (x) => x,
+    });
+
+    // Tech save (disallowPriceAdjustments: true -> operatorAdjustmentsAllowed: false): prices $696, NOT $1.
+    const techScopedBody = walkup.buildScopedEstimateBody(intake, termiteOverridePayload, { isAdmin: false });
+    const techWritten = await realPersistence.resolveEstimateWritePayload({
+      database: mockDb,
+      body: techScopedBody,
+      technicianId: TECH_ID,
+      technician: TECH,
+      now: () => now,
+      requireServerPricing: true,
+      disallowPriceAdjustments: true,
+      recompute,
+    });
+    expect(techWritten.pricing_authority).toBe('SERVER');
+    const techBlob = JSON.parse(techWritten.estimate_data);
+    expect(techBlob.engineResult.lineItems[0].installation.price).toBe(696);
+    expect(techWritten.onetime_total).toBe(696);
+
+    // Office save (default operatorAdjustmentsAllowed: true): same modifierOverrides still applies ($1).
+    const officeBody = walkup.buildScopedEstimateBody(intake, JSON.parse(JSON.stringify(termiteOverridePayload)), { isAdmin: true });
+    const officeWritten = await realPersistence.resolveEstimateWritePayload({
+      database: mockDb,
+      body: officeBody,
+      technicianId: TECH_ID,
+      technician: { ...TECH, role: 'admin' },
+      now: () => now,
+      requireServerPricing: false,
+      disallowPriceAdjustments: false,
+      recompute,
+    });
+    const officeBlob = JSON.parse(officeWritten.estimate_data);
+    expect(officeBlob.engineResult.lineItems[0].installation.price).toBe(1);
+    expect(officeWritten.onetime_total).toBe(1);
+
+    // Direct engine & sub-pricer read-site check when operatorAdjustmentsAllowed: false (pre-slab customContainerCost, wireMesh storyMult, manualDiscount).
+    const preSlabAttempt = generateEstimate({
+      homeSqFt: 2200,
+      slabSqFt: 2200,
+      manualDiscount: { type: 'PERCENT', value: 80 },
+      services: {
+        preSlabTermiticide: {
+          selected: true,
+          slabSqFt: 2200,
+          customContainerCost: 1,
+          customFloorBeforeVolumeDiscount: 0,
+          customFloorAfterVolumeDiscount: 0,
+        },
+        rodentWireMesh: {
+          selected: true,
+          meshLinearFeet: 50,
+          storyMult: 0.01,
+        },
+      },
+    }, { operatorAdjustmentsAllowed: false });
+    const preSlabBaseline = generateEstimate({
+      homeSqFt: 2200,
+      slabSqFt: 2200,
+      services: {
+        preSlabTermiticide: { selected: true, slabSqFt: 2200 },
+        rodentWireMesh: { selected: true, meshLinearFeet: 50 },
+      },
+    });
+    expect(preSlabAttempt.summary.year1Total).toBe(preSlabBaseline.summary.year1Total);
+  });
+
+  test('R7-P1b: office manual follow-up on a typed_by_tech walk-up estimate is refused by messaging validator and sends nothing', async () => {
+    const daytimeNow = new Date('2026-12-20T16:00:00.000Z'); // 11:00 AM ET (inside send window)
+    const typedEstId = '33333333-3333-4333-8333-333333333377';
+    pushSeededIntake({
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa77',
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      customer_was_created: true,
+      estimate_id: typedEstId,
+      submitted_first_name: 'EmailOnly',
+      submitted_last_name: 'Prospect',
+      submitted_email: 'email.only@example.com',
+      consent_phone_normalized: '+19415550177',
+      consent_at: daytimeNow,
+      typed_by_tech: true,
+      send_count: 1,
+      expires_at: new Date(daytimeNow.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+    mockState.estimates.push(makeSendableEstimateRow({
+      id: typedEstId,
+      token: 'tok_typed_walkup_followup_12345',
+      customer_id: CUST_ID,
+      customer_name: 'EmailOnly Prospect',
+      customer_phone: '+19415550177',
+      customer_email: 'email.only@example.com',
+      status: 'sent',
+      sent_at: daytimeNow,
+      expires_at: new Date(daytimeNow.getTime() + 7 * 24 * 60 * 60 * 1000),
+    }));
+
+    const twilioService = require('../services/twilio');
+    const lineType = require('../services/messaging/validators/line-type');
+    const shortUrl = require('../services/short-url');
+    const audit = require('../services/messaging/audit');
+    const sendWindow = require('../services/messaging/validators/send-window');
+    const twilioSpy = jest.spyOn(twilioService, 'sendSMS').mockResolvedValue({
+      sid: 'SM0123456789abcdef0123456789abcdef',
+      status: 'queued',
+    });
+    const lineSpy = jest.spyOn(lineType, 'checkLineType').mockResolvedValue({ ok: true });
+    const shortSpy = jest.spyOn(shortUrl, 'shortenOrPassthrough').mockImplementation(async (url) => url);
+    const auditSpy = jest.spyOn(audit, 'persistAudit').mockResolvedValue({ id: 'aud-1' });
+    const windowSpy = jest.spyOn(sendWindow, 'checkSendWindow').mockReturnValue({ ok: true });
+
+    try {
+      const adminEstimatesRouter = require('../routes/admin-estimates');
+      const layer = adminEstimatesRouter.stack.find((l) => l.route?.path === '/:id/follow-up' && l.route.methods.post);
+      expect(layer).toBeTruthy();
+      const handler = layer.route.stack[layer.route.stack.length - 1].handle;
+
+      let resStatus = 200;
+      let resBody = null;
+      const req = {
+        params: { id: typedEstId },
+        body: { message: 'Hi EmailOnly, checking in on your Waves quote!' },
+      };
+      const res = {
+        status(code) { resStatus = code; return this; },
+        json(payload) { resBody = payload; return this; },
+      };
+      let nextErr = null;
+      await handler(req, res, (err) => { nextErr = err; });
+
+      expect(nextErr).toBeNull();
+      expect(twilioSpy).not.toHaveBeenCalled();
+      expect(resStatus).toBeGreaterThanOrEqual(400);
+      expect(resBody?.success).not.toBe(true);
+      expect(String(resBody?.error || '')).toMatch(/email only/i);
+    } finally {
+      twilioSpy.mockRestore();
+      lineSpy.mockRestore();
+      shortSpy.mockRestore();
+      auditSpy.mockRestore();
+      windowSpy.mockRestore();
+    }
   });
 });

@@ -6643,7 +6643,7 @@ router.post('/calculate-estimate', async (req, res) => {
         }
       }
     }
-    const v1 = require('../services/pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('../services/estimate-flea-size-replay').generateWithFleaRecord, pricingEngine.generateEstimate, v1Input, fleaRecord, { enforce: true, isAdmin: req.techRole === 'admin', storedEstimateData: storedBlobForPriceRaise });
+    const v1 = require('../services/pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('../services/estimate-flea-size-replay').generateWithFleaRecord, require('../services/pricing-engine/operator-price-adjustments').bindGenerateEstimateAdjustments(pricingEngine.generateEstimate, req._operatorAdjustmentsAllowed), v1Input, fleaRecord, { enforce: true, isAdmin: req.techRole === 'admin', storedEstimateData: storedBlobForPriceRaise });
     // The same zeroing the save-time recompute applies to a waived setup fee
     // (pest initialFee + solo mosquito membershipSetupFeeWaived), before the mapper sums it.
     const setupFeeWaivedByOperatorOrMove = moveSetupFeeWaived || manualSetupFeeWaived;

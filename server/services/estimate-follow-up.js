@@ -449,28 +449,12 @@ function followupFinalVerdict(est, { stage = null, quotedExpiresAt = null, nowMs
 // `nowMs` (tests) pins the clock; otherwise it is read at each use, and once
 // more after the reads, so a deadline that passed while the pool or the reads
 // waited is seen.
-async function isEmailOnlyWalkupPreAccept(conn, est) {
-  if (!est?.id || est.status === "accepted" || typeof conn !== "function") return false;
-  const query = conn("tech_walkup_intakes");
-  if (!query || typeof query.where !== "function") return false;
-  const row = await query.where({ estimate_id: est.id, typed_by_tech: true }).first("id");
-  return Boolean(row);
-}
-
-async function followupSmsAllowedForEstimate(conn, est, sms) {
-  if (!est?.customer_phone || !sms || typedPhoneBlocksPreAcceptSms(est)) return false;
-  return !(await isEmailOnlyWalkupPreAccept(conn, est));
-}
-
-async function followupMayStillSend(estimateId, { stage = null, quotedExpiresAt = null, nowMs = null, channel = null } = {}) {
+async function followupMayStillSend(estimateId, { stage = null, quotedExpiresAt = null, nowMs = null } = {}) {
   const { FINAL_CHECK_SNAPSHOT } = require("./estimate-consultation-offer");
   const clock = () => nowMs ?? Date.now();
   return db.transaction(async (trx) => {
     const est = await trx("estimates").where({ id: estimateId }).first();
     if (!est) return { ok: false, final: true, reason: "estimate-missing" };
-    if (channel === "sms" && !(await followupSmsAllowedForEstimate(trx, est, "1"))) {
-      return { ok: false, final: true, reason: "typed-phone-pre-accept" };
-    }
     const reason = followupFinalVerdict(est, { stage, quotedExpiresAt, nowMs: clock() });
     if (reason) return { ok: false, final: true, reason };
     if (await estimateMidCheckout(est.id, { conn: trx, groupId: est.estimate_group_id, throwOnError: true })) {
@@ -493,7 +477,7 @@ async function followupMayStillSend(estimateId, { stage = null, quotedExpiresAt 
 async function followupTextProviderCheck(estimateId, { stage = null, quotedExpiresAt = null } = {}) {
   let verdict;
   try {
-    verdict = await followupMayStillSend(estimateId, { stage, quotedExpiresAt, channel: "sms" });
+    verdict = await followupMayStillSend(estimateId, { stage, quotedExpiresAt });
   } catch (err) {
     return { ok: false, code: "ESTIMATE_CHECK_FAILED", reason: `estimate ${estimateId} send check unavailable: ${err.message}`, retryable: true };
   }
@@ -541,7 +525,6 @@ async function deferredFollowupStillEligible(estimateId, { stage = null, quotedE
     // or moved since the text was queued, unopened reminder now opened.
     const final = followupFinalVerdict(est, { stage, quotedExpiresAt });
     if (final) return { eligible: false, reason: final };
-    if (!(await followupSmsAllowedForEstimate(db, est, "1"))) return { eligible: false, reason: "typed-phone-pre-accept" };
     // replay:true — the reply-pause lookup THROWS on a transient failure
     // here (codex r27) instead of the cron path's fail-open false, so an
     // unverifiable reply state lands in the catch below and holds the row.
@@ -822,7 +805,7 @@ async function sendDualChannel(est, { sms, email, stage = null }, outcome = null
   // A phone the customer typed on the accept card gets no follow-up text
   // before acceptance (estimate-contact-gaps typedPhoneBlocksPreAcceptSms);
   // the email half below still goes.
-  if (await followupSmsAllowedForEstimate(db, est, sms)) {
+  if (est.customer_phone && sms && !typedPhoneBlocksPreAcceptSms(est)) {
     try {
       const result = await sendCustomerMessage({
         to: est.customer_phone,
@@ -1889,7 +1872,6 @@ module.exports = EstimateFollowUp;
 module.exports.deferredFollowupStillEligible = deferredFollowupStillEligible;
 // The replay's provider-boundary check (deferred-replay-registry).
 module.exports.followupTextProviderCheck = followupTextProviderCheck;
-module.exports.isEmailOnlyWalkupPreAccept = isEmailOnlyWalkupPreAccept;
 // The reply check since an instant (the 2-hour estimate_sent stop, automation-runner.js).
 module.exports.hasRepliedSince = hasRepliedSince;
 module.exports._private = {
@@ -1917,6 +1899,5 @@ module.exports._private = {
   estimateMidCheckout,
   followupMayStillSend,
   followupFinalVerdict,
-  isEmailOnlyWalkupPreAccept,
   CHECKOUT_ACTIVE_MINUTES,
 };
