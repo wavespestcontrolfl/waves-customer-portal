@@ -2,6 +2,7 @@
 
 const { hiddenVisitCardSql } = require('./tech-visit-notifications');
 
+const FEED_LIMIT = 20;
 const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
 
 // Route notices expire at the end of the visit's ET day. Watering notes
@@ -11,9 +12,7 @@ const CREATED_DAY_NOTICE_TYPES_SQL = "'lawn_watering_tech_note'";
 const ISO_TS_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$';
 
 function pastDayRouteNoticeSql(alias, today) {
-  // Prefer scheduled_service_id (grouped customer_visit_photos puts the group
-  // id in visit_id and the scheduled_services row id in scheduled_service_id)
-  // before falling back to visit_id.
+  // For grouped photos, visit_id refers to the group, not the individual visit.
   const visitId = `CASE`
     + ` WHEN ${alias}.payload->>'scheduled_service_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'scheduled_service_id')::uuid`
     + ` WHEN ${alias}.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'visit_id')::uuid`
@@ -24,9 +23,7 @@ function pastDayRouteNoticeSql(alias, today) {
     + ` WHEN ${alias}.payload->>'date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(${alias}.payload->>'date', 10)`
     + ` ELSE ${createdDayEt}`
     + ' END';
-  // Arrival-check notices belong to one specific promised arrival window; that
-  // promise is authoritative when present (even across uncommunicated date
-  // moves). Consult scheduled_date only when no valid promised window exists.
+  // A tracking promise takes precedence over a later schedule edit.
   const trackingPastDay = `CASE`
     + ` WHEN ${alias}.payload->'promised_window'->>'start_at' ~ ?`
     + ` THEN to_char((${alias}.payload->'promised_window'->>'start_at')::timestamptz AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') < ?`
@@ -50,6 +47,10 @@ function pastDayRouteNoticeSql(alias, today) {
 // Apply exactly the same live rules to Today and to the space available
 // for a milestone. A disabled detector no longer clears old tracking cards.
 function scopeRouteNotices(q, conn, today, unreadOnly = true) {
+  q = q.whereRaw("type NOT LIKE 'geofence\\_%'");
+  for (const type of ['storm_watch_alert', 'weather_safety_advisory']) {
+    q = q.where(function fresh() { this.whereNot({ type }).orWhereRaw("created_at >= now() - interval '6 hours'"); });
+  }
   const photos = require('./visit-prep-tech-alert');
   if (!require('../config/feature-gates').gateEnvValue('GATE_NOSHOW_DETECTOR')) {
     q = q.whereNot({ type: 'follow_through_tracking' });
@@ -61,4 +62,4 @@ function scopeRouteNotices(q, conn, today, unreadOnly = true) {
   return unreadOnly ? q.where({ read: false }) : q;
 }
 
-module.exports = { scopeRouteNotices, UUID_PATTERN };
+module.exports = { scopeRouteNotices, UUID_PATTERN, FEED_LIMIT };

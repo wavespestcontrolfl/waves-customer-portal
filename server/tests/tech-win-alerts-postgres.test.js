@@ -272,6 +272,19 @@ const log = require('../services/logger');
     expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff()).toBe(true);
   });
 
+  test('the twentieth higher-priority notice defers the push until a feed slot opens', async () => {
+    await addSale();
+    const storm = { technician_id: id, type: 'storm_watch_alert', created_at: conn.fn.now() };
+    await conn('tech_notifications').insert(Array(20).fill(storm));
+    await sweep();
+    expect(banners).toHaveLength(0);
+    expect(await conn('tech_notifications').where({ type: 'scoreboard_win' })).toHaveLength(0);
+    const first = await conn('tech_notifications').where({ type: storm.type }).first();
+    await conn('tech_notifications').where({ id: first.id }).update({ created_at: conn.raw("now() - interval '7 hours'") });
+    await sweep();
+    expect(banners).toHaveLength(1);
+  });
+
   test('expired watering notes and previously read texts leave room for the milestone', async () => {
     await addSale();
     const note = { technician_id: id, type: 'lawn_watering_tech_note', created_at: yesterday };

@@ -11,7 +11,7 @@ const { readTechPushState, MAX_SCOREBOARD_PUSHES_PER_DAY } = require('./tech-sco
 const { readWinSources } = require('./tech-win-sources');
 const pushService = require('./push-notifications');
 const { namedDevices, forDevice, VISIT_CARD_TYPES } = require('./tech-visit-notifications');
-const { scopeRouteNotices } = require('./tech-notice-scope');
+const { scopeRouteNotices, FEED_LIMIT } = require('./tech-notice-scope');
 
 const WIN_TYPES = new Set(['scoreboard_win', 'tech_win']);
 const COPY = {
@@ -41,14 +41,14 @@ async function ready(conn, id, now, delivering = null) {
     .modify((q) => {
       if (!delivering || delivering.payload.pushOnly) return;
       const open = () => conn('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at');
-      const kept = scopeRouteNotices(open(), conn, etDateString(now))
-        .whereIn('type', [...VISIT_CARD_TYPES, 'tech_line_sms', 'customer_visit_photos', 'follow_through_tracking',
-          'tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_auto_clock_out', 'series_handover',
-          'schedule_block_reminder', 'lawn_watering_tech_note']);
-      // Today hides milestones for inline schedule changes and caps kept cards at two.
+      const kept = ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking', 'tech_open_visit_nudge',
+        'tech_clock_out_reminder', 'tech_auto_clock_out', 'series_handover', 'schedule_block_reminder', 'lawn_watering_tech_note'];
+      // Every other category ranks above wins. Today also hides wins for an inline visit or two kept cards.
+      const higher = scopeRouteNotices(open(), conn, etDateString(now)).whereNotIn('type', [...WIN_TYPES]);
       q.whereExists(open().where({ id: delivering.id, read: false }))
-        .whereNotExists(kept.select('technician_id').groupBy('technician_id')
-          .havingRaw('COUNT(*) > 1 OR BOOL_OR(type = ANY(?::text[]))', [VISIT_CARD_TYPES]));
+        .whereNotExists(higher.select('technician_id').groupBy('technician_id').havingRaw(
+          'COUNT(*) >= ? OR COUNT(*) FILTER (WHERE type = ANY(?::text[])) >= 2 OR BOOL_OR(type = ANY(?::text[]))',
+          [FEED_LIMIT, kept, VISIT_CARD_TYPES]));
     })
     // GPS can detect a trip before the next visit starts. Match GPS arrival freshness.
     .whereNotExists(conn('tech_status').where('tech_id', id).whereIn('status', ['driving', 'en_route'])

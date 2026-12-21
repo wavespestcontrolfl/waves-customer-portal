@@ -10,7 +10,7 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const { VISIT_CARD_TYPES, staleVisitCardSql, rankedVisitCards, refreshVisitCards } = require('../services/tech-visit-notifications');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
-const { UUID_PATTERN, scopeRouteNotices } = require('../services/tech-notice-scope');
+const { UUID_PATTERN, scopeRouteNotices, FEED_LIMIT } = require('../services/tech-notice-scope');
 const UUID_RE = new RegExp(UUID_PATTERN, 'i');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
@@ -21,22 +21,7 @@ router.get('/', async (req, res, next) => {
     const unreadOnly = req.query.unreadOnly !== 'false';
     let q = db('tech_notifications')
       .where({ technician_id: req.technicianId })
-      .whereNull('dismissed_at')
-      // Storm-watch nudges are only actionable for a couple of hours
-      // (sweep lookahead + service window). Without an age cutoff, unread
-      // alerts from earlier days pile up into a wall of cards that buries
-      // the tech home screen on the next load.
-      .where(function stormFreshness() {
-        this.whereNot({ type: 'storm_watch_alert' })
-          .orWhereRaw("created_at >= now() - interval '6 hours'");
-      })
-      .where(function weatherAdvisoryFreshness() {
-        this.whereNot({ type: 'weather_safety_advisory' })
-          .orWhereRaw("created_at >= now() - interval '6 hours'");
-      })
-      // The geofence notice types are retired (no card renders them): an old
-      // unread row must not take a slot under the feed limit.
-      .whereRaw("type NOT LIKE 'geofence\\_%'");
+      .whereNull('dismissed_at');
     const photoAlerts = require('../services/visit-prep-tech-alert');
     q = scopeRouteNotices(q, db, etDateString(new Date()), unreadOnly);
     // FRESH non-storm rows outrank everything else inside the 20-row window,
@@ -77,7 +62,7 @@ router.get('/', async (req, res, next) => {
       // rescue a row the window never returned (codex P2, PR #4403 round 20).
       .orderByRaw("CASE WHEN type = 'follow_through_tracking' THEN COALESCE((payload->>'stage')::int, 0) ELSE 0 END DESC")
       .orderBy('created_at', 'desc')
-      .limit(20);
+      .limit(FEED_LIMIT);
     let parsed = await refreshVisitCards(rows.map(parseRow), db);
     if (photoAlerts.isEnabled()) parsed = await photoAlerts.refreshPhotoCardDates(parsed, db);
     if (parsed.some((row) => ['scoreboard_win', 'tech_win'].includes(row.type))) {
