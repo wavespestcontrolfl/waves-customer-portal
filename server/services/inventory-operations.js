@@ -821,7 +821,7 @@ async function receiptStockAddedSince(conn, request, order) {
     .whereIn(conn.raw(`${movements}.metadata->>'source'`), Object.values(SOURCES))
     .where(`${movements}.created_at`, '>=', since)
     .whereRaw(`NOT EXISTS (SELECT 1 FROM ${movements} u WHERE u.product_id = ${movements}.product_id AND u.metadata->>'undoOfMovementId' = ${movements}.id::text)`)
-    .orderBy(`${movements}.created_at`, 'asc').select('id', 'quantity', 'unit', 'created_at');
+    .orderBy(`${movements}.created_at`, 'asc').select('id', 'quantity', 'unit', 'created_at', conn.raw(`${movements}.metadata->>'purchasedOn' as purchased_on`));
 }
 
 const MOST_LISTED_RECEIPTS = 3;
@@ -854,7 +854,7 @@ async function assertNotAlreadyCounted(conn, request, input) {
   const fingerprint = rows.length ? receiptFingerprint(rows, request, order) : null;
   if (closing ? fingerprint === input.confirmFingerprint : (!rows.length || (input.confirm && input.confirmFingerprint === fingerprint))) return;
   // The listed receipt was undone: closing "already counted" would now lose that stock.
-  if (!rows.length) throw inventoryError('The receipts for this product changed while you looked. Reload the Restock tab.', 409, 'receipts_changed');
+  if (!rows.length) throw inventoryError('The receipts for this product changed while you looked. Reload the Order tab.', 409, 'receipts_changed');
   const { formatETDate } = require('../utils/datetime-et');
   const byUnit = new Map();
   for (const row of rows) byUnit.set(row.unit, [...(byUnit.get(row.unit) || []), row]);
@@ -868,6 +868,11 @@ async function assertNotAlreadyCounted(conn, request, input) {
 
 async function restockActionPlan(conn, request, product, input, guard) {
   const secondReceive = validateTransition(request, input.action, guard);
+  if (input.action === 'mark_ordered') {
+    // Bought, and the invoice got here first: nothing is on its way any more, so the line is done.
+    const found = await require('./purchase-receipts/order-list-close').stockInSinceAsked(conn, { ...request, status: 'ordered' }, product);
+    return { secondReceive, alreadyIn: found?.covered ? found : null };
+  }
   if (['receive', 'close_counted'].includes(input.action)) await assertNotAlreadyCounted(conn, request, input);
   if (input.action !== 'receive') return { secondReceive };
   const quantity = input.quantity ?? await require('./procurement/order-dispatch').orderedQuantityFor(conn, request.id)
@@ -886,8 +891,9 @@ function actionPreview(request, product, input, plan) {
     request: { id: request.id, product_id: product.id, product: product.name, status: request.status,
       requested_quantity: numberOrNull(request.requested_quantity), unit: request.unit },
     product: productIdentity(product), action: input.action, note: input.note || null,
-    new_status: { mark_ordered: 'ordered', receive: 'received', cancel: 'cancelled', close_counted: 'received' }[input.action],
-    effects: { mark_ordered: 'Records that staff already placed an order. Does not submit an order or increase stock.',
+    new_status: { mark_ordered: plan.alreadyIn ? 'received' : 'ordered', receive: 'received', cancel: 'cancelled', close_counted: 'received' }[input.action],
+    effects: { mark_ordered: plan.alreadyIn ? 'Closes this restock request as received without changing stock: a supplier invoice already added it.'
+      : 'Records that staff already placed an order. Does not submit an order or increase stock.',
       receive: 'Records physically received stock, a movement and the request receipt.',
       cancel: 'Closes this restock request. Does not cancel a vendor order.',
       close_counted: 'Closes this restock request as received without changing stock: an invoice or hand entry already counted it.' }[input.action],
@@ -940,7 +946,7 @@ async function updateRestockRequest(requestId, raw, options = {}) {
       metadata: { ...restockMeta(request.metadata), ...options.metadataPatch, lastManualAction: {
         action: input.action, note: input.note || null, actorId: options.actorId || null, recordedAt: new Date().toISOString(),
       } },
-      ...(input.action !== 'mark_ordered' ? { closed_by: options.actorId || null, closed_at: new Date() } : {}),
+      ...(preview.new_status !== 'ordered' ? { closed_by: options.actorId || null, closed_at: new Date() } : {}),
     }).returning('*');
     if (updated?.status !== preview.new_status) throw inventoryError('Restock status did not persist', 409, 'verification_failed');
     await dispatch.settleRequestLedgerBells(trx, requestId);
@@ -956,4 +962,4 @@ module.exports = { previewStockAdjustment, adjustStock, attributeMovementTechnic
   previewRestockAction, updateRestockRequest, productIdentity, createCatalogProduct,
   lockCatalogCreate, findActiveProductByExactName, findAliasByNormalizedName, createProductAlias, stockShortfallKey,
   clearStockShortfallAlert, notifyUnverifiedStockArrival, unverifiedArrivalKey,
-  techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell };
+  techRestockAskKey, notifyTechRestockAsk, closeTechRestockAskBell, receiptStockAddedSince };

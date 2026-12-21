@@ -29,6 +29,7 @@
 const db = require('../../models/db');
 const { hasAlignedAuth } = require('../email/inbox-hygiene');
 const { domainFromAddress } = require('../email/spam-blocker');
+const { addETDays, etDateString, validCalendarDate } = require('../../utils/datetime-et');
 
 const VENDOR = 'siteone';
 const STORE_DOMAIN = '@siteone.com';
@@ -124,7 +125,7 @@ async function invoiceExtraction(emailId, conn) {
 }
 
 /**
- * @returns {Promise<null | {pending: true} | {number, problem, lines, purchaseOrder?, branchName?, branchNumber?}>}
+ * @returns {Promise<null | {pending: true} | {number, problem, lines, purchaseOrder?, branchName?, branchNumber?, purchasedOn?}>}
  *   null: the email names no invoice number (nothing to key it by).
  *   pending: not read into lines yet, still inside the grace window.
  *   problem: null (use the lines), 'unreadable' (never read, or read with
@@ -132,6 +133,7 @@ async function invoiceExtraction(emailId, conn) {
  *   purchaseOrder: the PO printed on the invoice, or null.
  *   branchName: the SiteOne branch/store name printed on the invoice, or null.
  *   branchNumber: the SiteOne branch/store number printed on the invoice, or null.
+ *   purchasedOn: the day printed on the invoice (YYYY-MM-DD), or null.
  *   lines: [{ title, quantity, lineNo, uom }] — lineNo is the invoice line's
  *   own position, so both copies of an invoice key the same line the same
  *   way; uom is the line's unit of measure, upper-cased, or null.
@@ -159,15 +161,16 @@ async function readSiteOneInvoice(email, now = Date.now(), conn = db) {
     purchaseOrder: extractedPurchaseOrder(extracted),
     branchName: extractedBranchName(extracted),
     branchNumber: extractedBranchNumber(extracted),
+    purchasedOn: extractedInvoiceDay(extracted, email.received_at),
   };
 }
 
-// Attribution metadata (PO + branch) of a queued SiteOne line (one handed to the inventory agent
+// Attribution metadata (PO, branch, day) of a queued SiteOne line (one handed to the inventory agent
 // that posts later through logQueuedLine). The stored extraction can be replaced after the line was
 // queued, so these fields count only when that invoice still verifies, carries the line's own
 // invoice number, and shows the same line (position, title and quantity) the line was queued from.
 async function queuedLineAttribution(line, conn = db) {
-  const empty = { purchaseOrder: null, branchName: null, branchNumber: null };
+  const empty = { purchaseOrder: null, branchName: null, branchNumber: null, purchasedOn: null };
   const email = line && line.email_id ? await conn('emails').where({ id: line.email_id }).first() : null;
   const invoice = email ? await readSiteOneInvoice(email, Date.now(), conn) : null;
   if (!invoice || invoice.pending || invoice.problem || invoice.number !== line.order_number) return empty;
@@ -180,6 +183,7 @@ async function queuedLineAttribution(line, conn = db) {
     purchaseOrder: invoice.purchaseOrder || null,
     branchName: invoice.branchName || null,
     branchNumber: invoice.branchNumber || null,
+    purchasedOn: invoice.purchasedOn,
   };
 }
 
@@ -188,6 +192,16 @@ async function queuedLineAttribution(line, conn = db) {
 function extractedPurchaseOrder(extracted) {
   const po = typeof extracted.purchase_order === 'string' ? extracted.purchase_order.trim() : '';
   return po || null;
+}
+
+// The day printed on the invoice, or null when it cannot be right: after the day the email reached us, or more than a
+// week before it (a December invoice was once read as February).
+const INVOICE_DAY_MAX_AGE_DAYS = 7;
+
+function extractedInvoiceDay(extracted, receivedAt) {
+  const day = validCalendarDate(extracted.invoice_date);
+  const received = new Date(receivedAt);
+  return day && day <= etDateString(received) && day >= etDateString(addETDays(received, -INVOICE_DAY_MAX_AGE_DAYS)) ? day : null;
 }
 
 const BRANCH_NAME_MAX = 120;

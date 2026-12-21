@@ -114,6 +114,8 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
         unit: row.unit,
         amountText: orderAmountText(row.requested_quantity, row.unit, row),
         boughtAt: boughtAt(row),
+        closedAt: row.closed_at,
+        cameIn: cameIn(row),
         currentStock: row.current_stock != null ? Number(row.current_stock) : null,
         liveStock: row.inventory_on_hand != null ? Number(row.inventory_on_hand) : null,
         inventoryUnit: row.inventory_unit,
@@ -146,6 +148,13 @@ async function listRestockRequests({ status = 'active', limit = 100, showSpend =
 function boughtAt(row) {
   const last = restockMeta(row.metadata).lastManualAction;
   return row.status === 'ordered' && last?.action === 'mark_ordered' ? last.recordedAt : null;
+}
+
+// Part of a line came in on an invoice, or all of it on the day it was asked for (order-list-close.js).
+function cameIn(row) {
+  const receipt = restockMeta(row.metadata).cameIn;
+  if (!receipt || !LIVE_RESTOCK_STATUSES.includes(row.status)) return null;
+  return { amountText: orderAmountText(receipt.quantity, receipt.unit, row), on: receipt.on, enough: receipt.enough === true };
 }
 
 function restockOrderView(row, showSpend, officeDetail = true) {

@@ -152,7 +152,7 @@ function round(value) {
 // stock-neutral close, since receiving the request would add this stock again.
 // Cancel stays for an order the vendor really cancelled.
 function openRestockRequestNote(productName) {
-  return `A restock request for ${productName} is still open. If this delivery covers it, choose Close, already counted on the Restock tab (or ask the Intelligence Bar to close it as already counted); receiving it would add the stock again. Cancel it only if the vendor cancelled the order.`;
+  return `A restock request for ${productName} is still open. If this delivery covers it, choose Close, already counted on the Order tab (or ask the Intelligence Bar to close it as already counted); receiving it would add the stock again. Cancel it only if the vendor cancelled the order.`;
 }
 
 // A logged line is information only: the stock change lives in
@@ -262,11 +262,11 @@ function lineBell(notifyAdmin, receipt, email, item) {
 // its summary bucket. A failure here is recorded and never stops the
 // email's other lines; nothing of the failed line was committed, so the
 // next sweep retries it.
-async function recordLineOutcome({ receipt, email, orderNumber, shipmentKey, item, lineNo, forcedStatus, holdAs, purchaseOrder, branchName, branchNumber, technicianId, notifyAdmin, summary }) {
+async function recordLineOutcome({ receipt, email, orderNumber, shipmentKey, item, lineNo, forcedStatus, holdAs, purchaseOrder, purchasedOn, branchName, branchNumber, technicianId, notifyAdmin, summary }) {
   let outcome;
   try {
     outcome = await processReceiptLine({
-      vendor: receipt.vendor, email, orderNumber, shipmentKey, item, lineNo, forcedStatus, holdAs, purchaseOrder,
+      vendor: receipt.vendor, email, orderNumber, shipmentKey, item, lineNo, forcedStatus, holdAs, purchaseOrder, purchasedOn,
       ...(branchName !== undefined ? { branchName } : {}),
       ...(branchNumber !== undefined ? { branchNumber } : {}),
       ...(technicianId !== undefined ? { technicianId } : {}),
@@ -401,6 +401,7 @@ async function siteOneInvoiceLines(email, { now, since }) {
     lineNo,
     holdAs: siteOneHold(invoice.problem, quantity, uom, title),
     purchaseOrder: invoice.purchaseOrder,
+    purchasedOn: invoice.purchasedOn,
     branchName: invoice.branchName ?? null,
     branchNumber: invoice.branchNumber ?? null,
   }));

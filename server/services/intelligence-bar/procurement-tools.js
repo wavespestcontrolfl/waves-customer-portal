@@ -2172,15 +2172,17 @@ async function updateRestockRequest(input, actionContext) {
   if (!actionContext.confirmed) return inventory.previewRestockAction(input.request_id, fields);
   const result = await inventory.updateRestockRequest(input.request_id, fields,
     inventoryWriteOptions(input, actionContext, 'intelligence_bar_restock_receive'));
+  // Marked ordered after its invoice had already added the stock: the writer closed it as counted.
+  const done = input.action === 'mark_ordered' && result.request.status === 'received' ? 'close_counted' : input.action;
   const labels = { mark_ordered: 'Recorded as ordered', receive: 'Stock received', cancel: 'Request canceled', close_counted: 'Closed, already counted' };
   const summary = result.movement
     ? `${toNumber(result.movement.quantity)} ${result.movement.unit} received; ${toNumber(result.movement.stock_after)} ${result.movement.unit} on hand.`
-    : { mark_ordered: 'Recorded the staff-placed order. Stock is unchanged.', cancel: 'The restock request is closed. No vendor order was canceled.', close_counted: 'The restock request is closed as received. Stock is unchanged: it was already counted.' }[input.action];
+    : { mark_ordered: 'Recorded the staff-placed order. Stock is unchanged.', cancel: 'The restock request is closed. No vendor order was canceled.', close_counted: 'The restock request is closed as received. Stock is unchanged: it was already counted.' }[done];
   return { success: true, state: 'completed', request_id: result.request.id, product_id: result.request.product_id,
     status: result.request.status, verification: result.verification,
     ...(result.movement ? { movement_id: result.movement.id, stock_before: toNumber(result.movement.stock_before),
       added: toNumber(result.movement.quantity), stock_after: toNumber(result.movement.stock_after), unit: result.movement.unit } : {}),
-    receipt: { label: labels[input.action], summary, href: result.href } };
+    receipt: { label: labels[done], summary, href: result.href } };
 }
 
 module.exports = { PROCUREMENT_TOOLS, executeProcurementTool, resolveInventoryWriteTarget, resolveStockWriteTarget, productChoicesFor, PRODUCT_CHOICE_LIMIT,
