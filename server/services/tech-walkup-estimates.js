@@ -34,6 +34,7 @@ const {
 } = require('./lead-webhook-intake');
 const { WALKUP_CONSENT_EXEMPTION_WINDOW_MS } = require('./messaging/validators/send-window');
 const { ringExistingMatchAlert, ringSendFailedAlert } = require('./tech-walkup-alerts');
+const { buildWalkupTechSaveBody } = require('./tech-walkup-allowlist');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -375,99 +376,6 @@ function presentScopedIntake(intake, { canRaiseEstimatePrices = false } = {}) {
   };
 }
 
-const FORBIDDEN_TECH_BODY_KEYS = [
-  'discount',
-  'discounts',
-  'manualDiscount',
-  'manual_discount',
-  'manualDiscountType',
-  'manualDiscountValue',
-  'manualDiscountPreset',
-  'manualDiscountLabel',
-  'manualDiscountInternalReason',
-  'discountPct',
-  'discountCode',
-  'appliedDiscounts',
-  'serviceSpecificDiscountKeys',
-  'serviceSpecificDiscounts',
-  'serviceSpecificCredits',
-  'serviceCredits',
-  'operatorPriceAdjustment',
-  'linePriceOverrides',
-  'firstVisitDiscount',
-  'firstVisitDiscountAmount',
-  'operatorFirstVisitDiscount',
-  'waiveWaveGuardSetupFee',
-  'waiveSetupFee',
-  'operatorSetupFeeWaiver',
-  'credits',
-  'customLines',
-  'customLineItems',
-  'priceOverride',
-  'groupWithEstimateId',
-  'estimateGroupId',
-  'estimate_group_id',
-  'moveId',
-  'moveEstimateId',
-];
-
-function isEmptyManualDiscountObj(value) {
-  const type = String(value.type || '').trim().toUpperCase();
-  const num = Number(value.value || 0);
-  const amount = Number(value.amount || 0);
-  return (!type || type === 'NONE') && num <= 0 && amount <= 0 && !value.preset && !value.discount_key;
-}
-
-function hasNonEmptyAdjustment(key, value) {
-  if (value == null || value === false || value === 0 || value === '') return false;
-  if (key === 'manualDiscountType' && String(value).trim().toUpperCase() === 'NONE') return false;
-  if (Array.isArray(value)) return value.length > 0;
-  if (typeof value === 'object') {
-    if (Object.keys(value).length === 0) return false;
-    if ((key === 'manualDiscount' || key === 'manual_discount') && isEmptyManualDiscountObj(value)) return false;
-    return true;
-  }
-  return true;
-}
-
-function collectPricingContainers(body) {
-  const ed = body.estimateData && typeof body.estimateData === 'object' ? body.estimateData : null;
-  const er = ed?.engineRequest && typeof ed.engineRequest === 'object' ? ed.engineRequest : null;
-  return [
-    body,
-    body.options,
-    body.inputs,
-    body.engineInputs,
-    body.engineRequest,
-    body.engineRequest?.options,
-    body.engineRequest?.inputs,
-    ed,
-    ed?.inputs,
-    ed?.options,
-    ed?.engineInputs,
-    ed?.result,
-    er,
-    er?.options,
-    er?.inputs,
-  ];
-}
-
-function assertNoForbiddenTechPricingAdjustments(body = {}) {
-  if (!body || typeof body !== 'object') return;
-  for (const box of collectPricingContainers(body)) {
-    if (!box || typeof box !== 'object') continue;
-    for (const key of FORBIDDEN_TECH_BODY_KEYS) {
-      if (hasNonEmptyAdjustment(key, box[key])) {
-        throw new WalkupError(
-          403,
-          'Technicians cannot apply discounts, credits, fee waivers, custom lines, or price overrides.',
-          'TECH_PRICING_ADJUSTMENT_FORBIDDEN',
-        );
-      }
-    }
-  }
-}
-
 async function resolveSafeLeadIdForWalkupCreate(database, intake) {
   // Never pass a pre-existing matched lead (or any lead that already owns an estimate)
   // into createOrReuseAdminEstimate: its linked-draft branch would overwrite/grant access
@@ -478,11 +386,11 @@ async function resolveSafeLeadIdForWalkupCreate(database, intake) {
   return intake.lead_id;
 }
 
-function buildScopedEstimateBody(intake, rawBody = {}, { leadIdForCreate = undefined } = {}) {
+function buildWalkupAdminSaveBody(intake, rawBody = {}, { leadIdForCreate = undefined } = {}) {
   const {
     customerId: _c, leadId: _l, customerName: _n, customerPhone: _p, customerEmail: _e,
     groupWithEstimateId: _g, estimateGroupId: _eg, estimate_group_id: _eg2,
-    moveId: _m, moveEstimateId: _m2, operatorSetupFeeWaiver: _w, operatorFirstVisitDiscount: _f,
+    moveId: _m, moveEstimateId: _m2,
     ...rest
   } = rawBody;
   return {
@@ -495,6 +403,21 @@ function buildScopedEstimateBody(intake, rawBody = {}, { leadIdForCreate = undef
     address: intake.submitted_address,
     billByInvoice: false,
   };
+}
+
+function buildScopedEstimateBody(intake, rawBody = {}, { isAdmin = false, leadIdForCreate = undefined } = {}) {
+  if (isAdmin) {
+    return buildWalkupAdminSaveBody(intake, rawBody, { leadIdForCreate });
+  }
+  const techBody = buildWalkupTechSaveBody(intake, rawBody, { leadIdForCreate });
+  if (!techBody) {
+    throw new WalkupError(
+      422,
+      'Technician estimates require replayable engine inputs. Generate the estimate again before saving.',
+      'ENGINE_INPUTS_REQUIRED',
+    );
+  }
+  return techBody;
 }
 
 function stripScopedEstimateResponse(estimate) {
@@ -530,7 +453,6 @@ async function saveWalkupEstimate({
   estimateId = null,
   now = () => new Date(),
 }) {
-  if (!isAdmin) assertNoForbiddenTechPricingAdjustments(body);
   const intake = await loadScopedIntake({ database, intakeId, technicianId: technician.id, isAdmin, now });
   const persistence = require('./admin-estimate-persistence');
   const priceRaiseAllowed = isAdmin || technician.can_raise_estimate_prices === true;
@@ -540,7 +462,7 @@ async function saveWalkupEstimate({
     if (!intake.estimate_id || String(intake.estimate_id) !== String(estimateId)) {
       throw new WalkupError(404, 'Estimate not found for this walk-up intake.', 'ESTIMATE_NOT_FOUND');
     }
-    const scopedBody = buildScopedEstimateBody(intake, body);
+    const scopedBody = buildScopedEstimateBody(intake, body, { isAdmin });
     saved = await persistence.reviseAdminEstimate({
       database,
       estimateId,
@@ -549,6 +471,7 @@ async function saveWalkupEstimate({
       technician,
       now,
       requireLivePricing: true,
+      requireServerPricing: !isAdmin,
       waiveSetupFeeAllowed: false,
       priceRaiseAllowed,
     });
@@ -557,7 +480,7 @@ async function saveWalkupEstimate({
       throw new WalkupError(409, 'This walk-up intake already has a saved estimate. Revise it instead.', 'INTAKE_ESTIMATE_EXISTS');
     }
     const leadIdForCreate = await resolveSafeLeadIdForWalkupCreate(database, intake);
-    const scopedBody = buildScopedEstimateBody(intake, body, { leadIdForCreate });
+    const scopedBody = buildScopedEstimateBody(intake, body, { isAdmin, leadIdForCreate });
     saved = await persistence.createOrReuseAdminEstimate({
       database,
       body: scopedBody,
@@ -565,6 +488,7 @@ async function saveWalkupEstimate({
       technician,
       now,
       requireLivePricing: true,
+      requireServerPricing: !isAdmin,
       moveAllowed: false,
       waiveSetupFeeAllowed: false,
       priceRaiseAllowed,
@@ -887,7 +811,7 @@ module.exports = {
   createWalkupIntake,
   loadScopedIntake,
   presentScopedIntake,
-  assertNoForbiddenTechPricingAdjustments,
+  buildScopedEstimateBody,
   buildWalkupSendExemption,
   saveWalkupEstimate,
   loadScopedEditSource,

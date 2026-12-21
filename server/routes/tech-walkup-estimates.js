@@ -9,6 +9,7 @@ const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-a
 const featureGates = require('../config/feature-gates');
 const { getCachedLookup } = require('../services/property-lookup/lookup-cache');
 const walkup = require('../services/tech-walkup-estimates');
+const { buildWalkupCalculateBody } = require('../services/tech-walkup-allowlist');
 
 function invokeEstimatorHandler(routePath, req, res, next) {
   const estimatorRouter = require('./property-lookup-v2');
@@ -134,7 +135,10 @@ router.post('/intakes/:intakeId/turf-preview', async (req, res, next) => {
   }
 });
 
-function scopeCalculateEstimateBody(intake, rawBody = {}) {
+function scopeCalculateEstimateBody(intake, rawBody = {}, { isAdmin = false } = {}) {
+  if (!isAdmin) {
+    return buildWalkupCalculateBody(intake, rawBody);
+  }
   return {
     ...(rawBody || {}),
     options: {
@@ -145,8 +149,6 @@ function scopeCalculateEstimateBody(intake, rawBody = {}) {
       moveEstimateId: undefined,
     },
     lead: undefined,
-    operatorFirstVisitDiscount: undefined,
-    operatorSetupFeeWaiver: undefined,
   };
 }
 
@@ -157,8 +159,7 @@ router.post('/intakes/:intakeId/calculate-estimate', async (req, res, next) => {
       technicianId: req.walkupTech.id,
       isAdmin: req.techRole === 'admin',
     });
-    if (req.techRole !== 'admin') walkup.assertNoForbiddenTechPricingAdjustments(req.body || {});
-    req.body = scopeCalculateEstimateBody(intake, req.body);
+    req.body = scopeCalculateEstimateBody(intake, req.body, { isAdmin: req.techRole === 'admin' });
     if (req.techRole !== 'admin') {
       const origJson = res.json.bind(res);
       res.json = (payload) => {

@@ -123,6 +123,47 @@ async function ringUnsentIntakeAlert({ intake, technicianName }) {
   });
 }
 
+const DELIVERED_ESTIMATE_STATUSES = new Set(['sent', 'viewed', 'accepted', 'declined']);
+
+function isEstimateAlreadyDelivered(est) {
+  if (!est) return false;
+  if (est.sent_at != null || est.estimate_sent_at != null) return true;
+  const status = String(est.status ?? est.estimate_status ?? '').toLowerCase();
+  return DELIVERED_ESTIMATE_STATUSES.has(status);
+}
+
+async function claimIntakeForUnsentAlert(database, rowId, at) {
+  return database.transaction(async (trx) => {
+    const locked = await trx('tech_walkup_intakes')
+      .where({ id: rowId })
+      .whereNull('first_sent_at')
+      .whereNull('revoked_at')
+      .whereNull('unsent_alert_sent_at')
+      .forUpdate()
+      .first();
+    if (!locked) return false;
+    if (locked.estimate_id) {
+      const est = await trx('estimates')
+        .where({ id: locked.estimate_id })
+        .first('id', 'sent_at', 'status');
+      if (isEstimateAlreadyDelivered(est)) {
+        await trx('tech_walkup_intakes')
+          .where({ id: locked.id })
+          .update({ first_sent_at: est.sent_at || at, updated_at: at });
+        return false;
+      }
+    }
+    const updated = await trx('tech_walkup_intakes')
+      .where({ id: locked.id })
+      .whereNull('first_sent_at')
+      .whereNull('revoked_at')
+      .whereNull('unsent_alert_sent_at')
+      .update({ unsent_alert_sent_at: at, updated_at: at })
+      .returning('id');
+    return updated.length > 0;
+  });
+}
+
 async function sweepUnsentWalkupIntakes({ database = db, now = () => new Date() } = {}) {
   if (!walkupTechEstimateLive()) return { checked: 0, alerted: 0 };
   const at = now();
@@ -130,25 +171,24 @@ async function sweepUnsentWalkupIntakes({ database = db, now = () => new Date() 
   const floor = new Date(at.getTime() - UNSENT_SWEEP_LOOKBACK_MS);
   const rows = await database('tech_walkup_intakes as twi')
     .leftJoin('technicians as tech', 'tech.id', 'twi.technician_id')
+    .leftJoin('estimates as est', 'est.id', 'twi.estimate_id')
     .whereNull('twi.first_sent_at')
     .whereNull('twi.revoked_at')
     .whereNull('twi.unsent_alert_sent_at')
+    .whereNull('est.sent_at')
+    .where((q) => {
+      q.whereNull('est.status').orWhereNotIn('est.status', Array.from(DELIVERED_ESTIMATE_STATUSES));
+    })
     .where('twi.created_at', '<=', cutoff)
     .where('twi.created_at', '>=', floor)
     .orderBy('twi.created_at', 'asc')
     .limit(50)
-    .select('twi.*', 'tech.name as technician_name');
+    .select('twi.*', 'tech.name as technician_name', 'est.sent_at as estimate_sent_at', 'est.status as estimate_status');
 
   let alerted = 0;
   for (const row of rows) {
-    const claimed = await database('tech_walkup_intakes')
-      .where({ id: row.id })
-      .whereNull('first_sent_at')
-      .whereNull('revoked_at')
-      .whereNull('unsent_alert_sent_at')
-      .update({ unsent_alert_sent_at: at, updated_at: at })
-      .returning('id');
-    if (!claimed.length) continue;
+    const claimed = await claimIntakeForUnsentAlert(database, row.id, at);
+    if (!claimed) continue;
     try {
       await ringUnsentIntakeAlert({ intake: row, technicianName: row.technician_name });
       alerted += 1;
@@ -177,6 +217,7 @@ module.exports = {
   ringExistingMatchAlert,
   ringSendFailedAlert,
   ringUnsentIntakeAlert,
+  claimIntakeForUnsentAlert,
   sweepUnsentWalkupIntakes,
   runScheduledWalkupSweep,
 };

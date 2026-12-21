@@ -2899,6 +2899,7 @@ async function resolveEstimateWritePayload({
   storedEstimateData = null, // revise only: the ROW's parsed estimate_data (the offer-tier parked state lives there)
   storedEstimateRow = null, // revise only: the ROW itself (status / sent_at: whether the quote was delivered)
   requireLivePricing = false,
+  requireServerPricing = false,
   priorPhone = null, // revise only: the ROW's customer_phone, so an unchanged echo is not re-judged
   moveAllowed = false, // create only: the saver is an admin, so body.moveId may start a new-home estimate
   waiveSetupFeeAllowed, priceRaiseAllowed, // explicit admin/permitted-tech permissions
@@ -3109,6 +3110,12 @@ async function resolveEstimateWritePayload({
     storedEstimateData, storedEstimateRow, priceRaiseAllowed: require('./pricing-engine/line-price-raises').isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician, priceRaiseAllowed }), enforcePriceRaisePolicy: true,
   });
   if (pricingOut && typeof pricingOut === 'object') pricingOut.fallbackReason = pricing.fallbackReason || null;
+  if (requireServerPricing && pricing.audit?.pricing_authority !== 'SERVER') {
+    throw errorWithStatus(
+      'Technician estimates require server-calculated pricing. Generate the estimate again before saving.',
+      422,
+    );
+  }
   // The rule's answer, stored as the operator waiver every setup-fee reader honors, with its evidence.
   Returning.storeReturningSetupWaiver(trustedEstimateData, pricing.returningSetupFeeWaiver);
   // First-Visit-Only discounts apply to recurring quotes only — strip on one-time-only saves.
@@ -3353,6 +3360,7 @@ async function createOrReuseAdminEstimate({
   dryRun = false,
   expectedEngineResultDigest = null,
   requireLivePricing = false,
+  requireServerPricing = false,
   moveAllowed = false,
   waiveSetupFeeAllowed, priceRaiseAllowed,
 }) {
@@ -3378,6 +3386,7 @@ async function createOrReuseAdminEstimate({
     recompute,
     pricingOut,
     requireLivePricing,
+    requireServerPricing,
     moveAllowed,
     waiveSetupFeeAllowed, priceRaiseAllowed,
   });
@@ -4193,6 +4202,7 @@ async function reviseAdminEstimate({
   dryRun = false,
   expectedEngineResultDigest = null,
   requireLivePricing = false,
+  requireServerPricing = false,
   waiveSetupFeeAllowed, priceRaiseAllowed,
 }) {
   const estimate = await database('estimates').where({ id: estimateId }).first();
@@ -4287,6 +4297,7 @@ async function reviseAdminEstimate({
     recompute,
     pricingOut,
     requireLivePricing,
+    requireServerPricing,
     waiveSetupFeeAllowed, priceRaiseAllowed,
   });
   // Moving PR B1: early answer for the dry-run preflight; the LOCKED pass below repeats it.

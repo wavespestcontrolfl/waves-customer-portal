@@ -33,31 +33,42 @@ function makeFakeDb() {
       whereIn: [],
       whereComparisons: [],
       orGroup: [],
+      orClauses: [],
+      joinsEstimates: false,
       forUpdate: false,
+    };
+    const resolveCol = (row, colRaw) => {
+      if (colRaw.startsWith('est.')) {
+        const est = row.estimate_id ? mockState.estimates.find((e) => e.id === row.estimate_id) : null;
+        return est ? est[colRaw.slice(4)] : null;
+      }
+      const col = colRaw.includes('.') ? colRaw.split('.')[1] : colRaw;
+      return row[col];
     };
     const matchRow = (row) => {
       for (const [k, v] of Object.entries(state.where)) {
-        const col = k.includes('.') ? k.split('.')[1] : k;
-        if (String(row[col] ?? '') !== String(v ?? '')) return false;
+        if (String(resolveCol(row, k) ?? '') !== String(v ?? '')) return false;
       }
       for (const colRaw of state.whereNull) {
-        const col = colRaw.includes('.') ? colRaw.split('.')[1] : colRaw;
-        if (row[col] != null) return false;
+        if (resolveCol(row, colRaw) != null) return false;
       }
       for (const [colRaw, vals] of state.whereIn) {
-        const col = colRaw.includes('.') ? colRaw.split('.')[1] : colRaw;
-        if (!vals.includes(row[col])) return false;
+        if (!vals.includes(resolveCol(row, colRaw))) return false;
       }
       for (const [colRaw, op, val] of state.whereComparisons) {
-        const col = colRaw.includes('.') ? colRaw.split('.')[1] : colRaw;
-        const rv = row[col] instanceof Date ? row[col].getTime() : new Date(row[col]).getTime();
+        const rawVal = resolveCol(row, colRaw);
+        const rv = rawVal instanceof Date ? rawVal.getTime() : new Date(rawVal).getTime();
         const cv = val instanceof Date ? val.getTime() : new Date(val).getTime();
         if (op === '<=' && !(rv <= cv)) return false;
         if (op === '>=' && !(rv >= cv)) return false;
-        if (op === '>' && !(Number(row[col] || 0) > Number(val))) return false;
+        if (op === '>' && !(Number(rawVal || 0) > Number(val))) return false;
       }
       if (state.orGroup.length > 0) {
-        const matchedAny = state.orGroup.some(([col, val]) => String(row[col] ?? '') === String(val ?? ''));
+        const matchedAny = state.orGroup.some(([col, val]) => String(resolveCol(row, col) ?? '') === String(val ?? ''));
+        if (!matchedAny) return false;
+      }
+      if (state.orClauses.length > 0) {
+        const matchedAny = state.orClauses.some((fn) => fn(row));
         if (!matchedAny) return false;
       }
       return true;
@@ -72,14 +83,19 @@ function makeFakeDb() {
       return [];
     };
     const chain = {
-      leftJoin: jest.fn(() => chain),
+      leftJoin: jest.fn((joined) => {
+        if (String(joined).includes('estimates')) state.joinsEstimates = true;
+        return chain;
+      }),
       where: jest.fn((a, b, c) => {
         if (typeof a === 'function') {
           const sub = {
             where: (k, v) => { state.orGroup.push([k, v]); return sub; },
             orWhere: (k, v) => { state.orGroup.push([k, v]); return sub; },
+            whereNull: (k) => { state.orClauses.push((r) => resolveCol(r, k) == null); return sub; },
+            orWhereNotIn: (k, vals) => { state.orClauses.push((r) => !vals.includes(resolveCol(r, k))); return sub; },
           };
-          a.call(sub);
+          a.call(sub, sub);
         } else if (typeof a === 'string' && c !== undefined) {
           state.whereComparisons.push([a, b, c]);
         } else if (typeof a === 'string') {
@@ -532,12 +548,16 @@ describe('GUARD 4: existing customer / open lead match never overwrites, never a
     expect(mockState.raiseAdminAlertCalls).toHaveLength(1);
     expect(mockState.raiseAdminAlertCalls[0].spec.why).toContain('existing customer');
 
+    const validEstimateData = {
+      engineRequest: { profile: { homeSqFt: 2000 }, selectedServices: ['PEST'], options: {} },
+    };
+
     // Saving estimate for matched intake does NOT credit creator.
-    await walkup.saveWalkupEstimate({ intakeId: matchResp.intakeId, technician: TECH, body: { estimateData: {} } });
+    await walkup.saveWalkupEstimate({ intakeId: matchResp.intakeId, technician: TECH, body: { estimateData: validEstimateData } });
     expect(mockState.creditCreatorCalls).toHaveLength(0);
 
     // Saving estimate for fresh intake DOES credit creator.
-    await walkup.saveWalkupEstimate({ intakeId: freshResp.intakeId, technician: TECH, body: { estimateData: {} } });
+    await walkup.saveWalkupEstimate({ intakeId: freshResp.intakeId, technician: TECH, body: { estimateData: validEstimateData } });
     expect(mockState.creditCreatorCalls).toHaveLength(1);
     expect(mockState.creditCreatorCalls[0].technicianId).toBe(TECH_ID);
   });
@@ -576,59 +596,136 @@ describe('GUARD 5: consent version, pricing restrictions, caps, scope & 2h unsen
     })).rejects.toMatchObject({ status: 400, code: 'INVALID_CONSENT_VERSION' });
   });
 
-  test('rejects tech discounts, setup-fee waivers, overrides, and replay-carrier discounts (real recompute check)', async () => {
-    expect(() => walkup.assertNoForbiddenTechPricingAdjustments({ manualDiscount: { amount: 25 } }))
-      .toThrow(/Technicians cannot apply discounts/);
-    expect(() => walkup.assertNoForbiddenTechPricingAdjustments({ options: { waiveSetupFee: true } }))
-      .toThrow(/Technicians cannot apply discounts/);
-    expect(() => walkup.assertNoForbiddenTechPricingAdjustments({ estimateData: { inputs: { discountPct: 10 } } }))
-      .toThrow(/Technicians cannot apply discounts/);
+  test('ALLOWLIST: tech save drops all client totals/results/discounts/overrides/waivers/groupIds and prices on server', async () => {
+    const now = new Date('2026-12-20T18:00:00.000Z');
+    const foreignGroupId = '99999999-9999-4999-8999-999999999999';
+    mockState.intakes.push({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      estimate_id: null,
+      submitted_first_name: 'Allow',
+      submitted_last_name: 'Listed',
+      submitted_email: 'allow@example.com',
+      submitted_address: '200 Main St, Bradenton, FL 34205',
+      consent_phone_normalized: '+19415550188',
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
 
-    // P1 replay carriers read by serverRecomputeFromEstimateData:
-    const replayBypassPayloads = [
-      { estimateData: { engineRequest: { profile: { homeSqFt: 2000 }, selectedServices: ['PEST'], options: { manualDiscount: { type: 'PERCENT', value: 100 } } } } },
-      { estimateData: { engineInputs: { manualDiscount: { type: 'PERCENT', value: 100 } } } },
-      { estimateData: { result: { manualDiscount: { type: 'FIXED', value: 50 } } } },
-      { estimateData: { engineRequest: { options: { serviceSpecificDiscounts: [{ key: 'pest_promo', amount: 25 }] } } } },
-      { estimateData: { engineInputs: { serviceSpecificCredits: [{ key: 'credit_1', amount: 25 }] } } },
-      { estimateData: { operatorPriceAdjustment: { type: 'FIXED', value: 40 } } },
-    ];
-    for (const payload of replayBypassPayloads) {
-      expect(() => walkup.assertNoForbiddenTechPricingAdjustments(payload))
-        .toThrow(/Technicians cannot apply discounts/);
-    }
+    const hostileBody = {
+      serviceInterest: 'General Pest',
+      showOneTimeOption: true,
+      customerId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      estimateGroupId: foreignGroupId,
+      estimate_group_id: foreignGroupId,
+      groupWithEstimateId: foreignGroupId,
+      moveId: 'move-999',
+      monthlyTotal: 1,
+      annualTotal: 12,
+      onetimeTotal: 1,
+      manualDiscount: { type: 'PERCENT', value: 100 },
+      operatorFirstVisitDiscount: { amount: 99 },
+      operatorSetupFeeWaiver: { waiveSetupFee: true, internalReason: 'hack' },
+      estimateData: {
+        result: { recurring: { grandTotal: 1 }, oneTime: { total: 1 } },
+        summary: { manualDiscount: { type: 'PERCENT', value: 100 } },
+        operatorPriceAdjustment: { type: 'FIXED', value: 99, waiveSetupFee: true },
+        firstVisitDiscount: { amount: 99 },
+        inputs: { manualDiscountType: 'PERCENT', manualDiscountValue: 100, linePriceOverrides: { pest: 1 } },
+        engineRequest: {
+          profile: { homeSqFt: 2200, lotSqFt: 8000, stories: 1, evilProp: 'drop' },
+          selectedServices: ['PEST'],
+          options: {
+            pestFreq: 4,
+            address: '999 Spoofed Rd',
+            existingCustomerId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+            manualDiscount: { type: 'PERCENT', value: 100 },
+            serviceSpecificDiscounts: [{ key: 'promo', amount: 50 }],
+            linePriceOverrides: { pest: 1 },
+            initialRoachPriceOverride: 1,
+            standaloneRoachPriceOverride: 1,
+            exclWaiveInspection: true,
+            palmCustomPricePerPalm: 1,
+            waiveSetupFee: true,
+          },
+        },
+      },
+    };
 
-    // Prove the real serverRecomputeFromEstimateData WOULD have applied engineInputs.manualDiscount
-    // if assertNoForbiddenTechPricingAdjustments had not blocked it before persistence.
+    await walkup.saveWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      body: hostileBody,
+      now: () => now,
+    });
+
+    expect(mockState.createEstimateCalls).toHaveLength(1);
+    const sent = mockState.createEstimateCalls[0];
+    expect(sent.requireServerPricing).toBe(true);
+    // All admin/override/discount/client-price keys are absent from the allowlisted body.
+    expect(sent.body.estimateGroupId).toBeUndefined();
+    expect(sent.body.estimate_group_id).toBeUndefined();
+    expect(sent.body.groupWithEstimateId).toBeUndefined();
+    expect(sent.body.moveId).toBeUndefined();
+    expect(sent.body.monthlyTotal).toBeUndefined();
+    expect(sent.body.annualTotal).toBeUndefined();
+    expect(sent.body.onetimeTotal).toBeUndefined();
+    expect(sent.body.manualDiscount).toBeUndefined();
+    expect(sent.body.operatorFirstVisitDiscount).toBeUndefined();
+    expect(sent.body.operatorSetupFeeWaiver).toBeUndefined();
+    expect(sent.body.estimateData.result).toBeUndefined();
+    expect(sent.body.estimateData.summary).toBeUndefined();
+    expect(sent.body.estimateData.operatorPriceAdjustment).toBeUndefined();
+    expect(sent.body.estimateData.firstVisitDiscount).toBeUndefined();
+    expect(sent.body.estimateData.inputs).toBeUndefined();
+    // Safe allowlisted fields survived and identity came strictly from intake.
+    expect(sent.body.serviceInterest).toBe('General Pest');
+    expect(sent.body.showOneTimeOption).toBe(true);
+    expect(sent.body.customerId).toBe(CUST_ID);
+    expect(sent.body.address).toBe('200 Main St, Bradenton, FL 34205');
+    expect(sent.body.estimateData.engineRequest.profile).toEqual({ homeSqFt: 2200, lotSqFt: 8000, stories: 1 });
+    expect(sent.body.estimateData.engineRequest.options).toEqual({
+      pestFreq: 4,
+      address: '200 Main St, Bradenton, FL 34205',
+      existingCustomerId: CUST_ID,
+    });
+
+    // Real server recompute with the allowlisted payload sees zero discounts and produces SERVER authority.
     const realPersistence = jest.requireActual('../services/admin-estimate-persistence');
     let capturedV1Input = null;
-    await realPersistence.serverRecomputeFromEstimateData(
-      {
-        engineInputs: {
-          address: '100 Main St, Bradenton, FL 34205',
-          manualDiscount: { type: 'PERCENT', value: 100 },
-          services: { pest: { enabled: true } },
-        },
+    const realWrite = await realPersistence.resolveEstimateWritePayload({
+      database: mockDb,
+      body: sent.body,
+      technicianId: TECH_ID,
+      technician: TECH,
+      now: () => now,
+      requireServerPricing: true,
+      recompute: async (ed) => {
+        const res = await realPersistence.serverRecomputeFromEstimateData(ed, {
+          generateEstimate: (input) => {
+            capturedV1Input = input;
+            return {
+              recurring: {
+                services: [{ service: 'pest', monthly: 59, perApp: 118, perVisit: 118, frequency: 6 }],
+                grandTotal: 59,
+              },
+              oneTime: { services: [], total: 0 },
+            };
+          },
+          needsSync: () => false,
+          mapV1ToLegacyShape: (x) => x,
+          withTrustedCatalogPricing: async (x) => x,
+        });
+        return {
+          ...res,
+          serverTotals: { monthlyTotal: 59, annualTotal: 708, onetimeTotal: 0 },
+        };
       },
-      {
-        generateEstimate: (input) => {
-          capturedV1Input = input;
-          return { recurring: { services: [], grandTotal: 0 }, oneTime: { services: [], total: 0 } };
-        },
-        needsSync: () => false,
-        mapV1ToLegacyShape: (x) => x,
-        withTrustedCatalogPricing: async (x) => x,
-      },
-    );
-    expect(capturedV1Input.manualDiscount).toEqual({ type: 'PERCENT', value: 100 });
-
-    // Clean NONE default values from EstimateToolViewV2 remain allowed.
-    expect(() => walkup.assertNoForbiddenTechPricingAdjustments({
-      estimateData: {
-        inputs: { manualDiscountType: 'NONE', manualDiscountValue: '', serviceSpecificDiscountKeys: [], linePriceOverrides: {} },
-        engineRequest: { options: { manualDiscount: { type: 'NONE', value: 0 } } },
-      },
-    })).not.toThrow();
+    });
+    expect(capturedV1Input.manualDiscount).toBeNull();
+    expect(realWrite.pricing_authority).toBe('SERVER');
+    expect(realWrite.monthly_total).toBe(59);
   });
 
   test('P1: matched open lead with an existing office/other-tech draft is never passed to createOrReuseAdminEstimate', async () => {
@@ -659,16 +756,20 @@ describe('GUARD 5: consent version, pricing restrictions, caps, scope & 2h unsen
       revoked_at: null,
     });
 
+    const replayableBody = {
+      estimateData: { engineRequest: { profile: { homeSqFt: 2000 }, selectedServices: ['PEST'], options: {} } },
+    };
     await walkup.saveWalkupEstimate({
       intakeId: INTAKE_ID,
       technician: TECH,
-      body: { estimateData: {} },
+      body: replayableBody,
       now: () => now,
     });
 
     expect(mockState.createEstimateCalls).toHaveLength(1);
     expect(mockState.createEstimateCalls[0].body.leadId).toBeUndefined();
     expect(mockState.createEstimateCalls[0].body.customerId).toBe(CUST_ID);
+    expect(mockState.createEstimateCalls[0].requireServerPricing).toBe(true);
 
     // Even when had_open_lead_match=false, if the lead already gained an estimate_id, leadId is omitted.
     mockState.createEstimateCalls.length = 0;
@@ -692,14 +793,61 @@ describe('GUARD 5: consent version, pricing restrictions, caps, scope & 2h unsen
     await walkup.saveWalkupEstimate({
       intakeId: secondIntakeId,
       technician: TECH,
-      body: { estimateData: {} },
+      body: replayableBody,
       now: () => now,
     });
     expect(mockState.createEstimateCalls).toHaveLength(1);
     expect(mockState.createEstimateCalls[0].body.leadId).toBeUndefined();
   });
 
-  test('P1: rejects explicit estimateGroupId / estimate_group_id on scoped walk-up saves and strips them for admin', async () => {
+  test('P1: $1/month client result with no engine inputs is refused with 422 and writes nothing', async () => {
+    const now = new Date('2026-12-20T18:00:00.000Z');
+    mockState.intakes.push({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      estimate_id: null,
+      submitted_first_name: 'Forge',
+      submitted_last_name: 'Attempt',
+      submitted_address: '200 Main St, Bradenton, FL 34205',
+      consent_phone_normalized: '+19415550188',
+      expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+      revoked_at: null,
+    });
+
+    // Missing engine inputs -> 422 ENGINE_INPUTS_REQUIRED before persistence.
+    await expect(walkup.saveWalkupEstimate({
+      intakeId: INTAKE_ID,
+      technician: TECH,
+      body: { monthlyTotal: 1, annualTotal: 12, estimateData: { result: { recurring: { grandTotal: 1 } } } },
+      now: () => now,
+    })).rejects.toMatchObject({ status: 422, code: 'ENGINE_INPUTS_REQUIRED' });
+    expect(mockState.createEstimateCalls).toHaveLength(0);
+    expect(mockState.estimates).toHaveLength(0);
+
+    // Real persistence with requireServerPricing:true refuses CLIENT_FALLBACK with 422 before commit.
+    const realPersistence = jest.requireActual('../services/admin-estimate-persistence');
+    await expect(realPersistence.resolveEstimateWritePayload({
+      database: mockDb,
+      body: {
+        customerId: CUST_ID,
+        customerName: 'Forge Attempt',
+        customerPhone: '+19415550188',
+        address: '200 Main St, Bradenton, FL 34205',
+        monthlyTotal: 1,
+        annualTotal: 12,
+        estimateData: { result: { recurring: { grandTotal: 1 } } },
+      },
+      technicianId: TECH_ID,
+      technician: TECH,
+      now: () => now,
+      requireServerPricing: true,
+      recompute: async () => ({ recomputed: false, reason: 'NO_INPUTS' }),
+    })).rejects.toMatchObject({ statusCode: 422 });
+    expect(mockState.estimates).toHaveLength(0);
+  });
+
+  test('P1: admin walk-up save still strips explicit estimateGroupId / estimate_group_id', async () => {
     const now = new Date('2026-12-20T18:00:00.000Z');
     const foreignGroupId = '99999999-9999-4999-8999-999999999999';
     mockState.intakes.push({
@@ -714,22 +862,6 @@ describe('GUARD 5: consent version, pricing restrictions, caps, scope & 2h unsen
       expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
       revoked_at: null,
     });
-
-    await expect(walkup.saveWalkupEstimate({
-      intakeId: INTAKE_ID,
-      technician: TECH,
-      body: { estimateGroupId: foreignGroupId, estimateData: {} },
-      now: () => now,
-    })).rejects.toMatchObject({ status: 403, code: 'TECH_PRICING_ADJUSTMENT_FORBIDDEN' });
-
-    await expect(walkup.saveWalkupEstimate({
-      intakeId: INTAKE_ID,
-      technician: TECH,
-      body: { estimate_group_id: foreignGroupId, estimateData: {} },
-      now: () => now,
-    })).rejects.toMatchObject({ status: 403, code: 'TECH_PRICING_ADJUSTMENT_FORBIDDEN' });
-
-    expect(mockState.createEstimateCalls).toHaveLength(0);
 
     await walkup.saveWalkupEstimate({
       intakeId: INTAKE_ID,
@@ -889,5 +1021,54 @@ describe('GUARD 5: consent version, pricing restrictions, caps, scope & 2h unsen
 
     // Second sweep dedupes cleanly because unsent_alert_sent_at is stamped.
     expect(await sweepUnsentWalkupIntakes({ now: () => now })).toEqual({ checked: 0, alerted: 0 });
+  });
+
+  test('P2: 2-hour unsent intake sweep skips estimates already sent by the office in both select and claim', async () => {
+    const now = new Date('2026-12-20T20:00:00.000Z');
+    const officeSentAt = new Date('2026-12-20T18:30:00.000Z');
+    mockState.estimates.push({
+      id: EST_ID,
+      customer_id: CUST_ID,
+      status: 'sent',
+      sent_at: officeSentAt,
+    });
+    mockState.intakes.push({
+      id: INTAKE_ID,
+      technician_id: TECH_ID,
+      technician_name: 'Matt Jones',
+      customer_id: CUST_ID,
+      estimate_id: EST_ID,
+      submitted_first_name: 'Office',
+      submitted_last_name: 'Handled',
+      first_sent_at: null,
+      revoked_at: null,
+      unsent_alert_sent_at: null,
+      created_at: new Date(now.getTime() - 3 * 60 * 60 * 1000),
+    });
+
+    process.env.GATE_WALKUP_TECH_ESTIMATE = 'true';
+    // Excluded right in SELECT query (checked: 0, alerted: 0).
+    const out = await sweepUnsentWalkupIntakes({ now: () => now });
+    expect(out).toEqual({ checked: 0, alerted: 0 });
+    expect(mockState.raiseAdminAlertCalls).toHaveLength(0);
+
+    // Also excluded inside atomic claim if office sends the estimate after SELECT raced ahead.
+    const racedEstId = '77777777-7777-4777-8777-777777777778';
+    const racedIntakeId = '88888888-8888-4888-8888-888888888889';
+    mockState.estimates.push({ id: racedEstId, customer_id: CUST_ID, status: 'sent', sent_at: officeSentAt });
+    mockState.intakes.push({
+      id: racedIntakeId,
+      technician_id: TECH_ID,
+      customer_id: CUST_ID,
+      estimate_id: racedEstId,
+      first_sent_at: null,
+      revoked_at: null,
+      unsent_alert_sent_at: null,
+      created_at: new Date(now.getTime() - 3 * 60 * 60 * 1000),
+    });
+    const { claimIntakeForUnsentAlert } = require('../services/tech-walkup-alerts');
+    const claimed = await claimIntakeForUnsentAlert(mockDb, racedIntakeId, now);
+    expect(claimed).toBe(false);
+    expect(mockState.intakes.find((r) => r.id === racedIntakeId).first_sent_at).toEqual(officeSentAt);
   });
 });
