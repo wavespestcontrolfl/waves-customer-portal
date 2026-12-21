@@ -1,8 +1,7 @@
 // admin-ui-standard: v1
 // In-app manual credit card entry sheet. Opened from MobilePaymentSheet's
 // "Manual Credit Card Entry" row so the tech doesn't have to kick the
-// customer to an external browser tab. Mirrors the Square-style layout
-// per IMG_3861: large amount header, Stripe card fields, Charge button.
+// customer to an external browser tab.
 //
 // Uses the invoice token surcharge flow:
 //   GET  /api/pay/:token                             -> invoice.saveRequired
@@ -19,10 +18,9 @@
 // /finalize (codex #5434 r1 P1) — the same contract as the customer pay
 // page. A one-off invoice saves nothing, shows nothing, attests nothing.
 
-import { useAdminPortalShellClass } from '../tech/fieldPortal';
+import { PaymentSheet, PaymentTotal } from './PaymentSheet';
 import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
-import { ArrowLeft } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getStripe } from '../../lib/stripeLoader';
 import SaveCardConsent from '../billing/SaveCardConsent';
@@ -230,79 +228,61 @@ export default function MobileManualCardSheet({
   const chargeWhileHeld = () => holdReloadWhileSending('card-payment', handleCharge);
 
   const back = () => { if (!processing) onClose?.(); };
-  const shellClass = useAdminPortalShellClass();
   const dialogRef = useModalFocus(true, back);
   const canCharge = ready && complete && !processing && !initError;
   const displayedTotal = quoteData?.total ?? amount;
 
   return (
-    <div ref={dialogRef} role="dialog" aria-modal="true" aria-label="Manual card payment"
-      className={`${shellClass} fixed inset-0 ${stackedOverSheet ? 'z-[1025]' : 'z-[115]'} bg-white overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
-      <div
-        className="sticky top-0 bg-white flex items-center px-3"
-        style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
-        <Button density="touch" variant="ghost" className="w-12 !px-0"
-          onClick={back} disabled={processing}
-          aria-label="Back"
-        >
-          <ArrowLeft size={20} strokeWidth={2} />
-        </Button>
-        <div className="flex-1" />
-      </div>
+    <PaymentSheet
+      ref={dialogRef}
+      title="Manual card payment"
+      back
+      onClose={back}
+      busy={processing}
+      desktopVisible={desktopVisible}
+      stackedOverSheet={stackedOverSheet}
+    >
+      <PaymentTotal label={quoteData ? 'Total charge' : 'Invoice total'} amount={`$${displayedTotal.toFixed(2)}`}>
+        {quoteData
+          ? `$${quoteData.base.toFixed(2)} invoice + $${quoteData.surcharge.toFixed(2)} card fee`
+          : 'Credit card fee shown before charging'}
+      </PaymentTotal>
 
-      <div className="px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))] mx-auto" style={{ maxWidth: 560 }}>
-        <div
-          className="text-zinc-900"
-          style={{ fontSize: 'clamp(24px, 9vw, 40px)', overflowWrap: 'anywhere', fontWeight: 500, letterSpacing: '-0.02em', lineHeight: 1.05 }}
-        >
-          ${displayedTotal.toFixed(2)}
-        </div>
-        <div
-          className="text-ink-secondary"
-          style={{ fontSize: 16, marginTop: 8 }}
-        >
-          {quoteData
-            ? `$${quoteData.base.toFixed(2)} invoice + $${quoteData.surcharge.toFixed(2)} card fee`
-            : 'Credit card fee shown before charging'}
-        </div>
-
-        {/* Card form — Stripe Payment Element restricted to card tender */}
-        <div style={{ marginTop: 24 }}>
-          <div ref={mountRef} style={{ minHeight: 180 }} />
-          {initError && (
-            <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }}>
-              {initError}
-            </div>
-          )}
-          {formError && !initError && (
-            <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }}>
-              {formError}
-            </div>
-          )}
-        </div>
-
-        {/* Required-save invoices keep this card on file for Auto Pay: the
-            locked authorization the customer reads before the charge — the
-            text whose version the sheet attests. */}
-        {saveRequired && !initError && (
-          <SaveCardConsent
-            locked
-            onChange={() => {}}
-            methodType="card"
-            headline="This card will be kept on file for Auto Pay — please read before charging"
-            style={{ marginTop: 16 }}
-          />
+      {/* Card form — Stripe Payment Element restricted to card tender */}
+      <div className="visit-sheet-panel p-4">
+        <div ref={mountRef} style={{ minHeight: 180 }} />
+        {initError && (
+          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }}>
+            {initError}
+          </div>
         )}
-
-        {/* Charge */}
-        <Button density="touch" className="mt-4 w-full !min-h-12"
-          onClick={chargeWhileHeld}
-          disabled={!canCharge}
-        >
-          {processing ? 'Charging…' : awaitingConfirm ? `Confirm & charge $${displayedTotal.toFixed(2)}` : 'Continue'}
-        </Button>
+        {formError && !initError && (
+          <div className="text-alert-fg" style={{ fontSize: 14, marginTop: 10 }}>
+            {formError}
+          </div>
+        )}
       </div>
-    </div>
+
+      {/* Required-save invoices keep this card on file for Auto Pay: the
+          locked authorization the customer reads before the charge — the
+          text whose version the sheet attests. */}
+      {saveRequired && !initError && (
+        <SaveCardConsent
+          locked
+          onChange={() => {}}
+          methodType="card"
+          headline="This card will be kept on file for Auto Pay — please read before charging"
+          style={{ marginTop: 16 }}
+        />
+      )}
+
+      {/* Charge */}
+      <Button density="touch" className="w-full !min-h-12"
+        onClick={chargeWhileHeld}
+        disabled={!canCharge}
+      >
+        {processing ? 'Charging…' : awaitingConfirm ? `Confirm & charge $${displayedTotal.toFixed(2)}` : 'Continue'}
+      </Button>
+    </PaymentSheet>
   );
 }

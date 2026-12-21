@@ -1,6 +1,6 @@
 // Mix safety rules (owner 2026-11-27): may two products, or a product and a product group, go in the same tank?
 // Table product_mix_rules (migration 20261127143000_product_mix_rules). A verdict is a WARNING only and never blocks a
-// visit or a product (owner rule 2026-11-26). The admin screen is Services -> Treatments -> Mix safety; reads are open to
+// visit or a product (owner rule 2026-11-26). The admin screen is Services -> Mix safety; reads are open to
 // technicians so a tank sheet can show them, writes are admin-only (routes/admin-product-mix-rules.js).
 const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');

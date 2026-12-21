@@ -18,11 +18,11 @@ afterEach(() => {
   capturedMicCallback = null;
 });
 
-function Harness({ enabled = true, initialNote = '', readImpl, wrapUp, activeRows = [], needsProduct = true, onUpdateRow = vi.fn(), dictationPending = false, restoredFromUndo = null }) {
+function Harness({ enabled = true, initialNote = '', readImpl, wrapUp, activeRows = [], needsProduct = true, onUpdateRow = vi.fn(), dictationPending = false, restoredFromUndo = null, noteOutcome = null }) {
   const [note, setNote] = useState(initialNote);
   const productVoice = { read: readImpl, settle: vi.fn(), confirms: [], checks: [] };
   const closeout = useOneBreathCloseout({
-    enabled, serviceId: 'svc-1', note, setNote, productVoice,
+    enabled, serviceId: 'svc-1', note, setNote, noteOutcome, productVoice,
     activeRows, needsProduct, hasAmountFn: (r) => Number(r.totalAmount) > 0,
     onUpdateRow, wrapUp, dictationPending, restoredFromUndo,
   });
@@ -268,5 +268,34 @@ describe('OneBreathCloseoutAssist (Phase 2 Regular Pest)', () => {
     // Overflowing office text is preserved intact (never silently truncated) and activates the shorten hold.
     expect(screen.getByTestId('office-field').textContent).toContain('New dog warning beyond 800 chars');
     expect(screen.getByTestId('hold-reason')).toHaveTextContent('Shorten the office note.');
+  });
+
+  test('records automated office-note split as a machine write so noteOutcome editDistance stays 0', async () => {
+    const { createDictationOutcomeTracker } = await import('../../lib/dictationOutcome');
+    const send = vi.fn();
+    const tracker = createDictationOutcomeTracker({ surface: 'visit_note', send, now: () => 5000 });
+    const raw = 'Treated foundation. Office note: loose dog in back yard.';
+    tracker.onDictationInsert('', raw, raw.length);
+
+    const readImpl = vi.fn().mockResolvedValue({
+      status: 'read',
+      products: [],
+      unclear: [],
+      customerNote: 'Treated foundation.',
+      officeNote: 'loose dog in back yard.',
+      internalChecks: [],
+      estimateIntent: { barAvailable: false, primary: null, extras: [] },
+    });
+    render(<Harness initialNote={raw} readImpl={readImpl} noteOutcome={tracker} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Move to office note' })); });
+    expect(screen.getByLabelText('Note')).toHaveValue('Treated foundation.');
+
+    tracker.close('submitted', 'Treated foundation.');
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      surface: 'visit_note',
+      action: 'submitted',
+      clips: 1,
+      editDistance: 0,
+    }));
   });
 });

@@ -47,8 +47,8 @@ beforeEach(() => {
               ? { reports: [] }
               : url.endsWith("/advisor")
                 ? { report: null }
-                : url.endsWith("/capacity-heatmap")
-                  ? { heatmap: { all: { days: [] } }, campaigns: [], recentChanges: [] }
+                : url.endsWith("/route-fill")
+                  ? { status: "never_ran", gates: {}, health: {}, window: null, portfolio: { status: "unavailable" }, capacityPool: null, campaigns: [], watchOnlySummary: { windowDays: 14, totalChecks: 0, wouldChangeCount: 0 }, recentBudgetChanges: [] }
                   : null;
       if (!data) throw new Error(`Unexpected fixture request: ${url}`);
       return { ok: true, json: async () => data };
@@ -69,9 +69,9 @@ it("deep-links PPC tabs and preserves query and hash through browser history", a
   expect(screen.getByTestId("location")).toHaveTextContent(
     "?source=audit&tab=call-bridge#evidence",
   );
-  fireEvent.click(screen.getByRole("button", { name: "Capacity" }));
+  fireEvent.click(screen.getByRole("button", { name: "Route Fill" }));
   expect(screen.getByTestId("location")).toHaveTextContent(
-    "?source=audit&tab=capacity#evidence",
+    "?source=audit&tab=route-fill#evidence",
   );
   fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
   await waitFor(() =>
@@ -90,6 +90,19 @@ it("renders the dashboard for an invalid PPC tab", async () => {
   );
   expect(await screen.findByText("Existing PPC dashboard")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Dashboard" })).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+});
+
+it("maps legacy ?tab=capacity bookmarks to Route Fill", async () => {
+  render(
+    <MemoryRouter initialEntries={["/admin/ppc?tab=capacity"]}>
+      <AdsPage />
+    </MemoryRouter>,
+  );
+  expect(await screen.findByText("Route Fill status")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Route Fill" })).toHaveAttribute(
     "aria-current",
     "page",
   );
@@ -120,7 +133,7 @@ it("retains all six PPC workflows and their data reads without starting an actio
     ["Bridge", "/admin/ads/call-bridge?period=30d"],
     ["Services", "/admin/ads/service-lines?period=30d"],
     ["Advisor", "/admin/ads/advisor"],
-    ["Capacity", "/admin/ads/capacity-heatmap"],
+    ["Route Fill", "/admin/ads/route-fill"],
   ]) {
     fireEvent.click(screen.getByRole("button", { name: label, exact: true }));
     await waitFor(() =>

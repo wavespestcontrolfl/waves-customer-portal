@@ -22,6 +22,7 @@
 .c360-fold > summary > svg { flex-shrink: 0; color: var(--text-secondary); }
 .c360-fold[open] > summary > svg { transform: rotate(180deg); }
 .c360-additional-contacts > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-height: 44px; }
+.c360-additional-contacts > div > :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; }
 @media (max-width: 767px) {
   .c360-workspace-header { padding: 12px 16px; }
   .c360-workspace-contact { display: grid; gap: 0; }
@@ -29,31 +30,30 @@
 .c360-embedded { display: flex; flex: 1; flex-direction: column; min-height: 0; min-width: 0; }
 .c360-embedded > .c360-panel { container: customer360 / inline-size; position: relative; width: 100%; max-width: none; min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; scroll-padding-top: 65px; }
 .c360-embedded > .c360-panel > * { flex-shrink: 0; }
-.c360-section-navigation { display: flex; flex-shrink: 0; min-width: 0; border-bottom: 1px solid var(--border-default, #e4e4e7); background: var(--surface-primary, #fff); }
+.c360-section-navigation { display: flex; flex-shrink: 0; min-width: 0; border-bottom: 1px solid var(--border-default); background: var(--surface-primary); }
 /* Embedded workspaces own the sticky strip. Overlay tabs stay in normal flow
    beneath their separate persistent header and mobile action bar. */
 .c360-embedded .c360-section-navigation { position: sticky; top: 0; z-index: 20; padding-top: env(safe-area-inset-top, 0px); }
 .c360-embedded .c360-tab-content { padding: 26px 28px; flex: 1 0 auto; }
 .c360-embedded .c360-overview-content { display: flex; flex-direction: column; }
-.c360-embedded .c360-overview-billing { padding: 20px; border: 1px solid #e4e4e7; border-radius: 6px; }
+.c360-embedded .c360-overview-billing { padding: 20px; border: 1px solid var(--border-default); border-radius: 6px; }
 .c360-embedded .c360-property-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .c360-embedded .c360-billing-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.c360-embedded .c360-section-heading { margin-top: 20px; margin-bottom: 13px; font-size: 18px; color: #27272a; }
+.c360-embedded .c360-section-heading { margin-top: 16px; margin-bottom: 12px; font-size: 18px; color: var(--text-primary); }
 .c360-activity { min-width: 0; }
-.c360-activity-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid #e4e4e7; }
-.c360-activity-filter { width: auto; max-width: 64%; }
+.c360-activity-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--border-default); }
 .c360-activity-list { padding: 0 12px; }
-.c360-activity-event { border-bottom: 1px solid #e4e4e7; }
+.c360-activity-event { border-bottom: 1px solid var(--border-default); }
 .c360-activity-event:last-child { border: 0; }
 .c360-activity-event > summary { display: flex; align-items: flex-start; gap: 11px; padding: 17px 0; list-style: none; cursor: pointer; }
 .c360-activity-event > summary::-webkit-details-marker { display: none; }
-.c360-activity-icon { flex-shrink: 0; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid #e4e4e7; border-radius: 50%; background: #fafafa; color: #71717a; }
+.c360-activity-icon { flex-shrink: 0; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid var(--border-default); border-radius: 50%; background: var(--surface-page); color: var(--text-secondary); }
 .c360-activity-copy { flex: 1; min-width: 0; font-size: 14px; line-height: 1.6; }
 .c360-activity-copy > strong { display: block; font-weight: 500; overflow-wrap: anywhere; }
-.c360-activity-copy > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: #71717a; margin-top: 5px; overflow-wrap: anywhere; }
-.c360-activity-date { max-width: 81px; text-align: right; font-size: 14px; line-height: 1.6; color: #71717a; flex-shrink: 0; }
-.c360-activity-description { padding: 0 3px 18px 41px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; color: #52525b; }
-.c360-activity-footer { padding: 12px; border-top: 1px solid #e4e4e7; font-size: 14px; color: #71717a; }
+.c360-activity-copy > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-secondary); margin-top: 5px; overflow-wrap: anywhere; }
+.c360-activity-date { text-align: right; white-space: nowrap; font-size: 14px; line-height: 1.6; color: var(--text-secondary); flex-shrink: 0; }
+.c360-activity-description { padding: 0 3px 18px 41px; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-secondary); }
+.c360-activity-footer { padding: 12px; border-top: 1px solid var(--border-default); font-size: 14px; color: var(--text-secondary); }
 /* The Waves sidebar consumes part of tablet widths. Size contract forms by
    their available content width, so Safari's date inputs remain usable. */
 @container customer360 (max-width: 700px) {
@@ -69,16 +69,14 @@
   .c360-workspace { border-radius: 6px; }
   .c360-embedded .c360-tab-content { padding: 22px 16px; }
   .c360-embedded .c360-property-grid { grid-template-columns: 1fr; }
-  .c360-activity-toolbar { gap: 5px; padding: 9px; }
-  .c360-activity-filter { max-width: 63%; }
+  .c360-activity-toolbar { gap: 8px; padding: 9px; }
   .c360-activity-list { padding: 0 9px; }
   .c360-activity-event > summary { gap: 8px; }
-  .c360-activity-date { max-width: 66px; }
 }
 
 /* Quiet controls and clear search fields follow the existing Waves UI kit. */
 .c360-search-field { display: block; position: relative; min-width: 0; }
-.c360-search-field > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: #71717a; pointer-events: none; }
+.c360-search-field > svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--text-secondary); pointer-events: none; }
 .c360-activity-search { flex: 1 1 180px; }
 .c360-invoices-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .c360-invoice-reference { display: inline-block; padding: 7px 0; color: var(--text-primary); font-weight: 500; text-decoration: underline; text-underline-offset: 3px; white-space: nowrap; }

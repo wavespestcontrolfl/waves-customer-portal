@@ -49,7 +49,7 @@ function measuredInput(label) {
 
 describe('Equipment calendar dates', () => {
   it('preserves purchase, warranty, due and mileage days while formatting actual timestamps in Eastern time', async () => {
-    render(<MemoryRouter><EquipmentMaintenancePage embedded /></MemoryRouter>);
+    render(<MemoryRouter><EquipmentMaintenancePage /></MemoryRouter>);
     const name = await screen.findByText(asset.name, { exact: true });
     expect(screen.getByText('(11/1/2026)')).toBeInTheDocument();
     fireEvent.click(name);
@@ -61,7 +61,7 @@ describe('Equipment calendar dates', () => {
   });
 
   it('preserves the upcoming schedule day in Analytics', async () => {
-    render(<MemoryRouter><EquipmentMaintenancePage embedded initialTab="analytics" /></MemoryRouter>);
+    render(<MemoryRouter><EquipmentMaintenancePage initialTab="analytics" /></MemoryRouter>);
     expect(await screen.findByText('12/31/2026', { exact: true })).toBeInTheDocument();
   });
 

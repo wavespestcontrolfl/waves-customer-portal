@@ -284,4 +284,38 @@ describe("AdminCommandHeader heading hierarchy", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
+  it("renders main and nested section rows as text-only buttons with no picker or icons", () => {
+    const DummyIcon = () => <svg data-testid="legacy-section-icon" />;
+    const { container } = render(
+      <AdminCommandHeader
+        title="Marketing"
+        sections={[
+          { key: "social", label: "Social", Icon: DummyIcon },
+          { key: "newsletter", label: "Newsletter", Icon: DummyIcon },
+        ]}
+        activeKey="social"
+        secondarySections={[
+          { key: "queue", label: "Queue", Icon: DummyIcon },
+          { key: "history", label: "History", Icon: DummyIcon },
+        ]}
+        secondaryActiveKey="queue"
+      />,
+    );
+
+    const navs = screen.getAllByRole("navigation");
+    expect(navs).toHaveLength(2);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    expect(container.querySelector("select")).toBeNull();
+
+    const [mainNav, subNav] = navs;
+    expect(mainNav.parentElement).toHaveClass("waves-section-row");
+    expect(subNav.parentElement).toHaveClass("waves-section-row");
+    expect(mainNav).toHaveClass("ui-workspace-nav");
+    expect(mainNav).not.toHaveClass("ui-workspace-subnav");
+    expect(subNav).toHaveClass("ui-workspace-nav", "ui-workspace-subnav");
+
+    expect(mainNav.querySelectorAll("svg")).toHaveLength(0);
+    expect(subNav.querySelectorAll("svg")).toHaveLength(0);
+    expect(screen.queryByTestId("legacy-section-icon")).toBeNull();
+  });
 });

@@ -29,22 +29,10 @@
   font-weight: 500;
 }
 .phone-day-tools button:active { background: var(--waves-ice); }
-.phone-day-tools button[aria-expanded="true"],
-.admin-phone-days [role="option"][aria-selected="true"],
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 {
-  background: #065a8c;
-  color: white;
-  border-color: #065a8c;
+.phone-day-tools button[aria-expanded="true"] {
+  background: var(--waves-ice);
+  color: var(--waves-ocean);
 }
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 .text-white {
-  color: white;
-}
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 .bg-white {
-  background-color: white;
-}
-.admin-phone-days [role="option"] { border-radius: 10px; }
-.admin-phone-days [role="option"] > span:not([aria-hidden]) { color: inherit; }
-
 .phone-day-stop {
   margin-block: 8px;
   border: 1px solid var(--border-default);

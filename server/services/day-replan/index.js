@@ -87,7 +87,6 @@ const {
   sharedArrivalWindowsMode,
   canShareHour,
   packingPolicyForTech,
-  annotateStopsForTechRole,
 } = require('../scheduling/shared-arrival-windows');
 const {
   loadDayBlocks, blocksForTechDate, toSimBlock, hasBlockCoords, stripLocatedBlockCoords,
@@ -813,14 +812,12 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
   const blocks = await loadBlocks(conn, dateStr, techId);
   if (blocksWholeDay(blocks, env.openMin, env.closeMin)) return { skip: { reason: 'DAY_BLOCKED' } };
   const origin = homeFromMap(env.techHomes, techId);
-  const role = runEnv.techRoles ? runEnv.techRoles.get(String(techId)) ?? null : null;
-  const plannedRows = annotateStopsForTechRole(rows, role);
   const techCtx = { ...dayContext, allowSameTechSameCustomer: true, unifiedNightLocks: true };
-  const entries = plannedRows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null, prefSource: null }));
+  const entries = rows.map((row) => ({ row, why: fixedReason(row, techCtx) || outsideShift(row, env.shift), pref: null, prefSource: null }));
   await attachPrefs(conn, entries);
   limitToldShift(entries, dayContext.toldStart, dayContext.toldCap);
   const { planned, effectiveEntries, effectiveBlocks, locatedBlockDowngraded } = planWithFallbacks(env, {
-    rows: plannedRows, entries, blocks, origin, techId, dayContext,
+    rows, entries, blocks, origin, techId, dayContext,
   });
   const plan = {
     entries: effectiveEntries,
@@ -840,7 +837,7 @@ async function computeTechDay(conn, runEnv, { dateStr, techId, rows, dayContext 
       ...(env.maxPerHour > 1 ? { maxPerHour: env.maxPerHour } : {}),
     });
   }
-  return planned.verdict.accepted ? plan : withPackPlan(env, plan, { rows: plannedRows, techId });
+  return planned.verdict.accepted ? plan : withPackPlan(env, plan, { rows, techId });
 }
 
 /**
@@ -1485,15 +1482,15 @@ async function runDayReplanIfEnabled({ now = new Date(), conn = db, deps = null 
 }
 
 /** Locks every live row of the date (in id order) before the day is read again: the scheduling fence's row locks. */
-async function lockDayRows(conn, dateStr) {
+async function lockDayRows(conn, dateStr, makeRoomWriteProof = false) {
   const { _internals } = require('../route-reorder');
-  return conn('scheduled_services')
+  const query = conn('scheduled_services')
     .where('scheduled_date', dateStr)
-    .whereNotIn('status', EXCLUDED_STATUSES)
-    .whereRaw(_internals.LIVE_HOLD_SQL)
-    .orderBy('id')
-    .forUpdate()
-    .select('id');
+    .whereNotIn('status', EXCLUDED_STATUSES);
+  const filtered = makeRoomWriteProof
+    ? query.where(bookedVisitOrLiveHold)
+    : query.whereRaw(_internals.LIVE_HOLD_SQL);
+  return filtered.orderBy('id').forUpdate().select('id');
 }
 
 /** The writer's collaborators, loaded when apply mode runs (never in shadow or off, except the repair of a committed day). */

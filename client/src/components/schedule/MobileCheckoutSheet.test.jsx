@@ -241,6 +241,9 @@ describe('MobileCheckoutSheet money lines', () => {
 
 describe('Checkout service price entry', () => {
   const view = (props = {}) => <MobileCheckoutSheet service={BASE_SERVICE} onClose={vi.fn()} {...props} />;
+  const expectOnlyCheckout = () => {
+    expect(screen.getAllByRole('dialog')).toEqual([screen.getByRole('dialog', { name: 'Check out appointment' })]);
+  };
   const charge = () => screen.getByRole('button', { name: /^Charge \$/ });
   const pick = async (pricing_type = 'quoted', base_price = 50) => {
     const services = [{ id: 'extra', name: 'Extra treatment', pricing_type, base_price }];
@@ -270,7 +273,7 @@ describe('Checkout service price entry', () => {
     fireEvent.change(price, { target: { value: '45.50' } });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     fireEvent.click(add);
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expectOnlyCheckout();
     expect(charge()).toHaveTextContent('$160.50');
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][0]).toContain('/admin/services?');
@@ -286,7 +289,7 @@ describe('Checkout service price entry', () => {
     const price = screen.getByRole('textbox', { name: 'Price ($)' });
     expect(price).toHaveValue('0');
     fireEvent.keyDown(price, { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expectOnlyCheckout();
     expect(charge()).toHaveTextContent('$155.00');
   });
 
@@ -303,9 +306,9 @@ describe('Checkout service price entry', () => {
     expect(price).toHaveValue('82');
     expect(price).toBeInTheDocument();
     rerender(view(props));
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expectOnlyCheckout();
     rerender(view());
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expectOnlyCheckout();
     expect(charge()).toHaveTextContent('$115.00');
   });
 });

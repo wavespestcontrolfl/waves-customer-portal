@@ -275,10 +275,9 @@ describe('Customer360ProfileV2 audit fixes (C04-C09)', () => {
     expect(edit).toHaveAttribute('data-ui-density', 'comfortable');
   });
 
-  it('gives the Google review switch the visible label and description as its name (C09)', async () => {
+  it('gives the Google review switch the visible label as its name (C09)', async () => {
     installFetch();
     await openOverlay('overview');
-    const toggle = await screen.findByRole('switch', { name: 'Already left a Google review' });
-    expect(toggle).toHaveAccessibleDescription(/excluded from review-request/);
+    expect(await screen.findByRole('switch', { name: 'Already left a Google review' })).toBeInTheDocument();
   });
 });

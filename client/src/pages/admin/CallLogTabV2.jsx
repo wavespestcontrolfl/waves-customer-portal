@@ -42,6 +42,7 @@ import {
   Input,
   Select,
   cn,
+  SearchInput,
 } from "../../components/ui";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 
@@ -1398,7 +1399,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
               </label>{" "}
               <Input
                 type="text"
-                placeholder="Search by name or enter phone number…"
+                aria-label="Search by name or enter phone number"
                 value={callToSearch || callTo}
                 onChange={async (e) => {
                   const val = e.target.value;
@@ -1514,13 +1515,11 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
             <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary">
               Call History
             </div>{" "}
-            <Input
-              type="text"
+            <SearchInput
               aria-label="Search calls by name or phone"
-              placeholder="Search calls by name or phone…"
               value={callLogSearch}
               onChange={(e) => setCallLogSearch(e.target.value)}
-              className="h-11 min-h-[44px] w-full max-w-none text-16 md:h-9 md:min-h-0 md:max-w-[360px] md:min-w-[200px] md:text-13"
+              className="w-full max-w-none md:max-w-[360px] md:min-w-[200px]"
             />
             <Select aria-label="Sort call history" className="md:hidden" value={historySort} onChange={(e) => setHistorySort(e.target.value)}>
               <option value="received_desc">Received · newest first</option>

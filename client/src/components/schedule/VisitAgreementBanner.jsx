@@ -1,13 +1,28 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from 'react';
+import { useAdminDialogs } from '../../hooks/useAdminDialogs';
+import { Button } from '../ui/Button';
 
 // Pre-visit agreement heads-up for the appointment detail sheet.
 // Uses the same amber operational card palette as BillingLaneCard so an
 // unsigned or missing WDO/wood agreement stands out before treatment starts,
 // without blocking job completion or billing.
 
-const WARN = { bg: '#FFFBEB', border: '#FDE68A', ink: '#92400E', sub: '#78350F' };
-const GOOD = { bg: '#F0FDF4', border: '#BBF7D0', ink: '#166534' };
-const BAD = { bg: '#FEF2F2', border: '#FECACA', ink: '#B91C1C' };
+const WARN = {
+  bg: 'var(--waves-tint-warn-bg, var(--tech-warn-bg, #fffbeb))',
+  border: 'var(--waves-tint-warn-border, var(--tech-warn-line, #fde68a))',
+  ink: 'var(--waves-tint-warn-ink, var(--tech-warn-text, #92400e))',
+};
+const GOOD = {
+  bg: 'var(--waves-tint-success-bg, var(--status-green-bg, #ecfdf5))',
+  border: 'var(--waves-tint-success-border, var(--status-green, #a7f3d0))',
+  ink: 'var(--waves-tint-success-ink, var(--status-green, #065f46))',
+};
+const BAD = {
+  bg: 'var(--waves-tint-alert-bg, var(--status-red-bg, #fef2f2))',
+  border: 'var(--waves-tint-alert-border, var(--status-red, #fecaca))',
+  ink: 'var(--waves-ring-alert, var(--status-red, #b91c1c))',
+};
 
 function headingForStatus(status, contracts) {
   if (status === 'missing') return 'No written agreement on file';
@@ -42,7 +57,7 @@ function ResendNotice({ notice }) {
         marginTop: 8,
         padding: '6px 10px',
         borderRadius: 6,
-        fontSize: 12,
+        fontSize: 14,
         fontWeight: 600,
         background: palette.bg,
         border: `1px solid ${palette.border}`,
@@ -54,29 +69,22 @@ function ResendNotice({ notice }) {
   );
 }
 
-function ResendButton({ contract, busy, onResend }) {
-  return (
-    <button
-      type="button"
-      disabled={busy}
-      onClick={() => onResend(contract)}
-      className="u-focus-ring"
-      style={{
-        marginTop: 10,
-        padding: '8px 12px',
-        fontSize: 13,
-        fontWeight: 700,
-        borderRadius: 8,
-        border: `1px solid ${WARN.border}`,
-        background: '#FFFFFF',
-        color: WARN.ink,
-        cursor: busy ? 'wait' : 'pointer',
-        opacity: busy ? 0.65 : 1,
-      }}
-    >
+function ResendButton({ contract, busy, onResend, needsConfirmation }) {
+  const { ask, dialog } = useAdminDialogs(contract.id);
+  async function requestResend() {
+    const label = contract.title || 'this service agreement';
+    if (needsConfirmation && !(await ask(
+      `Email a fresh signing link for "${label}" to ${contract.recipientEmailHint || 'the customer on file'}?`,
+      { title: 'Resend signing link?', confirmLabel: 'Email link' },
+    ))) return;
+    onResend(contract);
+  }
+  return <>
+    <Button density="touch" className="mt-3 w-full" disabled={busy || Boolean(dialog)} onClick={requestResend}>
       {busy ? 'Sending signing link…' : 'Resend signing link'}
-    </button>
-  );
+    </Button>
+    {dialog}
+  </>;
 }
 
 function useVisitAgreementState({ serviceId, adminFetch, externalInfo }) {
@@ -97,8 +105,6 @@ function useVisitAgreementState({ serviceId, adminFetch, externalInfo }) {
 
   const sendResend = async (contract) => {
     if (!contract?.id || !serviceId || !adminFetch) return;
-    const label = contract.title || 'this service agreement';
-    if (!window.confirm(`Email a fresh signing link for "${label}" to ${contract.recipientEmailHint || 'the customer on file'}?`)) return;
     setResendingId(contract.id);
     setNotice(null);
     try {
@@ -137,6 +143,10 @@ function resolveBannerProps(props, state) {
 }
 
 export default function VisitAgreementBanner(props) {
+  return <AgreementBanner key={props.serviceId} {...props} />;
+}
+
+function AgreementBanner(props) {
   const state = useVisitAgreementState({ serviceId: props.serviceId, adminFetch: props.adminFetch, externalInfo: props.agreementInfo });
   if (!state.agreementInfo || state.agreementInfo.status === 'ok') return null;
   const { contracts, primary, resendHandler, resendingId, resendNotice, canResend } = resolveBannerProps(props, state);
@@ -144,20 +154,21 @@ export default function VisitAgreementBanner(props) {
   return (
     <div
       data-testid="visit-agreement-banner"
-      style={{ background: WARN.bg, border: `1px solid ${WARN.border}`, borderRadius: 10, padding: '12px 14px', ...props.style }}
+      style={{ background: WARN.bg, border: `1px solid ${WARN.border}`, borderRadius: 14, padding: '12px 14px', ...props.style }}
     >
       <div style={{ fontSize: 14, fontWeight: 700, color: WARN.ink, lineHeight: 1.3 }}>
         {headingForStatus(state.agreementInfo.status, contracts)}
       </div>
-      <div style={{ fontSize: 13, color: WARN.sub, marginTop: 4, lineHeight: 1.45 }}>
+      <div style={{ fontSize: 14, color: WARN.ink, marginTop: 4, lineHeight: 1.45 }}>
         {summaryForStatus(state.agreementInfo.status, contracts)}
       </div>
       {primary.recipientEmailHint && (
-        <div style={{ fontSize: 12, color: WARN.ink, marginTop: 4, opacity: 0.9, overflowWrap: 'anywhere' }}>
+        <div style={{ fontSize: 14, color: WARN.ink, marginTop: 4, opacity: 0.9, overflowWrap: 'anywhere' }}>
           Recipient: {primary.recipientEmailHint}
         </div>
       )}
-      {canResend && <ResendButton contract={primary} busy={resendingId === primary.id} onResend={resendHandler} />}
+      {canResend && <ResendButton key={JSON.stringify([primary.id, primary.recipientEmailHint, primary.title, !!props.onResend])}
+        needsConfirmation={!props.onResend} contract={primary} busy={resendingId === primary.id} onResend={resendHandler} />}
       <ResendNotice notice={resendNotice} />
     </div>
   );

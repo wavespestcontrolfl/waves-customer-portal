@@ -1,5 +1,7 @@
+// admin-ui-standard: v1
 import { useRef, useState, useEffect, useCallback } from "react";
 import { adminFetch } from "../../lib/adminFetch";
+import { ActionFeedback, Button, Field, Input, UiSurface, useConfirmDialog } from "../ui";
 
 /**
  * Licensee e-signature capture for WDO inspection reports. A WDO report is an
@@ -8,6 +10,7 @@ import { adminFetch } from "../../lib/adminFetch";
  * exports a PNG data URL, and POSTs to /admin/projects/:id/wdo-signature.
  */
 const CANVAS_CSS_HEIGHT = 160;
+const BOX = "grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3 text-14";
 
 // onBusyChange (optional): reports the in-flight save/clear mutation so a host
 // that can unmount this pad (the create sheet's sign step) can hold its exits
@@ -15,6 +18,8 @@ const CANVAS_CSS_HEIGHT = 160;
 // stale signed/unsigned state.
 // waitReason (optional): why the signature cannot be saved yet. The ink stays in the box meanwhile.
 export default function WdoSignaturePad({ projectId, signature, defaultSignerName = "", defaultSignerIdCard = "", waitReason, onChanged, onBusyChange }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const isSigned = Boolean(signature?.signed);
   const canvasRef = useRef(null);
   const drawing = useRef(false);
   const hasDrawn = useRef(false);
@@ -33,7 +38,7 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
   const [saving, setSavingState] = useState(false);
   const setSaving = (v) => { setSavingState(v); onBusyChange?.(v); };
   const [error, setError] = useState("");
-  const [editing, setEditing] = useState(!signature?.signed);
+  const [editing, setEditing] = useState(!isSigned);
 
   useEffect(() => {
     if (!nameDirtyRef.current) setSignerName(defaultSignerName || "");
@@ -186,7 +191,7 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
   }
 
   async function clearSaved() {
-    if (!confirm("Remove the saved signature? The report can't be sent until it's signed again.")) return;
+    if (!(await confirm("Remove the saved signature? The report can't be sent until it's signed again.", { confirmLabel: "Clear & re-sign" }))) return;
     setSaving(true);
     setError("");
     try {
@@ -206,88 +211,59 @@ export default function WdoSignaturePad({ projectId, signature, defaultSignerNam
   }
 
   const problem = waitReason || error;
-  const card = {
-    border: "1px solid var(--border-default, #d4d4d8)",
-    borderRadius: 10,
-    padding: 14,
-    background: "var(--surface-hover, #fafafa)",
-    margin: "12px 0",
-  };
-  const label = { fontSize: 13, fontWeight: 600, color: "var(--text-primary, #3f3f46)", marginBottom: 6 };
-  const btn = {
-    fontSize: 13, padding: "7px 12px", borderRadius: 8, border: "1px solid var(--border-strong, #d4d4d8)",
-    background: "var(--surface-primary, #fff)", color: "var(--text-primary, #18181b)", cursor: "pointer",
-  };
 
-  if (signature?.signed && !editing) {
+  if (isSigned && !editing) {
     const when = signature.signed_at ? new Date(signature.signed_at).toLocaleString() : "";
     const stale = !!signature.content_stale;
     const signed = `Signed${signature.signer_name ? ` by ${signature.signer_name}` : ""}${when ? ` · ${when}` : ""}`;
     return (
-      <div style={card}>
-        <div style={label}>Licensee signature</div>
+      <UiSurface density="touch" className={BOX}>
+        <h3 className="m-0 text-16 font-semibold">Licensee signature</h3>
         {stale ? (
-          <div style={{ fontSize: 13, color: "var(--status-amber, #b45309)", marginBottom: 8 }}>
-            ⚠ {signed}, but the
-            report changed after signing — clear &amp; re-sign before it can be sent.
-          </div>
+          <p className="m-0 text-alert-fg">{signed}, but the report changed after signing — clear &amp; re-sign before it can be sent.</p>
         ) : (
-          <div style={{ fontSize: 13, color: "var(--status-green, #16a34a)", marginBottom: 8 }}>✓ {signed}</div>
+          <p className="m-0">✓ {signed}</p>
         )}
-        <button type="button" style={btn} onClick={clearSaved} disabled={saving}>
-          Clear &amp; re-sign
-        </button>
-        {error ? <div style={{ color: "var(--status-red, #dc2626)", fontSize: 13, marginTop: 6 }}>{error}</div> : null}
-      </div>
+        {error && <ActionFeedback error>{error}</ActionFeedback>}
+        <Button variant={stale ? "primary" : "ghost"} className="w-full" onClick={clearSaved} disabled={saving}>Clear &amp; re-sign</Button>
+        {confirmDialog}
+      </UiSurface>
     );
   }
 
   return (
-    <div style={card}>
-      <div style={label}>Licensee signature (required to send the WDO report)</div>
-      <input
-        type="text"
-        value={signerName}
-        onChange={(e) => { nameDirtyRef.current = true; setSignerName(e.target.value); }}
-        placeholder="Licensee / inspector printed name"
-        style={{ width: "100%", maxWidth: 360, padding: "7px 10px", fontSize: 14, border: "1px solid var(--border-strong, #d4d4d8)", borderRadius: 8, marginBottom: 8 }}
+    <UiSurface density="touch" className={BOX}>
+      <h3 className="m-0 text-16 font-semibold">Licensee signature (required to send the WDO report)</h3>
+      <Field id={`wdo-signer-name-${projectId}`} label="Licensee / inspector printed name">
+        <Input value={signerName} onChange={(e) => { nameDirtyRef.current = true; setSignerName(e.target.value); }} />
+      </Field>
+      <Field id={`wdo-signer-id-${projectId}`} label="FDACS ID card number">
+        <Input value={signerIdCard} onChange={(e) => { idDirtyRef.current = true; setSignerIdCard(e.target.value); }} />
+      </Field>
+      <canvas
+        ref={canvasRef}
+        width={520}
+        height={CANVAS_CSS_HEIGHT}
+        aria-label="Signature box"
+        // White in both themes: the ink is dark and the picture goes on the state form.
+        className="box-border w-full cursor-crosshair touch-none rounded-[10px] border border-dashed border-zinc-400"
+        style={{ height: CANVAS_CSS_HEIGHT, background: "white" }}
+        onMouseDown={startDraw}
+        onMouseMove={moveDraw}
+        onMouseUp={endDraw}
+        onMouseLeave={endDraw}
+        onTouchStart={startDraw}
+        onTouchMove={moveDraw}
+        onTouchEnd={endDraw}
+        onTouchCancel={endDraw}
       />
-      <input
-        type="text"
-        value={signerIdCard}
-        onChange={(e) => { idDirtyRef.current = true; setSignerIdCard(e.target.value); }}
-        placeholder="FDACS ID card number"
-        style={{ width: "100%", maxWidth: 360, padding: "7px 10px", fontSize: 14, border: "1px solid var(--border-strong, #d4d4d8)", borderRadius: 8, marginBottom: 8 }}
-      />
-      <div style={{ position: "relative", width: "100%", maxWidth: 520 }}>
-        <canvas
-          ref={canvasRef}
-          width={520}
-          height={CANVAS_CSS_HEIGHT}
-          style={{ width: "100%", height: CANVAS_CSS_HEIGHT, border: "1px dashed #a1a1aa", borderRadius: 8, background: "#fff", touchAction: "none", cursor: "crosshair" }}
-          onMouseDown={startDraw}
-          onMouseMove={moveDraw}
-          onMouseUp={endDraw}
-          onMouseLeave={endDraw}
-          onTouchStart={startDraw}
-          onTouchMove={moveDraw}
-          onTouchEnd={endDraw}
-          onTouchCancel={endDraw}
-        />
+      {problem && <ActionFeedback error>{problem}</ActionFeedback>}
+      <p className="m-0 text-ink-secondary">By signing, the licensee certifies they performed this inspection and the findings are accurate.</p>
+      <div className="grid grid-cols-2 gap-2 [&>:last-child:nth-child(odd)]:col-span-2">
+        {isSigned && <Button variant="ghost" onClick={() => setEditing(false)} disabled={saving}>Cancel</Button>}
+        <Button variant="ghost" onClick={() => initCanvas()} disabled={saving}>Clear</Button>
+        <Button onClick={save} disabled={saving || Boolean(waitReason)}>{saving ? "Saving…" : "Save signature"}</Button>
       </div>
-      {problem ? <div role="alert" style={{ color: "var(--status-red, #dc2626)", fontSize: 13, marginTop: 6 }}>{problem}</div> : null}
-      <div style={{ display: "flex", gap: 8, marginTop: 8 }}>
-        <button type="button" style={{ ...btn, background: "var(--text-primary, #0f172a)", color: "var(--surface-page, #fff)", borderColor: "var(--text-primary, #0f172a)" }} onClick={save} disabled={saving || Boolean(waitReason)}>
-          {saving ? "Saving…" : "Save signature"}
-        </button>
-        <button type="button" style={btn} onClick={() => initCanvas()} disabled={saving}>Clear</button>
-        {signature?.signed ? (
-          <button type="button" style={btn} onClick={() => setEditing(false)} disabled={saving}>Cancel</button>
-        ) : null}
-      </div>
-      <div style={{ fontSize: 11, color: "var(--text-tertiary, #71717a)", marginTop: 6 }}>
-        By signing, the licensee certifies they performed this inspection and the findings are accurate.
-      </div>
-    </div>
+    </UiSurface>
   );
 }

@@ -152,7 +152,7 @@ async function main() {
         editor.press('Enter'),
       ]);
       await openService(desktop, 'Lawn');
-      await desktop.getByRole('table', { name: 'Monthly lawn price brackets' }).waitFor();
+      await desktop.getByRole('table', { name: 'Monthly lawn prices' }).waitFor();
       await openService(desktop, 'WaveGuard');
       await desktop.getByRole('table', { name: 'Service discount rules' }).waitFor();
       await shot(desktop, 'pricing-waveguard-desktop-1440');

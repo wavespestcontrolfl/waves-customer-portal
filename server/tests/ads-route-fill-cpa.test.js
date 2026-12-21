@@ -359,7 +359,7 @@ describe('route-fill-cpa integer-cent math, $500 early warning, and persistent l
       'lead',
       'Leads — Route Fill ad spent 500 with no wins',
       expect.stringContaining('500 dollars with no won customers'),
-      expect.objectContaining({ bell: true, dedupeKey: 'ads-route-fill:cpa-warn-500:c-pest:2026-12' }),
+      expect.objectContaining({ bell: true, dedupeKey: 'ads-route-fill:cpa-warn-500:c-pest:2026-12', link: '/admin/ppc?tab=route-fill' }),
     );
   });
 });

@@ -85,12 +85,21 @@ describe("BillingRecoveryPage helpers", () => {
     expect(formatMoney("129")).toBe("$129.00");
   });
 
-  it("daysSince returns null for bad input and a non-negative integer otherwise", () => {
+  it("daysSince returns null for bad input and counts calendar days in Eastern Time", () => {
     expect(daysSince(null)).toBeNull();
     expect(daysSince("not-a-date")).toBeNull();
-    const d = daysSince(new Date(Date.now() - 3 * 86400000).toISOString());
-    expect(d).toBeGreaterThanOrEqual(2);
-    expect(d).toBeLessThanOrEqual(4);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2026-12-20T15:35:00Z")); // Dec 20, 10:35 AM ET
+      expect(daysSince("2026-12-16T19:00:00Z")).toBe(4); // Dec 16, 2 PM ET: 3 days and 20 hours ago
+      expect(daysSince("2026-12-20T04:30:00Z")).toBe(1); // Dec 19, 11:30 PM ET
+      expect(daysSince("2026-12-20T05:30:00Z")).toBe(0); // Dec 20, 12:30 AM ET
+      expect(daysSince("2026-12-21T05:30:00Z")).toBe(0); // a clock ahead never shows a negative age
+      vi.setSystemTime(new Date("2027-03-15T04:30:00Z")); // Mar 15, 12:30 AM, after the spring clock change
+      expect(daysSince("2027-03-13T05:30:00Z")).toBe(2); // Mar 13, 12:30 AM: 47 hours ago
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("formatDateOnly renders date-only fields without UTC drift", () => {

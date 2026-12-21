@@ -679,12 +679,14 @@ it('P1 (:2803): a line discount picked while the gate is on is dropped from prev
 
 it('P2 (:2334): a non-finite custom-dollar prompt (e.g. 1e309) is rejected, not silently accepted as "covers everything"', async () => {
   vi.stubGlobal('fetch', mockFetch({ stackingEnabled: true, discounts: DISCOUNTS_R2 }));
-  vi.spyOn(window, 'prompt').mockReturnValue('1e309');
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   const fertPicker = await screen.findByRole('combobox', { name: 'Line discount for Quarterly Fertilization' });
   fireEvent.change(fertPicker, { target: { value: 'disc-custom' } });
-  // Rejected: the picker stays in "None" state, no chosen-discount display.
+  fireEvent.change(screen.getByLabelText('Discount amount ($)'), { target: { value: '1e309' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Apply discount' }));
+  expect(screen.getByText('Enter a discount of at least $0.01.')).toBeInTheDocument();
+  fireEvent.keyDown(document, { key: 'Escape' });
   expect(screen.queryByText('Custom Discount')).not.toBeInTheDocument();
   expect(await screen.findByRole('combobox', { name: 'Line discount for Quarterly Fertilization' })).toBeInTheDocument();
 });
@@ -1073,7 +1075,6 @@ it('round 4 (:2936): the submit-time gate re-probe runs even with NO appointment
     }
     return { ok: true, json: async () => ({}) };
   }));
-  vi.spyOn(window, 'alert').mockImplementation(() => {});
   render(<Harness service={service} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   // No appointment discount is ever selected this session — apptDiscountSelect
@@ -1082,9 +1083,7 @@ it('round 4 (:2936): the submit-time gate re-probe runs even with NO appointment
   fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
   // The re-probe (round 2 of the stacking call) fires and reports the gate
   // flipped — Save must refuse, not silently post under the wrong regime.
-  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
-    expect.stringContaining('The discount-stacking setting changed while this was open'),
-  ));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The discount-stacking setting changed while this was open');
   expect(stackingCalls).toBeGreaterThanOrEqual(2);
 });
 
@@ -1580,7 +1579,6 @@ it('round 10 audit P1 (:2974): a marked visit whose ONLY discount is the stored 
     }
     return { ok: true, json: async () => ({}) };
   }));
-  vi.spyOn(window, 'alert').mockImplementation(() => {});
   render(<Harness service={service} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitForMoneyReady();
@@ -1589,9 +1587,7 @@ it('round 10 audit P1 (:2974): a marked visit whose ONLY discount is the stored 
   fireEvent.change(primaryInput, { target: { value: '200' } });
   await waitForMoneyReady();
   fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
-  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
-    expect.stringContaining('The discount-stacking setting changed while this was open'),
-  ));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The discount-stacking setting changed while this was open');
   expect(stackingCalls).toBeGreaterThanOrEqual(2);
   expect(writes()).toHaveLength(0); // nothing posted under the wrong regime
 });
@@ -1777,7 +1773,6 @@ it('round 13 P2 (:3011): a Date edit made while the save-time gate probe is pend
     }
     return { ok: true, json: async () => ({}) };
   }));
-  vi.spyOn(window, 'alert').mockImplementation(() => {});
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitForMoneyReady();
@@ -1787,9 +1782,7 @@ it('round 13 P2 (:3011): a Date edit made while the save-time gate probe is pend
   // visit while the probe is still out.
   fireEvent.change(labeledControl('Date'), { target: { value: '2035-01-09' } });
   await act(async () => { releaseProbe(); });
-  await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
-    expect.stringContaining('Something changed while the discount setting was being checked'),
-  ));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Something changed while the discount setting was being checked');
   expect(writes()).toHaveLength(0);
   // The modal stays open with the operator's edit intact.
   expect(labeledControl('Date').value).toBe('2035-01-09');

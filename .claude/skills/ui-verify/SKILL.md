@@ -44,16 +44,13 @@ on exercising real customer records or payment flows with live credentials.
    save equivalent artifacts at both widths.
 3. Read the screenshots with vision and check, explicitly:
    - Does the rendered result match what the task asked for?
-   - Admin pages: Waves Admin V2 rules (`DECISIONS.md` 2026-12-19) in BOTH light
-     and dark mode (`data-admin-theme="dark"`) — `components/ui` primitives +
-     `UiSurface` densities, Waves blues (`--waves-navy`/`--waves-ocean`/
-     `--waves-ice`) for chrome & selection, yellow/navy for every action
-     button (ways out are `ghost`; no white-box or red buttons; pairs split
-     the row 50/50; three or more actions sit in one slider), no description
-     text under a header, blank search inputs, `14px` rounded cards, `>=14px` readable text, red
-     (`alert-fg`) ONLY for genuine alerts/warnings, zero hardcoded light hexes
-     or dark-invisible SVG fills, high-contrast `.tech-field` outdoor readability
-     for field surfaces, and no customer Liquid Glass styling inside `/admin/*`.
+   - Admin pages: check the [current admin contract](../../../docs/design/admin-ui-consistency-contract.md) at 390 × 844 first, then desktop, in light and dark. Use synthetic data.
+     - Check one visible title, no introductory copy and a full-width create action above the phone tabs. Switch sections and confirm the correct action appears once.
+     - Check [sliders](../../../docs/design/admin-ui-consistency-contract.md#sliders) with short and long labels. Main rows fill the phone width (16px, 3px active underline). Center short subrows (14px, 2px underline). No icons, picker or More menu. Swipe each overflow row to both ends independently. Check deep links, focus, resize and page width.
+     - Check one full-width action, two equal actions and three or more in one swipe row. Inspect yellow/navy hover and pressed contrast, quiet exits, confirmations and the fully visible safety, payment and answer grids.
+     - Check magnifier-only empty search and an accessible name. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
+     - Check Roboto, 14px readable text and card corners, 16px inputs and 44px phone targets. Inspect dark overlays and SVGs, bottom clearance, field contrast and 48px field targets. Keep customer Liquid Glass out of admin.
+
    - Customer surfaces: warm tone per
      `docs/design/waves-customer-facing-design-brief.md` — do NOT apply the
      admin spec.

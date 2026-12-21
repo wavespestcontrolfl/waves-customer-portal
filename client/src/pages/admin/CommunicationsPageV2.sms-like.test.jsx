@@ -146,3 +146,51 @@ it("keeps the like button through an Unanswered refresh that combines loaded pag
   await tick(30000);
   expect(likeButton()).toBeInTheDocument();
 });
+
+// Owner 2026-12-20: Like beside Done on the list row, and it marks the thread Done.
+const rowLike = () => screen.queryByRole("button", { name: /Text a thumbs-up/ });
+const rowDone = () => screen.queryByRole("button", { name: /^Mark .* done$/ });
+const triageCalls = () => fetch.mock.calls.filter(([url]) => String(url).includes("/conversations/triage"));
+const waitingText = (extra = {}) => sms("in-1", "inbound", "Thanks, see you Tuesday!", 15, fields({ likeable: true, conversationId: "conv-1", createdAt: "2026-12-19T16:15:00Z", ...extra }));
+async function renderWaitingList(likeResponse) {
+  vi.setSystemTime(new Date("2026-12-19T16:16:00Z"));
+  log.messages = [waitingText()];
+  fetch.mockImplementation(async (url) => {
+    const parsed = new URL(String(url), "http://localhost");
+    if (parsed.pathname.endsWith("/log")) return response({ ...log, hasMore: false, page: 1 });
+    if (parsed.pathname.endsWith("/like")) return likeResponse();
+    if (parsed.pathname.endsWith("/triage")) return response({ inboxHandledAt: "2026-12-19T16:17:00Z" });
+    return response({ numbers: [] });
+  });
+  render(<SmsTab active />, { wrapper: ({ children }) => <MemoryRouter initialEntries={["/"]}>{children}</MemoryRouter> });
+  await tick();
+}
+
+it("a list row's Like texts the thumbs-up and marks the thread Done without opening it", async () => {
+  await renderWaitingList(() => response({ success: true, officeLike: { status: "sent", by: "Adam", at: "2026-12-19T16:16:00Z" } }));
+  expect(rowDone()).toBeInTheDocument();
+
+  // What the reload returns once the server sent the thumbs-up and took Done.
+  const officeLike = { status: "sent", by: "Adam", at: "2026-12-19T16:16:00Z" };
+  log.messages = [waitingText({ officeLike, inboxHandledAt: "2026-12-19T16:17:00Z" })];
+  fireEvent.click(rowLike());
+  await tick();
+
+  expect(String(likeCalls()[0][0])).toContain("/admin/communications/messages/in-1/like");
+  expect(JSON.parse(triageCalls()[0][1].body)).toMatchObject({ action: "done", conversationIds: ["conv-1"] });
+  expect(screen.getByText("Thanks, see you Tuesday!")).toBeInTheDocument();
+  expect(rowLike()).not.toBeInTheDocument();
+  expect(rowDone()).not.toBeInTheDocument();
+});
+
+it("a refused list-row Like shows the reason and leaves the thread waiting", async () => {
+  await renderWaitingList(() => response({ error: "A newer text is in this thread." }, 409));
+
+  fireEvent.click(rowLike());
+  await tick();
+
+  expect(screen.getByText("A newer text is in this thread.")).toBeInTheDocument();
+  expect(triageCalls()).toHaveLength(0);
+  expect(rowLike()).toBeInTheDocument();
+  expect(rowDone()).toBeInTheDocument();
+});
