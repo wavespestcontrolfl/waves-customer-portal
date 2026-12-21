@@ -1997,17 +1997,13 @@ router.get('/channel-roi', dashboardCache, async (req, res, next) => {
 
 // GET /api/admin/dashboard/service-lines?period=mtd[&from=YYYY-MM-DD]
 // "By service line" Growth card: per line close rate (resolved-only), open
-// estimates over 7 days, first-90-day retention and cost per new customer.
+// estimates over 7 days and first-90-day retention. The cost to win a customer has
+// one formula, on the scorecard (/admin/ads/capital-allocation), not split by line.
 // Read-only; every query degrades to null + a caveat (services/dashboard-service-lines.js).
 router.get('/service-lines', dashboardCache, async (req, res, next) => {
   try {
     const { computeServiceLines } = require('../services/dashboard-service-lines');
-    // Close rate and retention take the plain period; only the cost-per-customer
-    // input is floored at the attribution fresh start (pre-floor ad data is dirty,
-    // estimate outcomes and cohorts are not).
-    const win = resolveDashboardWindow(req.query);
-    const adWin = resolveAttributionWindow(req.query);
-    res.json(await computeServiceLines(win, { adWin }));
+    res.json(await computeServiceLines(resolveDashboardWindow(req.query)));
   } catch (err) { next(err); }
 });
 
