@@ -49,20 +49,17 @@ describe("DictationButton", () => {
 
     const instance = FakeSpeechRecognition.instances[0];
     expect(instance.start).toHaveBeenCalledTimes(1);
-    const activeButton = screen.getByRole("button", { name: "Stop dictation" });
-    expect(activeButton).toHaveClass("ui-mic");
-    expect(activeButton).toHaveAttribute("aria-pressed", "true");
+    const finishButton = screen.getByRole("button", { name: "Finish dictation" });
+    expect(finishButton).toHaveClass("ui-talk-bar__finish");
+    expect(screen.getByTestId("dictation-recording-status")).toBeInTheDocument();
 
     // The browser ends the session on its own after a pause — it must restart.
     act(() => instance.onend());
     expect(instance.start).toHaveBeenCalledTimes(2);
-    expect(screen.getByRole("button", { name: "Stop dictation" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    expect(screen.getByRole("button", { name: "Finish dictation" })).toBeInTheDocument();
 
-    // Second click stops it for good.
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
+    // Tapping Finish stops it for good.
+    fireEvent.click(screen.getByRole("button", { name: "Finish dictation" }));
     expect(instance.stop).toHaveBeenCalledTimes(1);
     act(() => instance.onend());
     expect(instance.start).toHaveBeenCalledTimes(2); // no further restart
@@ -76,7 +73,7 @@ describe("DictationButton", () => {
     const { rerender } = render(<DictationButton onAppend={vi.fn()} />);
     act(() => fireEvent.click(screen.getByRole("button")));
     const instance = FakeSpeechRecognition.instances[0];
-    expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: "Finish dictation" })).toBeInTheDocument();
 
     const onAppendWhileBusy = vi.fn();
     rerender(<DictationButton onAppend={onAppendWhileBusy} disabled />);
@@ -87,7 +84,7 @@ describe("DictationButton", () => {
 
     act(() => instance.onend()); // the browser's onend after stop()
     expect(instance.start).toHaveBeenCalledTimes(1); // no restart
-    expect(screen.getByRole("button")).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("button", { name: "Dictate" })).toHaveAttribute("aria-pressed", "false");
   });
 });
 

@@ -62,11 +62,11 @@ describe("DictationButton with server dictation on", () => {
     expect(screen.getByText("Send")).toBeEnabled();
 
     await act(async () => { fireEvent.click(mic); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Stop dictation" })).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finish dictation" })).toBeInTheDocument());
     expect(screen.getByText("Send")).toBeDisabled();
 
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop dictation" })); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Transcribing" })).toBeDisabled());
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Finish dictation" })); });
+    await waitFor(() => expect(screen.getByTestId("dictation-uploading-status")).toHaveTextContent("Writing your words…"));
     expect(screen.getByText("Send")).toBeDisabled();
 
     await act(async () => { resolveClip({ ok: true, json: async () => ({ text: "Gate is on the left." }) }); });
@@ -90,8 +90,8 @@ describe("DictationButton with server dictation on", () => {
     const mic = await screen.findByRole("button", { name: "Dictate" });
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     await act(async () => { fireEvent.click(mic); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Stop dictation" })).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop dictation" })); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finish dictation" })).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(onAppend).toHaveBeenCalledWith("Gate is on the left."));
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(posts).toBe(2);
@@ -111,8 +111,8 @@ describe("DictationButton with server dictation on", () => {
     const mic = await screen.findByRole("button", { name: "Dictate" });
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     await act(async () => { fireEvent.click(mic); });
-    await waitFor(() => expect(screen.getByRole("button", { name: "Stop dictation" })).toBeInTheDocument());
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Stop dictation" })); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Finish dictation" })).toBeInTheDocument());
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Finish dictation" })); });
     await waitFor(() => expect(alert).toHaveBeenCalledWith("Dictation error: The words did not come back."));
     expect(confirm).not.toHaveBeenCalled();
     expect(onAppend).not.toHaveBeenCalled();
@@ -132,15 +132,13 @@ describe("DictationButton with server dictation on", () => {
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     await act(async () => { fireEvent.click(mic); });
     expect(await screen.findByTestId("dictation-recording-status")).toHaveTextContent("0:00");
-    const statusPill = screen.getByTestId("dictation-recording-status");
-    const stopBtn = screen.getByRole("button", { name: "Stop dictation" });
-    // Status/Cancel pill renders BEFORE the Stop button by default so right-anchored
-    // mics keep Stop anchored under the user's thumb instead of sliding Cancel there.
-    expect(statusPill.compareDocumentPosition(stopBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" })); });
+    const cancelBtn = screen.getByRole("button", { name: "Cancel dictation" });
+    const finishBtn = screen.getByRole("button", { name: "Finish dictation" });
+    expect(cancelBtn.compareDocumentPosition(finishBtn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await act(async () => { fireEvent.click(cancelBtn); });
     expect(posts).toBe(0);
     expect(onAppend).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish dictation" })).toBeNull();
   });
 
   it("gate off: Send is never held and the browser mic is the one that listens", async () => {
@@ -167,12 +165,12 @@ describe("DictationButton with server dictation on", () => {
 
     fireEvent.click(mic);
     expect(await screen.findByTestId("dictation-starting-status")).toHaveTextContent("Starting…");
-    expect(screen.getByRole("button", { name: "Starting microphone…" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Cancel dictation" })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Cancel dictation" }));
     expect(screen.queryByTestId("dictation-starting-status")).toBeNull();
     await act(async () => { resolveStream({ getTracks: () => [{ stop }] }); });
     expect(stop).toHaveBeenCalledTimes(1);
-    expect(screen.queryByRole("button", { name: "Stop dictation" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Finish dictation" })).toBeNull();
   });
 });

@@ -223,26 +223,70 @@ button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
   background-color: var(--surface-hover, #edf5fb);
   border-color: var(--waves-ocean, #065a8c);
 }
-.waves-dictation-pill {
-  background-color: var(--surface-primary, #ffffff);
-  border: 1px solid var(--border-default, #d7e4ef);
-  color: var(--text-primary, #1b2c5b);
-  border-radius: 10px;
-  box-shadow: var(--waves-shadow-panel, 0 1px 2px rgba(27, 44, 91, 0.04));
+
+/* Shared Claude-style Waves talk bar & bordered message composer (owner 2026-12-20).
+   Plain classes beside button.ui-mic so Tier 1 and legacy screens share one bar cleanly. */
+.ui-talk-composer {
+  position: relative; display: flex; align-items: flex-end; gap: 8px; min-height: 88px; padding: 8px;
+  border: 1px solid var(--border-default, #d4d4d8); border-radius: 12px;
+  background-color: var(--surface-primary, #ffffff); box-sizing: border-box;
 }
-.waves-dictation-pill--recording {
-  background-color: var(--waves-ice, #e3f5fd);
-  border-color: var(--waves-ice-border, #b8e3fa);
-  color: var(--waves-ocean, #065a8c);
+.ui-talk-composer:focus-within {
+  border-color: var(--waves-ocean, #065a8c); box-shadow: 0 0 0 2px var(--waves-ice-border, rgba(6, 90, 140, 0.2));
 }
-.waves-dictation-dot {
-  background-color: var(--waves-ring-gold, #b45309);
+.ui-talk-composer__input {
+  flex: 1 1 auto; min-width: 0; border: 0 !important; background: transparent !important;
+  box-shadow: none !important; outline: none !important; padding: 2px 4px !important; resize: vertical;
 }
-.waves-dictation-cancel {
-  color: currentColor;
-  border-radius: 8px;
-  transition: background-color 120ms ease;
+.ui-talk-composer--docked .ui-talk-composer__input { padding-bottom: 62px !important; }
+.ui-talk-composer__overlay { position: absolute; inset: 0; z-index: 2; display: flex; align-items: stretch; }
+.ui-talk-composer__overlay--docked { position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 2; }
+.ui-talk-bar {
+  --talk-btn: 48px; box-sizing: border-box; display: flex; align-items: center; gap: 10px;
+  width: 100%; min-width: 0; max-width: 100%; min-height: 64px; padding: 8px; overflow: hidden;
+  border: 1px solid var(--waves-ice-border, #b8e3fa); border-radius: 12px;
+  background-color: var(--waves-talk-bg, var(--waves-ice, #e3f5fd)); color: var(--waves-ocean, #065a8c); font-family: inherit;
 }
-.waves-dictation-cancel:hover {
-  background-color: var(--surface-hover, #edf5fb);
+.ui-talk-bar--slim { --talk-btn: 44px; min-height: 54px; padding: 5px 6px; gap: 8px; }
+.ui-talk-bar--docked { box-shadow: var(--waves-shadow-panel, 0 2px 8px rgba(4, 57, 94, 0.1)); }
+.tech-field .ui-talk-bar, [data-ui-density="touch"] .ui-talk-bar { --talk-btn: 48px; }
+button.ui-talk-bar__cancel, button.ui-talk-bar__finish {
+  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;
+  width: var(--talk-btn) !important; height: var(--talk-btn) !important;
+  min-width: var(--talk-btn) !important; min-height: var(--talk-btn) !important;
+  padding: 0 !important; border-radius: 12px !important; cursor: pointer; transition: background-color 120ms ease;
 }
+button.ui-talk-bar__cancel {
+  border: 1px solid var(--waves-ice-border, #b8e3fa) !important;
+  background-color: var(--waves-talk-cancel-bg, var(--surface-primary, #ffffff)) !important;
+  color: var(--waves-ocean, #065a8c) !important;
+}
+button.ui-talk-bar__cancel:hover:not(:disabled) { background-color: var(--surface-hover, #edf5fb) !important; }
+button.ui-talk-bar__finish {
+  border: 1px solid var(--waves-gold-border, #e0bd00) !important;
+  background-color: var(--waves-gold, #ffd700) !important; color: var(--waves-gold-ink, #04395e) !important;
+}
+button.ui-talk-bar__finish:hover:not(:disabled) { background-color: var(--waves-gold-hover, #f2cb00) !important; }
+.ui-talk-bar__center { flex: 1 1 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: 2px; }
+.ui-talk-bar__wave {
+  width: 100%; min-width: 0; height: 34px; display: flex; align-items: center; justify-content: flex-end;
+  gap: 3px; overflow: hidden; contain: inline-size; color: var(--waves-ocean, #065a8c);
+}
+.ui-talk-bar--slim .ui-talk-bar__wave { height: 28px; }
+.ui-talk-bar__bar { flex: 0 0 3px; min-height: 4px; border-radius: 2px; background-color: currentColor; transition: height 90ms linear; }
+.ui-talk-bar__live {
+  display: block; width: 100%; font-size: 14px; line-height: 1.25;
+  color: var(--waves-navy, #04395e); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ui-talk-bar__time { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-weight: 700; font-size: 14px; color: var(--waves-navy, #04395e); }
+.ui-talk-bar__busy {
+  flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px;
+  padding-left: 6px; font-size: 14px; font-weight: 700; color: var(--waves-navy, #04395e);
+}
+.ui-talk-bar__spin {
+  flex: 0 0 auto; width: 18px; height: 18px; border-radius: 50%;
+  border: 3px solid var(--waves-ice-border, #b8e3fa); border-top-color: var(--waves-ocean, #065a8c);
+  animation: ui-talk-spin 0.9s linear infinite;
+}
+@keyframes ui-talk-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ui-talk-bar__spin { animation: none; } .ui-talk-bar__bar { transition: none; } }
