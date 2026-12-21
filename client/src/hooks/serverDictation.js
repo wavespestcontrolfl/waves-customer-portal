@@ -175,19 +175,43 @@ export async function tidyDictationText(text, { customerId, serviceId, phone, ch
   } catch { return null; } finally { abort.cleanup(); }
 }
 
-/** Privacy-safe numeric/boolean capture diagnostics sent as optional HTTP headers (never FormData fields or device labels). */
+const BLUETOOTH_ROUTE_RE = /\b(?:airpods?|bluetooth|hands[- ]?free|hfp|headset|earbuds?|meta|glasses|carplay|speakerphone)\b/i;
+const BUILTIN_ROUTE_RE = /\b(?:built[- ]?in|iphone|ipad|macbook|internal|default|microphone\s+array)\b/i;
+const ALLOWED_ROUTES = new Set(["builtin", "bluetooth", "other"]);
+
+/** Maps a MediaStreamTrack label to a privacy-safe route enum; never returns or transmits raw device names. */
+export function classifyAudioRoute(label) {
+  const text = String(label || "").trim();
+  if (!text) return null;
+  if (BLUETOOTH_ROUTE_RE.test(text)) return "bluetooth";
+  if (BUILTIN_ROUTE_RE.test(text)) return "builtin";
+  return "other";
+}
+
+function setBoundedIntHeader(headers, name, value, min, max) {
+  if (Number.isFinite(value) && value >= min) {
+    headers[name] = String(Math.min(max, Math.round(value)));
+  }
+}
+
+function setBoolHeader(headers, name, value) {
+  if (typeof value === "boolean") headers[name] = value ? "1" : "0";
+}
+
+/** Privacy-safe numeric/boolean/enum capture diagnostics sent as optional HTTP headers (never FormData fields or device labels). */
 export function captureTelemetryHeaders(meta) {
   if (!meta || typeof meta !== "object") return {};
   const headers = {};
-  if (Number.isFinite(meta.tapToStartMs) && meta.tapToStartMs >= 0) {
-    headers["X-Dictation-Tap-Start-Ms"] = String(Math.min(600000, Math.round(meta.tapToStartMs)));
+  setBoundedIntHeader(headers, "X-Dictation-Tap-Start-Ms", meta.tapToStartMs, 0, 600000);
+  setBoundedIntHeader(headers, "X-Dictation-Sample-Rate", meta.sampleRate, 1, 192000);
+  setBoolHeader(headers, "X-Dictation-Audio-Ec", meta.echoCancellation);
+  setBoolHeader(headers, "X-Dictation-Audio-Ns", meta.noiseSuppression);
+  setBoolHeader(headers, "X-Dictation-Audio-Agc", meta.autoGainControl);
+  if (typeof meta.audioRoute === "string" && ALLOWED_ROUTES.has(meta.audioRoute)) {
+    headers["X-Dictation-Audio-Route"] = meta.audioRoute;
   }
-  if (Number.isFinite(meta.sampleRate) && meta.sampleRate > 0) {
-    headers["X-Dictation-Sample-Rate"] = String(Math.round(meta.sampleRate));
-  }
-  if (typeof meta.echoCancellation === "boolean") {
-    headers["X-Dictation-Audio-Ec"] = meta.echoCancellation ? "1" : "0";
-  }
+  setBoundedIntHeader(headers, "X-Dictation-Peak-Level", meta.peakLevel, 0, 100);
+  setBoundedIntHeader(headers, "X-Dictation-First-Audio-Ms", meta.firstAudioMs, 0, 600000);
   return headers;
 }
 

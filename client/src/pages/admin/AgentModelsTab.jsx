@@ -1,6 +1,8 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRightLeft, Copy } from "lucide-react";
-import { Button, Card, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from "../../components/ui";
+import { Button, Card, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, UiSurface } from "../../components/ui";
+import StatusStrip from "./agents/StatusStrip";
 import { adminFetch } from "../../utils/admin-fetch";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { useHubParams } from "./agents/hubParams";
@@ -34,7 +36,7 @@ const FILTERS = [
 ];
 
 export default function AgentModelsTab() {
-  const { area } = useHubParams();
+  const { area, lane: laneParam, set: setHubParams } = useHubParams();
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -190,6 +192,15 @@ export default function AgentModelsTab() {
     });
   };
 
+  // ?lane=<id> (a lane's "Change model" link): show that lane, open its picker once, drop the param.
+  useEffect(() => {
+    if (!laneParam || !data) return;
+    const lane = data.lanes.find((l) => l.id === laneParam);
+    setHubParams({ lane: null });
+    document.getElementById(`lane-model-${laneParam}`)?.scrollIntoView?.({ block: "center" });
+    if (lane && !lane.lock && envForLeg(lane.primary)) openPicker(lane, lane.primary, "primary");
+  }, [laneParam, data]);
+
   const onFound = (envs, model) => {
     if (model.id !== UNPIN) {
       setDiscovered((prev) => ({ ...prev, [model.id]: discoveredEntry(model, prev[model.id] || catalog[model.id], model.cap || find?.accepts?.cap) }));
@@ -247,22 +258,14 @@ export default function AgentModelsTab() {
   );
   if (!data) return errorNotice || null;
 
-  const noBackup = data.lanes.filter((l) => !l.fallback).length;
-  const unchecked = data.lanes.filter((l) => l.continuity === "unchecked").length;
   const toggle = (setter, key) => setter((prev) => ({ ...prev, [key]: !prev[key] }));
   const areas = areaKnown ? data.areas.filter((a) => a.key === area) : data.areas;
 
   return (
-    <div className="flex flex-col gap-4 pb-6">
+    <UiSurface density="comfortable" className="flex flex-col gap-4 px-3 pb-6 md:px-0">
       {errorNotice}
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="m-0 text-14 text-ink-secondary">
-          <span className="font-medium text-zinc-900 u-nums">{data.lanes.length}</span> AI lanes ·{" "}
-          <span className="u-nums">{noBackup}</span> with no backup ·{" "}
-          <span className="u-nums">{unchecked}</span> unchecked after a switch. Changes apply after Railway restarts; nothing here
-          sends anything to a customer.
-        </p>
-        <Button size="sm" onClick={() => { invalidateRead(); setMigrating(true); }} className="gap-2">
+      <div className="flex md:justify-end">
+        <Button onClick={() => { invalidateRead(); setMigrating(true); }} className="w-full gap-2 md:w-auto">
           <ArrowRightLeft size={13} strokeWidth={2} aria-hidden />
           Move a model…
         </Button>
@@ -274,17 +277,11 @@ export default function AgentModelsTab() {
       )}
 
       <section aria-labelledby="models-lanes-heading" className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <h2 id="models-lanes-heading" className="m-0 text-14 font-medium text-zinc-900">
+        <div className="flex flex-col gap-2">
+          <h2 id="models-lanes-heading" className="sr-only">
             Lanes
           </h2>
-          <div className="flex md:flex-wrap items-center gap-1 u-mobile-slider" role="group" aria-label="Lane filter">
-            {FILTERS.map((f) => (
-              <Button key={f.key} size="sm" onClick={() => setFilter(f.key)} aria-pressed={filter === f.key}>
-                {f.label}
-              </Button>
-            ))}
-          </div>
+          <StatusStrip value={filter} onChange={setFilter} chips={FILTERS} label="Lane filter" alertKeys={[]} />
         </div>
         {areas.map((a) => {
           const lanes = visibleLanes.filter((l) => l.area === a.key);
@@ -292,10 +289,10 @@ export default function AgentModelsTab() {
           return (
             <section key={a.key} aria-labelledby={`models-area-${a.key}`} className="flex flex-col gap-2">
               <div className="flex flex-wrap items-baseline gap-2">
-                <h3 id={`models-area-${a.key}`} className="m-0 text-14 font-medium text-zinc-900">
+                <h3 id={`models-area-${a.key}`} className="m-0 text-16 font-semibold text-zinc-900">
                   {a.label}
                 </h3>
-                <span className="text-13 text-ink-secondary">
+                <span className="text-14 text-ink-secondary">
                   {a.description} · <span className="u-nums">{lanes.length}</span>
                 </span>
               </div>
@@ -348,7 +345,7 @@ export default function AgentModelsTab() {
       <Dialog open={review} onClose={() => setReview(false)} size="md">
         <DialogHeader>
           <DialogTitle>Apply these changes</DialogTitle>
-          <p className="m-0 mt-1 text-13 text-ink-secondary">
+          <p className="m-0 mt-1 text-14 text-ink-secondary">
             Paste into Railway → portal service → Variables. Railway restarts the service on save; every lane below picks up its
             new model then.
             {noBackupMoving.length === 0
@@ -356,12 +353,12 @@ export default function AgentModelsTab() {
               : ""}
           </p>
           {unverifiedDrafts.length > 0 && (
-            <div className="mt-2 text-13 text-alert-fg" role="alert">
+            <div className="mt-2 text-14 text-alert-fg" role="alert">
               Unverified on this server: {unverifiedDrafts}.
             </div>
           )}
           {noBackupMoving.length > 0 && (
-            <div className="mt-2 text-13 text-alert-fg" role="alert">
+            <div className="mt-2 text-14 text-alert-fg" role="alert">
               No backup for {noBackupMoving.join(", ")}: if the new model rejects this lane's requests, the lane fails instead of degrading.
             </div>
           )}
@@ -369,7 +366,7 @@ export default function AgentModelsTab() {
         <DialogBody className="flex flex-col gap-3">
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
             {changes.map((c) => (
-              <li key={c.env} className="flex flex-col gap-0.5 text-13">
+              <li key={c.env} className="flex flex-col gap-0.5 text-14">
                 <span className="text-zinc-900">
                   <span className="font-medium">{c.label}</span>: {c.hold ? `stays ${modelLabel(catalog, c.from)}` : `${sourceLabel(c, catalog)} → ${destinationLabel(c, catalog)}`}
                   {c.unpin ? " · delete the variable" : ""}
@@ -377,25 +374,25 @@ export default function AgentModelsTab() {
                   {c.lanes > 1 ? ` · ${c.lanes} lanes` : ""}
                   {c.restart ? "" : " · next request"}
                 </span>
-                {c.laneNames?.length > 1 && <span className="text-11 text-ink-secondary">{c.laneNames.join(" · ")}</span>}
+                {c.laneNames?.length > 1 && <span className="text-14 text-ink-secondary">{c.laneNames.join(" · ")}</span>}
                 {c.uncheckedLanes > 0 && (
-                  <span className="text-11 text-alert-fg">
+                  <span className="text-14 text-alert-fg">
                     {c.uncheckedLanes} of these lanes {c.uncheckedLanes === 1 ? "is" : "are"} unchecked: nothing will catch a regression except you.
                   </span>
                 )}
                 {c.lockedLanes?.length > 0 && (
-                  <span className="text-11 text-alert-fg">Also moves locked lanes that follow this selector by design: {c.lockedLanes.join(", ")}.</span>
+                  <span className="text-14 text-alert-fg">Also moves locked lanes that follow this selector by design: {c.lockedLanes.join(", ")}.</span>
                 )}
               </li>
             ))}
           </ul>
           {geminiInboundLanes.length > 0 && (
-            <div className="text-13 text-alert-fg" role="alert">
+            <div className="text-14 text-alert-fg" role="alert">
               Moves inbound customer content onto Gemini without a systemInstruction boundary: {geminiInboundLanes.join(", ")}. These
               callers still fold instructions into the user turn, which widens the prompt-injection surface.
             </div>
           )}
-          <pre className="m-0 overflow-x-auto rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-12 text-zinc-900 u-nums">{envBlock}</pre>
+          <pre className="m-0 overflow-x-auto rounded-sm border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 u-nums">{envBlock}</pre>
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setReview(false)}>
@@ -410,6 +407,6 @@ export default function AgentModelsTab() {
 
       {find && <PickModelDialog target={find} catalog={catalog} onClose={() => setFind(null)} onPick={(model) => onFound(find.envs, model)} />}
       {migrating && <MigrationSetDialog data={data} catalog={catalog} onClose={() => setMigrating(false)} onDraft={(envs, model) => onFound(envs, model)} />}
-    </div>
+    </UiSurface>
   );
 }

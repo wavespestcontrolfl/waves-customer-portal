@@ -66,8 +66,8 @@ function signStepSummary(signStep, { reportOnly, officeCompletes }) {
   const noun = nounOf(signStep);
   const { heldSendStopped, invoiceDelivery, cardCompletion: card } = signStep;
   const lines = [
-    [heldSendStopped && card?.charged, `Card payment received. Check on the State Forms page whether the customer got the ${noun} before it is sent again.`],
-    [heldSendStopped, `Check on the State Forms page whether the customer got the ${noun} before it is sent again.`],
+    [heldSendStopped && card?.charged, `Card payment received. Check on the Forms page whether the customer got the ${noun} before it is sent again.`],
+    [heldSendStopped, `Check on the Forms page whether the customer got the ${noun} before it is sent again.`],
     [invoiceDelivery, invoiceSentLine(invoiceDelivery, noun)],
     [signStep.reportOnlyDelivery, `The customer’s ${noun} was delivered; finish the service without sending anything again.`],
     [card?.reportSent, `Card payment received and the customer’s ${noun} delivered. Finish the service without charging or sending again.`],

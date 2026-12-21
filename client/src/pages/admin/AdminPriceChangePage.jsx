@@ -205,7 +205,7 @@ export default function AdminPriceChangePage() {
               <TBody>
                 {preview.rows.map((row) => (
                   <TR key={row.customerId}>
-                    <TD data-label="Customer" className="font-medium">{row.name}</TD>
+                    <TD className="font-medium">{row.name}</TD>
                     <TD data-label="Current" align="right" nums>{row.current}/mo</TD>
                     <TD data-label="New" align="right" nums className="font-medium">{row.next}/mo</TD>
                     <TD data-label="Reach">{showReach(row)}</TD>

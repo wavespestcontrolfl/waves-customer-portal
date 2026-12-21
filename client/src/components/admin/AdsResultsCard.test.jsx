@@ -55,6 +55,7 @@ describe('AdsResultsCard', () => {
     await screen.findByText('Test Campaign A');
     expect(globalThis.fetch.mock.calls[0][0]).toContain('/admin/ads/results?period=90d');
     expect(screen.queryByText('Oct 1, 2026')).toBeNull();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show days for Test Campaign A' }));
     expect(screen.getByText('Oct 1, 2026')).toBeInTheDocument();
   });
