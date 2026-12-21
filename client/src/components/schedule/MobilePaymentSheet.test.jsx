@@ -59,7 +59,7 @@ describe('MobilePaymentSheet tenders by role', () => {
     });
     const fetchMock = stubInvoiceRead({ id: 'inv-1' });
     renderSheet({ invoiceToken: 'tok-admin-1' });
-    for (const label of ['Cash', 'Check', 'Manual Credit Card Entry', 'Card on File', 'Invoice']) {
+    for (const label of ['Cash', 'Check', 'Enter Card', 'Card on File', 'Send Invoice']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
     expect(screen.queryByText('Cash or check: the office records it.')).not.toBeInTheDocument();
@@ -76,7 +76,7 @@ describe('MobilePaymentSheet tenders by role', () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(fetchMock.mock.calls[0][0]).toMatch(/\/admin\/invoices\/inv-1$/);
     expect(screen.getByText('Tap to Pay on iPhone')).toBeInTheDocument();
-    for (const label of ['Cash', 'Check', 'Invoice', 'Card on File', 'Manual Credit Card Entry']) {
+    for (const label of ['Cash', 'Check', 'Send Invoice', 'Card on File', 'Enter Card']) {
       expect(screen.queryByText(label)).not.toBeInTheDocument();
     }
     expect(screen.getByText('Cash or check: the office records it.')).toBeInTheDocument();
@@ -100,7 +100,7 @@ describe('MobilePaymentSheet tenders by role', () => {
     await waitFor(() => expect(first).toHaveBeenCalled());
     expect(screen.queryByText('Card on File')).not.toBeInTheDocument();
     expect(screen.queryByText('Cash')).not.toBeInTheDocument();
-    expect(screen.queryByText('Manual Credit Card Entry')).not.toBeInTheDocument();
+    expect(screen.queryByText('Enter Card')).not.toBeInTheDocument();
     cleanup();
 
     stubLocalStorage({
@@ -112,7 +112,7 @@ describe('MobilePaymentSheet tenders by role', () => {
     await waitFor(() => expect(second).toHaveBeenCalled());
     expect(screen.queryByText('Cash')).not.toBeInTheDocument();
     expect(screen.queryByText('Card on File')).not.toBeInTheDocument();
-    expect(screen.queryByText('Manual Credit Card Entry')).not.toBeInTheDocument();
+    expect(screen.queryByText('Enter Card')).not.toBeInTheDocument();
   });
 });
 
@@ -133,7 +133,7 @@ describe('MobilePaymentSheet Invoice tender request contract (fourth round-1 P2 
   it.each([
     ['Cash', 'Cash payment'],
     ['Check', 'Check payment'],
-    ['Manual Credit Card Entry', 'Manual card payment'],
+    ['Enter Card', 'Manual card payment'],
     ['Card on File', 'Charge card on file'],
   ])('shows a visible title for %s and returns to the same chooser with Back', (method, title) => {
     stubAdmin();
@@ -196,7 +196,7 @@ describe('MobilePaymentSheet Invoice tender request contract (fourth round-1 P2 
         onInvoiceSent={onInvoiceSent}
       />,
     );
-    fireEvent.click(screen.getByText('Invoice'));
+    fireEvent.click(screen.getByText('Send Invoice'));
     await waitFor(() => expect(onInvoiceSent).toHaveBeenCalled());
     expect(capturedBody).toEqual({ firstDelivery: true, checkoutSendInvoice: true });
   });
@@ -217,7 +217,7 @@ describe('MobilePaymentSheet Invoice tender request contract (fourth round-1 P2 
         onInvoiceSent={onInvoiceSent}
       />,
     );
-    fireEvent.click(screen.getByText('Invoice'));
+    fireEvent.click(screen.getByText('Send Invoice'));
     await waitFor(() => expect(onInvoiceSent).toHaveBeenCalledTimes(1));
     expect(screen.queryByText(/Failed to send invoice/)).not.toBeInTheDocument();
   });
