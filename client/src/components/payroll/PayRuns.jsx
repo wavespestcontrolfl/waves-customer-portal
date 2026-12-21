@@ -16,6 +16,7 @@ import TimeOffPanel from './TimeOffPanel';
 import PayLinesPanel from './PayLinesPanel';
 import { SimpleStubRow } from './SimpleIra';
 import './pay-runs-print.css';
+import './payroll-records.css';
 
 // Staff page, Payroll tab, "Pay runs" (owner 2026-10-25, basic payroll layer
 // 1b-2b). The portal works out each paycheck from the approved weekly hours.
@@ -367,7 +368,7 @@ function MercuryCell({ call, check, onSaved }) {
     {payment.state === 'unknown' && <p className="m-0 text-ui-caption text-ink-secondary">
       We cannot tell if Mercury got this request. Look in Mercury for a request of this amount before you send again.
     </p>}
-    {mode === null && <div className="flex flex-wrap gap-2">
+    {mode === null && <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap min-[1101px]:min-w-max">
       {payment.canSendAgain && <Button disabled={busy} onClick={() => setMode('again')} aria-label={`Send again for ${check.name}`}>Send again</Button>}
       {payment.state === 'unknown' && <Button disabled={busy} onClick={() => setMode('link')} aria-label={`Link the Mercury request for ${check.name}`}>Link the Mercury request</Button>}
       {payment.canPaper && <Button disabled={busy} onClick={() => setMode('paper')} aria-label={`Paid by paper check instead for ${check.name}`}>Paid by paper check instead</Button>}
@@ -427,20 +428,31 @@ function ChecksTable({ call, run, isFinal, onStub, onSaved }) {
   const showHsa = run.checks.some(check => check.hsaEmployerCents > 0);
   // Only a check that paid a production share carries this figure.
   const showShare = run.checks.some(check => check.productionShareCents > 0);
+  // The figure columns in order: shown or not, the heading, the figure of one check. A phone shows each check
+  // as a card, and the heading labels the figure there.
+  const figures = [
+    [true, 'Regular', check => hoursWord(check.regularHours)],
+    [true, 'Overtime', check => hoursWord(check.overtimeHours)],
+    [showPto, 'Paid time off', check => `${hoursWord(check.ptoHours)} · ${centsToDollars(check.ptoPayCents)}`],
+    [showHoliday, 'Holiday', check => `${hoursWord(check.holidayHours)} · ${centsToDollars(check.holidayPayCents)}`],
+    [showMinimum, 'Minimum week', check => (check.minimumWeekPayCents > 0 ? `${hoursWord(check.minimumWeekHours)} · ${centsToDollars(check.minimumWeekPayCents)}` : '')],
+    [showHolidayWork, 'Holiday work premium', check => (check.holidayWorkPremiumCents > 0 ? `${hoursWord(check.holidayWorkHours)} · ${centsToDollars(check.holidayWorkPremiumCents)}` : '')],
+    [showLines, 'Bonus, commission, allowance', check => centsToDollars(check.reviewBonusCents + check.commissionCents + check.healthAllowanceCents + (check.techRewardsCents || 0))],
+    [showLines, 'Overtime on additional earnings', check => centsToDollars(check.lineOvertimePremiumCents)],
+    [showShare, 'Production share', check => (check.productionShareCents > 0 ? centsToDollars(check.productionShareCents) : '')],
+    [true, 'Rate', check => centsToDollars(Math.round(Number(check.hourlyRate) * 100))],
+    [true, 'Gross', check => centsToDollars(check.grossCents)],
+    [true, 'Federal income tax', check => centsToDollars(check.federalIncomeTaxCents)],
+    [true, 'Social Security', check => centsToDollars(check.socialSecurityCents)],
+    [true, 'Medicare', check => centsToDollars(check.medicareCents + check.additionalMedicareCents)],
+    [true, 'Net', check => centsToDollars(check.netCents)],
+    [showHsa, 'HSA from Waves', check => centsToDollars(check.hsaEmployerCents)],
+  ].filter(([shown]) => shown);
   return <>
-    <Table aria-label="Paychecks">
+    <Table aria-label="Paychecks" layout="records" containerClassName="payroll-check-records">
       <THead><TR>
-        <TH>Employee</TH><TH align="right">Regular</TH><TH align="right">Overtime</TH>
-        {showPto && <TH align="right">Paid time off</TH>}
-        {showHoliday && <TH align="right">Holiday</TH>}
-        {showMinimum && <TH align="right">Minimum week</TH>}
-        {showHolidayWork && <TH align="right">Holiday work premium</TH>}
-        {showLines && <TH align="right">Bonus, commission, allowance</TH>}
-        {showLines && <TH align="right">Overtime on additional earnings</TH>}
-        {showShare && <TH align="right">Production share</TH>}
-        <TH align="right">Rate</TH><TH align="right">Gross</TH>
-        <TH align="right">Federal income tax</TH><TH align="right">Social Security</TH><TH align="right">Medicare</TH><TH align="right">Net</TH>
-        {showHsa && <TH align="right">HSA from Waves</TH>}
+        <TH>Employee</TH>
+        {figures.map(([, heading]) => <TH key={heading} align="right">{heading}</TH>)}
         {isFinal && <TH>Check</TH>}
         {showBank && <TH>Bank</TH>}
         {showMercury && <TH>Mercury</TH>}
@@ -448,7 +460,7 @@ function ChecksTable({ call, run, isFinal, onStub, onSaved }) {
       <TBody>
         {run.checks.map(check => <TR key={check.id}>
           <TD>
-            {check.name}
+            <span className="payroll-check-name">{check.name}</span>
             {check.w4Default && <p className="m-0 text-ui-caption text-ink-secondary">{NO_W4_NOTE}</p>}
             {check.timeOffBank && <p className="m-0 text-ui-caption text-ink-secondary">
               Time-off bank: earned {check.timeOffBank.earnedHours} h, used {check.timeOffBank.usedHours} h
@@ -458,30 +470,15 @@ function ChecksTable({ call, run, isFinal, onStub, onSaved }) {
               {`This week was paid after the bank was paid out. It would have earned up to ${check.timeOffBank.notPaidOutHours} h of time off (less if the bank was near the 120 h cap). They are not on this check: pay them by hand if you choose.`}
             </p>}
           </TD>
-          <TD nums align="right">{hoursWord(check.regularHours)}</TD>
-          <TD nums align="right">{hoursWord(check.overtimeHours)}</TD>
-          {showPto && <TD nums align="right">{hoursWord(check.ptoHours)} · {centsToDollars(check.ptoPayCents)}</TD>}
-          {showHoliday && <TD nums align="right">{hoursWord(check.holidayHours)} · {centsToDollars(check.holidayPayCents)}</TD>}
-          {showMinimum && <TD nums align="right">{check.minimumWeekPayCents > 0 ? `${hoursWord(check.minimumWeekHours)} · ${centsToDollars(check.minimumWeekPayCents)}` : ''}</TD>}
-          {showHolidayWork && <TD nums align="right">{check.holidayWorkPremiumCents > 0 ? `${hoursWord(check.holidayWorkHours)} · ${centsToDollars(check.holidayWorkPremiumCents)}` : ''}</TD>}
-          {showLines && <TD nums align="right">{centsToDollars(check.reviewBonusCents + check.commissionCents + check.healthAllowanceCents + (check.techRewardsCents || 0))}</TD>}
-          {showLines && <TD nums align="right">{centsToDollars(check.lineOvertimePremiumCents)}</TD>}
-          {showShare && <TD nums align="right">{check.productionShareCents > 0 ? centsToDollars(check.productionShareCents) : ''}</TD>}
-          <TD nums align="right">{centsToDollars(Math.round(Number(check.hourlyRate) * 100))}</TD>
-          <TD nums align="right">{centsToDollars(check.grossCents)}</TD>
-          <TD nums align="right">{centsToDollars(check.federalIncomeTaxCents)}</TD>
-          <TD nums align="right">{centsToDollars(check.socialSecurityCents)}</TD>
-          <TD nums align="right">{centsToDollars(check.medicareCents + check.additionalMedicareCents)}</TD>
-          <TD nums align="right">{centsToDollars(check.netCents)}</TD>
-          {showHsa && <TD nums align="right">{centsToDollars(check.hsaEmployerCents)}</TD>}
-          {isFinal && <TD>
+          {figures.map(([, heading, figure]) => <TD key={heading} nums align="right" data-label={heading}>{figure(check)}</TD>)}
+          {isFinal && <TD data-label="Check">
             <div className="grid gap-2">
               <CheckNumberCell call={call} check={check} onSaved={onSaved} />
               <div><Button onClick={() => onStub(check)} aria-label={`Stub for ${check.name}`}>Stub</Button></div>
             </div>
           </TD>}
-          {showBank && <TD>{check.bank ? bankWords(check.bank) : ''}</TD>}
-          {showMercury && <TD>{check.payment ? <MercuryCell call={call} check={check} onSaved={onSaved} /> : ''}</TD>}
+          {showBank && <TD data-label="Bank">{check.bank ? bankWords(check.bank) : ''}</TD>}
+          {showMercury && <TD data-label="Mercury" className="payroll-check-wide">{check.payment ? <MercuryCell call={call} check={check} onSaved={onSaved} /> : ''}</TD>}
         </TR>)}
       </TBody>
     </Table>
@@ -747,7 +744,7 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
       onCancel={() => setVoiding(false)}
     />}
 
-    {!confirming && !voiding && <div className="flex flex-wrap gap-2">
+    {!confirming && !voiding && <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       {isDraft && <Button disabled={busy} onClick={() => act('recompute', `/runs/${run.id}/recompute`, null, 'Pay run recomputed.')}>Recompute</Button>}
       {isDraft && <Button disabled={busy || !canFinalize} onClick={() => { setError(''); setConfirmToken(run.token); }}>Finalize</Button>}
       {(isDraft || isFinal) && <Button variant="ghost" disabled={busy} onClick={() => setVoiding(true)}>Void</Button>}
@@ -900,11 +897,8 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
     setBusy(false);
   }
 
-  return <section className="grid gap-3" aria-label="Pay runs">
-    <header>
-      <h2 className="m-0 text-18 font-medium tracking-tight text-zinc-900">Pay runs</h2>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">The portal works out each paycheck from the approved hours. You pay the tech and make the tax payments yourself.</p>
-    </header>
+  return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Pay runs">
+    <h2 className="m-0 text-18 font-medium tracking-tight text-zinc-900">Pay runs</h2>
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
 
@@ -947,7 +941,7 @@ export default function PayRuns({ call, onRunsChanged, bankKey = '', settingsKey
     {runs && runs.length > 0 && <Card>
       <Table aria-label="Pay runs list">
         <THead><TR>
-          <TH>Week</TH><TH>Pay date</TH><TH>Status</TH><TH align="right">Gross</TH><TH align="right">Net</TH><TH><span className="sr-only">Actions</span></TH>
+          <TH>Week</TH><TH>Pay date</TH><TH>Status</TH><TH align="right">Gross</TH><TH align="right">Net</TH><TH aria-label="Actions" />
         </TR></THead>
         <TBody>
           {runs.map(item => <TR key={item.id}>
