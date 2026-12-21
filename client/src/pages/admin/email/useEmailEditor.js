@@ -164,6 +164,14 @@ function readUncertainSchedules(userId) {
   }
 }
 
+// Sending, scheduling or requesting a new suggestion supersedes any
+// older suggestion for the same reply, including across editor remounts.
+function nextReplyRevision(session, id) {
+  const revision = (session.replyRevisions[id] || 0) + 1;
+  session.replyRevisions[id] = revision;
+  return revision;
+}
+
 function draftSnapshot(draftSession) {
   return {
     drafts: draftSession.drafts,
@@ -398,12 +406,11 @@ export default function useEmailEditor(userId) {
     }
   };
 
+  const replyBusy = () => draftSession.sending.reply || shared.scheduling === "reply";
   const handleReply = async (email, onSent) => {
     const text = drafts.replies[email?.id] || "";
-    if (!email || !text.trim() || draftSession.sending.reply || scheduleUnconfirmed(email.id)) return;
-    // A late AI response must not replace the submitted text or its send outcome.
-    const revision = (draftSession.replyRevisions[email.id] || 0) + 1;
-    draftSession.replyRevisions[email.id] = revision;
+    if (!email || !text.trim() || replyBusy() || scheduleUnconfirmed(email.id)) return;
+    const revision = nextReplyRevision(draftSession, email.id);
     await sendEmail(
       "reply",
       {
@@ -538,7 +545,8 @@ export default function useEmailEditor(userId) {
 
   const handleReplySchedule = (email, sendAt, onScheduled) => {
     const text = drafts.replies[email?.id] || "";
-    if (!email || !text.trim()) return undefined;
+    if (!email || !text.trim() || draftSession.sending.reply || shared.scheduling) return undefined;
+    nextReplyRevision(draftSession, email.id);
     return scheduleEmail("reply", {
       to: replyAddress(email), subject: replySubject(email.subject), body: text,
       threadId: email.gmail_thread_id, replyEmailId: email.id,
@@ -591,12 +599,11 @@ export default function useEmailEditor(userId) {
   };
 
   const handleAiDraft = async (email, isSelected) => {
-    if (!email || drafting || draftSession.sending.reply) return;
-    const replyRevision = draftSession.replyRevisions[email.id];
+    if (!email || drafting || replyBusy()) return;
+    const replyRevision = nextReplyRevision(draftSession, email.id);
     const current = () => draftSession.replyRevisions[email.id] === replyRevision;
     setDrafting(email.id);
     setDraftResult(null);
-    setSendFeedback(feedbackFor(email.id));
     try {
       const r = await adminFetch(
         `/api/admin/email/message/${email.id}/ai-draft`,
@@ -610,7 +617,7 @@ export default function useEmailEditor(userId) {
         if (isSelected(email.id)) setDraftResult(d);
       }
     } catch {
-      if (current()) setSendFeedback(feedbackFor(email.id, "Could not create an AI draft. Your text is still here.", true));
+      if (current() && isSelected(email.id)) setDraftResult({ error: true, messageId: email.id, revision: replyRevision });
     }
     setDrafting(null);
   };
@@ -626,7 +633,8 @@ export default function useEmailEditor(userId) {
     sending: sending.reply,
     composeSending: sending.compose,
     drafting,
-    draftResult,
+    draftResult: draftResult?.error ? null : draftResult,
+    draftError: draftResult?.error && draftSession.replyRevisions[draftResult.messageId] === draftResult.revision ? draftResult : null,
     clearDraftResult,
     hasDrafts,
     hasComposeDraft,

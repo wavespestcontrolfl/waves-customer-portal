@@ -728,15 +728,19 @@ it.each([false, true])("clears the resolved reply warning after a Sent check (se
   expect(result.current.sendFeedback.replies[a.id]).toBeUndefined();
 });
 
-it.each([true, false])("keeps the failed reply when an earlier AI request finishes (success: %s)", async (success) => {
+it.each([[false, true], [false, false], [true, true], [true, false]])(
+  "keeps the failed reply when an earlier AI request finishes (scheduled: %s, suggestion: %s)", async (scheduled, success) => {
   let finish;
   draftResponse = () => new Promise((resolve) => { finish = resolve; });
   sendResponse = () => response({ error: "Fixture rejected", status: "failed" }, 502);
+  loadResponses.schedule = sendResponse;
   const { result } = renderHook(() => useEmailEditor("fixture-owner"));
   act(() => result.current.setReplyDraft(a.id, "Keep this text"));
   let suggestion;
   act(() => { suggestion = result.current.handleAiDraft(a, () => true); });
-  await act(async () => result.current.handleReply(a, vi.fn()));
+  await act(async () => scheduled
+    ? result.current.handleReplySchedule(a, "2099-05-01T12:00:00Z", vi.fn())
+    : result.current.handleReply(a, vi.fn()));
   await act(async () => {
     finish(response({ reply_draft: "Late suggestion" }, success ? 200 : 503));
     await suggestion;
@@ -756,4 +760,15 @@ it("keeps the failed reply warning when refreshing the selected message fails", 
   view.rerender(emailRoute(true));
   expect(await screen.findByText(/The linked email is unavailable/)).toBeVisible();
   expect(screen.getByText(/reply .*needs attention/i)).toBeVisible();
+});
+
+it("keeps a failed suggestion local to its reply without reporting a failed send", async () => {
+  draftResponse = () => response({}, 503);
+  mount();
+  await open(a);
+  fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
+  expect(await screen.findByText(/Could not create an AI draft/)).toBeVisible();
+  await open(b);
+  expect(screen.queryByText(/reply .*needs attention/i)).toBeNull();
+  expect(screen.queryByText(/Could not create an AI draft/)).toBeNull();
 });

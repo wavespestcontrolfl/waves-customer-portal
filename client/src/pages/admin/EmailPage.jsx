@@ -77,7 +77,11 @@ function OtherReplyWarning({ replies, connected, pane, mailbox }) {
 function InboxWithFeedback({ active, mailbox, editor }) {
   const reply = editor.sendFeedback.replies?.[mailbox.selectedEmail?.id];
   const sendFeedback = { ...editor.sendFeedback, reply };
-  return <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />;
+  return <>
+    {editor.draftError && editor.draftError.messageId === mailbox.selectedEmail?.id &&
+      <ActionFeedback error className="mb-4">Could not create an AI draft. Your text is still here.</ActionFeedback>}
+    <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />
+  </>;
 }
 
 export default function EmailPage({ navigation, active }) {
