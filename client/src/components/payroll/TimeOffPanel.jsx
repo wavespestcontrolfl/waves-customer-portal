@@ -96,7 +96,7 @@ function EntriesTable({ title, entries, onEdit, onRemove, busy }) {
         <TD nums align="right">{entry.hours}</TD>
         <TD>{entry.note || ''}</TD>
         <TD>
-          <div className="flex flex-wrap gap-2">
+          <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
             <Button disabled={busy} onClick={() => onEdit(entry)} aria-label={`Edit time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Edit</Button>
             <Button variant="ghost" disabled={busy} onClick={() => onRemove(entry)} aria-label={`Remove time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Remove</Button>
           </div>
@@ -273,7 +273,7 @@ export default function TimeOffPanel({ call, weekStart, refreshKey, onChanged })
           id="time-off-illness" label="Illness" checked={form.illness}
           onChange={event => setForm(prev => ({ ...prev, illness: event.target.checked }))}
         />}
-        <div className="flex flex-wrap gap-2">
+        <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           <Button type="submit" disabled={busy || !ready}>{editing ? 'Save changes' : 'Add time off'}</Button>
           {editing && <Button type="button" variant="ghost" disabled={busy} onClick={reset}>Cancel</Button>}
         </div>

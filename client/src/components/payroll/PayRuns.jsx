@@ -367,7 +367,7 @@ function MercuryCell({ call, check, onSaved }) {
     {payment.state === 'unknown' && <p className="m-0 text-ui-caption text-ink-secondary">
       We cannot tell if Mercury got this request. Look in Mercury for a request of this amount before you send again.
     </p>}
-    {mode === null && <div className="flex flex-wrap gap-2">
+    {mode === null && <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       {payment.canSendAgain && <Button disabled={busy} onClick={() => setMode('again')} aria-label={`Send again for ${check.name}`}>Send again</Button>}
       {payment.state === 'unknown' && <Button disabled={busy} onClick={() => setMode('link')} aria-label={`Link the Mercury request for ${check.name}`}>Link the Mercury request</Button>}
       {payment.canPaper && <Button disabled={busy} onClick={() => setMode('paper')} aria-label={`Paid by paper check instead for ${check.name}`}>Paid by paper check instead</Button>}
@@ -378,7 +378,7 @@ function MercuryCell({ call, check, onSaved }) {
         id={`nothing-waiting-${check.id}`} label="Nothing is waiting in Mercury"
         checked={nothingWaiting} onChange={event => setNothingWaiting(event.target.checked)}
       />}
-      <div className="flex flex-wrap gap-2">
+      <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
         <Button
           disabled={busy || (payment.canSendAgain === 'confirm' && !nothingWaiting)}
           onClick={() => run(`/checks/${check.id}/send-again`, payment.canSendAgain === 'confirm' ? { confirmNothingWaiting: true } : {}, `Asked Mercury again for ${check.name}. Approve it in the Mercury app.`)}
@@ -505,7 +505,7 @@ function VoidForm({ busy, onVoid, onCancel }) {
     <Field label="Why are you voiding this pay run?" required>
       <Textarea rows={2} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} />
     </Field>
-    <div className="flex flex-wrap gap-2">
+    <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       <Button type="submit" disabled={busy || !reason.trim()}>Void pay run</Button>
       <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
     </div>
@@ -584,7 +584,7 @@ function SendToMercury({ call, run, onChanged, onMessage }) {
         <Warning tone={preview.key.stale ? 'warn' : 'neutral'}>{preview.key.text}</Warning>
         <Warning>{preview.approveBy.text}</Warning>
       </ul>
-      <div className="flex flex-wrap gap-2">
+      <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
         <Button disabled={busy} onClick={send}>Yes, send to Mercury</Button>
         <Button variant="ghost" disabled={busy} onClick={() => setStep('idle')}>Cancel</Button>
       </div>
@@ -625,7 +625,7 @@ function ConfirmFinalize({ run, busy, onYes, onCancel }) {
     <p className="m-0">{noCheckWords(run)
       ? `Finalize this pay run? It has no paycheck. The week closes and ${noCheckWords(run)}. You can void the run later to redo the week.`
       : 'Finalize this pay run? The paychecks become final. You can void the run later to redo the week.'}</p>
-    <div className="flex flex-wrap gap-2">
+    <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       <Button disabled={busy} onClick={onYes}>Yes, finalize</Button>
       <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
     </div>
@@ -747,7 +747,7 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
       onCancel={() => setVoiding(false)}
     />}
 
-    {!confirming && !voiding && <div className="flex flex-wrap gap-2">
+    {!confirming && !voiding && <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       {isDraft && <Button disabled={busy} onClick={() => act('recompute', `/runs/${run.id}/recompute`, null, 'Pay run recomputed.')}>Recompute</Button>}
       {isDraft && <Button disabled={busy || !canFinalize} onClick={() => { setError(''); setConfirmToken(run.token); }}>Finalize</Button>}
       {(isDraft || isFinal) && <Button variant="ghost" disabled={busy} onClick={() => setVoiding(true)}>Void</Button>}

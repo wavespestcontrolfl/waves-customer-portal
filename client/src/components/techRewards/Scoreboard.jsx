@@ -386,7 +386,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
             </a>
           ))}
         </div>}
-        <div className="flex flex-wrap gap-2">
+        <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           <Button type="button" disabled={busyId === item.id} onClick={() => onResolveTruckCheck(item.id, 'upheld')}>
             Uphold fail
           </Button>
@@ -404,7 +404,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
           <span className="font-medium">{item.technicianName}</span>
           <span className="ml-2 text-ui-caption text-ink-secondary">{item.goldMonths}/6 Gold ({item.seasonYear}) · Due {dayLabel(item.payDate)}</span>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           <Button
             type="button"
             aria-pressed={item.choice === 'cash'}

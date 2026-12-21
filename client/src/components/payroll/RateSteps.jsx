@@ -44,7 +44,7 @@ function CancelStep({ step, busy, onConfirm }) {
   if (!asking) return <Button variant="ghost" className="justify-self-start" disabled={busy} onClick={() => setAsking(true)}>Cancel this change</Button>;
   return <div role="group" aria-label="Confirm cancel pay rate change" className="grid gap-2 rounded-sm border-hairline border-zinc-300 p-3">
     <p className="m-0">Cancel the change to {dollars(step.hourlyRate)}/hr on {dayLabel(step.effectiveOn)}? The pay rate stays as it is.</p>
-    <div className="flex flex-wrap gap-2">
+    <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       <Button disabled={busy} onClick={() => onConfirm(step)}>Yes, cancel this change</Button>
       <Button variant="ghost" disabled={busy} onClick={() => setAsking(false)}>Keep it</Button>
     </div>

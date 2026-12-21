@@ -533,7 +533,7 @@ export default function PayrollSettings() {
             {showFamily && <TD data-label="Family employee">{!tech.notW2 && <FamilyCell key={`${tech.id}:${JSON.stringify(tech.familyEmployment)}`} technician={tech} onSaved={saved} />}</TD>}
             {showMercury && <TD data-label="Mercury recipient id">{!tech.notW2 && <MercuryRecipientCell key={`${tech.id}:${tech.mercuryRecipientId}`} technician={tech} onSaved={saved} />}</TD>}
             <TD>
-              {!tech.notW2 && <div className="u-mobile-slider flex gap-2 md:flex-wrap">
+              {!tech.notW2 && <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap min-[1101px]:max-w-[224px]">
                 <Button onClick={() => setDialog({ kind: 'w4', tech })}>Enter W-4</Button>
                 <Button onClick={() => setDialog({ kind: 'history', tech })}>History</Button>
                 <SimpleIraButton call={call} technician={tech} onSaved={saved} />
