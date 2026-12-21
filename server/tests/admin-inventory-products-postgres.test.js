@@ -132,4 +132,129 @@ postgres('Inventory products (live Postgres)', () => {
     const movement = await trx('product_inventory_movements').where({ product_id: product.id }).first();
     expect([Number(movement.stock_before), Number(movement.stock_after)]).toEqual([10, expected]);
   });
+
+  describe('manual vendor price edits', () => {
+    const original = process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
+    beforeEach(() => { process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS = 'true'; });
+    afterEach(() => {
+      if (original === undefined) delete process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
+      else process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS = original;
+    });
+
+    const saved = { price: 90, quantity: '32 oz', shipping_cost: 10, tax_rate: 0.05, landed_cost: 105, vendor_sku: 'A' };
+
+    async function reprice(product, vendorId, fields = {}) {
+      const res = await call('put', '/:productId/pricing', {
+        params: { productId: product.id },
+        body: { vendorId, price: 100, quantity: '', sourceType: 'manual', ...fields },
+      });
+      expect(res.statusCode).toBe(200);
+      return trx('vendor_pricing').where({ product_id: product.id, vendor_id: vendorId }).first();
+    }
+
+    test('a price-only save uses the saved shipping and tax rate on the new price throughout', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addPrice(product, {}, saved);
+      const row = await reprice(product, price.vendor_id);
+      expect(row).toMatchObject({
+        quantity: '32 oz', shipping_cost: '10.00', shipping_estimate: '10.0000', tax_rate: '0.0500',
+        landed_cost: '115.50', price_per_oz: '3.1250', normalized_unit_price: '3.1250', landed_unit_price: '3.6094',
+      });
+      const snapshot = await trx('price_snapshots').where({ id: row.latest_snapshot_id }).first();
+      expect(snapshot).toMatchObject({
+        vendor_pricing_id: row.id, quantity: '32 oz', shipping_estimate: '10.00',
+        landed_unit_price: '3.6094', normalized_unit_price: '3.1250',
+      });
+      const catalog = await trx('products_catalog').where({ id: product.id }).first();
+      expect(Number(catalog.best_price)).toBe(115.5);
+      expect(Number(catalog.best_price_amount_cached)).toBe(100);
+      const history = await trx('price_history').where({ product_id: product.id }).first();
+      expect(Number(history.price)).toBe(90);
+    });
+
+    test('the next edit uses the last saved inputs and points to its own snapshot', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addPrice(product, {}, saved);
+      const first = await reprice(product, price.vendor_id, { shippingCost: 6, taxRate: 0 });
+      const last = await reprice(product, price.vendor_id, { price: 120 });
+      expect(last).toMatchObject({ shipping_cost: '6.00', tax_rate: '0.0000', landed_cost: '126.00' });
+      expect(last.latest_snapshot_id).not.toBe(first.latest_snapshot_id);
+      const snapshot = await trx('price_snapshots').where({ id: last.latest_snapshot_id }).first();
+      expect(snapshot).toMatchObject({ shipping_estimate: '6.00', landed_unit_price: '3.9375' });
+      expect(Number(snapshot.price)).toBe(120);
+    });
+
+    test('the cheaper delivered offer wins even when the edited sticker price is lower', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      // Without a stated charge this synthetic listing gets a free-shipping
+      // rule, so losing the saved costs would incorrectly make it the winner.
+      const a = await addPrice(product, { name: 'Synthetic SiteOne Supply' }, saved);
+      const b = await addPrice(product, { name: 'Other Synthetic Supply' }, {
+        price: 112, quantity: '32 oz', shipping_cost: 0, approval_status: 'approved',
+      });
+      const row = await reprice(product, a.vendor_id, { quantity: '32 oz' });
+      expect(row.is_best_price).toBe(false);
+      const catalog = await trx('products_catalog').where({ id: product.id }).first();
+      expect(catalog.best_vendor_pricing_id).toBe(b.id);
+      expect(Number(catalog.best_price)).toBe(112);
+    });
+
+    test.each([
+      [{ shippingCost: 0 }, '0.00', '0.0500', '105.00'],
+      [{ taxRate: 0 }, '10.00', '0.0000', '110.00'],
+      [{ shippingCost: null }, null, '0.0500', '105.00'],
+      [{ taxRate: '' }, '10.00', null, '110.00'],
+      [{ shippingCost: 5, taxRate: 0.1 }, '5.00', '0.1000', '115.50'],
+    ])('explicit fields take precedence independently (%j)', async (fields, shipping, tax, total) => {
+      const product = await addProduct();
+      const price = await addPrice(product, {}, saved);
+      const row = await reprice(product, price.vendor_id, fields);
+      expect(row).toMatchObject({ shipping_cost: shipping, tax_rate: tax, landed_cost: total });
+    });
+
+    test('a stated free shipment stays free and an estimate alone never becomes a stated cost', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const free = await addPrice(product, {}, { shipping_cost: 0, quantity: '32 oz' });
+      const estimated = await addPrice(product, { name: 'Other Synthetic Supply' }, { shipping_estimate: 20, landed_cost: 32.5 });
+      const freeRow = await reprice(product, free.vendor_id);
+      expect(freeRow).toMatchObject({ shipping_cost: '0.00', tax_rate: null, landed_cost: '100.00' });
+      const other = await reprice(product, estimated.vendor_id);
+      expect(other).toMatchObject({ shipping_cost: null, tax_rate: null, landed_cost: '100.00' });
+    });
+
+    test('a new vendor does not inherit delivery costs from the current best offer', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      await addPrice(product, {}, { ...saved, is_best_price: true });
+      const [vendor] = await trx('vendors').insert({ name: 'New Synthetic Supply' }).returning('*');
+      const row = await reprice(product, vendor.id, { quantity: '32 oz' });
+      expect(row).toMatchObject({ shipping_cost: null, tax_rate: null, landed_cost: '100.00' });
+    });
+
+    test('a placeholder without a saved price has no charges to carry forward', async () => {
+      const product = await addProduct();
+      const placeholder = await addPrice(product, {}, { ...saved, price: null, price_amount: null });
+      const row = await reprice(product, placeholder.vendor_id);
+      expect(row).toMatchObject({ shipping_cost: null, tax_rate: null, landed_cost: '100.00', quantity: '' });
+      expect(await trx('price_history').where({ product_id: product.id })).toHaveLength(0);
+    });
+
+    test('a supplied pack size replaces the old one and the totals use the stated costs only once', async () => {
+      const product = await addProduct({ unit_size_oz: 32 });
+      const price = await addPrice(product, {}, saved);
+      const row = await reprice(product, price.vendor_id, { quantity: '2 x 32 oz', vendorSku: ' A ' });
+      expect(row).toMatchObject({ quantity: '2 x 32 oz', landed_cost: '115.50', landed_unit_price: '1.8047' });
+    });
+
+    test.each([
+      ['off', {}],
+      ['different vendor item', { vendorSku: 'B' }],
+      ['nonmanual', { sourceType: 'manual_seed' }],
+    ])('%s does not carry the old costs forward', async (which, fields) => {
+      if (which === 'off') delete process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
+      const product = await addProduct();
+      const price = await addPrice(product, {}, saved);
+      const row = await reprice(product, price.vendor_id, fields);
+      expect(row).toMatchObject({ shipping_cost: null, tax_rate: null, landed_cost: '100.00', quantity: '' });
+    });
+  });
 });

@@ -2302,82 +2302,96 @@ router.post('/price-sync/review-queue/:id/reject', async (req, res, next) => {
 // =========================================================================
 // PUT /:productId/pricing — add/update a vendor price (manual entry)
 // =========================================================================
+// Resolve omissions from the locked offer only. A shipping estimate or old
+// delivered total is not a stated charge. Explicit null/blank still clears it.
+function manualPriceCosts(body, previous) {
+  const { price } = body;
+  let { shippingCost, taxRate, quantity } = body;
+  if (previous) {
+    if (shippingCost === undefined) shippingCost = previous.shipping_cost;
+    if (taxRate === undefined) taxRate = previous.tax_rate;
+    // The form sends an empty quantity when staff edit just the price.
+    if (!String(quantity ?? '').trim()) quantity = previous.quantity;
+  }
+  const sizeOz = quantityToOz(quantity);
+  // Stated free shipping suppresses the vendor's estimated shipping rule.
+  const enteredShipping = shippingCost === 0 ? 0 : shippingCost || null;
+  const landed = calcLandedCost(price, shippingCost, taxRate);
+  const perOz = sizeOz ? Math.round(parseFloat(price) / sizeOz * 10000) / 10000 : null;
+  return {
+    quantity,
+    shipping_cost: enteredShipping,
+    shipping_estimate: enteredShipping,
+    tax_rate: previous && taxRate === 0 ? 0 : taxRate || null,
+    landed_cost: landed,
+    unit_normalized: sizeOz ? 'oz' : null,
+    price_per_oz: perOz,
+    normalized_unit_price: perOz,
+    landed_unit_price: sizeOz ? Math.round(landed / sizeOz * 10000) / 10000 : null,
+  };
+}
+
+// Keep the optional audit snapshot on the same cost basis as the vendor row.
+async function recordManualPriceSnapshot(tx, productId, vendorId, offer, costs, url, admin) {
+  const current = await tx('vendor_pricing').where({ product_id: productId, vendor_id: vendorId }).first() || {};
+  const actor = admin || {};
+  const [snapshot] = await tx('price_snapshots').insert({
+    product_id: productId,
+    vendor_id: vendorId,
+    vendor_pricing_id: current.id || null,
+    ...offer,
+    quantity: costs.quantity,
+    uom: current.unit || null,
+    normalized_unit_price: costs.normalized_unit_price,
+    normalized_unit: costs.unit_normalized,
+    shipping_estimate: costs.shipping_estimate,
+    landed_unit_price: costs.landed_unit_price,
+    fetched_at: tx.fn.now(),
+    captured_at: tx.fn.now(),
+    confidence_score: offer.confidence_score || 0.80,
+    source_url: url || null,
+    metadata: {
+      source: 'admin_inventory_manual_price',
+      enteredBy: actor.id || actor.email || actor.name || null,
+    },
+  }).returning('id');
+  const snapshotId = snapshot?.id || snapshot;
+  if (current.id && snapshotId) {
+    await tx('vendor_pricing').where({ id: current.id }).update({ latest_snapshot_id: snapshotId });
+  }
+}
+
 router.put('/:productId/pricing', async (req, res, next) => {
   try {
-    const {
-      vendorId,
-      price,
-      quantity,
-      url,
-      shippingCost,
-      taxRate,
-      sourceType = 'manual',
-      confidenceScore,
-      availability,
-      branchLocation,
-      expiresAt,
-      vendorSku,
-    } = req.body;
+    const { vendorId, price, url, sourceType = 'manual', vendorSku } = req.body;
     const productId = req.params.productId;
-    if (!UUID_RE.test(String(vendorId || ''))) return res.status(400).json({ error: 'vendorId must be a uuid' });
+    if (!UUID_RE.test(String(vendorId))) return res.status(400).json({ error: 'vendorId must be a uuid' });
     // The vendor's own item identifier (SiteOne item number, Sticker Mule item
     // id) — the order dispatcher never orders a row without one. Optional:
     // omitted leaves the stored SKU untouched; present must fit the column.
     let skuColumn = {};
-    if (vendorSku !== undefined && vendorSku !== null) {
+    if (vendorSku != null) {
       const sku = String(vendorSku).trim();
       if (!sku || sku.length > 50) return res.status(400).json({ error: 'vendorSku must be 1-50 characters' });
       skuColumn = { vendor_sku: sku };
     }
     const priceNum = Number(price);
     if (!Number.isFinite(priceNum) || priceNum <= 0) return res.status(400).json({ error: 'price must be greater than 0' });
-    // Robust parser (GH r3 P1): normalizeQuantityToOz alone drops supported
-    // multipack forms ("4 x 32 oz"), leaving normalized/landed unit costs
-    // null and the recalculation blind to entered shipping/tax.
-    const sizeOz = quantityToOz(quantity);
-    // A numeric 0 is an ENTERED free-shipping quote, not a blank field: it is
-    // stored as 0, so the row states its shipping and the delivered ranking
-    // does not add the vendor's shipping rule to it.
-    const enteredShipping = shippingCost === 0 ? 0 : shippingCost || null;
-    const landed = calcLandedCost(price, shippingCost, taxRate);
-    const perOz = sizeOz ? Math.round(parseFloat(price) / sizeOz * 10000) / 10000 : null;
-    const landedPerOz = sizeOz && landed != null ? Math.round(landed / sizeOz * 10000) / 10000 : perOz;
-    const confidence = numberOrNull(confidenceScore);
-    const priceConfidence = confidence ?? 0.80;
-    const availabilityStatus = normalizeAvailabilityStatus(availability);
-    const controlLayerPriceFields = {
+    const confidence = numberOrNull(req.body.confidenceScore);
+    const branch = req.body.branchLocation || null;
+    const offer = {
+      price,
       price_amount: price,
       price_type: 'manual',
-      approval_status: 'approved',
-      currency: 'USD',
       source_type: sourceType,
       source_confidence: 0.75,
-      price_confidence: priceConfidence,
-      is_active: true,
-      availability_status: availabilityStatus || 'unknown',
-      branch_name: branchLocation || null,
-      shipping_estimate: enteredShipping,
-      landed_unit_price: landedPerOz,
-    };
-
-    // The vendor_pricing write is transactional and has NO partial-column
-    // fallback: a failed write must surface as a 500 rather than leave
-    // landed_cost / price_per_oz stale next to a fresh price (costing reads
-    // those columns).
-    const priceColumns = {
-      ...skuColumn,
-      shipping_cost: enteredShipping,
-      tax_rate: taxRate || null,
-      landed_cost: landed,
-      unit_normalized: sizeOz ? 'oz' : null,
-      price_per_oz: perOz,
-      normalized_unit_price: perOz,
-      ...controlLayerPriceFields,
-      source_type: sourceType,
       confidence_score: confidence,
-      availability: availability || null,
-      branch_location: branchLocation || null,
-      expires_at: expiresAt || null,
+      price_confidence: confidence ?? 0.80,
+      availability_status: normalizeAvailabilityStatus(req.body.availability) || 'unknown',
+      availability: req.body.availability || null,
+      branch_name: branch,
+      branch_location: branch,
+      expires_at: req.body.expiresAt || null,
     };
     await db.transaction(async (trx) => {
       // Product advisory lock FIRST (shared lock-order contract), and the
@@ -2388,15 +2402,22 @@ router.put('/:productId/pricing', async (req, res, next) => {
       await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', ['inventory.best_price', String(productId)]);
       const existing = await trx('vendor_pricing')
         .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
+      const keepCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS')
+        && Number(existing?.price_amount ?? existing?.price) > 0
+        && (!skuColumn.vendor_sku || skuColumn.vendor_sku === existing.vendor_sku);
+      const fields = manualPriceCosts(req.body, keepCosts ? existing : null);
+      const priceColumns = {
+        ...skuColumn,
+        ...offer,
+        ...fields,
+        vendor_product_url: url,
+        last_checked_at: trx.fn.now(),
+        approval_status: 'approved',
+        currency: 'USD',
+        is_active: true,
+      };
       if (existing) {
-        await trx('vendor_pricing').where({ id: existing.id }).update({
-          previous_price: existing.price,
-          price,
-          quantity,
-          vendor_product_url: url,
-          last_checked_at: trx.fn.now(),
-          ...priceColumns,
-        });
+        await trx('vendor_pricing').where({ id: existing.id }).update({ previous_price: existing.price, ...priceColumns });
         // A pending placeholder row (e.g. a Hermes report awaiting review) has no
         // prior price; price_history.price is NOT NULL, so skip the old-price row.
         if (existing.price != null) {
@@ -2406,54 +2427,19 @@ router.put('/:productId/pricing', async (req, res, next) => {
         await trx('vendor_pricing').insert({
           product_id: productId,
           vendor_id: vendorId,
-          price,
-          quantity,
-          vendor_product_url: url,
-          last_checked_at: trx.fn.now(),
           ...priceColumns,
         });
-        await trx('price_history').insert({ product_id: productId, vendor_id: vendorId, price, quantity, source: 'manual' });
+        await trx('price_history').insert({ product_id: productId, vendor_id: vendorId, price, quantity: fields.quantity, source: 'manual' });
       }
       await recalcBestPrice(productId, trx);
-    });
-
-    try {
-      const current = await db('vendor_pricing').where({ product_id: productId, vendor_id: vendorId }).first();
-      const [snapshot] = await db('price_snapshots').insert({
-        product_id: productId,
-        vendor_id: vendorId,
-        vendor_pricing_id: current?.id || null,
-        price,
-        price_amount: price,
-        quantity,
-        uom: current?.unit || null,
-        normalized_unit_price: perOz,
-        normalized_unit: sizeOz ? 'oz' : null,
-        availability: availability || null,
-        availability_status: availabilityStatus || 'unknown',
-        branch_location: branchLocation || null,
-        branch_name: branchLocation || null,
-        shipping_estimate: enteredShipping,
-        landed_unit_price: landedPerOz,
-        fetched_at: db.fn.now(),
-        captured_at: db.fn.now(),
-        expires_at: expiresAt || null,
-        source_type: sourceType,
-        price_type: 'manual',
-        confidence_score: confidence || 0.80,
-        source_confidence: 0.75,
-        price_confidence: priceConfidence,
-        source_url: url || null,
-        metadata: {
-          source: 'admin_inventory_manual_price',
-          enteredBy: req.adminUser?.id || req.adminUser?.email || req.adminUser?.name || null,
-        },
-      }).returning('id');
-      const snapshotId = snapshot?.id || snapshot;
-      if (current?.id && snapshotId) {
-        await db('vendor_pricing').where({ id: current.id }).update({ latest_snapshot_id: snapshotId }).catch(() => {});
+      // Keep the snapshot and its pointer under the product lock. A savepoint
+      // isolates older installs without the optional snapshot table.
+      try {
+        await trx.transaction((tx) => recordManualPriceSnapshot(tx, productId, vendorId, offer, fields, url, req.adminUser));
+      } catch (err) {
+        logger.warn('[inventory] manual price snapshot unavailable', { productId, vendorId, code: err.code });
       }
-    } catch { /* snapshot table may not exist on older installs */ }
+    });
 
     res.json({ success: true });
   } catch (err) { next(err); }
