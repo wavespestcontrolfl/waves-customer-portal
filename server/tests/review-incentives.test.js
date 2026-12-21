@@ -175,6 +175,18 @@ function createDbMock(initialRows = {}) {
             return times.length > 0 && Math.min(...times) <= bound;
           });
         }
+        if (text.includes('(sms_sent_at >= ? AND sms_sent_at <= ?) OR (sent_at >= ? AND sent_at <= ?)')) {
+          const minSms = new Date(bindings[0]).getTime();
+          const maxSms = new Date(bindings[1]).getTime();
+          const minEmail = new Date(bindings[2]).getTime();
+          const maxEmail = new Date(bindings[3]).getTime();
+          this.rawFilters.push((row) => {
+            const smsAt = row.sms_sent_at ? new Date(row.sms_sent_at).getTime() : null;
+            const emailAt = row.sent_at ? new Date(row.sent_at).getTime() : null;
+            return (smsAt !== null && smsAt >= minSms && smsAt <= maxSms)
+              || (emailAt !== null && emailAt >= minEmail && emailAt <= maxEmail);
+          });
+        }
         if (text.includes('gr.missing_since IS NULL AND COALESCE(gr.star_rating, 0) >=')) {
           const minRating = Number(bindings[0]) || 1;
           this.rawFilters.push((row) => {
@@ -1781,15 +1793,21 @@ describe('review incentive audit fixes (removed/downgraded payouts, strict polic
     });
     expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, ss61)).toBeNull();
 
-    // 3. recent_review_request fallback: day 60 qualifies, day 61 does not
+    // 3. recent_review_request fallback: day 60 qualifies (including delayed delivery created 61d ago but delivered 59d ago), day 61 does not
     const rr60 = createDbMock({
       review_requests: [{ id: 'rr-60', customer_id: 'c1', technician_id: 'tech-c', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-03-30T16:00:00Z'), sms_sent_at: new Date('2026-03-30T16:05:00Z') }],
     });
     expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, rr60))
       .toMatchObject({ technicianId: 'tech-c', reviewRequestId: 'rr-60', method: 'recent_review_request' });
 
+    const rrDelayed = createDbMock({
+      review_requests: [{ id: 'rr-delayed', customer_id: 'c1', technician_id: 'tech-c', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-03-29T12:00:00Z'), sms_sent_at: new Date('2026-03-31T16:00:00Z') }],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, rrDelayed))
+      .toMatchObject({ technicianId: 'tech-c', reviewRequestId: 'rr-delayed', method: 'recent_review_request' });
+
     const rr61 = createDbMock({
-      review_requests: [{ id: 'rr-61', customer_id: 'c1', technician_id: 'tech-c', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-03-29T15:59:59Z'), sms_sent_at: new Date('2026-03-29T16:00:00Z') }],
+      review_requests: [{ id: 'rr-61', customer_id: 'c1', technician_id: 'tech-c', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-03-29T15:59:59Z'), sms_sent_at: new Date('2026-03-29T15:59:59Z') }],
     });
     expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, rr61)).toBeNull();
 

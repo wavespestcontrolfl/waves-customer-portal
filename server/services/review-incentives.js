@@ -740,9 +740,8 @@ async function resolveTechnicianForGoogleReview(review, conn = db) {
     .whereRaw(OUTREACH.ASK_TOUCH_SQL)
     .whereRaw('(sms_sent_at IS NOT NULL OR sent_at IS NOT NULL)')
     .whereIn('status', DELIVERED_REVIEW_REQUEST_STATUSES)
-    .where('created_at', '>=', since)
     .where('created_at', '<=', reviewAt)
-    .whereRaw('LEAST(sms_sent_at, sent_at) <= ?', [reviewAt])
+    .whereRaw('((sms_sent_at >= ? AND sms_sent_at <= ?) OR (sent_at >= ? AND sent_at <= ?))', [since, reviewAt, since, reviewAt])
     .orderBy([
       { column: 'created_at', order: 'desc' },
       { column: 'id', order: 'desc' },
