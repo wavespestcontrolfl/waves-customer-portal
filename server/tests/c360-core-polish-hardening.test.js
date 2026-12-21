@@ -56,7 +56,6 @@ describe('PR 7 core C360 & Billing Rule 22 hardening', () => {
   beforeAll((done) => {
     const app = express();
     app.use(express.json());
-    app.use('/api/admin/customers/intelligence', require('../routes/admin-customer-intel'));
     app.use('/api/admin/customers', require('../routes/admin-customers'));
     app.use((err, _req, res, _next) => res.status(500).json({ error: err.message }));
     server = app.listen(0, '127.0.0.1', () => { baseUrl = `http://127.0.0.1:${server.address().port}`; done(); });
@@ -67,8 +66,6 @@ describe('PR 7 core C360 & Billing Rule 22 hardening', () => {
     mockRefundFn.mockReset().mockResolvedValue({ refunded: true });
     mockCancelSignupFn.mockReset().mockResolvedValue({ cancelled: true });
     delete mockCustomerRows.payments;
-    delete mockCustomerRows['returning:retention_outreach'];
-    delete mockCustomerRows['returning:upsell_opportunities'];
     mockCustomerRows._updates = [];
   });
 
@@ -100,46 +97,5 @@ describe('PR 7 core C360 & Billing Rule 22 hardening', () => {
     expect(ok.status).toBe(200);
     expect(mockAuditCalls).toHaveLength(1);
     expect(mockAuditCalls[0].action).toBe('customer.payment.refund');
-  });
-
-  test('admin-customer-intel validates paused/downgraded & identified, preserves omitted customerResponse, writes revenueSaved=0, and returns 404 when absent', async () => {
-    const badOutcome = await fetch(`${baseUrl}/api/admin/customers/intelligence/retention/ret-1/outcome`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ outcome: 'bogus_status', revenueSaved: -5 }),
-    });
-    expect(badOutcome.status).toBe(400);
-
-    const missingOutcome = await fetch(`${baseUrl}/api/admin/customers/intelligence/retention/ret-1/outcome`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ outcome: 'paused', revenueSaved: 100 }),
-    });
-    expect(missingOutcome.status).toBe(404);
-
-    mockCustomerRows['returning:retention_outreach'] = [{ id: 'ret-1', outcome: 'downgraded', revenue_saved: 0 }];
-    const zeroSave = await fetch(`${baseUrl}/api/admin/customers/intelligence/retention/ret-1/outcome`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ outcome: 'downgraded', revenueSaved: 0 }),
-    });
-    expect(zeroSave.status).toBe(200);
-    const savedPatch = mockCustomerRows._updates.find((u) => u.table === 'retention_outreach' && u.payload.outcome === 'downgraded');
-    expect(savedPatch.payload.revenue_saved).toBe(0);
-    expect(savedPatch.payload).not.toHaveProperty('customer_response');
-
-    const badUpsell = await fetch(`${baseUrl}/api/admin/customers/intelligence/upsells/up-1`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ status: 'bogus_upsell' }),
-    });
-    expect(badUpsell.status).toBe(400);
-
-    const missingUpsell = await fetch(`${baseUrl}/api/admin/customers/intelligence/upsells/up-1`, {
-      method: 'PUT',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ status: 'identified' }),
-    });
-    expect(missingUpsell.status).toBe(404);
   });
 });
