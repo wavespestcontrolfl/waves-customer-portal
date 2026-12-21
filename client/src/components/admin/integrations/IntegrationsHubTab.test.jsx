@@ -238,6 +238,28 @@ describe("IntegrationsHubTab", () => {
     }
   });
 
+  it("preserves LinkedIn failed health verdict even when OAuth status reports a stored token", async () => {
+    overrides["/admin/integrations/health"] = () => jsonResp({
+      integrations: SAMPLE_INTEGRATIONS.map((entry) => (
+        entry.id === "linkedin"
+          ? { ...entry, health: { ...entry.health, status: "expired", label: "Expired", reason: "LinkedIn refresh token rejected." } }
+          : entry
+      )),
+    });
+
+    mountHub();
+    expect(await screen.findByText("LinkedIn refresh token rejected.")).toBeInTheDocument();
+    expect(screen.queryByText("Sign-in renews itself")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    expect(screen.getByText("LinkedIn")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("LinkedIn"));
+    const dialog = screen.getByRole("dialog", { name: "LinkedIn details" });
+    expect(within(dialog).getAllByText("LinkedIn refresh token rejected.").length).toBeGreaterThan(0);
+    expect(within(dialog).getByRole("button", { name: "Reconnect" })).toBeInTheDocument();
+  });
+
   it("redirects to /admin/login preserving ?next= on 401", async () => {
     const removeItem = vi.fn();
     vi.stubGlobal("localStorage", { getItem: () => "expired-jwt", removeItem, length: 0, key: () => null });

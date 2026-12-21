@@ -330,46 +330,67 @@ function buildGbpParts(integration, gbpLocations) {
   });
 }
 
-function applyGbpOverrides(item, integration, gbpLocations, gbpError) {
-  const parts = buildGbpParts(integration, gbpLocations);
+function resolveGbpStatus(item, parts) {
   const total = parts.length;
+  if (total === 0) return item;
   const connectedCount = parts.filter((p) => p.state === "connected").length;
   const anyAttention = parts.some((p) => p.state === "needs_attention");
+  const allConnected = connectedCount === total && !anyAttention;
 
-  let state = item.state;
-  let badgeTone = item.badgeTone;
-  let badgeLabel = item.badgeLabel;
-  let problemMessage = item.problemMessage;
-
-  if (total > 0) {
-    if (connectedCount === total && item.state === "connected" && !anyAttention) {
-      state = "connected";
-      badgeTone = "accent";
-      badgeLabel = `${connectedCount} of ${total} offices`;
-      problemMessage = "";
-    } else if (anyAttention || (connectedCount > 0 && connectedCount < total) || item.state === "needs_attention") {
-      state = "needs_attention";
-      badgeTone = "alert";
-      badgeLabel = "Needs attention";
-      const errDetail = parts.find((p) => p.detail)?.detail;
-      problemMessage = errDetail || `${connectedCount} of ${total} offices connected.`;
-    } else if (connectedCount === 0) {
-      state = "not_set_up";
-      badgeTone = "neutral";
-      badgeLabel = "Not set up";
-      problemMessage = "";
-    }
+  if (allConnected && item.state === "connected") {
+    return { ...item, state: "connected", badgeTone: "accent", badgeLabel: `${connectedCount} of ${total} offices`, problemMessage: "" };
   }
+  if (allConnected && item.state === "expiring") {
+    return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: item.problemMessage };
+  }
+  if (anyAttention || connectedCount > 0 || item.state === "needs_attention") {
+    const errDetail = parts.find((p) => p.detail)?.detail;
+    return {
+      ...item,
+      state: "needs_attention",
+      badgeTone: "alert",
+      badgeLabel: "Needs attention",
+      problemMessage: errDetail || item.problemMessage || `${connectedCount} of ${total} offices connected.`,
+    };
+  }
+  return { ...item, state: "not_set_up", badgeTone: "neutral", badgeLabel: "Not set up", problemMessage: "" };
+}
 
-  return {
-    ...item,
-    state,
-    badgeTone,
-    badgeLabel,
-    problemMessage,
-    parts,
-    loadError: gbpError || null,
-  };
+function applyGbpOverrides(item, integration, gbpLocations, gbpError) {
+  const parts = buildGbpParts(integration, gbpLocations);
+  const resolved = resolveGbpStatus(item, parts);
+  return { ...resolved, parts, loadError: gbpError || null };
+}
+
+function resolveLinkedinState(item, linkedinStatus, expiryLabel) {
+  const connected = Boolean(linkedinStatus.connected);
+  const orgMismatch = connected && linkedinStatus.orgVerified === false;
+  const healthFailed = item.state === "needs_attention" || item.state === "expiring";
+
+  if (orgMismatch) {
+    const msg = "Connected, but this account does not administer the configured company page. Reconnect as a page admin.";
+    return { state: "needs_attention", badgeTone: "alert", badgeLabel: "Needs attention", problemMessage: msg, detail: msg, footerText: item.footerText };
+  }
+  if (healthFailed) {
+    return {
+      state: item.state,
+      badgeTone: item.badgeTone,
+      badgeLabel: item.badgeLabel,
+      problemMessage: item.problemMessage,
+      detail: item.problemMessage || item.badgeLabel,
+      footerText: item.footerText,
+    };
+  }
+  if (!connected) {
+    return { state: "not_set_up", badgeTone: "neutral", badgeLabel: "Not set up", problemMessage: "", detail: "", footerText: item.footerText };
+  }
+  if (linkedinStatus.hasRefreshToken) {
+    return { state: "connected", badgeTone: "accent", badgeLabel: "Connected", problemMessage: "", detail: "Sign-in renews itself", footerText: "Sign-in renews itself" };
+  }
+  const detail = expiryLabel
+    ? `No refresh token (re-sign in about every 60 days) · token expires ${expiryLabel}`
+    : "No refresh token (re-sign in about every 60 days)";
+  return { state: "connected", badgeTone: "accent", badgeLabel: "Connected", problemMessage: "", detail, footerText: "Re-sign in about every 60 days" };
 }
 
 function applyLinkedinOverrides(item, linkedinStatus, linkedinError) {
@@ -404,49 +425,24 @@ function applyLinkedinOverrides(item, linkedinStatus, linkedinError) {
   }
 
   const connected = Boolean(linkedinStatus.connected);
-  const orgMismatch = connected && linkedinStatus.orgVerified === false;
-  const expiryLabel = linkedinStatus.tokenExpiresAt
-    ? formatETDate(linkedinStatus.tokenExpiresAt)
-    : "";
-
-  let detail = "";
-  let footerText = item.footerText;
-  let state = connected ? "connected" : "not_set_up";
-  let badgeTone = connected ? "accent" : "neutral";
-  let badgeLabel = connected ? "Connected" : "Not set up";
-  let problemMessage = "";
-
-  if (orgMismatch) {
-    state = "needs_attention";
-    badgeTone = "alert";
-    badgeLabel = "Needs attention";
-    detail = "Connected, but this account does not administer the configured company page. Reconnect as a page admin.";
-    problemMessage = detail;
-  } else if (connected && linkedinStatus.hasRefreshToken) {
-    footerText = "Sign-in renews itself";
-    detail = "Sign-in renews itself";
-  } else if (connected) {
-    footerText = "Re-sign in about every 60 days";
-    detail = expiryLabel
-      ? `No refresh token (re-sign in about every 60 days) · token expires ${expiryLabel}`
-      : "No refresh token (re-sign in about every 60 days)";
-  }
+  const expiryLabel = linkedinStatus.tokenExpiresAt ? formatETDate(linkedinStatus.tokenExpiresAt) : "";
+  const resolved = resolveLinkedinState(item, linkedinStatus, expiryLabel);
 
   return {
     ...item,
-    state,
-    badgeTone,
-    badgeLabel,
-    problemMessage,
-    footerText,
+    state: resolved.state,
+    badgeTone: resolved.badgeTone,
+    badgeLabel: resolved.badgeLabel,
+    problemMessage: resolved.problemMessage,
+    footerText: resolved.footerText,
     expiryLabel,
     parts: [{
       id: "linkedin-company",
       label: "Waves Pest Control",
-      state,
-      tone: badgeTone,
-      statusLabel: badgeLabel,
-      detail,
+      state: resolved.state,
+      tone: resolved.badgeTone,
+      statusLabel: resolved.badgeLabel,
+      detail: resolved.detail,
       canConnect: true,
       connected,
     }],
