@@ -44,8 +44,9 @@ const SHARED_WINDOW_MAX_WIDTH_MIN = 60;
 // Owner 2026-12-19 ('build 4mi'): single nearby-pair limit for every shared
 // arrival hour (~12-13 min road on 120d Bouncie GPS; blocks 5-18 mi cross-town pairs).
 const MAX_SHARED_PAIR_STRAIGHT_MILES = 4.0;
-// Owner 2026-12-19 ('adam 33'): automatic nightly packing allows at most 2
-// consecutive shared hours before requiring a solo or open breather hour.
+// Owner 2026-12-19: automatic nightly packing allows at most 2 consecutive
+// shared hours before requiring a solo or open breather hour. (Stop times stay
+// universal 25m pest / 20m lawn per owner 2026-12-20 ruling.)
 const MAX_CONSECUTIVE_SHARED_HOURS = 2;
 const PACK_CLOSE_MIN = 18 * 60;
 const HOME_BY_SIX_MIN = 18 * 60;
@@ -91,19 +92,33 @@ function sharedPairWithinDistance(stopA, stopB, maxMiles = MAX_SHARED_PAIR_STRAI
   return miles != null && miles <= maxMiles;
 }
 
-function isAdminTechRole(role) {
-  return String(role || '').trim().toLowerCase() === 'admin';
-}
-
-/** Stamp admin_truck_plan=true when role is admin so Adam's 33/32 GPS durations apply; Matt stays at 25/20. */
-function annotateStopForTechRole(stop, role) {
-  if (!stop || !isAdminTechRole(role) || stop.admin_truck_plan === true) return stop;
-  return { ...stop, admin_truck_plan: true };
-}
-
-function annotateStopsForTechRole(stops, role) {
-  if (!Array.isArray(stops) || !isAdminTechRole(role)) return stops || [];
-  return stops.map((s) => annotateStopForTechRole(s, role));
+/**
+ * Single pure shared-arrival-window verifier shared by day-replan commit
+ * (`verifyPostWriteSharedRoute`) and full-day-repack pre-check (`verifyPlannedDestRoute`).
+ */
+function verifyPlannedSharedDay({
+  stops,
+  origin,
+  departureMin = 8 * 60,
+  blockedIntervals = [],
+  returnByMin = null,
+  touchedHours = [],
+} = {}) {
+  const check = routeFitsSharedHour({
+    stops,
+    origin,
+    departureMin,
+    blockedIntervals,
+    returnByMin,
+    allowEqualHourPermutations: false,
+  });
+  if (!check.fits) return { ok: false, reason: check.reason || 'shared_route_failed', sharedHours: [] };
+  const shared = check.sharedHours || [];
+  const capBreached = shared.length > 0 && (touchedHours || []).some(
+    (h) => shared.includes(h) && exceedsConsecutiveSharedHours(shared, MAX_CONSECUTIVE_SHARED_HOURS, h),
+  );
+  if (capBreached) return { ok: false, reason: 'consecutive_shared_hours_exceeded', sharedHours: shared };
+  return { ok: true, reason: null, sharedHours: shared };
 }
 
 /**
@@ -544,7 +559,7 @@ function isSimulatableRouteStop(s) {
 
 function findProjectedLateStops(stops, opts) {
   const cfg = opts || {};
-  const ordered = currentOrder(annotateStopsForTechRole(stops || [], cfg.role ?? null)).filter(isSimulatableRouteStop);
+  const ordered = currentOrder(stops || []).filter(isSimulatableRouteStop);
   if (!ordered.length) return [];
   const origin = cfg.origin || RouteOptimizer.HQ;
   const sim = simulateArrivalRoute(RouteOptimizer, effectiveWindowRange, ordered, {
@@ -643,14 +658,11 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
   const blockedIntervals = (blockRows || [])
     .map((b) => ({ startMin: parseHHMM(b.start_time), endMin: parseHHMM(b.end_time) }))
     .filter((b) => Number.isFinite(b.startMin) && Number.isFinite(b.endMin) && b.endMin > b.startMin);
-  const annotatedStops = annotateStopsForTechRole(
-    (stops || []).map((s) => (
-      rampExtraMinutes > 0 && s && s.ramp_extra_minutes == null
-        ? { ...s, ramp_extra_minutes: rampExtraMinutes }
-        : s
-    )),
-    techRow?.role || null,
-  );
+  const annotatedStops = (stops || []).map((s) => (
+    rampExtraMinutes > 0 && s && s.ramp_extra_minutes == null
+      ? { ...s, ramp_extra_minutes: rampExtraMinutes }
+      : s
+  ));
   return {
     stops: annotatedStops,
     origin: homeFromMap(techHomes, techId),
@@ -662,12 +674,11 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
   };
 }
 
-function attachRampIfMissing(stop, rampExtraMinutes, role = null) {
-  let out = stop;
-  if (out && rampExtraMinutes && out.ramp_extra_minutes == null) {
-    out = { ...out, ramp_extra_minutes: rampExtraMinutes };
+function attachRampIfMissing(stop, rampExtraMinutes) {
+  if (stop && rampExtraMinutes && stop.ramp_extra_minutes == null) {
+    return { ...stop, ramp_extra_minutes: rampExtraMinutes };
   }
-  return annotateStopForTechRole(out, role);
+  return stop;
 }
 
 /**
@@ -726,7 +737,7 @@ async function verifyTechDaySharedHours(conn, opts) {
     const excluded = new Set((cfg.excludeServiceIds || []).map(String));
     if (cfg.replaceServiceId != null) excluded.add(String(cfg.replaceServiceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
-    if (cfg.candidateStop) combined.push(attachRampIfMissing(cfg.candidateStop, day.rampExtraMinutes, day.role));
+    if (cfg.candidateStop) combined.push(attachRampIfMissing(cfg.candidateStop, day.rampExtraMinutes));
     const policy = cfg.enforceReturnBySix === true ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
     return routeFitsSharedHour({
       stops: combined,
@@ -829,7 +840,7 @@ async function verifyTechDayCoVisitSameHour(conn, {
       ...candidateStop,
       visit_id: candidateStop.visit_id ?? null,
       service_address_line1: candidateStop.service_address_line1 ?? null,
-    }, day.rampExtraMinutes, day.role);
+    }, day.rampExtraMinutes);
     if (!allClashesAreCoVisitPartners(clashIds, byId, normalizedCand, techId)) {
       return { fits: false, reason: 'non_covisit_clash' };
     }
@@ -912,7 +923,7 @@ async function verifyNonOverlappingReturnCutoff(conn, {
     const excluded = new Set((excludeServiceIds || []).map(String));
     if (serviceId != null) excluded.add(String(serviceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
-    combined.push(attachRampIfMissing(candidateStop, day.rampExtraMinutes, day.role));
+    combined.push(attachRampIfMissing(candidateStop, day.rampExtraMinutes));
     return routeFitsSharedHour({
       stops: combined,
       origin: day.origin,
@@ -941,9 +952,7 @@ module.exports = {
   hasUsableCoords,
   sharedPairStraightMiles,
   sharedPairWithinDistance,
-  isAdminTechRole,
-  annotateStopForTechRole,
-  annotateStopsForTechRole,
+  verifyPlannedSharedDay,
   exceedsConsecutiveSharedHours,
   rowSlotWidthMin,
   coveredHours,
