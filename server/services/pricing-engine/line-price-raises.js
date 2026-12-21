@@ -428,6 +428,8 @@ function floorLawnBeforeRaises(lineItems, lawnFloorCtx, floorFn) {
   }
 }
 
+const effectiveOverridesRaw = (raw, ctx) => (ctx?.operatorAdjustmentsAllowed === false ? null : raw);
+
 function applyAllLinePriceOverrides(lineItems, raw, ctx) {
   const { linePriceOverrideEligible, overrideLinePrice, floorLawnListToRealMinimum, lawnFloorCtx, marginFloor, uniqueStrings, addRoutingWarning } = ctx;
   floorLawnBeforeRaises(lineItems, lawnFloorCtx, floorLawnListToRealMinimum);
@@ -437,7 +439,7 @@ function applyAllLinePriceOverrides(lineItems, raw, ctx) {
     if (linePriceOverrideEligible(item, serviceLineCounts)) item.priceOverridable = true;
   }
   stampRaisableMarkers(lineItems, serviceLineCounts);
-  const overrides = normalizeOverridesMap(raw);
+  const overrides = normalizeOverridesMap(effectiveOverridesRaw(raw, ctx));
   if (overrides.size === 0) return;
   const matched = new Set();
   if (overrides.has('termite_bait_installation')) {

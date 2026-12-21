@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ActionFeedback, Button, SearchInput, Tab, TabList, Tabs } from "../ui";
@@ -10,7 +11,7 @@ export function SmsTriageActionButton({ thread, spamTagged, disabled = false, on
     return (
       <Button
         size="sm"
-        variant="secondary"
+        variant="primary"
         className="flex-1 md:flex-none"
         disabled={triageBusy}
         title="Mark this thread done and move it out of Needs reply"
@@ -25,7 +26,7 @@ export function SmsTriageActionButton({ thread, spamTagged, disabled = false, on
   return (
     <Button
       size="sm"
-      variant="secondary"
+      variant="primary"
       className="flex-1 md:flex-none"
       disabled={triageBusy}
       title="Pin this thread back into Needs reply without texting the customer"
@@ -107,34 +108,36 @@ export function SmsThreadRowTriageButton({
     return (
       <>
       <SmsThreadRowLikeButton thread={thread} displayName={displayName} onDone={onDone} onLiked={onLiked} onError={onLikeError} />
-      <button
-        type="button"
+      <Button
+        size="sm"
+        variant="primary"
         disabled={rowBusy}
         onClick={(e) => {
           e.stopPropagation();
           void onDone(thread, "done");
         }}
         aria-label={`Mark ${displayName} done`}
-        className="flex-shrink-0 u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
+        className="flex-shrink-0 min-h-11 md:min-h-8"
       >
         Done
-      </button>
+      </Button>
       </>
     );
   }
   if (!hasUnseen) return null;
   return (
-    <button
-      type="button"
+    <Button
+      size="sm"
+      variant="primary"
       onClick={(e) => {
         e.stopPropagation();
         onMarkRead(thread);
       }}
       aria-label={`Mark ${displayName} read`}
-      className="flex-shrink-0 u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-100"
+      className="flex-shrink-0 min-h-11 md:min-h-8"
     >
       Mark read
-    </button>
+    </Button>
   );
 }
 

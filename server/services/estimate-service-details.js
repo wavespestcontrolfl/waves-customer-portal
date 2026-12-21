@@ -21,6 +21,7 @@
 
 const db = require('../models/db');
 const logger = require('./logger');
+const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const {
   SPECIALTY_DETAILS_COPY,
   SPECIALTY_CATALOG_PATTERNS,
@@ -1178,6 +1179,33 @@ function estimateTermitePlan(estimate = {}) {
   return String(tbRow?.plan || 'quarterly').toLowerCase();
 }
 
+const UNRESTRICTED_EVERYDAY_WATERING = 'Water on need, not on a timer: folded blades, a blue-gray cast, and footprints that stay mean it’s time. A typical event is ½–¾ inch, starting between 4 and 6 AM. Skip a cycle after ½ inch of rain. Overwatering feeds shallow roots, fungus, dollarweed, and sedges.';
+
+function rewriteUnrestrictedText(text) {
+  if (typeof text !== 'string') return text;
+  return text
+    .replace(
+      'Water on need, not on a timer: folded blades, a blue-gray cast, and footprints that stay mean it’s time. A typical event is ½–¾ inch, early morning. How often is capped by the watering restriction in force for your address, which changes with the season and can drop to one day a week during a water shortage; water only on your allowed days and hours, and less in the rainy season. Skip a cycle after ½ inch of rain. Hand-watering rules are looser if a spot needs a drink sooner. Overwatering feeds shallow roots, fungus, dollarweed, and sedges.',
+      UNRESTRICTED_EVERYDAY_WATERING,
+    )
+    .replace(
+      'as needed at ½–¾ inch on your allowed watering days. New sod is usually exempt from district watering days for the first 30 days only.',
+      'as needed at ½–¾ inch on your watering days, starting between 4 and 6 AM.',
+    );
+}
+
+function applyUnrestrictedWateringDetails(content) {
+  if (!content || currentRestrictionPolicy()?.unrestricted !== true) return content;
+  const sections = Array.isArray(content.sections)
+    ? content.sections.map((sec) => ({
+      ...sec,
+      ...(sec.paragraphs ? { paragraphs: sec.paragraphs.map(rewriteUnrestrictedText) } : {}),
+      ...(sec.bullets ? { bullets: sec.bullets.map(rewriteUnrestrictedText) } : {}),
+    }))
+    : content.sections;
+  return { ...content, sections };
+}
+
 function resolveTermiteAnnualMonitoringCopy(serviceKey, copy, estimate) {
   const { annualMonitoring, ...standardCopy } = copy;
   if (serviceKey === 'termite_bait' && annualMonitoring && estimateTermitePlan(estimate) === 'annual_monitoring') {
@@ -1297,7 +1325,7 @@ async function buildServiceDetailsContent(serviceKey, estimate = {}, options = {
     ctaSubtext: copy.ctaSubtext,
     products,
   };
-  return customizeSpecialtyContent(serviceKey, built, estimate, options);
+  return applyUnrestrictedWateringDetails(customizeSpecialtyContent(serviceKey, built, estimate, options));
 }
 
 module.exports = {

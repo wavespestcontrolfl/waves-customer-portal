@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../components/ui";
 import { formatETDateTime } from "../../../lib/timezone";
 
@@ -46,7 +47,7 @@ export default function PaidCallbacksCard({ items, error, pending, onRetry }) {
             )}
           </>
         )}
-        <a href="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable" })}>Open Promises</a>
+        <a href="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "mt-3 w-full no-underline md:w-auto" })}>Open promises</a>
       </CardBody>
     </Card>
   );

@@ -34,6 +34,13 @@ const { computeMembershipContext, membershipScopeArgs } = require('./estimate-me
 const { autoFillSoldBy } = require('./estimate-sold-by');
 // Moving PR B1: the new-home estimate's move checks, waiver stamp and link.
 const Moves = require('./customer-moves');
+const {
+  ENGINE_PRICE_ADJUSTMENT_KEYS,
+  assertNoOperatorPriceAdjustments,
+  enforceEstimateSavePolicy,
+  assertResolvedSavePolicy,
+  assertLeadDraftReuseAllowed,
+} = require('./pricing-engine/operator-price-adjustments');
 
 function errorWithStatus(message, statusCode) {
   const err = new Error(message);
@@ -1186,7 +1193,9 @@ function stripClientProposal(estimateData, storedProposal = null) {
 }
 
 async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
-  const generateEstimate = deps.generateEstimate || pricingEngine.generateEstimate;
+  const operatorAdjustmentsAllowed = deps.operatorAdjustmentsAllowed !== false;
+  const generateEstimate = require('./pricing-engine/operator-price-adjustments')
+    .bindGenerateEstimateAdjustments(deps.generateEstimate || pricingEngine.generateEstimate, operatorAdjustmentsAllowed);
   const needsSync = deps.needsSync || pricingEngine.needsSync;
   const syncConstantsFromDB = deps.syncConstantsFromDB || pricingEngine.syncConstantsFromDB;
   const mapResult = deps.mapV1ToLegacyShape || mapV1ToLegacyShape;
@@ -1321,29 +1330,8 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
   // adjustment metadata still claims otherwise. A manualDiscount already in
   // the stored inputs (admin-editor discounts) wins; internalReason is
   // audit-only and deliberately never injected.
-  const opAdj = estimateData.operatorPriceAdjustment;
-  if (opAdj && typeof opAdj === 'object' && !v1Input.manualDiscount && Number(opAdj.value) > 0) {
-    v1Input.manualDiscount = {
-      source: 'agent_operator',
-      type: opAdj.type === 'PERCENT' ? 'PERCENT' : 'FIXED',
-      value: Number(opAdj.value),
-      label: opAdj.label || 'Discount',
-      eligibility: null,
-      eligibilityConfirmed: true,
-      floorBreachAcknowledged: opAdj.floorBreachAcknowledged === true,
-    };
-  }
-  // Admin-editor discounts never round-trip as an assembled manualDiscount
-  // object (the editor posts the raw form), so a save-path replay repriced
-  // the quote undiscounted while the stored summary still showed the
-  // discount. Reconstruct from the stored summary — same mechanism as the
-  // operatorPriceAdjustment branch above, shared with the public replay
-  // (estimate-public extractEngineInputs).
-  if (!v1Input.manualDiscount) {
-    const storedManual = require('./estimate-manual-discount-replay')
-      .storedManualDiscountForReplay(estimateData);
-    if (storedManual) v1Input.manualDiscount = storedManual;
-  }
+  require('./pricing-engine/operator-price-adjustments')
+    .applyAllowedOperatorReplayDiscounts(v1Input, estimateData, operatorAdjustmentsAllowed);
 
   // Saved Tree & Shrub knob state (v4.7), REPLAY PATHS ONLY. This recompute
   // is authoritative — membership-lapse reconciliation replaces the stored
@@ -1464,7 +1452,13 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
       }
     }
     // A revision of a delivered estimate keeps a retained flea line's stored row as sent unless the operator changed what moves its price.
-    const v1 = require('./pricing-engine/line-price-raises').generateWithPriceRaiseGuard(require('./estimate-flea-size-replay').generateWithFleaRecord, generateEstimate, v1Input, deps.fleaRecord, deps);
+    const v1 = require('./pricing-engine/line-price-raises').generateWithPriceRaiseGuard(
+      require('./estimate-flea-size-replay').generateWithFleaRecord,
+      generateEstimate,
+      v1Input,
+      deps.fleaRecord,
+      operatorAdjustmentsAllowed ? deps : { ...deps, isAdmin: false, priceRaiseAllowed: false },
+    );
     // True setup-fee waiver: the legacy mapper counts the pest line's
     // initialFee into oneTime.total/year1, which would reintroduce the
     // waived $99 into the stored totals on every reprice of an
@@ -1477,7 +1471,8 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     // zeroing is a staff or move waiver's only.
     const Returning = require('./returning-setup-fee-waiver');
     const storedReturning = Returning.returningSetupFeeWaiverOf(estimateData);
-    const operatorSetupFeeWaived = !storedReturning && !!(opAdj && typeof opAdj === 'object' && opAdj.waiveSetupFee === true);
+    const operatorSetupFeeWaived = require('./pricing-engine/operator-price-adjustments')
+      .isOperatorSetupFeeWaived(storedReturning, estimateData, operatorAdjustmentsAllowed);
     if (operatorSetupFeeWaived) {
       Returning.waiveSetupFeeOnEngineResult(v1);
     }
@@ -1494,7 +1489,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
     });
     require('./estimate-first-visit-discount').applyFirstVisitDiscountToMappedResult(
       serverResult,
-      estimateData.firstVisitDiscount,
+      require('./pricing-engine/operator-price-adjustments').allowedFirstVisitDiscount(estimateData, operatorAdjustmentsAllowed),
     );
     const serverTotals = deriveTotalsFromEstimateData({ result: serverResult });
     // The curve the recompute actually priced pest with — persisted into the
@@ -1527,7 +1522,7 @@ async function serverRecomputeFromEstimateData(estimateData, deps = {}) {
 // client preview (so a broken engine never blocks Virginia's save) but LOUDLY:
 // every non-authoritative save is stamped CLIENT_FALLBACK (queryable column) and
 // an engine error is logged at error level.
-async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow, priceRaiseAllowed, enforcePriceRaisePolicy }) {
+async function resolveServerAuthoritativePricing({ estimateData, clientPreview, quoteRequired, now, recompute, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, returningAnswerHeld, fleaRecord, storedEstimateData = null, storedEstimateRow, priceRaiseAllowed, enforcePriceRaisePolicy, operatorAdjustmentsAllowed }) {
   const recomputeFn = recompute || serverRecomputeFromEstimateData;
   const audit = {
     pricing_authority: null,
@@ -1549,7 +1544,7 @@ async function resolveServerAuthoritativePricing({ estimateData, clientPreview, 
 
   let result;
   try {
-    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow, priceRaiseAllowed, enforcePriceRaisePolicy });
+    result = await recomputeFn(estimateData, { now, priorQualifyingServices, setupWaiverPriorQualifyingServices, recurringCustomer, areaAddOnHistory, memberFreeTier1WaspUsage, verifiedActiveMonthlyCommercialPestPlan, returningVisitHistory, fleaRecord, storedEstimateData, storedEstimateRow, priceRaiseAllowed, enforcePriceRaisePolicy, operatorAdjustmentsAllowed });
   } catch (error) {
     // Fail-open is for BROKEN engines only. A failClosed policy rejection
     // (gated/invalid add-on in the replay) must block the save outright —
@@ -2901,7 +2896,7 @@ async function resolveEstimateWritePayload({
   requireLivePricing = false,
   priorPhone = null, // revise only: the ROW's customer_phone, so an unchanged echo is not re-judged
   moveAllowed = false, // create only: the saver is an admin, so body.moveId may start a new-home estimate
-  waiveSetupFeeAllowed, priceRaiseAllowed, // explicit admin/permitted-tech permissions
+  waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments, operatorAdjustmentsAllowed, // explicit admin/permitted-tech permissions
 }) {
   // A US-shaped phone that can never be texted (area code or exchange starting
   // 0/1, Twilio 21211) is refused at save, not first at Send (codex #6028 P2).
@@ -2919,16 +2914,9 @@ async function resolveEstimateWritePayload({
       }
     }
   }
-  const {
-    showOneTimeOption,
-    billByInvoice,
-    estimateData,
-  } = body;
-  const trustedEstimateData = normalizeEstimateDethatchingManagerApproval(estimateData, {
-    technician,
-    technicianId,
-    now,
-  });
+  const { showOneTimeOption, billByInvoice, estimateData } = body;
+  const trustedEstimateData = normalizeEstimateDethatchingManagerApproval(estimateData, { technician, technicianId, now });
+  enforceEstimateSavePolicy({ savePolicy, requireServerPricing, disallowPriceAdjustments, operatorAdjustmentsAllowed }, body, trustedEstimateData);
   // Delivery receipts are authored only under the send claim. A browser
   // cannot forge a completed attempt or clear the retry guard on revision.
   if (trustedEstimateData) {
@@ -3106,9 +3094,10 @@ async function resolveEstimateWritePayload({
     returningAnswerHeld,
     // Revise only: the stored estimate. A save the server cannot price keeps its rule stamps (pest above 5,500 sq ft, the specialty
     // prices), and is read at its size (pest above 5,500 sq ft).
-    storedEstimateData, storedEstimateRow, priceRaiseAllowed: require('./pricing-engine/line-price-raises').isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician, priceRaiseAllowed }), enforcePriceRaisePolicy: true,
+    storedEstimateData, storedEstimateRow, priceRaiseAllowed: require('./pricing-engine/line-price-raises').isAdminForPriceRaise({ waiveSetupFeeAllowed, moveAllowed, technician, priceRaiseAllowed }), enforcePriceRaisePolicy: true, operatorAdjustmentsAllowed: require('./pricing-engine/operator-price-adjustments').resolveSaveOperatorAdjustmentsAllowed({ savePolicy, disallowPriceAdjustments }, operatorAdjustmentsAllowed),
   });
   if (pricingOut && typeof pricingOut === 'object') pricingOut.fallbackReason = pricing.fallbackReason || null;
+  assertResolvedSavePolicy({ savePolicy, requireServerPricing }, pricing);
   // The rule's answer, stored as the operator waiver every setup-fee reader honors, with its evidence.
   Returning.storeReturningSetupWaiver(trustedEstimateData, pricing.returningSetupFeeWaiver);
   // First-Visit-Only discounts apply to recurring quotes only — strip on one-time-only saves.
@@ -3354,7 +3343,7 @@ async function createOrReuseAdminEstimate({
   expectedEngineResultDigest = null,
   requireLivePricing = false,
   moveAllowed = false,
-  waiveSetupFeeAllowed, priceRaiseAllowed,
+  waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
 }) {
   // Moving PR B1: a new-home estimate's id is fixed before pricing so its
   // move stamp can name it (an admin's builder draft id, else a fresh one).
@@ -3370,16 +3359,8 @@ async function createOrReuseAdminEstimate({
   if (leadCustomerId) body = { ...body, customerId: leadCustomerId };
   const pricingOut = {};
   const writeFields = await resolveEstimateWritePayload({
-    database,
-    body,
-    technicianId,
-    technician,
-    now,
-    recompute,
-    pricingOut,
-    requireLivePricing,
-    moveAllowed,
-    waiveSetupFeeAllowed, priceRaiseAllowed,
+    database, body, technicianId, technician, now, recompute, pricingOut, requireLivePricing, moveAllowed,
+    waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
   });
   const expiresAt = estimateExpiresAt(now);
   const memberLinkageWarning = await detectUnlinkedMemberAddress(database, body);
@@ -3491,15 +3472,13 @@ async function createOrReuseAdminEstimate({
       // customer lock after the lead lock would invert the order other
       // customer writers use.
       if (leadCustomerId) {
-        const customerStillLive = String(lead.customer_id || '') === leadCustomerId
-          && await trx('customers').where({ id: leadCustomerId }).whereNull('deleted_at').first('id');
+        const customerStillLive = String(lead.customer_id || '') === leadCustomerId && await trx('customers').where({ id: leadCustomerId }).whereNull('deleted_at').first('id');
         if (!customerStillLive) throw errorWithStatus('This lead changed while saving; refresh and try again.', 409);
       }
-
       if (lead.estimate_id) {
+        assertLeadDraftReuseAllowed({ savePolicy }, lead, clientDraftId);
         const existingEstimate = await firstForUpdate(trx('estimates').where({ id: lead.estimate_id }));
-        // An ARCHIVED draft is never reused: overwriting it would leave the
-        // save hidden and unsendable. It takes the non-draft path instead.
+        // An ARCHIVED draft is never reused; it takes the non-draft path instead.
         if (existingEstimate?.status === 'draft' && !existingEstimate.archived_at) {
           // A linked COMMERCIAL PROPOSAL draft is never reused by the generic
           // save (GH codex P2 r6 on #3750): its proposal is server-owned and
@@ -4193,7 +4172,7 @@ async function reviseAdminEstimate({
   dryRun = false,
   expectedEngineResultDigest = null,
   requireLivePricing = false,
-  waiveSetupFeeAllowed, priceRaiseAllowed,
+  waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
 }) {
   const estimate = await database('estimates').where({ id: estimateId }).first();
   // The clarify re-price marker this revision OBSERVES before recomputing —
@@ -4281,13 +4260,8 @@ async function reviseAdminEstimate({
       estimateGroupId: body.estimateGroupId === undefined ? (estimate.estimate_group_id || undefined) : body.estimateGroupId,
       satelliteUrl: body.satelliteUrl || (sameAddress ? estimate.satellite_url : null) || null,
     },
-    technicianId,
-    technician,
-    now,
-    recompute,
-    pricingOut,
-    requireLivePricing,
-    waiveSetupFeeAllowed, priceRaiseAllowed,
+    technicianId, technician, now, recompute, pricingOut, requireLivePricing,
+    waiveSetupFeeAllowed, priceRaiseAllowed, savePolicy, requireServerPricing, disallowPriceAdjustments,
   });
   // Moving PR B1: early answer for the dry-run preflight; the LOCKED pass below repeats it.
   await assertMoveEstimateBinding(database, estimate, writeFields);
@@ -5023,3 +4997,5 @@ module.exports.guardTermiteBaitPctExclusionOnClientFallbackSave = guardTermiteBa
 module.exports.guardPestGatesOnClientFallbackSave = guardPestGatesOnClientFallbackSave;
 module.exports.resolveEstimateWritePayload = resolveEstimateWritePayload;
 module.exports.deriveTotalsFromEstimateData = deriveTotalsFromEstimateData;
+module.exports.ENGINE_PRICE_ADJUSTMENT_KEYS = ENGINE_PRICE_ADJUSTMENT_KEYS;
+module.exports.assertNoOperatorPriceAdjustments = assertNoOperatorPriceAdjustments;

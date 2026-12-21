@@ -245,6 +245,6 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     );
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     expect(screen.queryByText("What is this?")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Alerts" })).toHaveAttribute("href", "/admin/alerts");
+    expect(screen.getByRole("link", { name: "Open alerts" })).toHaveAttribute("href", "/admin/alerts");
   });
 });

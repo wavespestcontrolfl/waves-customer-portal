@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
+import useLockedConfirm from '../../hooks/useLockedConfirm';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -174,6 +175,7 @@ export default function VisualNotesPanel({ service }) {
   const [clipWeek, setClipWeek] = useState(null);
   const photoInputRef = useRef(null);
   const videoInputRef = useRef(null);
+  const [confirmAndRun, confirmDialog] = useLockedConfirm();
 
   const loadMoments = useCallback(async () => {
     if (!service?.id) {
@@ -236,29 +238,17 @@ export default function VisualNotesPanel({ service }) {
     setYoutubeOk(false);
   };
 
-  const deleteMoment = async (moment) => {
+  const deleteMoment = (moment) => {
     if (!moment?.id || deletingId) return;
-    if (typeof window !== 'undefined' && !window.confirm('Remove this visual note?')) return;
-    setDeletingId(moment.id);
-    setMessage('');
-    setError('');
-    try {
-      const res = await fetch(`${API}/api/visual-moments/${moment.id}`, {
-        method: 'DELETE',
-        headers: { Authorization: `Bearer ${getAdminAuthToken()}` },
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || `HTTP ${res.status}`);
-      }
-      setMoments((prev) => prev.filter((item) => item.id !== moment.id));
-      setMessage('Visual note removed.');
-      loadClipWeek();
-    } catch (err) {
-      setError(err.message || 'Could not remove visual note');
-    } finally {
-      setDeletingId(null);
-    }
+    void confirmAndRun('Remove this visual note?', { title: 'Remove visual note?', confirmLabel: 'Remove' }, async () => {
+      setDeletingId(moment.id); setMessage(''); setError('');
+      try {
+        const res = await fetch(`${API}/api/visual-moments/${moment.id}`, { method: 'DELETE', headers: { Authorization: `Bearer ${getAdminAuthToken()}` } });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+        setMoments((prev) => prev.filter((item) => item.id !== moment.id));
+        setMessage('Visual note removed.'); loadClipWeek();
+      } catch (err) { setError(err.message || 'Could not remove visual note'); } finally { setDeletingId(null); }
+    });
   };
 
   const sendMoment = async () => {
@@ -654,6 +644,7 @@ export default function VisualNotesPanel({ service }) {
           )}
         </div>
       )}
+      {confirmDialog}
     </div>
   );
 }

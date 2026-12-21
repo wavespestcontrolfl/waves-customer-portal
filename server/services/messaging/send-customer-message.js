@@ -46,6 +46,7 @@ const { validateRequiredIds, validateIdentityTrust, resolveTrustLevel } = requir
 const { validateNoCustomerEmoji } = require('./validators/voice');
 const { checkSendWindow } = require('./validators/send-window');
 const { checkPayerRecipient } = require('./validators/payer-recipient');
+const { checkWalkupEmailOnlySms } = require('./validators/walkup-email-only');
 const { checkContactCompliance } = require('./compliance-contact-checks');
 const { countSegments } = require('./segment-counter');
 const { normalizeGsmPunctuation } = require('./gsm-normalize');
@@ -320,6 +321,59 @@ async function annualOfferGuardVerdict(input, trx) {
     // silently allow it through as though the offer were unaffected.
     return { ok: false, code: err?.code || 'ANNUAL_OFFER_GUARD_FAILED', reason: err?.message || 'annual offer guard failed', retryable: true };
   }
+}
+
+async function postHoldSmsBlockFor(sendInput, policy, contactState) {
+  if (await callbackNumberHoldBlocksSend(sendInput)) {
+    return {
+      code: CALLBACK_NUMBER_HOLD_BLOCK.code,
+      reason: CALLBACK_NUMBER_HOLD_BLOCK.reason,
+      validator: 'callback_number_hold',
+      retryable: true,
+    };
+  }
+  const walkupVerdict = await checkWalkupEmailOnlySms(sendInput, policy, contactState);
+  if (!walkupVerdict.ok) {
+    return {
+      code: walkupVerdict.code,
+      reason: walkupVerdict.reason,
+      validator: 'check_walkup_email_only',
+      retryable: walkupVerdict.retryable === true,
+    };
+  }
+  return null;
+}
+
+async function auditAndFormatPostHoldBlock(postHoldBlock, { sendInput, policy, segmentMeta, validatorsPassed, resolvedTrust }) {
+  const blocked = { code: postHoldBlock.code, reason: postHoldBlock.reason };
+  const audit = await persistAudit({
+    input: sendInput,
+    policy,
+    segmentMeta,
+    validatorsPassed,
+    validatorsFailed: [postHoldBlock.validator],
+    blockedBy: blocked,
+    identityTrust: resolvedTrust,
+    providerOutcome: null,
+  });
+  return {
+    sent: false,
+    blocked: true,
+    deliveryOutcome: 'not_sent',
+    code: blocked.code,
+    reason: blocked.reason,
+    ...(postHoldBlock.retryable ? { retryable: true } : {}),
+    auditLogId: audit.id,
+    segmentCount: segmentMeta.segmentCount,
+    encoding: segmentMeta.encoding,
+  };
+}
+
+async function estimateSmsBoundaryVerdict(sendInput, policy, contactState, handoffDb) {
+  const walkupVerdict = await checkWalkupEmailOnlySms(sendInput, policy, contactState, handoffDb);
+  if (!walkupVerdict.ok) return { verdict: walkupVerdict, validator: 'check_walkup_email_only_boundary' };
+  const annualVerdict = await annualOfferGuardVerdict(sendInput, handoffDb);
+  return { verdict: annualVerdict, validator: 'annual_offer_guard_boundary' };
 }
 
 function nextProviderRetryAt(providerOutcome, now = new Date()) {
@@ -1190,32 +1244,11 @@ async function sendCustomerMessageCore(input) {
   }
 
   // 6.45 callback_number_needed hold (see callbackNumberHoldBlocksSend
-  //      above) — every SMS, keyed on `to`. Re-checked at the provider
-  //      boundary below (providerPreparationCheck) and in twilio.js's
-  //      dispatch().
-  if (await callbackNumberHoldBlocksSend(sendInput)) {
-    const blocked = { code: CALLBACK_NUMBER_HOLD_BLOCK.code, reason: CALLBACK_NUMBER_HOLD_BLOCK.reason };
-    const audit = await persistAudit({
-      input: sendInput,
-      policy,
-      segmentMeta,
-      validatorsPassed,
-      validatorsFailed: ['callback_number_hold'],
-      blockedBy: blocked,
-      identityTrust: resolvedTrust,
-      providerOutcome: null,
-    });
-    return {
-      sent: false,
-      blocked: true,
-      deliveryOutcome: 'not_sent',
-      code: blocked.code,
-      reason: blocked.reason,
-      retryable: true,
-      auditLogId: audit.id,
-      segmentCount: segmentMeta.segmentCount,
-      encoding: segmentMeta.encoding,
-    };
+  //      above) + walk-up email-only check (ordered after all visit/number
+  //      holds so hold codes win). Re-checked at providerPreparationCheck.
+  const postHoldBlock = await postHoldSmsBlockFor(sendInput, policy, contactState);
+  if (postHoldBlock) {
+    return auditAndFormatPostHoldBlock(postHoldBlock, { sendInput, policy, segmentMeta, validatorsPassed, resolvedTrust });
   }
 
   // 6.5 Caller-supplied recheck before provider preparation. Assigned lead
@@ -1451,8 +1484,8 @@ async function sendCustomerMessageCore(input) {
     if (!callerVerdict.ok) return rememberBoundaryBlock(callerVerdict, 'pre_send_check_boundary');
     const providerVerdict = await runCallerPreProviderCheck();
     if (!providerVerdict.ok) return rememberBoundaryBlock(providerVerdict, 'pre_provider_check_boundary');
-    const annualVerdict = await annualOfferGuardVerdict(sendInput, handoffDb);
-    if (!annualVerdict.ok) return rememberBoundaryBlock(annualVerdict, 'annual_offer_guard_boundary');
+    const { verdict: estSmsVerdict, validator: estSmsValidator } = await estimateSmsBoundaryVerdict(sendInput, policy, contactState, handoffDb);
+    if (!estSmsVerdict.ok) return rememberBoundaryBlock(estSmsVerdict, estSmsValidator);
     // Dispute-hold boundary re-check (round-11 P1): the step-1.5 read ran before policy, contact,
     // suppression, consent and caller checks; a hold committed since must still stop a gated
     // billing notice here. Same coded WAIT outcome; exemptions live in billingHoldBlock.

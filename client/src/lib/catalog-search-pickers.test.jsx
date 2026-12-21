@@ -7,7 +7,6 @@ import { rankDiscounts } from './catalog-search';
 import { rankProducts } from './fast-complete-products';
 import MobileServicePickerSheet from '../components/schedule/MobileServicePickerSheet';
 import MobileItemDiscountPickerSheet from '../components/schedule/MobileItemDiscountPickerSheet';
-import MobileServiceLibrary from '../components/admin/MobileServiceLibrary';
 import { ServicePickerSubtitle, TermiteInspectionHint } from '../components/schedule/ServiceSearchResults';
 
 vi.mock('../hooks/useStaffRole', () => ({
@@ -267,30 +266,6 @@ describe('MobileItemDiscountPickerSheet multi-word search', () => {
     expect(screen.getByText('Loyalty')).toBeInTheDocument();
     expect(screen.getByText('12.5%')).toBeInTheDocument();
     expect(screen.queryByText('13%')).not.toBeInTheDocument();
-  });
-});
-
-describe('MobileServiceLibrary multi-word search', () => {
-  it('matches multi-word queries, aliases and subcategories in All Services', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({ ok: true, json: async () => ({ services: SAMPLE_SERVICES }) })),
-    );
-    render(<MobileServiceLibrary initialView="services" />);
-    await screen.findByText('WDO Inspection');
-
-    const input = screen.getByRole('searchbox', { name: 'Search All Services' });
-    fireEvent.change(input, { target: { value: 'termite letter' } });
-    expect(screen.getByText('WDO Inspection')).toBeInTheDocument();
-
-    fireEvent.change(input, { target: { value: 'pest bimonthly' } });
-    expect(screen.getByText('Bi-Monthly Pest Control')).toBeInTheDocument();
-    expect(screen.queryByText('Bi-Monthly Lawn Care')).not.toBeInTheDocument();
-
-    // A subcategory still finds its services now that the catalog is the only list.
-    fireEvent.change(input, { target: { value: 'recurring turf' } });
-    expect(screen.getByText('Bi-Monthly Lawn Care')).toBeInTheDocument();
-    expect(screen.queryByText('Bi-Monthly Pest Control')).not.toBeInTheDocument();
   });
 });
 

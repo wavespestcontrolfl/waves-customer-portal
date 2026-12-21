@@ -224,10 +224,11 @@ describe('first review ask', () => {
   test('turning it off asks to confirm the one reason; cancelling keeps it on', async () => {
     await showFirst();
     const box = await screen.findByRole('checkbox', { name: 'First review ask' });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const nativeConfirm = vi.spyOn(window, 'confirm');
     fireEvent.click(box);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0][0]).toMatch(/Complaint on site/);
+    expect(await screen.findByText(/Complaint on site/)).toBeTruthy();
+    expect(nativeConfirm).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
     expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true);
     expect(wrapUp.fields()).toEqual(FOUR_FLAGS);
   });
@@ -235,8 +236,8 @@ describe('first review ask', () => {
   test('confirming turns it off and posts the reason; turning it back on drops the reason', async () => {
     await showFirst();
     const box = await screen.findByRole('checkbox', { name: 'First review ask' });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(box);
+    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: 'OK' })); });
     expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(false);
     expect(wrapUp.fields()).toMatchObject({ requestReview: false, reviewOptOutReason: 'complaint_on_site' });
     expect(screen.queryByLabelText('Review request timing')).toBeNull();
@@ -311,28 +312,29 @@ describe('a customer already marked as reviewed and the second off reason (GATE_
   test('a first ask turned off asks "already reviewed" first; OK posts that reason', async () => {
     render(<Harness request={makeRequest({ previews: [{ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH }] })} />);
     const box = await screen.findByRole('checkbox', { name: 'First review ask' });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(box);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0][0]).toMatch(/already leave a Google review/);
+    expect(await screen.findByText(/already leave a Google review/)).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'OK' })); });
     expect(wrapUp.fields()).toMatchObject({ requestReview: false, reviewOptOutReason: 'already_left_review' });
   });
 
   test('Cancel on "already reviewed", then OK on the complaint, posts the complaint', async () => {
     render(<Harness request={makeRequest({ previews: [{ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH }] })} />);
     const box = await screen.findByRole('checkbox', { name: 'First review ask' });
-    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
     fireEvent.click(box);
+    expect(await screen.findByText(/already leave a Google review/)).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Cancel' })); });
+    expect(await screen.findByText(/complaint on site/i)).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'OK' })); });
     expect(wrapUp.fields()).toMatchObject({ requestReview: false, reviewOptOutReason: 'complaint_on_site' });
   });
 
   test('gate off (no keys): today\'s box and today\'s one question', async () => {
     render(<Harness request={makeRequest({ previews: [{ ...PREVIEW, firstReviewAsk: true }] })} />);
     const box = await screen.findByRole('checkbox', { name: 'First review ask' });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     fireEvent.click(box);
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0][0]).toMatch(/The only reason to skip it is: Complaint on site/);
+    expect(await screen.findByText(/The only reason to skip it is: Complaint on site/)).toBeTruthy();
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'OK' })); });
     expect(wrapUp.fields()).toMatchObject({ requestReview: false, reviewOptOutReason: 'complaint_on_site' });
   });
 });

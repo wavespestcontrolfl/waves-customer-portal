@@ -172,6 +172,17 @@ describe("review-ask hold decisions (GATE_REVIEW_ASK_TECH_VOICE)", () => {
     expect(line).toContain("Held: the customer has an overdue bill or a recent payment reminder");
     expect(line).toMatch(/Hold: overdue bill since /);
   });
+
+  it("omits legacy email fallback copy even if a historical sequence carried fallbackTickAt", () => {
+    const line = decisionLine({
+      nextSendTickAt: "2026-12-22T15:00:00.000Z",
+      plannedChannel: "sms",
+      fallbackTickAt: "2026-12-22T01:00:00.000Z",
+      fallbackChannel: "email",
+      decision: { reason: "send_window", plannedAt: "2026-12-22T15:00:00.000Z" },
+    }, true);
+    expect(line).not.toMatch(/falls back to email/i);
+  });
 });
 
 describe("ReviewVelocityEngine safety and UX fixes", () => {

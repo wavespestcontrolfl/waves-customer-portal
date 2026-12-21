@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useId } from 'react';
 import {
   Badge,
@@ -125,13 +126,8 @@ function EvidenceList({ label, values }) {
   </div>;
 }
 
-function PhotoQuality({ visitAssessment }) {
-  const rows = list(visitAssessment?.photoQuality);
-  if (!rows.length) {
-    return <p className="m-0 text-14 leading-relaxed text-zinc-600">
-      Photo quality details are unavailable for this analysis.
-    </p>;
-  }
+// Shown only when the analysis rated the photos.
+function PhotoQuality({ rows }) {
   return <div className="grid gap-2 sm:grid-cols-2">
     {rows.map((row, index) => (
       <div key={`${row?.photo ?? 'photo'}-${index}`} className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 leading-relaxed text-zinc-700">
@@ -163,7 +159,10 @@ export default function LawnVisitReview({ visitAssessment, value, onChange, disa
     )),
   });
 
-  return <UiSurface density="comfortable" className="mt-3 text-zinc-900">
+  const photoQuality = list(visitAssessment.photoQuality);
+
+  // A field screen: 48 px targets, like the panel around it.
+  return <UiSurface density="touch" className="mt-3 text-zinc-900">
     <Card>
       <CardBody className="space-y-5">
         {visitAssessment.status === 'unavailable' ? <div>
@@ -176,17 +175,12 @@ export default function LawnVisitReview({ visitAssessment, value, onChange, disa
               Reason: {displayText(visitAssessment.unavailableReason)}
             </p>
           ) : null}
-        </div> : <div>
-          <h3 className="m-0 text-14 font-medium text-zinc-900">Visit evidence review</h3>
-          <p className="mb-0 mt-1 text-14 leading-relaxed text-zinc-600">
-            Confirm what the photos support, correct the finding label when needed, and add details verified in the field.
-          </p>
-        </div>}
+        </div> : <h3 className="m-0 text-14 font-medium text-zinc-900">Visit evidence review</h3>}
 
-        <section aria-labelledby={`${surfaceId}-photo-quality-heading`} className="space-y-2">
+        {photoQuality.length ? <section aria-labelledby={`${surfaceId}-photo-quality-heading`} className="space-y-2">
           <h4 id={`${surfaceId}-photo-quality-heading`} className="m-0 text-14 font-medium text-zinc-900">Photo quality</h4>
-          <PhotoQuality visitAssessment={visitAssessment} />
-        </section>
+          <PhotoQuality rows={photoQuality} />
+        </section> : null}
 
         <Field label="Observation" help="Edit this only when the saved visit observation needs technician wording.">
           <Textarea
@@ -272,8 +266,6 @@ export default function LawnVisitReview({ visitAssessment, value, onChange, disa
               <p className="mb-0 mt-1 text-14 leading-relaxed text-zinc-600">Add only details verified during this visit.</p>
             </div>
             <Button
-              variant="secondary"
-              size="sm"
               disabled={disabled || list(draft.addedDetails).length >= DETAIL_MAX}
               onClick={() => update({
                 ...draft,
@@ -310,7 +302,6 @@ export default function LawnVisitReview({ visitAssessment, value, onChange, disa
               </Field>
               <Button
                 variant="ghost"
-                size="sm"
                 disabled={disabled}
                 aria-label={`Remove technician detail ${index + 1}`}
                 onClick={() => update({

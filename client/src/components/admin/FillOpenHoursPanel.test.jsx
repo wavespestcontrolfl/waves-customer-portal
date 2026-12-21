@@ -84,6 +84,11 @@ describe("FillOpenHoursPanel", () => {
     });
     expect(await screen.findByText(/Mon Nov 30/i)).toBeInTheDocument();
     expect(screen.getByText(/Pat Lee/i)).toBeInTheDocument();
+    // The open hours stay in view when the card is folded again.
+    fireEvent.click(screen.getByRole("button", { name: /Fill Open Hours/i }));
+    expect(screen.queryByText(/Pat Lee/i)).not.toBeInTheDocument();
+    expect(screen.getByText("5h open (4 slots)")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Fill Open Hours/i }));
     expect(screen.getByText(/\$40\/mo \+ \$99 one-time/i)).toBeInTheDocument();
     expect(screen.getAllByRole("link", { name: /Call/i })[0]).toHaveAttribute("href", "tel:+19415550111");
     expect(screen.getAllByRole("button", { name: /Draft text/i })).toHaveLength(2);

@@ -275,6 +275,16 @@ describe("AdminCommandHeader heading hierarchy", () => {
     expect(container.querySelectorAll(".rounded-md.border-hairline")).toHaveLength(0);
   });
 
+  it("keys page CSS on workspaceKey, so the visible title can change", () => {
+    const { container } = render(
+      <AdminCommandHeader title="Messages" workspaceKey="communications" sections={[{ key: "sms", label: "SMS" }]} activeKey="sms" />,
+    );
+    const frame = container.querySelector(".ui-workspace-command");
+    expect(frame).toHaveAttribute("data-workspace-key", "communications");
+    expect(frame).toHaveAttribute("data-workspace", "Messages");
+    expect(screen.getByRole("heading", { name: "Messages" })).toBeInTheDocument();
+  });
+
   it("renders overflow sections outside the scrolling nav strip so the menu is never clipped", () => {
     const onSelect = vi.fn();
     render(

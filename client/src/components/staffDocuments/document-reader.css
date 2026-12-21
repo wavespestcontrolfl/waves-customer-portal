@@ -113,10 +113,37 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
   color: var(--field-navy);
 }
 
+.staff-document-reader-prose h3 {
+  margin: 18px 0 8px;
+  color: var(--field-navy);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.staff-document-reader-prose code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--field-soft, #F1F7FA);
+  color: var(--field-navy);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 0.9em;
+}
+
 .staff-document-reader-prose ul,
 .staff-document-reader-prose ol {
   margin: 0 0 14px;
   padding-left: 24px;
+}
+
+.staff-document-reader-prose li > ul,
+.staff-document-reader-prose li > ol {
+  margin: 6px 0 2px;
+  padding-left: 22px;
+}
+
+.staff-document-reader-prose ul ul {
+  list-style-type: circle;
 }
 
 .staff-document-reader-prose li {
@@ -158,6 +185,11 @@ html[data-glass-theme] .staff-document-reader-body .field-section-heading {
 .staff-document-reader-prose table thead th a {
   color: #FFFFFF;
   text-decoration-color: #B8D4EA;
+}
+
+.staff-document-reader-prose table thead th code {
+  background: rgba(255, 255, 255, 0.16);
+  color: #FFFFFF;
 }
 
 .staff-document-reader-prose table tbody td {

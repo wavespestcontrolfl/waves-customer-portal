@@ -2284,9 +2284,38 @@ function validateSendRequestBasics(sendMethod, attachPdf, attachServiceGuideKey,
   return null;
 }
 
+const INTERNAL_SEND_CTX = Symbol('internalEstimateSendCtx');
+
+async function checkClaimLinkageAndWalkup(trx, verdictRow, data, sendMethod, options) {
+  return (await estimateLinkageBlockReason(trx, data, { estimateStatus: verdictRow.status }))
+    || require('../services/tech-walkup-estimates').verifyWalkupDeliveryUnderClaim(verdictRow, data, sendMethod, options);
+}
+
+async function throwIfPreDeliveryAborted(invalidatedNow, claimedGroupSiblings) {
+  if (invalidatedNow === 'saved_offer_changed') {
+    await releaseGroupSiblingClaims(claimedGroupSiblings);
+    throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
+  }
+  if (invalidatedNow === 'walkup_recipient_mismatch' || invalidatedNow === 'walkup_identity_review_required') {
+    await releaseGroupSiblingClaims(claimedGroupSiblings);
+    require('../services/tech-walkup-estimates').throwWalkupClaimAbort(invalidatedNow);
+  }
+}
+
+function resolveSendHandlerDeps(req) {
+  const ctx = req?.[INTERNAL_SEND_CTX];
+  if (!ctx) return { dbConn: db, sendNow: sendEstimateNow, extraOpts: {} };
+  const dbConn = ctx.database || db;
+  const sendNow = ctx.sendFn
+    ? require('../services/tech-walkup-estimates').wrapCustomSenderForAttempt(dbConn, ctx.sendFn)
+    : sendEstimateNow;
+  return { dbConn, sendNow, extraOpts: ctx.extraSendOptions || {} };
+}
+
 async function sendEstimateHandler(req, res, next) {
+  const { dbConn, sendNow, extraOpts } = resolveSendHandlerDeps(req);
   try {
-    const estimate = await db('estimates').where({ id: req.params.id }).first();
+    const estimate = await dbConn('estimates').where({ id: req.params.id }).first();
     if (!estimate) return res.status(404).json({ error: 'Estimate not found' });
 
     const sendMethod = req.body?.sendMethod || 'both';
@@ -2305,10 +2334,7 @@ async function sendEstimateHandler(req, res, next) {
     const basicErr = validateSendRequestBasics(sendMethod, attachPdf, attachServiceGuideKey, idempotencyKey);
     if (basicErr) return res.status(basicErr.status).json(basicErr.body);
     const { ccList, ccField, ccBinding } = assertValidEstimateSendCc({
-      ccEmail: req.body?.ccEmail,
-      ccEmails: req.body?.ccEmails,
-      sendMethod,
-      customerEmail: estimate.customer_email,
+      ccEmail: req.body?.ccEmail, ccEmails: req.body?.ccEmails, sendMethod, customerEmail: estimate.customer_email,
     });
     const parsedDocsBinding = parseProductDocsBinding(req.body?.productDocs);
     if (!parsedDocsBinding.ok) {
@@ -2353,12 +2379,12 @@ async function sendEstimateHandler(req, res, next) {
       if (preview.messageVersion !== req.body.messageVersion) return res.status(409).json({ error: 'The delivery message changed. Close this dialog and review it again.', code: 'ESTIMATE_REVIEW_STALE' });
       reviewedMessages = preview.messages;
     }
-    const onsiteOfferErr = await require('../services/onsite-assessment-treat-today').assertSendOfferEligible(db, {
+    const onsiteOfferErr = await require('../services/onsite-assessment-treat-today').assertSendOfferEligible(dbConn, {
       offerTreatToday, scheduledAt, estimate, estData: parseEstimateData(estimate.estimate_data),
     });
     if (onsiteOfferErr) return res.status(onsiteOfferErr.status).json(onsiteOfferErr.body);
     assertEstimateSendable(estimate, { engineReviewAcknowledged, confirmedPalmCount });
-    await assertMoveEstimateSendable(db, estimate);
+    await assertMoveEstimateSendable(dbConn, estimate);
     // A typed satellite palm count passed on this pre-read row (it equals
     // confirmedPalmCount). Pin it (pre-push audit P1): the claims below check
     // it against the row they claim, and a schedule records it for the cron
@@ -2557,7 +2583,7 @@ async function sendEstimateHandler(req, res, next) {
     // delivering nothing. Ungrouped sends keep the standalone claim.
     if (!estimate.estimate_group_id) {
       const { acquireEstimateSendScopeLocks } = require('../services/estimator-engine/call-estimate-auto-send');
-      const runClaim = (fn) => (typeof db.transaction === 'function' ? db.transaction(fn) : fn(db));
+      const runClaim = (fn) => (typeof dbConn.transaction === 'function' ? dbConn.transaction(fn) : fn(dbConn));
       const claimed = await runClaim(async (trx) => {
         await acquireEstimateSendScopeLocks(trx, estimate, parseEstimateData(estimate.estimate_data));
         return trx('estimates')
@@ -2613,17 +2639,17 @@ async function sendEstimateHandler(req, res, next) {
     // a concurrent winner's in-flight claim (codex #3248 r5).
     const claimState = { anchorClaimed: !estimate.estimate_group_id };
     const releaseSendClaim = (failed = false, { restoreUpdatedAt = false } = {}) => (claimState.anchorClaimed
-      ? db('estimates')
+      ? dbConn('estimates')
         .where({ id: estimate.id, status: 'sending' })
         .update({ status: failed && idempotencyKey && estimate.status === 'scheduled' ? 'send_failed' : estimate.status,
           ...(failed && idempotencyKey && estimate.status === 'scheduled' ? { scheduled_at: null } : {}),
-          updated_at: restoreUpdatedAt && estimate.updated_at ? estimate.updated_at : db.fn.now() })
+          updated_at: restoreUpdatedAt && estimate.updated_at ? estimate.updated_at : dbConn.fn.now() })
         .catch((e) => logger.warn(`[admin-estimates] failed to release send claim for estimate ${estimate.id}: ${e.message}`))
       : Promise.resolve());
 
     let result;
     try {
-      result = await sendEstimateNow(
+      result = await sendNow(
         estimate.estimate_group_id ? estimate : { ...estimate, status: 'sending' },
         sendMethod,
         {
@@ -2636,12 +2662,11 @@ async function sendEstimateHandler(req, res, next) {
           ...(attachPdf ? { attachPdf: true } : {}),
           ...(attachServiceGuideKey ? { attachServiceGuideKey } : {}),
           ...(productDocs.length ? { productDocs } : {}),
-          ...customSmsField,
-          ...ccField,
+          ...customSmsField, ...ccField, ...extraOpts,
         },
       );
     } catch (e) {
-      const preDispatchCleanAbort = ['ESTIMATE_PDF_FAILED', 'PDF_REQUIRES_EMAIL', 'SERVICE_GUIDE_PDF_FAILED', 'SERVICE_GUIDE_DISABLED', 'SERVICE_GUIDE_REQUIRES_EMAIL', 'INVALID_SERVICE_GUIDE', 'ESTIMATE_PRODUCT_DOCS_FAILED', 'PRODUCT_DOCS_DISABLED', 'PRODUCT_DOCS_REQUIRES_EMAIL', 'INVALID_PRODUCT_DOCS'].includes(e?.code);
+      const preDispatchCleanAbort = ['ESTIMATE_PDF_FAILED', 'PDF_REQUIRES_EMAIL', 'SERVICE_GUIDE_PDF_FAILED', 'SERVICE_GUIDE_DISABLED', 'SERVICE_GUIDE_REQUIRES_EMAIL', 'INVALID_SERVICE_GUIDE', 'ESTIMATE_PRODUCT_DOCS_FAILED', 'PRODUCT_DOCS_DISABLED', 'PRODUCT_DOCS_REQUIRES_EMAIL', 'INVALID_PRODUCT_DOCS', 'INTAKE_RECIPIENT_MISMATCH', 'CUSTOMER_IDENTITY_REVIEW_REQUIRED'].includes(e?.code);
       await releaseSendClaim(!preDispatchCleanAbort && e?.statusCode !== 422, { restoreUpdatedAt: preDispatchCleanAbort });
       throw e;
     }
@@ -2655,7 +2680,7 @@ async function sendEstimateHandler(req, res, next) {
         channels: result.channels,
       });
     }
-    const onsitePost = await require('../services/onsite-assessment-treat-today').applyPostSendOffer(db, {
+    const onsitePost = await require('../services/onsite-assessment-treat-today').applyPostSendOffer(dbConn, {
       offerTreatToday, estimate, armedBy: req.technicianId || req.user?.id || 'admin',
     });
     res.json({ success: true, ...result, ...onsitePost });
@@ -2686,6 +2711,14 @@ function runEstimateHandler(handler, req) {
 }
 const sendEstimateFromBar = ({ estimateId, body }) => runEstimateHandler(sendEstimateHandler, { params: { id: estimateId }, body });
 const estimateSendPreviewForBar = ({ estimateId }) => runEstimateHandler(sendPreviewHandler, { params: { id: estimateId }, body: {} });
+const executeEstimateSend = ({ estimateId, body = {}, technicianId = null, database = db, sendFn = null, extraSendOptions = null }) => (
+  runEstimateHandler(sendEstimateHandler, {
+    params: { id: estimateId },
+    body,
+    technicianId,
+    [INTERNAL_SEND_CTX]: { database, sendFn, extraSendOptions },
+  })
+);
 
 // Send-time "lead with one service" (GATE_ESTIMATE_LEAD_SERVICE_SEND).
 // Scope, all deliberate: NEW residential customers only (no membership
@@ -3861,7 +3894,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       // BEFORE its reconcile archives this draft — the marker check alone
       // misses that window, and stamping the claim below would then defer
       // the very reconcile meant to stop this send.
-      const staleLinkage = await estimateLinkageBlockReason(trx, data, { estimateStatus: verdictRow.status });
+      const staleLinkage = await checkClaimLinkageAndWalkup(trx, verdictRow, data, sendMethod, options);
       if (staleLinkage) return staleLinkage;
       await require('../services/member-free-wasp-usage').assertMemberFreeWaspRowsInTrx(trx, [verdictRow, ...claimedGroupSiblings]);
       // Unparseable estimate_data: verdict passes (matches the prior
@@ -3917,10 +3950,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       throw claimErr;
     });
     if (invalidatedNow) {
-      if (invalidatedNow === 'saved_offer_changed') {
-        await releaseGroupSiblingClaims(claimedGroupSiblings);
-        throw Object.assign(new Error(REVIEW_STALE_MESSAGE), { statusCode: 409, code: 'ESTIMATE_REVIEW_STALE' });
-      }
+      await throwIfPreDeliveryAborted(invalidatedNow, claimedGroupSiblings);
       await db('estimates')
         .where({ id: estimate.id, status: 'sending' })
         .update({ status: 'send_failed', last_send_error: invalidatedNow, updated_at: db.fn.now() });
@@ -4096,7 +4126,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
               entryPoint: 'tech_estimate_send',
               ...(estimate.customer_id ? {} : { consentBasis: { status: 'transactional_allowed', source: 'tech_estimate_on_site_request', capturedAt: options.techEstimateSend.consentCapturedAt } }),
             } : {}),
-            ...fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard),
+            ...require('../services/tech-walkup-estimates').walkupEstimateSmsOverrides(options), ...fieldFindingPub.yardFindingSmsSendOverrides(db, estimate, options.liveYardFindingGuard),
             metadata: {
               original_message_type: smsTemplateKey, staff_action_confirmation: isManualEstimateSmsSend(options),
             },
@@ -7552,3 +7582,4 @@ module.exports.markEstimateAcceptedAsStaff = markEstimateAcceptedAsStaff;
 // Same handlers as POST /:id/send and GET /:id/send-preview — see sendEstimateFromBar above.
 module.exports.sendEstimateFromBar = sendEstimateFromBar;
 module.exports.estimateSendPreviewForBar = estimateSendPreviewForBar;
+module.exports.executeEstimateSend = executeEstimateSend;

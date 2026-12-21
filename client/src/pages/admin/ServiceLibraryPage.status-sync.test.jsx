@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
@@ -60,14 +60,18 @@ const base = {
   is_archived: false,
 };
 
-async function openService(view) {
+// The catalog list, once it has loaded.
+async function openCatalog() {
   render(
     <MemoryRouter initialEntries={["/admin/service-library"]}>
       <ServiceLibraryPage />
     </MemoryRouter>,
   );
-  if (view) fireEvent.click(await screen.findByRole("button", { name: view }));
-  fireEvent.click(await screen.findByText(base.name));
+  return screen.findByText(base.name);
+}
+
+async function openService() {
+  fireEvent.click(await openCatalog());
 }
 
 // Every request waits: handle() lets the server act on it, release() lets its reply arrive.
@@ -114,7 +118,6 @@ async function renameAndSave() {
 
 describe("ServiceLibraryPage status sync", () => {
   beforeEach(() => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1400 });
     // The confirm step puts the page back where it was on close; jsdom has no scrolling.
     vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   });
@@ -141,13 +144,7 @@ describe("ServiceLibraryPage status sync", () => {
 
   it("does not re-archive a restored service on the next save", async () => {
     stubCatalog({ ...base, is_active: false, is_archived: true });
-    render(
-      <MemoryRouter initialEntries={["/admin/service-library"]}>
-        <ServiceLibraryPage />
-      </MemoryRouter>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: /^Archived/ }));
-    fireEvent.click(await screen.findByText(base.name));
+    await openService();
     fireEvent.click(await screen.findByRole("button", { name: "Restore service" }));
     await waitFor(() => expect(rows[0].is_archived).toBe(false));
     await waitFor(() =>
@@ -160,10 +157,28 @@ describe("ServiceLibraryPage status sync", () => {
     expect(rows[0].is_archived).toBe(false);
   });
 
-  it("refuses an edit typed over an older copy until the latest is loaded", async () => {
-    stubCatalog({ ...base, is_taxable: false, base_price: "45.00", short_name: null });
+  // The server refuses to switch on an archived service: Restore is the way back.
+  it("has no Active box on an archived service, keeps its booking editable, and Restore switches it on", async () => {
+    stubCatalog({ ...base, is_active: false, is_archived: true, booking_enabled: true });
     await openService();
-    writeRow({ is_taxable: true, base_price: "55.00" });
+    const booking = await screen.findByRole("checkbox", { name: "Booking Enabled" });
+    expect(screen.queryByRole("checkbox", { name: "Active" })).not.toBeInTheDocument();
+
+    fireEvent.click(booking);
+    await tap("Save Changes");
+    await waitFor(() => expect(puts).toEqual([{ booking_enabled: false }]));
+
+    await tap("Restore service");
+    await waitFor(() => expect(puts.at(-1)).toEqual({ is_archived: false, is_active: true }));
+    expect(await screen.findByRole("checkbox", { name: "Active" })).toBeChecked();
+    expect(rows[0]).toMatchObject({ is_archived: false, is_active: true, booking_enabled: false });
+  });
+
+  it("refuses an edit typed over an older copy until the latest is loaded", async () => {
+    // is_taxable has no box: someone else's change to it stays, like the price.
+    stubCatalog({ ...base, is_taxable: false, requires_license: false, base_price: "45.00", short_name: null });
+    await openService();
+    writeRow({ is_taxable: true, requires_license: true, base_price: "55.00" });
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), {
       target: { value: "Renamed Service" },
     });
@@ -177,12 +192,12 @@ describe("ServiceLibraryPage status sync", () => {
     await waitFor(() =>
       expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55),
     );
-    expect(screen.getByRole("checkbox", { name: "Taxable" })).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: "Requires License" })).toBeChecked();
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(base.name);
     expect(puts).toEqual([]);
 
     expect(await renameAndSave()).toEqual({ name: "Renamed Service" });
-    expect(rows[0]).toMatchObject({ is_taxable: true, base_price: "55.00" });
+    expect(rows[0]).toMatchObject({ is_taxable: true, requires_license: true, base_price: "55.00" });
   });
 
   it("keeps an unsaved edit when the header status is switched, and saves it after", async () => {
@@ -332,17 +347,18 @@ describe("ServiceLibraryPage status sync", () => {
     ["a status switch", base, () => tap(/Active/)],
     ["an archive", base, archiveService],
     ["a restore", { ...base, is_active: false, is_archived: true }, () => tap("Restore service")],
-  ])("locks the whole pane while %s runs, so no second write starts and nothing typed is lost", async (_what, row, start) => {
+  ])("locks the whole tab while %s runs, Back included, so no second write starts and nothing typed is lost", async (_what, row, start) => {
     stubCatalog(row);
-    await openService(row.is_archived && /^Archived/);
+    await openService();
     const requests = holdRequests();
+    const tab = within(screen.getByRole("button", { name: "Back" }).closest("fieldset"));
+    expect(tab.getByRole("button", { name: "Back" })).toBeEnabled();
     await start();
-    const pane = within(screen.getByRole("region", { name: "Service details" }));
-    for (const control of [pane.getByRole("textbox", { name: "Name" }), ...pane.getAllByRole("button")])
+    for (const control of [tab.getByRole("textbox", { name: "Name" }), ...tab.getAllByRole("button")])
       expect(control).toBeDisabled();
 
     await requests[0].release();
-    for (const box of pane.queryAllByRole("textbox", { name: "Name" })) expect(box).toBeEnabled();
+    for (const box of tab.queryAllByRole("textbox", { name: "Name" })) expect(box).toBeEnabled();
   });
 
   it("archives nothing when the archive question is answered Cancel", async () => {
@@ -372,44 +388,90 @@ describe("ServiceLibraryPage status sync", () => {
     await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55));
     await archiveService();
     expect(rows[0].is_archived).toBe(true);
-    expect(await screen.findByText("Archived")).toBeInTheDocument();
+    // The list takes the record's place, with the service under Archived.
+    const archived = await screen.findByRole("region", { name: /^Archived/ });
+    expect(within(archived).getByRole("button", { name: new RegExp(base.name) })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+  });
+
+  it("says what still uses a service the server would not archive", async () => {
+    stubCatalog(base);
+    const server = fetch;
+    const references = {
+      scheduled_services: 2,
+      scheduled_services_by_type: 1,
+      service_package_items: 0,
+      service_discount_rules: 1,
+      historical_service_records: 40,
+      blocking_total: 4,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, options) =>
+        options?.method === "DELETE"
+          ? { ok: false, status: 409, json: async () => ({ error: "Service is still referenced and cannot be archived", references }) }
+          : server(url, options),
+      ),
+    );
+    await openService();
+    await archiveService();
+
+    expect(alerts()).toContain(
+      "Archive failed: still used by 2 open visits, 1 open visit that names it and 1 discount rule",
+    );
+    expect(rows[0].is_archived).toBe(false);
+    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(base.name);
+  });
+
+  it("archives the copy its question was about: a newer one that arrives behind the question is refused", async () => {
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    // A status switch, whose list reload is still under way when the archive is asked about.
+    await tap(/Active/);
+    await requests[0].release();
+    await tap("Archive service");
+    writeRow({ name: "Renamed Elsewhere" });
+    await requests[1].release();
+    expect(screen.getByRole("heading", { level: 2, name: "Renamed Elsewhere" })).toBeInTheDocument();
+    await inDialog("Archive");
+    await requests[2].release();
+
+    expect(screen.getByText("Archive failed: " + STALE)).toBeInTheDocument();
+    expect(rows[0].is_archived).toBe(false);
+  });
+
+  // The archive was the answer: the edit that was never saved goes with the record.
+  it.each(["a link", "the list"])("leaves an archived service without asking about its unsaved edits, opened from %s", async (from) => {
+    stubCatalog(base);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    if (from === "a link") {
+      render(<MemoryRouter initialEntries={["/admin/service-library?service=" + base.id]}><ServiceLibraryPage /></MemoryRouter>);
+    } else {
+      window.history.replaceState(null, "", "/admin/service-library");
+      render(<BrowserRouter><ServiceLibraryPage /></BrowserRouter>);
+      fireEvent.click(await screen.findByText(base.name));
+    }
+    fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), { target: { value: "Never Saved" } });
+    await archiveService();
+
+    const archived = await screen.findByRole("region", { name: /^Archived/ });
+    expect(within(archived).getByRole("button", { name: new RegExp(base.name) })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it("locks a new service while it is being created, so nothing typed then is lost", async () => {
     stubCatalog(base);
-    await openService();
+    await openCatalog();
     const requests = holdRequests();
     fireEvent.click(screen.getByRole("button", { name: "Add Service" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "New Service" } });
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    for (const name of ["Cancel", "Back"]) expect(screen.getByRole("button", { name })).toBeEnabled();
     await tap("Create Service");
     expect(requests).toHaveLength(1);
     expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Add Service" })).toBeDisabled();
-    expect(within(screen.getByRole("region", { name: "Services" })).getAllByRole("button")[0]).toBeDisabled();
-  });
-
-  it("locks the whole catalog while a service saves, so no other service can be picked", async () => {
-    stubCatalog(base);
-    await openService();
-    const requests = holdRequests();
-    const controls = () => [
-      screen.getByRole("searchbox"),
-      screen.getByRole("button", { name: /^All Services/ }),
-      within(screen.getByRole("region", { name: "Services" })).getAllByRole("button")[0],
-      screen.getByRole("button", { name: "Add Service" }),
-    ];
-    controls().forEach((control) => expect(control).toBeEnabled());
-    await typeNameAndSave("Renamed Service");
-    expect(requests).toHaveLength(1);
-    controls().forEach((control) => expect(control).toBeDisabled());
-
-    await requests[0].release();
-    await waitFor(() => expect(requests).toHaveLength(2));
-    await requests[1].release();
-    controls().forEach((control) => expect(control).toBeEnabled());
-    expect(rows[0].name).toBe("Renamed Service");
+    for (const name of ["Cancel", "Back"]) expect(screen.getByRole("button", { name })).toBeDisabled();
   });
 
   it.each([
@@ -438,28 +500,21 @@ describe("ServiceLibraryPage status sync", () => {
     expect(puts).toEqual([]);
   });
 
-  it("lists only what the search finds on a desktop, and leaves the open form beside it", async () => {
+  it("keeps the record open when a save takes the service out of the search", async () => {
     stubCatalog(base);
-    await openService();
-    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "nothing like it" } });
-    const list = screen.getByRole("region", { name: "Services" });
-    expect(list).toHaveTextContent("0 services");
-    expect(within(list).queryByText(base.name)).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue(base.name);
-  });
-
-  it("keeps the tablet form open when a save takes the service out of the search", async () => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
-    stubCatalog(base);
-    await openService();
+    const row = await openCatalog();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "fixture" } });
+    fireEvent.click(row);
     await typeNameAndSave("Renamed Service");
     await waitFor(() => expect(screen.getByRole("heading", { level: 2, name: "Renamed Service" })).toBeInTheDocument());
     expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Renamed Service");
+
+    await tap("Back");
+    expect(screen.getByRole("searchbox")).toHaveValue("fixture");
+    expect(await screen.findByText("No services found")).toBeInTheDocument();
   });
 
-  it("keeps the tablet form open when the latest copy has left the current view", async () => {
-    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1000 });
+  it("keeps the record open when the latest copy has moved to another section of the list", async () => {
     stubCatalog(base);
     await openService();
     writeRow({ is_active: false });

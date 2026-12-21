@@ -4,9 +4,31 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
+import { createRequire } from 'node:module';
 import SafeMarkdown from './SafeMarkdown';
 
+const require = createRequire(import.meta.url);
+const { renderSource } = require('../../../server/services/staff-document-source');
+
 afterEach(cleanup);
+
+function summarizeDom(root) {
+  const headings = [...root.querySelectorAll('h3, [role="heading"]')].map((el) => el.textContent.trim());
+  const strongs = [...root.querySelectorAll('strong')].map((el) => el.textContent);
+  const ems = [...root.querySelectorAll('em')].map((el) => el.textContent);
+  const codes = [...root.querySelectorAll('code')].map((el) => el.textContent);
+  const links = [...root.querySelectorAll('a')].map((el) => ({ text: el.textContent, href: el.getAttribute('href') }));
+  const nestedUlItems = [...root.querySelectorAll('li > ul > li')].map((el) => el.textContent);
+  const nestedOlItems = [...root.querySelectorAll('li > ol > li')].map((el) => ({ text: el.textContent, value: el.value }));
+  const tableRows = [...root.querySelectorAll('table tr')].map((tr) =>
+    [...tr.querySelectorAll('th, td')].map((cell) => ({
+      text: cell.textContent,
+      breaks: cell.querySelectorAll('br').length,
+    })),
+  );
+  const dangerous = root.querySelectorAll('script, img, iframe').length;
+  return { headings, strongs, ems, codes, links, nestedUlItems, nestedOlItems, tableRows, dangerous };
+}
 
 describe('SafeMarkdown', () => {
   it('keeps each clause number of a numbered list, across a blank line too', () => {
@@ -83,5 +105,103 @@ describe('SafeMarkdown', () => {
     );
     expect(container.querySelector('table')).toBeNull();
     expect(container).toHaveTextContent('kept-third-cell');
+  });
+
+  it('renders inline code, italic, stepped headings, one-level nested lists, and table <br> breaks safely', () => {
+    const md = [
+      '# Top Heading',
+      '## Section Heading {#sec}',
+      '### Sub Heading',
+      'Use **`CODE-A`** and *(see `CODE-B`)* plus `**raw**` and 2 * 3 * 4.',
+      '',
+      '- Parent bullet',
+      '  - Child bullet one',
+      '  - Child bullet two',
+      '- Second parent',
+      '',
+      '1. First step',
+      '   - Nested note',
+      '2. Second step',
+      '',
+      '| Task | Steps |',
+      '|---|---|',
+      '| Prep | **One:** check<br>**Two:** keep `<br>` literal<br /><br onclick="alert(1)"> |',
+    ].join('\n');
+    const { container } = render(<SafeMarkdown markdown={md} />);
+    expect(screen.getByRole('heading', { name: 'Top Heading' })).toHaveAttribute('aria-level', '3');
+    expect(screen.getByRole('heading', { name: 'Section Heading' })).toHaveAttribute('aria-level', '4');
+    expect(screen.getByRole('heading', { name: 'Sub Heading' })).toHaveAttribute('aria-level', '5');
+    expect([...container.querySelectorAll('code')].map((c) => c.textContent)).toEqual([
+      'CODE-A',
+      'CODE-B',
+      '**raw**',
+      '<br>',
+    ]);
+    expect(container.querySelector('strong code')).toHaveTextContent('CODE-A');
+    expect(container.querySelector('em code')).toHaveTextContent('CODE-B');
+    expect(container).toHaveTextContent('2 * 3 * 4.');
+    expect([...container.querySelectorAll('ul > li > ul > li')].map((li) => li.textContent)).toEqual([
+      'Child bullet one',
+      'Child bullet two',
+    ]);
+    expect([...container.querySelectorAll('ol > li > ul > li')].map((li) => li.textContent)).toEqual(['Nested note']);
+    const td = container.querySelector('table tbody td:nth-child(2)');
+    expect(td.querySelectorAll('br')).toHaveLength(2);
+    expect(td).toHaveTextContent('<br onclick="alert(1)">');
+  });
+
+  it('matches the server staff-document engine structure on a shared synthetic document', () => {
+    const syntheticBody = [
+      '### Pre-route check',
+      'Read **`GEAR-01`** and *(check `ITEM-02`)* before using [guide](https://example.invalid/guide). Keep `**plain**` and `<img src=x>` literal.',
+      '',
+      '- Main checklist item',
+      '  - Nested detail alpha with `TAG-1`',
+      '  - Nested detail beta',
+      '- Second checklist item',
+      '  1. First sub-step',
+      '  2. Second sub-step',
+      '',
+      '1. Step one',
+      '   - Supporting note',
+      '2. Step two',
+      '',
+      '| Step | Instruction |',
+      '|---|---|',
+      '| Mix | **Wear:** goggles<br>**Check:** `<br>` tag<br><script>alert(1)</script> |',
+    ].join('\n');
+
+    const serverOut = renderSource(
+      {
+        title: 'Synthetic Guide',
+        body: `## Routine {#routine}\n${syntheticBody}`,
+        metadata: { owner_role: 'Operations Lead', review_on: '2027-06-30', citations: [], fields: [] },
+      },
+      {
+        pay_frequency: 'weekly',
+        pay_schedule: 'QA',
+        pto_accrual: [{ after_years: 0, hours_per_year: 40 }],
+        paid_holidays: [],
+        unpaid_holidays: [],
+        equipment_deduction_terms: 'QA',
+      },
+    );
+    const serverHost = document.createElement('div');
+    serverHost.innerHTML = serverOut.sections[0].html;
+
+    const { container: clientHost } = render(<SafeMarkdown markdown={syntheticBody} />);
+
+    expect(summarizeDom(clientHost)).toEqual(summarizeDom(serverHost));
+    expect(summarizeDom(serverHost).dangerous).toBe(0);
+    expect(summarizeDom(serverHost).headings).toEqual(['Pre-route check']);
+    expect(summarizeDom(serverHost).nestedUlItems).toEqual([
+      'Nested detail alpha with TAG-1',
+      'Nested detail beta',
+      'Supporting note',
+    ]);
+    expect(summarizeDom(serverHost).nestedOlItems).toEqual([
+      { text: 'First sub-step', value: 1 },
+      { text: 'Second sub-step', value: 2 },
+    ]);
   });
 });
