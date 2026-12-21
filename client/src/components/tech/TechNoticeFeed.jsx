@@ -388,7 +388,7 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
             <TrackingCard n={n} onDismiss={() => dismissVisitCard(n.id)} resolveActions={resolveTrackingActions} />
           )}
           {WIN_TYPES.has(n.type) && (
-            <WinCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
+            <WinCard n={n} busy={navigationBusy} onDismiss={() => dismissVisitCard(n.id)} />
           )}
           {NUDGE_TYPES.has(n.type) && (
             <OpenVisitsCard n={n} onDismiss={() => dismissVisitCard(n.id)} />
@@ -800,7 +800,7 @@ function MissedTimeReportControl({ workDate }) {
   );
 }
 
-function WinCard({ n, onDismiss }) {
+function WinCard({ n, busy, onDismiss }) {
   const { headline, scoreboard } = n.payload || {};
   return (
     <article aria-label={headline} style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap',
@@ -815,7 +815,7 @@ function WinCard({ n, onDismiss }) {
         <p style={{ fontSize: 15, lineHeight: 1.4, margin: '6px 0 0', color: '#f0f6ff' }}>{n.message}</p>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', marginLeft: 'auto', flexWrap: 'wrap', gap: 10 }}>
-        {scoreboard && <Link to="/admin/timetracking?tab=scoreboard" style={{ background: '#ffd700', color: '#1b2c5b',
+        {scoreboard && !busy && <Link to="/admin/timetracking?tab=scoreboard" style={{ background: '#ffd700', color: '#1b2c5b',
           padding: '0 12px', borderRadius: 9, display: 'flex', alignItems: 'center', minHeight: 46, fontWeight: 700, fontSize: 15 }}>View scoreboard</Link>}
         <button type="button" onClick={onDismiss} style={{ minHeight: 46, padding: '0 14px', fontSize: 15, fontWeight: 700,
           color: scoreboard ? 'white' : '#1b2c5b', background: scoreboard ? 'transparent' : '#ffd700',

@@ -45,12 +45,13 @@ const log = require('../services/logger');
     await conn.raw(`
       create temp table technicians(id uuid, role text, employment_type text, employment_status text, field_dispatchable boolean);
       create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
-      create temp table scheduled_services(id serial, technician_id uuid, status text, track_state text);
+      create temp table scheduled_services(id serial, source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
       create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean);
       create temp table tech_notifications(id uuid default gen_random_uuid(), technician_id uuid, type text, payload jsonb, message text, dedupe_key varchar(160) unique, created_at timestamptz default '2027-01-11T16:00:00Z', dismissed_at timestamptz);
-      create temp table estimates(id uuid, customer_id uuid, sold_by_technician_id uuid, sold_by_set_at timestamptz, status text, accepted_at timestamptz, archived_at timestamptz);
-      create temp table commission_plan_events(estimate_id uuid, technician_id uuid, customer_id uuid, quality_floor_applied boolean, is_recurring boolean, cancelled_on date, service_category text, locked_rate_bps int, ladder_tier text, created_at timestamptz);
-      create temp table review_incentive_payouts(technician_id uuid, customer_id uuid, google_review_id uuid, source text, amount_cents int, status text, earned_at timestamptz, created_at timestamptz);
+      create temp table estimates(id uuid, source text, customer_id uuid, sold_by_technician_id uuid, sold_by_set_at timestamptz, status text, accepted_at timestamptz, archived_at timestamptz);
+      create temp table commission_plan_events(accepted_on date, estimate_id uuid, technician_id uuid, customer_id uuid, quality_floor_applied boolean, is_recurring boolean, cancelled_on date, service_category text, locked_rate_bps int, ladder_tier text, created_at timestamptz);
+      create temp table system_settings(key text, value jsonb);
+      create temp table review_incentive_payouts(id uuid default gen_random_uuid(), technician_id uuid, customer_id uuid, google_review_id uuid, source text, amount_cents int, status text, earned_at timestamptz, created_at timestamptz);
       create temp table google_reviews(id uuid, customer_id uuid, missing_since timestamptz, link_source text, star_rating int);
       create temp table payroll_pay_lines(technician_id uuid, source_type text, kind text, check_id uuid, amount_cents int, status text);
       create temp table payroll_checks(id uuid, run_id uuid, technician_id uuid, commission_cents int, status text, pay_date date);
@@ -105,9 +106,42 @@ const log = require('../services/logger');
     expect(await sources()).toEqual([]);
   });
 
+  test('review policy enforces the rating and full monthly cap beyond the alert window', async () => {
+    await conn('system_settings').insert({ key: 'review_incentives.policy', value: { monthlyCapCount: 1, minRating: 5 } });
+    const reviewId = randomUUID();
+    const credit = { technician_id: id, google_review_id: reviewId, customer_id: customer, source: 'google_review', amount_cents: 1500, status: 'earned', earned_at: now, created_at: now };
+    await conn('google_reviews').insert({ id: reviewId, customer_id: customer, link_source: 'manual', star_rating: 4 });
+    await conn('review_incentive_payouts').insert(credit);
+    expect(await sources()).toEqual([]);
+    await conn('google_reviews').update({ star_rating: 5 });
+    expect(await sources()).toHaveLength(1);
+    const first = randomUUID(), earlier = new Date('2027-01-02T15:00:00Z');
+    await conn('google_reviews').insert({ id: first, customer_id: customer, link_source: 'manual', star_rating: 5 });
+    await conn('review_incentive_payouts').insert({ ...credit, google_review_id: first, status: 'paid', earned_at: earlier, created_at: earlier });
+    expect(await sources()).toEqual([]);
+  });
+
+  test('verified self-booking requires the first non-cancelled booking and matching sale day', async () => {
+    const sale = await addSale({ source: 'quote_wizard', status: 'sent', accepted_at: null });
+    const tier = LADDER_TIERS[1];
+    await conn('commission_plan_events').insert({
+      accepted_on: etDateString(now), estimate_id: sale, technician_id: id, customer_id: customer,
+      is_recurring: true, service_category: 'pest', quality_floor_applied: false,
+      locked_rate_bps: tier.rateBps, ladder_tier: tier.key, created_at: now,
+    });
+    await conn('scheduled_services').insert({ source_estimate_id: sale, created_at: yesterday, status: 'cancelled' });
+    expect(await sources()).toEqual([]);
+    await conn('scheduled_services').insert({ source_estimate_id: sale, created_at: now, status: 'scheduled' });
+    expect((await sources()).map((e) => e.kind)).toEqual(['tier']);
+    await conn('scheduled_services').update({ status: 'scheduled' });
+    expect(await sources()).toEqual([]);
+    await conn('scheduled_services').update({ status: 'cancelled' });
+    expect(await sources()).toEqual([]);
+  });
+
   test('only first genuine higher recurring tier, never a quality cap, cancellation or flat plan', async () => {
     const tier = LADDER_TIERS[1];
-    const plan = { estimate_id: await addSale(), technician_id: id, customer_id: customer, is_recurring: true, service_category: 'pest', quality_floor_applied: false, locked_rate_bps: tier.rateBps, ladder_tier: tier.key, created_at: now };
+    const plan = { accepted_on: etDateString(now), estimate_id: await addSale(), technician_id: id, customer_id: customer, is_recurring: true, service_category: 'pest', quality_floor_applied: false, locked_rate_bps: tier.rateBps, ladder_tier: tier.key, created_at: now };
     await conn('commission_plan_events').insert(plan);
     expect((await sources()).map((e) => e.kind)).toEqual(['tier', 'estimate']);
     await conn('commission_plan_events').update({ service_category: 'lawn' });

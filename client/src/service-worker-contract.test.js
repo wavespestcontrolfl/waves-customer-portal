@@ -367,6 +367,16 @@ describe('customer service-worker update contract', () => {
     expect(await (await badgeCache.match('/__badge-seq')).json()).toEqual({ seq: 201, count: 0 });
   });
 
+  it('omits vibration for muted alerts and keeps the normal vibration for audible alerts', async () => {
+    const worker = loadWorker(fakeCache());
+    await worker.dispatchPush({ title: 'Estimate accepted', silent: true, vibrate: [100] });
+    const options = worker.showNotification.mock.calls[0][1];
+    expect(options.silent).toBe(true);
+    expect(options).not.toHaveProperty('vibrate');
+    await worker.dispatchPush({ title: 'Reminder' });
+    expect(worker.showNotification.mock.calls[1][1].vibrate).toEqual([200, 100, 200]);
+  });
+
   it('waits for the page badge lock so a delayed push cannot undo a newer page clear', async () => {
     const locks = fakeLocks();
     const badgeCache = fakeCache();

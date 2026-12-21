@@ -66,6 +66,13 @@ describe('TechNoticeFeed placement', () => {
     expect(screen.queryByTestId('visit-notice-more')).toBeNull();
   });
 
+  it('holds scoreboard navigation while a customer reply is sending', async () => {
+    stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true })]);
+    mount({ placement: 'page', navigationBusy: true });
+    expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View scoreboard' })).not.toBeInTheDocument();
+  });
+
   it('puts customer texts and visits ahead of a milestone and links to the live scoreboard', async () => {
     stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true }), FEED[3], FEED[0]]);
     mount({ placement: 'page' });
