@@ -10726,10 +10726,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     );
   };
 
-  // The photo assessment on this estimate (/data `photoAssessment`): above the price while the estimate is on offer,
-  // under the booking once it is accepted, so the customer can still read it. Renders nothing without the key.
-  const photoAssessmentSection = <PhotoAssessmentSection assessment={data.photoAssessment} />;
-
+  // PhotoAssessmentSection (/data `photoAssessment`) is mounted below on existing lines, as WalkthroughPhotosStrip is:
+  // above the price while the estimate is on offer, under the booking once it is accepted, so the customer can still
+  // read it. It renders nothing without the key.
   if (!canAccept && !reviewBeforeBooking) {
     // An accepted estimate keeps a read-only recap of the booked services +
     // pricing below the banner (legacy parity) so the customer/bookkeeper can
@@ -10795,8 +10794,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
               : (cta?.commercialFirstVisit?.state === 'booked' ? firstVisitLabel(cta.commercialFirstVisit.visit) : null)}
             appointmentServiceType={existingAppointment?.serviceType || null}
           />
-          <AcceptanceRecordCard acceptance={data.acceptance} />
-          {photoAssessmentSection}
+          <AcceptanceRecordCard acceptance={data.acceptance} /><PhotoAssessmentSection assessment={data.photoAssessment} />
           <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
           {data.referral ? <EstimateReferralCard referral={data.referral} token={token} staffView={readOnlyPreview} /> : null}
           <AppShowcaseCard />
@@ -10825,8 +10823,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
             ask-bar condition below. */}
         {data.returnVisit
           ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={showAskBar && !isRegulatedCertificateSurface} />
-          : null}
-        {photoAssessmentSection}
+          : null}<PhotoAssessmentSection assessment={data.photoAssessment} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11010,8 +11007,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
         {data.propertyGroup ? <PropertyGroupSwitcher group={data.propertyGroup} preview={readOnlyPreview} /> : null}
         {/* aiPanelBlock below renders the Ask bar on this branch (regulated
             certificate surfaces excepted), so the action follows that. */}
-        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}
-        {photoAssessmentSection}
+        {data.returnVisit ? <ReturnVisitStrip returnVisit={data.returnVisit} showAsk={!isRegulatedCertificateSurface} /> : null}<PhotoAssessmentSection assessment={data.photoAssessment} />
         {data.consultationOffer ? <ConsultationOfferSection consultationOffer={data.consultationOffer} /> : null}
         {data.assessmentFirst ? <AssessmentFirstSection assessmentFirst={data.assessmentFirst} /> : null}
         <EstimatePromoCode promoCode={data.promoCode} token={token} staffView={readOnlyPreview} />
@@ -11604,8 +11600,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
       {(ctaPhase === 'review' || (ctaPhase === 'submitting' && inlineCardIntent)) && reservation ? (
         reviewContent
       ) : (
-        <>
-          {photoAssessmentSection}
+        <><PhotoAssessmentSection assessment={data.photoAssessment} />
           {/* One-time mode toggle — only rendered when admin opted this
               estimate into the one-time option AND there's a non-zero
               one-time price to offer. Default mode is 'recurring' so
