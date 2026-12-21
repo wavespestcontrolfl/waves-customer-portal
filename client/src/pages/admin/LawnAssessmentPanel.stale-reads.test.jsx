@@ -86,7 +86,7 @@ it("all photos rejected: stays on capture with the server's retake message", asy
   fireEvent.click(await screen.findByText("Alice Example"));
   fireEvent.change(container.querySelector('input[type="file"]'), { target: { files: [new File(["x"], "lawn.jpg", { type: "image/jpeg" })] } });
   fireEvent.click(await screen.findByRole("button", { name: /Analyze 1 Photo/ }));
-  await waitFor(() => expect(alert).toHaveBeenCalledWith(expect.stringContaining("All photos failed quality check. Please retake")));
+  await screen.findByText(/All photos failed quality check. Please retake/);
   expect(screen.getByRole("button", { name: /Analyze 1 Photo/ })).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Confirm Scores" })).not.toBeInTheDocument();
 });
@@ -131,5 +131,5 @@ it("a late profile save for Alice never refills Blair's form", async () => {
   await act(async () => pending["/admin/customers/customer-a/turf-profile"](ok({ profile: { municipality: "Alice saved" } })));
   expect(screen.getByDisplayValue("Blair town")).toBeInTheDocument();
   expect(screen.queryByDisplayValue("Alice saved")).not.toBeInTheDocument();
-  expect(alert).toHaveBeenCalledWith("Turf profile saved");
+  expect(screen.getByText("Turf profile saved")).toBeTruthy();
 });

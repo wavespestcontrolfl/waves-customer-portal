@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { CompactStatSummary, CompactStatDisclosure } from "../../components/admin/CompactStatSummary";
 import { cleanSearchInput, matchesRecordQuery, tokenizeSearch } from "@search-query";
@@ -508,6 +509,7 @@ function canDismissReview(review, onDismiss) {
 
 // --- Review Card ---
 function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
+  const { ask, dialog } = useAdminDialogs(review.id);
   const [autoBusy, setAutoBusy] = useState(false);
   const autoBusyRef = useRef(false);
   const [dismissBusy, setDismissBusy] = useState(false);
@@ -582,7 +584,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   const runAuto = async (action) => {
     if (!onAutoReplyAction || autoBusyRef.current) return;
     if (action === "post-now" && !hasVisibleDraft) return;
-    if (action === "retract" && !window.confirm("Delete this reply on Google?"))
+    if (action === "retract" && !(await ask("Delete this reply on Google?", { confirmLabel: "Delete reply" })))
       return;
     autoBusyRef.current = true;
     setAutoBusy(true);
@@ -671,9 +673,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
     setAiLoading(true);
     setCardError(null);
     try {
-      const data = await adminFetch(`/admin/reviews/${review.id}/ai-reply`, {
-        method: "POST",
-      });
+      const data = await adminFetch(`/admin/reviews/${review.id}/ai-reply`, { method: "POST" });
       if (data.reply) {
         dirtyRef.current = true;
         setReplyText(data.reply);
@@ -715,6 +715,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
   );
   return (
     <Card id={`review-${review.id}`} className="p-[20px] mb-[12px]">
+      {dialog}
       {/* Header */}
       <div className="flex justify-between items-start mb-[8px] flex-wrap gap-[8px]">
         {" "}
@@ -2169,6 +2170,7 @@ function matchesReviewFilters(
 }
 
 export default function ReviewsPage() {
+  const { dialog, inform } = useAdminDialogs();
   const [activeTab, setActiveTab] = useState("reviews");
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -2185,9 +2187,7 @@ export default function ReviewsPage() {
   if (initialDeepLinkRef.current === null) {
     initialDeepLinkRef.current = readReviewsDeepLink();
   }
-  const [pinnedReviewId, setPinnedReviewId] = useState(
-    () => initialDeepLinkRef.current.review,
-  );
+  const [pinnedReviewId, setPinnedReviewId] = useState( () => initialDeepLinkRef.current.review, );
   const [filterResponded, setFilterResponded] = useState(
     () => initialDeepLinkRef.current.responded || "needs-reply",
   );
@@ -2321,7 +2321,7 @@ export default function ReviewsPage() {
     const result = await adminFetch(path, body ? { method: "POST", body: JSON.stringify(body) } : { method: "POST" });
     // Post now on a 1-3★ / unrated review with no surfaced draft: the server
     // drafted + parked instead of posting; reload so the draft is rendered.
-    if (result && result.message) alert(result.message);
+    if (result && result.message) inform(result.message);
     await loadData();
   };
   const handleReply = async (
@@ -2383,7 +2383,7 @@ export default function ReviewsPage() {
       navigator.clipboard
         .writeText(loc.reviewUrl)
         .then(() => {
-          alert(`Review link for ${loc.name} copied to clipboard!`);
+          inform(`Review link for ${loc.name} copied to clipboard!`);
         })
         .catch(() => {
           window.open(loc.reviewUrl, "_blank");
@@ -2517,6 +2517,7 @@ export default function ReviewsPage() {
   const offlineLocations = locations.filter((l) => l.reviewsSource === "none");
   return (
     <UiSurface density="comfortable">
+      {dialog}
       {" "}
       <AdminCommandHeader
         variant="workspace"

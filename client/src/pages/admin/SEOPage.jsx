@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { Fragment, useState, useEffect, useRef, Suspense } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -4350,6 +4351,7 @@ const compact = (n) =>
       ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k`
       : String(n);
 function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
+  const { ask, dialog } = useAdminDialogs();
   const [data, setData] = useState(null);
   const [drafting, setDrafting] = useState(null);
   const [placementUrls, setPlacementUrls] = useState({});
@@ -4450,14 +4452,12 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
     placementUrls[card.submission_ambiguity.id] ??
     submissionUrlFromServer(card);
   const recordSubmissionVerdict = async (card, verdict) => {
-    if (
-      !window.confirm(
-        verdict === "placed"
-          ? "Confirm this submission reached the publisher at the URL entered below."
-          : "Confirm you reviewed the evidence and no submission reached the publisher. This releases the automatic retry hold.",
-      )
-    )
-      return;
+    if (!(await ask(
+      verdict === "placed"
+        ? "Confirm this submission reached the publisher at the URL entered below."
+        : "Confirm you reviewed the evidence and no submission reached the publisher. This releases the automatic retry hold.",
+      { confirmLabel: verdict === "placed" ? "Confirm placement" : "Release hold" },
+    ))) return;
     beginAction(card.domain.id);
     setActionError(null);
     try {
@@ -4625,6 +4625,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
   const cards = data?.cards || [];
   return (
     <UiCard className="p-6 [margin-bottom:20px]">
+      {dialog}
       <div className="flex items-center justify-between flex-wrap [gap:8px] [margin-bottom:6px]">
         <div className="text-ui-body font-medium text-zinc-900">
           Owner queue

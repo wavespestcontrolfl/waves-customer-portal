@@ -12,6 +12,7 @@
 // The `request(path, options)` prop is the surface's fetch helper
 // (adminFetch on admin; a bearer-token wrapper on tech). It must resolve
 // to parsed JSON and throw on non-2xx — matching adminFetch's contract.
+import { useAdminDialogs } from "../hooks/useAdminDialogs";
 import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import { useFieldPortalClass } from './tech/fieldPortal';
 import { createPortal } from 'react-dom';
@@ -102,12 +103,7 @@ function taurusWarningRows(product, rateRow, ledgerRows) {
   }));
 }
 
-export default function ServiceRecapModal({
-  service,
-  request,
-  onClose,
-  onCompleted,
-}) {
+export default function ServiceRecapModal({ service, request, onClose, onCompleted }) {
   const fieldPortalClass = useFieldPortalClass();
   const isMobile = useIsMobile();
   // Escape must take the same guarded path as the Close button: no close
@@ -119,6 +115,7 @@ export default function ServiceRecapModal({
   useLockBodyScroll(true);
   const titleId = useId();
   const serviceId = service?.id;
+  const { ask, dialog } = useAdminDialogs(serviceId);
   const base = `/admin/dispatch/${serviceId}/pest-recap`;
 
   const [loading, setLoading] = useState(true);
@@ -394,7 +391,7 @@ export default function ServiceRecapModal({
     if (willSend) {
       const name = ctx?.service?.customerName || 'the customer';
 
-      if (!window.confirm(`Text this recap to ${name}?\n\n${message.trim()}`)) return;
+      if (!(await ask(`Text this recap to ${name}?\n\n${message.trim()}`, { confirmLabel: "Send recap" }))) return;
     }
     submitInFlight.current = true;
     setSubmitting(true);
@@ -463,7 +460,7 @@ export default function ServiceRecapModal({
       setSubmitting(false);
       submitInFlight.current = false;
     }
-  }, [base, ctx, draft, message, note, onCompleted, productById, rates, request, selected, sendText, zeroChem]);
+  }, [ask, base, ctx, draft, message, note, onCompleted, productById, rates, request, selected, sendText, zeroChem]);
 
   const timeline = (ctx?.timeline || []).filter((t) => t.to_status !== 'pending');
   const willSend = sendText && !!message.trim() && !!ctx?.service?.hasPhone;
@@ -477,6 +474,7 @@ export default function ServiceRecapModal({
         if (event.target === event.currentTarget) close();
       }}
     >
+      {dialog}
       <section
         ref={dialogRef}
         role="dialog"

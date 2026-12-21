@@ -131,8 +131,6 @@ it.each(['bulk', 'merge'])('recovers inbox polling after a failed %s action canc
  let reads=0;
  let cancelledSignal;
  const original=fetch.getMockImplementation();
- vi.stubGlobal('confirm',vi.fn(()=>true));
- vi.stubGlobal('alert',vi.fn());
  fetch.mockImplementation((url,options)=>{
   if(String(url).includes('/events/inbox')){
    reads+=1;
@@ -152,7 +150,10 @@ it.each(['bulk', 'merge'])('recovers inbox polling after a failed %s action canc
  await screen.findByText('Loading events...');
  fireEvent.click(action==='merge'?screen.getByRole('button',{name:'Merge 2'}):screen.getByRole('button',{name:'Approve',exact:true}));
  if(action==='bulk')await screen.findByText('0 of 2 events updated. Bulk approve failed: Synthetic action failure. 2 still selected.');
- else await waitFor(()=>expect(alert).toHaveBeenCalledWith('Merge failed: Synthetic action failure'));
+ else {
+  fireEvent.click(screen.getByRole('button',{name:'Merge events'}));
+  await screen.findByText('Merge failed: Synthetic action failure');
+ }
  expect(cancelledSignal.aborted).toBe(true);
  expect(screen.queryByText('Loading events...')).not.toBeInTheDocument();
  fireEvent(window,new Event('online'));
@@ -191,12 +192,11 @@ it('refuses a merge larger than one request before the confirm', async () => {
   if(String(url).includes('/events/inbox'))return Promise.resolve(response({events,counts:{pending:52}}));
   return original(url,options);
  });
- const confirmSpy=vi.fn(()=>true);vi.stubGlobal('confirm',confirmSpy);
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=events']}><NewsletterPage/></MemoryRouter>);
  await screen.findByText('Duplicate 0');
  fireEvent.click(within(screen.getAllByRole('columnheader')[0]).getByRole('checkbox'));
  fireEvent.click(screen.getByRole('button',{name:'Merge 52'}));
  expect(await screen.findByText('Merge up to 51 events at a time. 52 are selected.')).toBeInTheDocument();
- expect(confirmSpy).not.toHaveBeenCalled();
+ expect(screen.queryByRole('dialog')).toBeNull();
  expect(fetch.mock.calls.some(([url])=>String(url).endsWith('/events/merge'))).toBe(false);
 }, 20_000); // 52 rendered rows: generous under a loaded CI runner

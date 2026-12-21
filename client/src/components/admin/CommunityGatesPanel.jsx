@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { GoogleMap, Marker, useJsApiLoader } from "@react-google-maps/api";
 import { ActionFeedback, Badge, Button, Card, CardBody, Checkbox, Field, Input, SearchInput, Select } from "../ui";
@@ -328,6 +329,7 @@ function FilterBar({ q, status, onQ, onStatus }) {
 }
 
 export default function CommunityGatesPanel() {
+  const { ask, dialog } = useAdminDialogs();
   const [communities, setCommunities] = useState([]);
   const [slowest, setSlowest] = useState([]);
   const [coverage, setCoverage] = useState(null);
@@ -381,12 +383,12 @@ export default function CommunityGatesPanel() {
   );
   const patchGate = (id, body, okText) => runMutation(() => apiJson(`/admin/community-gates/gates/${id}`, { method: "PATCH", body: JSON.stringify(body) }), okText);
   const addGate = (nb, body) => runMutation(() => apiJson(`/admin/community-gates/neighborhoods/${nb.id}/gates`, { method: "POST", body: JSON.stringify(body) }), `Added gate for ${nb.name}.`);
-  const deleteGate = (row) => {
-    if (window.confirm(`Delete ${row.label}?`)) runMutation(() => apiJson(`/admin/community-gates/gates/${row.id}`, { method: "DELETE" }), `Deleted ${row.label}.`);
-  };
+  const deleteGate = async (row) => (await ask(`Delete ${row.label}?`, { confirmLabel: "Delete gate" })) &&
+    runMutation(() => apiJson(`/admin/community-gates/gates/${row.id}`, { method: "DELETE" }), `Deleted ${row.label}.`);
 
   return (
     <div className="grid gap-3">
+      {dialog}
       <SummaryCards coverage={coverage} slowest={slowest} busy={busy} onScan={scanGps} onPickCommunity={setQ} />
       <FilterBar q={q} status={status} onQ={setQ} onStatus={setStatus} />
       {notice && <ActionFeedback>{notice}</ActionFeedback>}

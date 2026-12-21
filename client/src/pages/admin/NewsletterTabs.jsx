@@ -6,6 +6,7 @@
 // imported directly by NewsletterPage. There is no manual composer: the
 // weekly issue is drafted and sent by the autopilot + proof flow.
 
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Download,
@@ -119,6 +120,7 @@ function adminFetch(path, options = {}) {
 // Loading, never an older list. A failed refresh keeps the last loaded rows
 // on screen, marked as not refreshed, with a retry.
 export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) {
+  const { ask, dialog, inform } = useAdminDialogs(sendsData);
   const [openedAtRead] = useState(sendsReads);
   const fresh = sendsReads > openedAtRead;
   const [lastLoaded, setLastLoaded] = useState(null);
@@ -142,45 +144,41 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
   const [feedbackOpenId, setFeedbackOpenId] = useState(null);
   const load = onRefresh;
   const cancelSchedule = async (id) => {
-    if (!confirm("Cancel this scheduled send and return it to draft?")) return;
+    if (!(await ask("Cancel this scheduled send and return it to draft?", { confirmLabel: "Cancel send", cancelLabel: "Keep scheduled" }))) return;
     try {
       await adminFetch(`/admin/newsletter/sends/${id}/cancel-schedule`, {
         method: "POST",
       });
       load();
     } catch (e) {
-      alert("Cancel failed: " + e.message);
+      inform("Cancel failed: " + e.message);
     }
   };
   const deleteDraft = async (id) => {
-    if (
-      !confirm(
-        "Delete this draft? A linked weekly calendar entry will be marked skipped so autopilot cannot recreate it.",
-      )
-    )
-      return;
+    if (!(await ask(
+      "Delete this draft? A linked weekly calendar entry will be marked skipped so autopilot cannot recreate it.",
+      { confirmLabel: "Delete draft" },
+    ))) return;
     try {
       await adminFetch(`/admin/newsletter/sends/${id}`, { method: "DELETE" });
       load();
     } catch (e) {
-      alert("Delete failed: " + e.message);
+      inform("Delete failed: " + e.message);
     }
   };
   const resumeSend = async (send) => {
     const recovery = send.status === "sending";
-    if (
-      !confirm(
-        recovery
-          ? "Recover this stalled campaign? Only recipients without a success signal will be retried."
-          : "Resume this campaign? Only failed or unfinished recipients will be retried.",
-      )
-    )
-      return;
+    if (!(await ask(
+      recovery
+        ? "Recover this stalled campaign? Only recipients without a success signal will be retried."
+        : "Resume this campaign? Only failed or unfinished recipients will be retried.",
+      { confirmLabel: recovery ? "Recover send" : "Resume send" },
+    ))) return;
     try {
       await adminFetch(`/admin/newsletter/sends/${send.id}/resume`, { method: "POST" });
       load();
     } catch (e) {
-      alert(`${recovery ? "Recovery" : "Resume"} failed: ${e.message}`);
+      inform(`${recovery ? "Recovery" : "Resume"} failed: ${e.message}`);
       // A refused resume can still change the row (a zero-ledger campaign
       // returns to draft, a stale claim is released): reload so the row
       // shows its real state and next action.
@@ -272,6 +270,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
   };
   return (
     <UiSurface density="comfortable" className="space-y-4">
+      {dialog}
       <Card className="p-0 overflow-hidden">
         {" "}
         <div className="flex items-center justify-between p-4 border-b border-hairline border-zinc-200 flex-wrap gap-2">
