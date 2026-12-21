@@ -47,48 +47,23 @@ const ISO_DATE_SPLIT_RE = /((?:^|(?<=\())(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1
 // the alphanumeric "B", which the identifier lookbehind above would skip —
 // handle the encoded form first, before the boundary logic runs.
 const URL_ENCODED_PHONE_RE = /%2B(\d{7,15})(?![A-Za-z0-9])/gi;
-// The house number is not the minutes of a clock time (a digit then a colon; "Address:421 Spring Ave" still redacts) ("8:00 AM at 421 Spring Ave" kept "8:[address]") and not an
-// hour followed by AM/PM ("8 AM at ..."): those numbers start no address.
-// Includes common Florida subdivision suffixes (Loop, Trace, Pointe, Landing, Crossing, Bend, Cove, Plaza, Ridge, Causeway, Highway, Alley, Grove, Manor)
-// plus Spanish/Florida prefix streets (Avenida, Calle, Camino, Paseo, and capitalized Via).
-// Unit tails require a real boundary, optional "#" after unit designators
-// ("Apt #4B", "Unit 2", "#12"), plus a numeric or single-letter unit token
-// (omitting "Fl" so "FL 34240", "fleas", and "flooding" are never stripped).
+// Street-address redaction: excludes clock times, phone tails, and masked tokens;
+// covers Florida suffixes, hyphenated numbers, Spanish/Via prefixes, and unit tails (omitting "Fl").
 const UNIT_TAIL_PART = '(?:(?:\\.?,\\s*|\\.\\s+|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMENT|apartment|Unit|UNIT|unit|Suite|SUITE|suite|Ste|STE|ste|Bldg|BLDG|bldg|Building|BUILDING|building|Space|SPACE|space|Spc|SPC|spc|Lot|LOT|lot|Floor|FLOOR|floor)(?:\\.\\s*|\\s+)(?:#\\s*)?|#\\s*)(?:[A-Za-z]?\\d+[A-Za-z0-9-]*|[A-Za-z]\\b)))*';
-// Street names are bounded to 1-5 non-comma tokens (greedy within that bound)
-// so compound street names ("123 Oak Ridge West Blvd Unit 4B") match completely
-// while prose before an address ("2 dogs please do not spray at 123 Example Loop")
-// cannot bridge into the street match.
 const STREET_SUFFIXES = 'Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr';
 const DIR_TOKEN = '(?:North|South|East|West|N|S|E|W|NE|NW|SE|SW)';
-// Supports single or hyphenated house numbers ("123 Main St", "123-125 Main St")
-// while refusing clock times ("8:00 AM"), phone tails ("(941) 555 0199 Via Text",
-// "941 555-0199 Via Text", "(941) 555-0199 Via Text"), and already-masked tokens.
 const HOUSE_NUM_BOUNDARY = '\\b(?<!\\*\\*\\*)(?<!\\d)(?<!\\d[:.-])(?<!(?:\\(\\d{3}\\)|\\b\\d{3})[\\s.-]+\\d{3}[\\s.-]+)(?!(?<=\\(\\d{3}\\)\\s*)\\d{3}-\\d{4}\\b)(?!(?<=\\b\\d{3}[\\s.-]+)\\d{3}-\\d{4}\\b)\\d{1,6}(?:-\\d{1,6})?(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))';
 const COMPOUND_EXT_TOKEN = `(?:${DIR_TOKEN}|(?!(?:Do|Not|No|Please|Cancel|Call|Text|Email|Leave|Keep|Use|Stop|Skip)\\b)[A-Z][A-Za-z'.-]+)`;
-// Subsequent street tokens allow highway/route numbers ("123 Old 41 Rd",
-// "123 Old 41 South Blvd") while refusing prose/prohibition phrases
-// ("2 dogs do not enter through the alley"), preposition+house-number bridges
-// ("2 dogs at 123 North Loop"), and later house-number+street starts ("2 dogs outside at 123 Example Loop").
+// Allow numeric route tokens ("123 Old 41 Rd") while blocking prose/prohibition bridges.
 const PROSE_STOP_WORDS = 'do|not|please|cancel|enter|through|spray|leave|keep|stop|skip|behind|around|under|about|there|their|they|have|will|would|could|should';
 const STREET_NEXT_TOKEN = `(?!(?:${PROSE_STOP_WORDS})\\b)(?!(?:at|near|by|on|in|for|to|from)\\s+\\d)(?!\\d{1,6}\\s+(?!(?:${STREET_SUFFIXES}|${DIR_TOKEN})\\b)[A-Za-z])[A-Za-z0-9'.-]+`;
-// Case-sensitive compound street matcher (runs after prefix streets, before the
-// lazy case-insensitive fallback) captures multi-suffix names like
-// "123 Oak Ridge Village Blvd Unit 2" while rejecting lowercase or prohibition
-// instructions ("123 Main St do not place bait", "123 Main St Do Not Place Bait").
 const COMPOUND_STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\s+${COMPOUND_EXT_TOKEN}){0,2}\\s+(?:${STREET_SUFFIXES})\\b(?:\\.?\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'g');
-// Lazy fallback catches ordinary and lowercase street addresses while keeping
-// prose ("2 dogs outside at 123 Example Loop") from bridging into a later address.
 const STREET_ADDRESS_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:(?:${DIR_TOKEN}|US|SR|CR|Route)\\s+)?[A-Za-z0-9'.-]+(?:\\s+${STREET_NEXT_TOKEN}){0,6}?\\s+(?:${STREET_SUFFIXES})\\b(?:\\.?\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
-// Prefix streets take one name token (plus optional Spanish connector) and run
-// BEFORE generic suffix matching so "123 Via Roma do not place bait" and
-// "123 Via Roma Cancel Visit, thanks" preserve every trailing instruction.
+// Suffixless prefix streets run AFTER suffixed matchers so "123 Via Santa Maria Dr Unit 3" redacts completely.
 const SPANISH_PREFIX_STREET_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:Avenida|Calle|Camino|Paseo)\\s+(?:(?:de|del|la|las|los)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'gi');
 const VIA_PREFIX_STREET_RE = new RegExp(`${HOUSE_NUM_BOUNDARY}\\s+(?:Via|VIA)\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'g');
 const UNIT_SHAPED_CITY_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|fl|floor|rm|room)\b|\b(?:gate|code|access|pin|key|lockbox)\b/i;
-// Explicit state check applies ONLY to the trailing locality segment after a
-// comma (case-sensitive 2-letter US code or Florida) so street suffixes like
-// "123 Sample Ct, gate code is mango" are never mistaken for Connecticut.
+// Explicit trailing US state after a comma so street suffixes ("Ct") never parse as a state.
 const TRAILING_STATE_TAIL_RE = /,\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|Florida)\b(?:\s+\d{5}(?:-\d{4})?)?\s*$/;
 const SENSITIVE_TEXT_KEY_RE = /(message|body|note|reason|summary|text|description|title)/i;
 
