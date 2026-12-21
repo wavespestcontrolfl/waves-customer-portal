@@ -118,6 +118,26 @@ function computeTotals(campaigns) {
   return { spent, budget, revenue, conversions, clicks, impressions, cplUnavailable };
 }
 
+const GOOGLE_CHANNEL_TYPES = {
+  2: "Search", 3: "Display", 4: "Shopping", 6: "Video", 8: "Local",
+  9: "Smart", 10: "Performance Max", 11: "Local Services", 14: "Demand Gen",
+};
+
+function campaignSubtitle(c) {
+  const type = /^\d+$/.test(String(c.campaign_type ?? ""))
+    ? GOOGLE_CHANNEL_TYPES[Number(c.campaign_type)]
+    : c.campaign_type;
+  return [c.target_area, type].filter(Boolean).join(" · ");
+}
+
+function budgetModeBadge(mode) {
+  if (!mode) return null;
+  if (mode === "base") return { label: "Base", tone: "neutral", cls: "text-green-700" };
+  if (mode === "spent") return { label: "Spent", tone: "neutral", cls: "text-amber-700" };
+  if (mode === "stop") return { label: "Stop", tone: "alert", cls: "" };
+  return { label: mode, tone: "neutral", cls: "" };
+}
+
 function statusBadgeMeta(status) {
   if (status === "active") return { label: "Active", tone: "strong" };
   if (status === "paused") return { label: "Paused", tone: "neutral" };
@@ -130,6 +150,8 @@ function CampaignRow({ campaign }) {
   const cpa = isCpaUnavailable(campaign) ? null : p.conversions > 0 ? p.spend / p.conversions : null;
   const ctr = p.impressions > 0 ? (p.clicks / p.impressions) * 100 : null;
   const badge = statusBadgeMeta(campaign.status);
+  const modeBadge = budgetModeBadge(campaign.budget_mode);
+  const subtitle = campaignSubtitle(campaign);
   const stats = [
     ["Budget/day", fmtMoney(campaign.daily_budget_current)],
     ["7d spend", fmtMoney(p.spend)],
@@ -142,8 +164,14 @@ function CampaignRow({ campaign }) {
   return (
     <div className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-ui-body font-medium text-ink-primary">{campaign.campaign_name}</div>
-        <Badge tone={badge.tone}>{badge.label}</Badge>
+        <div>
+          <div className="text-ui-body font-medium text-ink-primary">{campaign.campaign_name}</div>
+          {subtitle && <div className="text-ui-body text-ink-secondary">{subtitle}</div>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {modeBadge && <Badge tone={modeBadge.tone} className={modeBadge.cls}>{modeBadge.label}</Badge>}
+          <Badge tone={badge.tone}>{badge.label}</Badge>
+        </div>
       </div>
       <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 text-ui-body u-nums">
         {stats.map(([label, value, metric, tone]) => (
