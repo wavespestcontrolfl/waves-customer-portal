@@ -37,7 +37,7 @@ const ENTRY = {
   clock_out: "2026-07-07T20:00:00.000Z",
   duration_minutes: 480,
 };
-const WEEK_LINK = "Open week of 2026-07-06 in Approvals";
+const WEEK_LINK = "Open in Approvals";
 
 beforeEach(() => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
@@ -98,6 +98,28 @@ describe("entries the server refuses to change", () => {
     expect(onOpenApprovals).toHaveBeenCalledWith("2026-07-06");
   });
 
+  it("labels each field of the edit form and states the original times in plain words", async () => {
+    stub({
+      entry: {
+        ...ENTRY,
+        entry_type: "admin_time",
+        original_clock_in: "2026-07-07T11:30:00.000Z",
+        original_clock_out: "2026-07-07T20:15:00.000Z",
+      },
+    });
+    render(<EntriesTab showToast={vi.fn()} />);
+
+    const dialog = await openEdit();
+    expect(within(dialog).getByRole("combobox", { name: "Type" })).toHaveValue("admin_time");
+    expect(within(dialog).getByRole("option", { name: "Admin time" })).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Clock in")).toHaveValue("2026-07-07T08:00");
+    expect(within(dialog).getByLabelText("Clock out")).toHaveValue("2026-07-07T16:00");
+    expect(within(dialog).getByRole("textbox", { name: "Notes" })).toBeInTheDocument();
+    expect(within(dialog).getByRole("textbox", { name: /^Reason for the change/ })).toBeRequired();
+    expect(dialog).toHaveTextContent("Original: Tue, Jul 7, 7:30 AM to Tue, Jul 7, 4:15 PM");
+    expect(within(dialog).getAllByRole("button").map((button) => button.textContent)).toEqual(["Cancel", "Save changes"]);
+  });
+
   it("shows the server's reason for a refused save and keeps the draft open", async () => {
     const calls = stub({ put: () => json({ error: REFUSAL }, 409) });
     const showToast = vi.fn();
@@ -105,16 +127,16 @@ describe("entries the server refuses to change", () => {
 
     const dialog = await openEdit();
     expect(within(dialog).queryByRole("button", { name: WEEK_LINK })).not.toBeInTheDocument();
-    const reason = within(dialog).getByPlaceholderText("Why is this being changed?");
+    const reason = within(dialog).getByRole("textbox", { name: /^Reason for the change/ });
     fireEvent.change(reason, { target: { value: "Clock-out was late" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     const alert = await within(dialog).findByRole("alert");
     expect(alert).toHaveTextContent(REFUSAL);
     expect(within(alert).getByRole("button", { name: WEEK_LINK })).toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "Edit time entry" })).toBeInTheDocument();
     expect(reason).toHaveValue("Clock-out was late");
-    expect(within(dialog).getByRole("button", { name: "Save Changes" })).toBeEnabled();
+    expect(within(dialog).getByRole("button", { name: "Save changes" })).toBeEnabled();
     expect(showToast).not.toHaveBeenCalledWith("Entry updated");
     expect(showToast).not.toHaveBeenCalledWith("Edit failed");
     expect(calls.filter(([, o]) => o.method === "PUT")).toHaveLength(1);
@@ -126,11 +148,11 @@ describe("entries the server refuses to change", () => {
     render(<EntriesTab showToast={showToast} />);
 
     const dialog = await openEdit();
-    fireEvent.change(within(dialog).getByPlaceholderText("Why is this being changed?"), {
+    fireEvent.change(within(dialog).getByRole("textbox", { name: /^Reason for the change/ }), {
       target: { value: "Typo in the notes" },
     });
     const loadsBefore = calls.filter(([u]) => u.includes("/entries?")).length;
-    fireEvent.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save changes" }));
 
     await waitFor(() => expect(showToast).toHaveBeenCalledWith("Entry updated"));
     expect(screen.queryByRole("dialog", { name: "Edit time entry" })).not.toBeInTheDocument();
