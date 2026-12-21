@@ -368,7 +368,12 @@ async function dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn }) {
         ...(c.phone ? { phone: c.phone } : {}),
       },
     });
-    if (!res || res.suppressed) return 0;
+    if (!res) {
+      const writeErr = new Error('notification_write_failed');
+      writeErr.code = 'notification_write_failed';
+      throw writeErr;
+    }
+    if (res.suppressed) return 0;
     if (kind === 'viewed_no_followup') await supersedeOpenHotViewAlert(trx, row.id, now);
     return res.deduped !== true ? 1 : 0;
   };
@@ -379,6 +384,11 @@ async function dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn }) {
     });
   }
   return runInConn(conn);
+}
+
+function safeDispatchErrCode(err) {
+  const safeSummary = require('./notification-service').safeErrorSummary;
+  return typeof safeSummary === 'function' ? safeSummary(err) : (err?.code || err?.name || 'error');
 }
 
 async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), notifyFn = raiseAdminAlert } = {}) {
@@ -413,13 +423,14 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
       try {
         raised += await dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn });
       } catch (err) {
-        logger.warn(`[termite-quote-rescue] failed to dispatch ${kind} alert for estimate ${row?.id}: ${err.message}`);
-        dispatchErrors.push(`${row?.id}: ${err.message}`);
+        const errCode = safeDispatchErrCode(err);
+        logger.warn(`[termite-quote-rescue] failed to dispatch ${kind} alert for estimate ${row?.id}: ${errCode}`);
+        dispatchErrors.push(`${row?.id}:${errCode}`);
       }
     }
   }
   if (dispatchErrors.length) {
-    const err = new Error(`Termite quote rescue dispatch failed for ${dispatchErrors.length} estimate(s): ${dispatchErrors.join('; ')}`);
+    const err = new Error(`Termite quote rescue dispatch failed for ${dispatchErrors.length} estimate(s): ${dispatchErrors.join(', ')}`);
     err.summary = { staleDrafts: staleDrafts.length, unfollowedHot: unfollowedHot.length, raised, failed: dispatchErrors.length };
     throw err;
   }

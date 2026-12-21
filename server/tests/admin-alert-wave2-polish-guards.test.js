@@ -19,6 +19,8 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('17922 Cherished Loop, 34211')).toBe('[address], 34211');
       expect(redact('1234 Avenida Del Sol, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
       expect(redact('800 Calle Miramar, Sarasota, FL 34242')).toBe('[address], Sarasota, FL 34242');
+      expect(redact('123 calle luna, Sarasota, FL')).toBe('[address], Sarasota, FL');
+      expect(redact('123 Calle LUNA, Sarasota FL')).toBe('[address], Sarasota FL');
       expect(redact('410 Via Roma, Sarasota, FL 34231')).toBe('[address], Sarasota, FL 34231');
       expect(redact('123 VIA ROMA, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
       expect(redact('123 VIA ROMA APT 4B, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
@@ -48,6 +50,7 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('421 Spring Ave flooding near gate')).toBe('[address] flooding near gate');
       expect(redact('421 Spring Ave, FL 34240')).toBe('[address], FL 34240');
       expect(redact('123 Via Roma Do Not Spray')).toBe('[address] Do Not Spray');
+      expect(redact('123 Via Roma Cancel Visit, thanks')).toBe('[address] Cancel Visit, thanks');
       expect(redact('123 Calle Luna do not spray')).toBe('[address] do not spray');
       expect(redact('123 Calle Luna DO NOT SPRAY')).toBe('[address] DO NOT SPRAY');
       expect(redact('123 VIA ROMA DO NOT SPRAY')).toBe('[address] DO NOT SPRAY');
@@ -471,8 +474,48 @@ describe('Wave 2 admin alert guards', () => {
         caught = err;
       }
       expect(caught).toBeInstanceOf(Error);
+      expect(caught.message).not.toContain('simulated supersede sql failure');
       expect(caught.summary).toEqual({ staleDrafts: 0, unfollowedHot: 2, raised: 1, failed: 1 });
       expect(mockConn.transaction).toHaveBeenCalledTimes(2);
+    });
+
+    test('treats a null notifyFn result as a dispatch failure while allowing explicit suppressed results', async () => {
+      const { runTermiteQuoteRescueSweep } = require('../services/termite-quote-rescue-alerts');
+      const estId = '22222222-2222-4222-8222-222222222229';
+      const now = new Date('2026-12-20T15:00:00Z');
+      const makeConn = () => Object.assign(
+        jest.fn((table) => {
+          const q = {
+            leftJoin: jest.fn(() => q), where: jest.fn(() => q), orWhere: jest.fn(() => q),
+            whereIn: jest.fn(() => q), whereNotIn: jest.fn(() => q), whereNull: jest.fn(() => q),
+            whereNotNull: jest.fn(() => q), whereNotExists: jest.fn(() => q), whereExists: jest.fn(() => q),
+            whereRaw: jest.fn(() => q), orWhereRaw: jest.fn(() => q), modify: jest.fn((fn) => { fn(q); return q; }),
+            max: jest.fn(() => q), groupByRaw: jest.fn(() => q), orderBy: jest.fn(() => q), limit: jest.fn(() => q),
+            select: jest.fn(() => q), first: jest.fn(async () => null), pluck: jest.fn(async () => []),
+            update: jest.fn(async () => 0),
+            then(res, rej) {
+              if (table.startsWith('estimates')) {
+                return Promise.resolve([{
+                  id: estId, customer_id: '33333333-3333-4333-8333-333333333333',
+                  first_name: 'Dan', last_name: 'Rivera', phone: '+19415550111',
+                  service_interest: 'Termite Control', status: 'draft', view_count: 0,
+                  sent_at: null, created_at: '2026-12-18T12:00:00Z', expires_at: '2026-12-25T12:00:00Z',
+                  onetime_total: 1200,
+                  estimate_data: { result: { oneTime: { items: [{ service: 'trenching', price: 1200 }] } } },
+                }]).then(res, rej);
+              }
+              return Promise.resolve([]).then(res, rej);
+            },
+          };
+          return q;
+        }),
+        { raw: jest.fn((sql, bindings) => ({ sql, bindings })) },
+      );
+
+      await expect(runTermiteQuoteRescueSweep({ conn: makeConn(), now, notifyFn: jest.fn(async () => null) }))
+        .rejects.toThrow('notification_write_failed');
+      const suppressed = await runTermiteQuoteRescueSweep({ conn: makeConn(), now, notifyFn: jest.fn(async () => ({ id: null, suppressed: true })) });
+      expect(suppressed).toEqual({ staleDrafts: 1, unfollowedHot: 0, raised: 0 });
     });
   });
 });

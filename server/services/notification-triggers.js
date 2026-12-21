@@ -55,13 +55,13 @@ const URL_ENCODED_PHONE_RE = /%2B(\d{7,15})(?![A-Za-z0-9])/gi;
 // (and omit "Fl" so "FL 34240", "fleas", and "flooding" are never stripped).
 const UNIT_TAIL_PART = '(?:(?:,\\s*|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMENT|apartment|Unit|UNIT|unit|Suite|SUITE|suite|Ste|STE|ste|Bldg|BLDG|bldg|Building|BUILDING|building|Space|SPACE|space|Spc|SPC|spc|Lot|LOT|lot|Floor|FLOOR|floor)(?:\\.|\\s+)|#)\\s*(?:[A-Za-z]?\\d+[A-Za-z0-9-]*|[A-Za-z]\\b)))*';
 const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+[A-Za-z0-9 .'-]+?\\s(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr)\\b${UNIT_TAIL_PART}`, 'gi');
-// Prefix streets (Avenida, Calle, Camino, Paseo, Via/VIA) take one name token
-// (plus optional Spanish connector) and only consume additional tokens when
-// bounded by a comma, state, ZIP, or unit marker so trailing instructions
-// ("123 Via Roma Do Not Spray" / "123 Calle Luna DO NOT SPRAY") survive intact.
-const PREFIX_DELIM_LOOKAHEAD = '(?=,|\\s+(?:FL|Florida|Apt|APT|Unit|UNIT|Ste|STE|Suite|SUITE|Bldg|BLDG|Space|SPACE|Spc|SPC|Lot|LOT|Floor|FLOOR)\\b|\\s*#|\\s+\\d{5}\\b)';
-const TITLE_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|Calle|Camino|Paseo|Via)\\s+(?:(?:de|del|la|las|los|De|Del|La|Las|Los)\\s+)?[A-Z][a-z0-9'-]+(?:(?:\\s+(?:(?:de|del|la|las|los|De|Del|La|Las|Los)\\s+)?[A-Z][a-z0-9'-]+){1,2}${PREFIX_DELIM_LOOKAHEAD})?\\b${UNIT_TAIL_PART}`, 'g');
-const CAPS_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:AVENIDA|CALLE|CAMINO|PASEO|VIA)\\s+(?:(?:DE|DEL|LA|LAS|LOS)\\s+)?[A-Z][A-Z0-9'-]+(?:(?:\\s+(?:(?:DE|DEL|LA|LAS|LOS)\\s+)?[A-Z][A-Z0-9'-]+){1,2}${PREFIX_DELIM_LOOKAHEAD})?\\b${UNIT_TAIL_PART}`, 'g');
+// Prefix streets take one name token (plus optional Spanish connector) so
+// trailing customer instructions ("123 Via Roma Cancel Visit, thanks" /
+// "123 Via Roma Do Not Spray") always survive intact. Unambiguous Spanish
+// prefixes match case-insensitively; Via/VIA stays capitalized so ordinary
+// prose ("sent 2 via email") is never touched.
+const SPANISH_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|Calle|Camino|Paseo)\\s+(?:(?:de|del|la|las|los)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'gi');
+const VIA_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Via|VIA)\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'g');
 const UNIT_SHAPED_CITY_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|fl|floor|rm|room)\b/i;
 const EXPLICIT_STATE_RE = /\b(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC|Florida)\b/i;
 const SENSITIVE_TEXT_KEY_RE = /(message|body|note|reason|summary|text|description|title)/i;
@@ -95,8 +95,8 @@ function redactSensitiveText(value) {
   return String(value)
     .replace(EMAIL_RE, (match) => maskEmail(match))
     .replace(STREET_ADDRESS_RE, '[address]')
-    .replace(TITLE_PREFIX_STREET_RE, '[address]')
-    .replace(CAPS_PREFIX_STREET_RE, '[address]')
+    .replace(SPANISH_PREFIX_STREET_RE, '[address]')
+    .replace(VIA_PREFIX_STREET_RE, '[address]')
     .replace(URL_ENCODED_PHONE_RE, (match, digits) => maskPhone(digits))
     .replace(PHONE_CANDIDATE_RE, redactPhoneCandidate);
 }
