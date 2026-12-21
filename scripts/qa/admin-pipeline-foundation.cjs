@@ -448,7 +448,7 @@ async function main() {
       }
       const tabs = page.getByRole("navigation", { name: "Quotes section" });
       await tabs.getByRole("button", { name: "Sources", exact: true }).click();
-      await page.getByText("Lead Sources (1)").waitFor();
+      await page.getByText("Lead sources (1)").waitFor();
       // is_active: true on the fixture source — assert the active-row
       // presentation (no opacity-50), not just that the row exists, so a
       // regression back to the inactive treatment for active sources would
@@ -468,12 +468,15 @@ async function main() {
         assert.equal(await button.getAttribute("aria-current"), "page");
         await page.mouse.move(0, 0);
         await button.evaluate((node) => Promise.all(node.getAnimations().map((animation) => animation.finished)));
+        // Phones underline the selected section; wider screens fill it.
         assert.deepEqual(
           await button.evaluate((node) => {
             const style = getComputedStyle(node);
-            return [style.backgroundColor, style.color];
+            return [style.backgroundColor, style.color, style.boxShadow.includes("inset")];
           }),
-          ["rgb(227, 245, 253)", "rgb(6, 90, 140)"],
+          width < 768
+            ? ["rgba(0, 0, 0, 0)", "rgb(6, 90, 140)", true]
+            : ["rgb(227, 245, 253)", "rgb(6, 90, 140)", false],
           `Selected ${label} tab at ${width}`,
         );
       }
