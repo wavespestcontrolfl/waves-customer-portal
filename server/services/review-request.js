@@ -672,11 +672,12 @@ function applyDelayedSmsCutoffET(date, step, dayOffset = 1) {
   if (dayOffset > 0 && isSms) return clampDelayedReviewSendET(date, { weekdaysOnly: Boolean(step?.weekdaysOnly) });
   return step?.weekdaysOnly ? shiftToWeekdayMorning(date) : date;
 }
+const AUTO_SEQUENCE_STARTERS = new Set(["", "post_service", "yearly"]);
 function isEveningCutoffExempt(seq, now = new Date(), step = null) {
   if (!seq) return true;
-  if (Number(seq.current_step || 0) !== 0 || Number(seq.touches_sent || 0) !== 0) return false;
+  if (seq.current_step || seq.touches_sent) return false;
   if (seq.customer_requested) return true;
-  if (seq.started_by && seq.started_by !== "post_service" && seq.started_by !== "yearly") return Number(step?.day || 0) === 0;
+  if (!AUTO_SEQUENCE_STARTERS.has(seq.started_by || "")) return !(Number(step?.day) > 0);
   return parseDecision(seq.decision)?.reason === "after_report" && Boolean(seq.started_at) && etDateString(new Date(seq.started_at)) === etDateString(now);
 }
 function eveningCutoffRetryAt(seq, step, now = new Date(), resolvedChannel = null) {
@@ -710,10 +711,10 @@ function hasDisabledEmailAskContext(rawAskContext) {
   }
   return ctx?.reviewChannel === "email" || ctx?.reviewChannel === "email_disabled";
 }
-function reviewPrefsStopReason(prefs) {
+function reviewPrefsStopReason(prefs, { isAsk = true } = {}) {
   if (!prefs) return null;
   if (prefs.review_request === false) return "opted_out";
-  if (prefs.sms_enabled === false || prefs.review_request_channel === "email") return "no_review_channel";
+  if (prefs.sms_enabled === false || (isAsk && prefs.review_request_channel === "email")) return "no_review_channel";
   return null;
 }
 const EMAIL_DISABLED_CHANNELS = new Set(["email", "email_disabled"]);
@@ -4425,7 +4426,7 @@ const ReviewService = {
     if (seq.status !== "active" && !parked) return false;
     let plan = Array.isArray(seq.plan) ? seq.plan : JSON.parse(seq.plan || "[]");
     if (!Array.isArray(plan)) plan = [];
-    const nextStep = seq.current_step + 1;
+    const nextStep = nextNonEmailStepIndex(plan, seq.current_step + 1);
     const advance = { current_step: nextStep, touches_sent: (seq.touches_sent || 0) + 1, last_touch_at: now, updated_at: now };
     const updates = nextStep >= plan.length
       ? { ...advance, status: "completed", stop_reason: "completed", next_run_at: null, completed_at: now }
@@ -7445,7 +7446,7 @@ const ReviewService = {
     }
     if (askStats.count >= 3) return stop("capped");
     try {
-      const prefsStop = reviewPrefsStopReason(await db("notification_prefs").where({ customer_id: seq.customer_id }).first());
+      const prefsStop = reviewPrefsStopReason(await db("notification_prefs").where({ customer_id: seq.customer_id }).first(), { isAsk: OUTREACH.isAskTemplate(plan[seq.current_step]?.templateKey) });
       if (prefsStop) return stop(prefsStop);
     } catch { /* ignore */ }
     // A combined-visit summary parked as uncertain (a bounce) must settle

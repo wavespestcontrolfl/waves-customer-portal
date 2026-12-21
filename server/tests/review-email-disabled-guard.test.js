@@ -790,6 +790,60 @@ describe('ReviewService cadence, fallback, and enrollment guards', () => {
     expect(mockSendCustomerMessage).not.toHaveBeenCalled();
     expect(base.__tables.review_requests[0].status).toBe('pending');
   });
+
+  test('_advanceStrandedSequenceStep completes a legacy sequence past a trailing Day-7 email step', async () => {
+    const mock = wireDb({
+      review_sequences: [{
+        id: 'seq-stranded',
+        customer_id: 'c-stranded',
+        status: 'active',
+        current_step: 1,
+        touches_sent: 1,
+        started_at: new Date(Date.now() - 4 * 86400000),
+        next_run_at: null,
+        plan: JSON.stringify([
+          { day: 0, channel: 'sms', templateKey: 'day0_ask' },
+          { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true },
+          { day: 7, channel: 'email', templateKey: 'final_nudge' },
+        ]),
+      }],
+    });
+    const moved = await ReviewService._advanceStrandedSequenceStep({ sequence_id: 'seq-stranded', sequence_step: 1 });
+    expect(moved).toBe(true);
+    expect(mock.__tables.review_sequences[0]).toMatchObject({
+      status: 'completed',
+      stop_reason: 'completed',
+      next_run_at: null,
+    });
+  });
+
+  test('review_request_channel=email with sms_enabled=true still allows private no-link SMS check-ins while stopping review asks', async () => {
+    const mock = wireDb({
+      customers: [{ id: 'c-checkin-ok', first_name: 'Pat', last_name: 'L', phone: '+19415550118', email: 'pat@example.test', nearest_location_id: 'bradenton' }],
+      notification_prefs: [{ customer_id: 'c-checkin-ok', review_request: true, sms_enabled: true, email_enabled: true, review_request_channel: 'email' }],
+      review_sequences: [{
+        id: 'seq-checkin-ok',
+        customer_id: 'c-checkin-ok',
+        status: 'active',
+        started_by: 'admin',
+        current_step: 0,
+        touches_sent: 0,
+        plan: JSON.stringify([
+          { day: 0, channel: 'sms', templateKey: 'resolution_check' },
+          { day: 4, channel: 'sms', templateKey: 'soft_reminder' },
+        ]),
+        started_at: new Date(),
+        next_run_at: new Date(Date.now() - 60000),
+      }],
+      review_requests: [],
+      sms_log: [],
+    });
+    const out = await ReviewService.processReviewSequences();
+    expect(out.sent).toBe(1);
+    expect(mockSendCustomerMessage).toHaveBeenCalledTimes(1);
+    expect(mockSendgridSendOne).not.toHaveBeenCalled();
+    expect(mock.__tables.review_sequences[0]).toMatchObject({ status: 'active', current_step: 1 });
+  });
 });
 
 describe('PostVisitFollowUp stale-client tolerance', () => {
