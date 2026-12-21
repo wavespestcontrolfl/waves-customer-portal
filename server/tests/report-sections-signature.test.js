@@ -74,7 +74,11 @@ describe('reportSectionsVisibilitySignature (#9)', () => {
     const failingKnex = () => ({
       where: () => ({ first: async () => { throw new Error('db down'); } }),
     });
-    expect(await loadReportSectionsVisibilitySignature(failingKnex)).toBe('-scvterr');
+    const errSig1 = await loadReportSectionsVisibilitySignature(failingKnex);
+    const errSig2 = await loadReportSectionsVisibilitySignature(failingKnex);
+    expect(errSig1).toMatch(/^-scvterr-[0-9a-f]{12}$/);
+    expect(errSig2).toMatch(/^-scvterr-[0-9a-f]{12}$/);
+    expect(errSig1).not.toBe(errSig2);
   });
 
   test('pins the default snapshot keys so future default edits intentionally review PDF cache impact', () => {

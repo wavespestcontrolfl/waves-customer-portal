@@ -242,10 +242,11 @@ Settings audit customer-report hardening (owner-approved 2026-12-21, ungated):
   `loadReportSectionsVisibilitySignature` (`server/services/service-report/report-sections-signature.js`)
   appends `""` when Service Coverage and Visit Timeline match code defaults (keeping
   existing cached PDF keys byte-identical), `-scvt<12-char sha1>` whenever any
-  customer-visible toggle or copy template differs from defaults, and `-scvterr`
-  (fail-closed, never matching the default key) if reading `system_settings` fails,
-  with mid-render re-checks in both render paths. Auth, gates, rate limits, and
-  headers are unchanged.
+  customer-visible toggle or copy template differs from defaults, and a fresh
+  per-call uncacheable `-scvterr-<12-char hex>` nonce (fail-closed: never hits
+  cache and always trips the pre/post-render stability fence) if reading
+  `system_settings` fails, with mid-render re-checks in both render paths. Auth,
+  gates, rate limits, and headers are unchanged.
 
 Re-service report card (owner-approved design 2026-09-26, Fast Complete PR D;
 `GATE_RESERVICE_REPORT_CARD` — dark, off unless exactly `'true'`, read at call

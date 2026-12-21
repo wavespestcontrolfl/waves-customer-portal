@@ -112,10 +112,10 @@ async function loadReportSectionsVisibilitySignature(knex) {
       parseSettingJson(timelineRow?.value),
     );
   } catch {
-    // Fail closed: a DB read error must never return the permissive default
-    // cache key and authorize serving a cached PDF whose visibility rules may
-    // differ from stored settings.
-    return '-scvterr';
+    // Fail closed with a per-call uncacheable nonce: neither cache lookup nor
+    // the pre/post-render stability fence can ever match it, so an unreadable
+    // settings state can never serve or cache a PDF built from defaults.
+    return `-scvterr-${crypto.randomBytes(6).toString('hex')}`;
   }
 }
 
