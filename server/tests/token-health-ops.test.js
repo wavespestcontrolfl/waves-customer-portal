@@ -24,8 +24,9 @@ jest.mock('googleapis', () => ({
 
 const mockSmtpVerify = jest.fn();
 const mockSmtpClose = jest.fn();
+const mockCreateTransport = jest.fn(() => ({ verify: mockSmtpVerify, close: mockSmtpClose }));
 jest.mock('nodemailer', () => ({
-  createTransport: jest.fn(() => ({ verify: mockSmtpVerify, close: mockSmtpClose })),
+  createTransport: mockCreateTransport,
 }));
 
 const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps } = require('../services/token-health-ops');
@@ -263,6 +264,11 @@ describe('token-health-ops ($0 active integration checks)', () => {
     process.env.GOOGLE_SMTP_PASSWORD = 'app-password';
     mockSmtpVerify.mockResolvedValueOnce(true);
     expect((await checkOpsPlatform('google_smtp', upsert)).status).toBe('healthy');
+    expect(mockCreateTransport).toHaveBeenCalledWith(expect.objectContaining({
+      connectionTimeout: 8000,
+      greetingTimeout: 8000,
+      socketTimeout: 8000,
+    }));
     expect(mockSmtpClose).toHaveBeenCalledTimes(1);
 
     mockSmtpVerify.mockRejectedValueOnce(Object.assign(new Error('535 Invalid login password=secret123'), { responseCode: 535 }));

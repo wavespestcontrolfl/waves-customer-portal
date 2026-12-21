@@ -421,9 +421,10 @@ async function checkGoogleSmtp(upsert) {
       secure: false,
       connectionTimeout: PROBE_TIMEOUT_MS,
       greetingTimeout: PROBE_TIMEOUT_MS,
+      socketTimeout: PROBE_TIMEOUT_MS,
       auth: { user: 'contact@wavespestcontrol.com', pass },
     });
-    await transporter.verify();
+    await withTimeout(transporter.verify(), PROBE_TIMEOUT_MS, 'Google SMTP verify timed out');
     return saveAndReturn(upsert, { platform, tokenType: 'smtp', envVarName: 'GOOGLE_SMTP_PASSWORD', status: 'healthy' });
   } catch (err) {
     const status = err.responseCode === 535 || /auth|invalid login|username and password/i.test(err.message || '') ? 'expired' : 'error';
