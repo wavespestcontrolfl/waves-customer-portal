@@ -1311,7 +1311,7 @@ function applyCustomerHealthFilters(query, filters, columns) {
   if (maxHealthScore != null) query.where(latestHealthValueRaw(columns, 'score'), '<=', maxHealthScore);
   if (minChurnProbability != null) query.where(latestHealthValueRaw(columns, 'probability'), '>=', minChurnProbability / 100);
   if (retention) {
-    // The 30-day creation cohort the removed AI Advisor counted (retentionSince).
+    // Match the existing RetentionEngine.getMetrics(30) creation cohort.
     // EXISTS returns each customer once even with several matching records.
     const upsell = retention.startsWith('upsell_');
     const table = upsell ? 'upsell_opportunities' : 'retention_outreach';
