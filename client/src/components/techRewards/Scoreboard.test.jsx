@@ -155,7 +155,7 @@ describe('Personal scoreboard', () => {
     expect(screen.getByText(/\$200.00 paid/)).toBeInTheDocument();
     press('Reviews');
     expect(document.body.textContent).not.toMatch(/\$/);
-    expect(screen.getByText('4 reviews earn full quality points.')).toBeInTheDocument();
+    expect(screen.getByText('Google reviews pay separately and do not change your monthly quality score.')).toBeInTheDocument();
     reveal();
     fireEvent.blur(window);
     expect(document.body.textContent).not.toMatch(/\$/);
@@ -164,13 +164,13 @@ describe('Personal scoreboard', () => {
   it('uses the effective rate when quality limits an active pilot, even at the top plan tier', async () => {
     await showBoard({ ...BOARD_V2, leanV3: { salesLadder: {
       gateEnabled: true, pilotActive: true, tier: 'top_producer', tierLabel: 'Top Producer',
-      effectivePlans90d: 24, effectiveRateBps: 1000, qualityGateMet: false, qualityGateMinScore: 80,
+      effectivePlans90d: 24, effectiveRateBps: 500, qualityGateMet: false, qualityGateMinScore: 80,
     } } });
     press('Sales');
     expect(screen.getByText('Pilot active')).toBeInTheDocument();
     expect(screen.getByText(/Base rate applies. Prior-month quality needs 80 points/)).toBeInTheDocument();
     expect(screen.getByText('Highest plan tier')).toBeInTheDocument();
-    expect(screen.getAllByText('10%')).toHaveLength(2);
+    expect(screen.getAllByText('5%')).toHaveLength(2);
   });
 
   it('shows no invented score or review step when no measurement or step is available', async () => {
@@ -350,9 +350,9 @@ describe('Admin Scoreboard v2 preview and Waiting-on-you panel', () => {
     expect(await screen.findByText('Truck photo check overridden to pass.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByText('Truck 2 WPC-02', { exact: false })).not.toBeInTheDocument());
 
-    // Switch busy-season prize choice to 2 paid days off
-    fireEvent.click(screen.getByRole('button', { name: '2 paid days off' }));
-    expect(await screen.findByText(/2 paid days off selected/i)).toBeInTheDocument();
+    // 2 paid days off option is retired; only cash option renders
+    expect(screen.queryByRole('button', { name: '2 paid days off' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '$500 cash' })).toBeDisabled();
 
     // Pick technician and verify board + year statement + zero owner rating controls
     const select = screen.getByLabelText('Technician');

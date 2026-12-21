@@ -1,4 +1,5 @@
 // client/src/pages/admin/CallLogTabV2.jsx
+// admin-ui-standard: v1
 // Monochrome V2 of CallLogTab. Endpoints:
 //   GET  /ai/admin/calls[?search=...][?days=365&limit=200]
 //   POST /admin/communications/call
@@ -21,6 +22,8 @@
 //   silent truncation that hides recent calls.
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
+import { callFailureMessage } from "../../components/admin/CallBridgeLink";
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import {
   describeMatchedRecipient,
@@ -33,8 +36,9 @@ import {
 import { Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { lazyPanel } from "../../components/LazyPanel";
-import { ArrowDown, ArrowUp, ArrowUpDown, CheckCircle2, ChevronDown, MessageSquare, PhoneCall, PhoneIncoming, PhoneOutgoing, Voicemail, XCircle } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, ChevronDown, PhoneIncoming, PhoneOutgoing } from "lucide-react";
 import {
+  ActionFeedback,
   Badge,
   Button,
   Card,
@@ -42,6 +46,7 @@ import {
   Input,
   Select,
   cn,
+  SearchInput,
 } from "../../components/ui";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 
@@ -54,7 +59,7 @@ function CallCallerLabel({ customerId, displayName, className, onOpenCustomer })
       type="button"
       onClick={() => onOpenCustomer(customerId)}
       title="Open customer profile"
-      className={cn("appearance-none border-0 bg-transparent p-0 text-left text-ink-primary hover:underline cursor-pointer u-focus-ring", className)}
+      className={cn("appearance-none border-0 bg-transparent p-0 min-h-11 md:min-h-0 text-left text-ink-primary hover:underline cursor-pointer u-focus-ring", className)}
     >
       {displayName}
     </button>
@@ -62,7 +67,9 @@ function CallCallerLabel({ customerId, displayName, className, onOpenCustomer })
 }
 
 function assertCallInitiated(res, fallback) {
-  if (res?.success === false) throw new Error(res.error || fallback);
+  if (res?.success !== true) {
+    throw Object.assign(new Error(res?.error || fallback), { rejected: res?.success === false });
+  }
 }
 
 function CallLogCustomerDrawer({ active = true, customerId, onClose }) {
@@ -157,7 +164,7 @@ function CallSourceDetails({ call }) {
   const [open, setOpen] = useState(false);
   return (
     <details className="group min-w-0 text-14" onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-sm py-1 u-focus-ring [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-sm py-1 u-focus-ring md:min-h-0 [&::-webkit-details-marker]:hidden">
         <LeadSourceCell evidence={call.source_evidence} />
         <ChevronDown size={14} aria-hidden="true" className="shrink-0 text-zinc-500 group-open:rotate-180" />
       </summary>
@@ -179,7 +186,7 @@ function CallSourceDetails({ call }) {
 // failure.
 const PROCESS_RESULT_CLASS = {
   ok: "text-ink-secondary",
-  blocked: "text-amber-700",
+  blocked: "text-warn-fg",
   failed: "text-alert-fg",
 };
 const ADMIN_BRIDGE_PHONE_KEYS = new Set(["9415993489"]);
@@ -563,7 +570,7 @@ export function SandyTransferCard({ handoff }) {
   const tools = Array.isArray(handoff.tools) ? handoff.tools : [];
   const commitments = Array.isArray(handoff.commitments) ? handoff.commitments : [];
   const Row = ({ label, children }) => (
-    <div className="flex gap-2 text-14 md:text-12">
+    <div className="flex gap-2 text-14">
       <span className="w-28 flex-shrink-0 text-ink-tertiary">{label}</span>
       <span className="text-ink-secondary min-w-0 break-words">{children}</span>
     </div>
@@ -571,12 +578,12 @@ export function SandyTransferCard({ handoff }) {
   return (
     <div className="mt-1.5 ml-8 p-2 bg-zinc-50 border-hairline rounded-md" data-testid="sandy-transfer-card">
       <div className="flex items-center justify-between gap-2 mb-1">
-        <span className="text-13 md:text-11 text-ink-tertiary font-medium">Jennifer transfer</span>
+        <span className="text-14 text-ink-tertiary font-medium">Jennifer transfer</span>
         <Badge tone="neutral">{tierLabel(handoff)}</Badge>
       </div>
       {noContext ? (
-        <div className="text-14 md:text-12 text-ink-secondary">
-          Context unavailable — the summary could not be saved before the transfer. Ask the caller to recap.
+        <div className="text-14 text-ink-secondary">
+          Context unavailable. The summary could not be saved before the transfer. Ask the caller to recap.
         </div>
       ) : (
         <div className="flex flex-col gap-1">
@@ -614,6 +621,29 @@ function useRetainedCallsRefresh(active, loadCalls) {
     if (!wasActiveRef.current && isActive) latestRef.current();
     wasActiveRef.current = isActive;
   }, [active]);
+}
+
+function callDialogIdentity(call, action) {
+  if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
+  const to = getCallBackTarget(call);
+  return JSON.stringify([call.id, call.customer_id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
+}
+
+function useCallDialogs(active, { filteredCalls, historyRows, recentVoicemails, calls }) {
+  // Sorted history and recent voicemails refresh independently, even for the same call.
+  const agreesWith = (other) => (call, action) => other.every((row) =>
+    row.id !== call.id || callDialogIdentity(row, action) === callDialogIdentity(call, action));
+  const { ask, dialog } = useRowDialogs(active === false ? [] : filteredCalls, callDialogIdentity, agreesWith(calls));
+  const voicemail = useRowDialogs(active === false ? [] : recentVoicemails, callDialogIdentity, agreesWith(historyRows));
+  const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
+    `Call ${getCallDisplayName(call)} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
+    { confirmLabel: "Call" },
+  );
+  const askFeedback = (call) => ask(call,
+    "What was wrong with the call routing decision?",
+    { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" }, "feedback",
+  );
+  return { confirmCall, askFeedback, dialog: <>{dialog}{voicemail.dialog}</> };
 }
 
 export default function CallLogTabV2({ active, mobileActionTarget }) {
@@ -884,17 +914,16 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
       setCallToCustomerIdHint(null);
       setTimeout(loadCalls, 3000);
     } catch (e) {
-      setCallResult({ ok: false, text: `Failed: ${e.message}` });
+      setCallResult({ ok: false, text: callFailureMessage(e) });
     } finally {
       setCalling(false);
     }
   };
 
-  const handleCallBack = async (call) => {
+  const handleCallBack = async (call, fromVoicemail = false) => {
     const to = getCallBackTarget(call);
     if (!to || callbackCallingId) return;
-    const displayName = getCallDisplayName(call);
-    if (!window.confirm(`Call ${displayName} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`)) return;
+    if (!(await confirmCall(call, to, fromVoicemail))) return;
     setCallbackCallingId(call.id);
     setCallbackResult(null);
     try {
@@ -912,7 +941,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
       setCallbackResult({ ok: true, callId: call.id, text: "Callback initiated. Your phone will ring shortly." });
       setTimeout(loadCalls, 3000);
     } catch (e) {
-      setCallbackResult({ ok: false, callId: call.id, text: `Callback failed: ${e.message}` });
+      setCallbackResult({ ok: false, callId: call.id, text: callFailureMessage(e) });
     } finally {
       setCallbackCallingId(null);
     }
@@ -984,10 +1013,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     let note = "";
     const wrongFields = [];
     if (verdict === "deny") {
-      const response = window.prompt(
-        "What was wrong with the call routing decision?",
-        "routing",
-      );
+      const response = await askFeedback(call);
       if (response === null) return;
       note = response.trim();
       wrongFields.push("routing");
@@ -1038,12 +1064,6 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     }
   };
 
-  if (loading)
-    return (
-      <div className="p-10 text-center text-ink-tertiary text-13">
-        Loading calls…
-      </div>
-    );
 
   // A call is only "missed" if Twilio didn't classify it AND nothing was
   // captured — no duration, no recording, no transcript. Otherwise a real
@@ -1104,14 +1124,18 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     if (callFilter === "missed") return isReallyMissed(c);
     return true;
   });
-
+  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, { filteredCalls, historyRows, recentVoicemails, calls });
+  if (loading)
+    return (
+      <div className="p-10 text-center text-ink-tertiary text-14">
+        Loading calls…
+      </div>
+    );
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-x-hidden">
+      {dialog}
       {pinnedError && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-14 md:text-12 text-alert-fg">
-          <span>{pinnedError}</span>
-          <Button size="sm" variant="ghost" onClick={() => { pinnedFetchRef.current = null; setPinnedRetry((n) => n + 1); }}>Retry</Button>
-        </div>
+        <ActionFeedback error onRetry={() => { pinnedFetchRef.current = null; setPinnedRetry((n) => n + 1); }}>{pinnedError}</ActionFeedback>
       )}
       <CallLogFilterBars
         callFilter={callFilter}
@@ -1127,42 +1151,27 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
         <Card>
           <CardBody>
             <div className="flex items-center justify-between gap-3 flex-wrap mb-3">
-              <div className="flex items-center gap-2 min-w-0">
-                <Voicemail size={17} strokeWidth={1.75} className="text-ink-secondary" aria-hidden />
-                <div>
-                  <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary">
-                    Voicemail
-                  </div>
-                  <div className="text-14 md:text-12 text-ink-tertiary">
-                    {voicemail} total
-                    {voicemailWithoutTranscript > 0
-                      ? ` · ${voicemailWithoutTranscript} awaiting transcript`
-                      : ""}
-                    {deadAirVoicemails.length > 0 && (
-                      <>
-                        {` · ${deadAirVoicemails.length} dead-air ${showDeadAir ? "shown" : "hidden"} `}
-                        <button
-                          type="button"
-                          className="underline text-ink-secondary hover:text-ink-primary"
-                          onClick={() => setShowDeadAir((v) => !v)}
-                          title="Dead-air voicemails: unknown callers who hung up at the greeting or left a silent recording"
-                        >
-                          {showDeadAir ? "hide" : "show"}
-                        </button>
-                      </>
-                    )}
-                  </div>
+              <div className="min-w-0">
+                <div className="text-16 font-medium text-ink-primary">Voicemail</div>
+                <div className="text-14 text-ink-tertiary">
+                  {voicemail} total
+                  {voicemailWithoutTranscript > 0
+                    ? ` · ${voicemailWithoutTranscript} awaiting transcript`
+                    : ""}
                 </div>
               </div>
-              <Button
-                variant="secondary" aria-pressed={callFilter === "voicemail"}
-                size="sm"
-                onClick={() =>
-                  setCallFilter((p) => (p === "voicemail" ? "all" : "voicemail"))
-                }
-              >
-                {callFilter === "voicemail" ? "Showing" : "Show all"}
-              </Button>
+              <div className="flex gap-2">
+                {deadAirVoicemails.length > 0 && (
+                  <Button aria-pressed={showDeadAir} size="sm" onClick={() => setShowDeadAir((v) => !v)}
+                    title="Dead-air voicemails: unknown callers who hung up at the greeting or left a silent recording">
+                    Dead air<span className="ml-1.5 font-mono u-nums">{deadAirVoicemails.length}</span>
+                  </Button>
+                )}
+                <Button aria-pressed={callFilter === "voicemail"} size="sm"
+                  onClick={() => setCallFilter((p) => (p === "voicemail" ? "all" : "voicemail"))}>
+                  Show all
+                </Button>
+              </div>
             </div>
             <div className="divide-y divide-zinc-200">
               {recentVoicemails.map((c) => {
@@ -1178,7 +1187,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
 
                 return (
                   <div key={`voicemail-${c.id}`} className="py-3 first:pt-0 last:pb-0">
-                    <div className="flex items-start justify-between gap-3">
+                    <div className="flex flex-col gap-2 md:flex-row md:items-start md:justify-between md:gap-3">
                       <div className="min-w-0">
                         <div className="flex min-w-0 items-center gap-2">
                           <CallCallerLabel customerId={c.customer_id} displayName={getCallDisplayName(c)} className="text-14 text-ink-primary font-medium truncate" onOpenCustomer={setSelected360Id} />
@@ -1187,25 +1196,23 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                             <Badge tone="neutral">Dead air</Badge>
                           )}
                         </div>
-                        <div className="text-14 md:text-12 text-ink-tertiary">
+                        <div className="text-14 text-ink-tertiary">
                           {getCallPartyLine(c)} · {timeAgo(c.created_at)}
                         </div>
                       </div>
                       {target && (
-                        <div className="flex flex-wrap justify-end gap-2">
+                        <div className="grid grid-cols-2 gap-2 md:flex">
                           <Button variant="primary" size="sm" className="min-h-[44px] md:min-h-0"
-                            onClick={() => handleCallBack(c)}
+                            onClick={() => handleCallBack(c, true)}
                             disabled={!!callbackCallingId}
-                            title="Call via Waves — rings your phone first, press 1 to connect"
+                            title="Call via Waves: rings your phone first, press 1 to connect"
                           >
-                            <PhoneCall size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
                             {callbackCallingId === c.id ? "Calling…" : "Call back"}
                           </Button>
-                          <Button variant="secondary" size="sm" className="min-h-[44px] md:min-h-0"
+                          <Button variant="primary" size="sm" className="min-h-[44px] md:min-h-0"
                             onClick={() => handleTextBack(c)}
                             title="Open SMS composer for this caller"
                           >
-                            <MessageSquare size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
                             Text back
                           </Button>
                         </div>
@@ -1213,40 +1220,35 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                     </div>
                     {c.recording_available && (
                       <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2">
-                        <div className="text-11 text-ink-tertiary font-medium mb-1">
+                        <div className="text-14 text-ink-tertiary font-medium mb-1">
                           Recording
                           {c.recording_duration_seconds
                             ? ` (${Math.floor(c.recording_duration_seconds / 60)}:${String(c.recording_duration_seconds % 60).padStart(2, "0")})`
                             : ""}
                         </div>
-                        <AuthenticatedCallAudio active={active} recordingId={c.recording_sid || c.id} playOnLoad className="w-full h-8" />
+                        <AuthenticatedCallAudio active={active} recordingId={c.recording_sid || c.id} playOnLoad className="w-full" />
                       </div>
                     )}
                     {transcriptPreview ? (
-                      <div className="mt-2 text-13 text-ink-secondary italic leading-relaxed">
+                      <div className="mt-2 text-14 text-ink-secondary italic leading-relaxed">
                         "{transcriptPreview}"
                       </div>
                     ) : c.recording_available ? (
                       <div className="mt-2 flex items-center gap-2">
-                        <span className="text-12 text-ink-tertiary">
+                        <span className="text-14 text-ink-tertiary">
                           {isProcessing ? "Transcribing…" : "No transcript yet"}
                         </span>
                         {!isProcessing && c.twilio_call_sid && (
-                          <button
-                            type="button"
-                            onClick={() => handleProcessCall(c.twilio_call_sid)}
-                            disabled={!!processingCallSid}
-                            className="text-11 uppercase tracking-label text-ink-tertiary hover:text-ink-primary u-focus-ring"
-                          >
+                          <Button size="sm" onClick={() => handleProcessCall(c.twilio_call_sid)} disabled={!!processingCallSid}>
                             Process
-                          </button>
+                          </Button>
                         )}
                       </div>
                     ) : null}
                     {callbackResult && callbackResult.callId === c.id && (
                       <div
                         className={cn(
-                          "mt-2 text-12",
+                          "mt-2 text-14",
                           callbackResult.ok ? "text-ink-secondary" : "text-alert-fg",
                         )}
                       >
@@ -1256,7 +1258,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                     {processResult && processResult.callSid === c.twilio_call_sid && (
                       <div
                         className={cn(
-                          "mt-2 text-12",
+                          "mt-2 text-14",
                           PROCESS_RESULT_CLASS[processResult.severity],
                         )}
                       >
@@ -1303,14 +1305,14 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
       {pipeline && (
         <Card>
           <CardBody>
-            <div className="flex items-center gap-3 flex-wrap text-13 md:text-12 text-ink-secondary" data-testid="pipeline-health">
-              <span className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary">Pipeline</span>
+            <div className="flex items-center gap-3 flex-wrap text-14 text-ink-secondary" data-testid="pipeline-health">
+              <span className="font-medium text-ink-primary">Pipeline</span>
               <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.processing) || 0}</span> processing</span>
               {/* Named for what the counter measures — claims whose heartbeat
                   went quiet — not the watchdog's wider "stalled" (which also
                   counts old NULL/pending rows); Codex #3733 P2. */}
-              <span className={Number(pipeline.stalledClaims) > 0 ? "text-amber-700" : ""}><span className="font-mono u-nums">{Number(pipeline.stalledClaims) || 0}</span> stale claims</span>
-              <span className={Number(pipeline.failed) > 0 ? "text-amber-700" : ""}><span className="font-mono u-nums">{Number(pipeline.failed) || 0}</span> failed ({Number(pipeline.retrying) || 0} retrying)</span>
+              <span className={Number(pipeline.stalledClaims) > 0 ? "text-warn-fg" : ""}><span className="font-mono u-nums">{Number(pipeline.stalledClaims) || 0}</span> stale claims</span>
+              <span className={Number(pipeline.failed) > 0 ? "text-warn-fg" : ""}><span className="font-mono u-nums">{Number(pipeline.failed) || 0}</span> failed ({Number(pipeline.retrying) || 0} retrying)</span>
               <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.reviewOpen) || 0}</span> in review</span>
               <span><span className="font-mono u-nums text-ink-primary">{Number(pipeline.parkedRecordings) || 0}</span> parked recordings</span>
               {/* Mirrors the stall watchdog's eligibility: the metric counts
@@ -1319,7 +1321,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                   r18 change). "with audio" would overclaim the quarantined
                   case, so the label just says "unfinished" (Codex #3733 P2). */}
               {pipeline.oldestUnfinishedMinutes != null && (
-                <span className={Number(pipeline.oldestUnfinishedMinutes) > 30 ? "text-amber-700" : ""}>oldest unfinished <span className="font-mono u-nums">{Math.round(Number(pipeline.oldestUnfinishedMinutes))}</span> min</span>
+                <span className={Number(pipeline.oldestUnfinishedMinutes) > 30 ? "text-warn-fg" : ""}>oldest unfinished <span className="font-mono u-nums">{Math.round(Number(pipeline.oldestUnfinishedMinutes))}</span> min</span>
               )}
               {pipeline.p50PassMs7d != null && (
                 <span>p50 pass <span className="font-mono u-nums">{Math.round(Number(pipeline.p50PassMs7d) / 1000)}</span> s (7d)</span>
@@ -1333,30 +1335,30 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
           <CardBody>
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <div>
-                <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary">
+                <div className="text-16 font-medium text-ink-primary">
                   Route calibration
                 </div>
-                <div className="text-12 text-ink-tertiary mt-0.5">
+                <div className="text-14 text-ink-tertiary mt-0.5">
                   Last {routeCalibration.windowDays || 30} days
                   {routeCalibration.missingTable ? " · migration needed" : ""}
                 </div>
               </div>
               <div className="flex gap-2 flex-wrap">
                 <div className="px-3 py-1 bg-zinc-50 border-hairline rounded-md">
-                  <span className="text-11 text-ink-tertiary mr-2">Labels</span>
-                  <span className="text-13 font-mono u-nums text-ink-primary">
+                  <span className="text-14 text-ink-tertiary mr-2">Labels</span>
+                  <span className="text-14 font-mono u-nums text-ink-primary">
                     {routeCalibration.total || 0}
                   </span>
                 </div>
                 <div className="px-3 py-1 bg-zinc-50 border-hairline rounded-md">
-                  <span className="text-11 text-ink-tertiary mr-2">Wrong</span>
-                  <span className="text-13 font-mono u-nums text-ink-primary">
+                  <span className="text-14 text-ink-tertiary mr-2">Wrong</span>
+                  <span className="text-14 font-mono u-nums text-ink-primary">
                     {routeCalibration.denied || 0} ({percentLabel(routeCalibration.denyRate)})
                   </span>
                 </div>
                 <div className="px-3 py-1 bg-zinc-50 border-hairline rounded-md">
-                  <span className="text-11 text-ink-tertiary mr-2">Right</span>
-                  <span className="text-13 font-mono u-nums text-ink-primary">
+                  <span className="text-14 text-ink-tertiary mr-2">Right</span>
+                  <span className="text-14 font-mono u-nums text-ink-primary">
                     {routeCalibration.accepted || 0}
                   </span>
                 </div>
@@ -1366,10 +1368,10 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
               <div className="mt-3 flex flex-wrap gap-2">
                 {(routeCalibration.byAction || []).slice(0, 6).map((row) => (
                   <div key={row.key} className="px-3 py-2 bg-white border-hairline rounded-md">
-                    <div className="text-12 text-ink-primary capitalize">
+                    <div className="text-14 text-ink-primary capitalize">
                       {routeActionLabel(row.key)}
                     </div>
-                    <div className="text-11 text-ink-tertiary">
+                    <div className="text-14 text-ink-tertiary">
                       {row.denied || 0} wrong / {row.total || 0} labels
                     </div>
                   </div>
@@ -1386,19 +1388,19 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
         {" "}
         <CardBody>
           {" "}
-          <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary mb-3">
+          <div className="text-16 font-medium text-ink-primary mb-3">
             Make a Call
           </div>{" "}
           <div className="mb-3">
             {" "}
             <div className="relative">
               {" "}
-              <label className="block text-13 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary mb-1">
+              <label className="block text-14 font-medium text-ink-primary mb-1">
                 To
               </label>{" "}
               <Input
                 type="text"
-                placeholder="Search by name or enter phone number…"
+                aria-label="Search by name or enter phone number"
                 value={callToSearch || callTo}
                 onChange={async (e) => {
                   const val = e.target.value;
@@ -1436,7 +1438,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                 }}
                 className={cn(
                   callToSearch ? "" : "font-mono u-nums",
-                  "h-11 md:h-9 text-16 md:text-13 min-h-[44px] md:min-h-0",
+                  "h-11 text-16",
                 )}
               />
               {callToResults.length > 0 && (
@@ -1463,7 +1465,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                           );
                           setCallToResults([]);
                         }}
-                        className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 disabled:opacity-60 disabled:cursor-not-allowed text-14 md:text-13"
+                        className="w-full text-left px-3 py-3 md:py-2 min-h-[44px] md:min-h-0 border-b border-zinc-200 last:border-0 hover:bg-zinc-50 disabled:opacity-60 disabled:cursor-not-allowed text-14"
                       >
                         {" "}
                         <span className="font-medium text-ink-primary">
@@ -1473,7 +1475,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                           {matched.phone || "no phone"}
                         </span>
                         {matched.label && (
-                          <span className="ml-2 text-12 text-ink-tertiary">
+                          <span className="ml-2 text-14 text-ink-tertiary">
                             {matched.label}
                           </span>
                         )}{" "}
@@ -1485,7 +1487,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
             </div>{" "}
           </div>{" "}
           <Button
-            variant="primary"
+            variant="primary" className="w-full md:w-auto"
             onClick={handleCall}
             disabled={calling || !callTo.trim()}
           >
@@ -1494,7 +1496,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
           {callResult && (
             <div
               className={cn(
-                "mt-3 text-12",
+                "mt-3 text-14",
                 callResult.ok ? "text-ink-secondary" : "text-alert-fg",
               )}
             >
@@ -1511,16 +1513,14 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
           {" "}
           <div className="mb-3 flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between">
             {" "}
-            <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary">
+            <div className="text-16 font-medium text-ink-primary">
               Call History
             </div>{" "}
-            <Input
-              type="text"
+            <SearchInput
               aria-label="Search calls by name or phone"
-              placeholder="Search calls by name or phone…"
               value={callLogSearch}
               onChange={(e) => setCallLogSearch(e.target.value)}
-              className="h-11 min-h-[44px] w-full max-w-none text-16 md:h-9 md:min-h-0 md:max-w-[360px] md:min-w-[200px] md:text-13"
+              className="w-full max-w-none md:max-w-[360px] md:min-w-[200px]"
             />
             <Select aria-label="Sort call history" className="md:hidden" value={historySort} onChange={(e) => setHistorySort(e.target.value)}>
               <option value="received_desc">Received · newest first</option>
@@ -1530,14 +1530,11 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
             </Select>
           </div>
           {historyError && (
-            <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-14 text-alert-fg">
-              <span>
-                {historyRows.length === 0
-                  ? "Call history could not load."
-                  : "Call history could not refresh. The list below may be out of date."}
-              </span>
-              <Button size="sm" variant="ghost" onClick={loadCalls}>Retry</Button>
-            </div>
+            <ActionFeedback error onRetry={loadCalls} className="mb-3">
+              {historyRows.length === 0
+                ? "Call history could not load."
+                : "Call history could not refresh. The list below may be out of date."}
+            </ActionFeedback>
           )}
           <div className={cn(historyGrid, "hidden border-y border-zinc-200 bg-zinc-50 px-3 py-2 text-14 font-medium text-ink-secondary md:grid")}>
             <span>Caller</span>
@@ -1549,12 +1546,12 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
             <div role="status" className="p-5 text-center text-14 text-ink-secondary">Loading call history…</div>
           ) : filteredCalls.length === 0 ? (
             !historyError && (
-              <div className="p-5 text-center text-ink-tertiary text-13">
+              <div className="p-5 text-center text-ink-tertiary text-14">
                 No calls found.
               </div>
             )
           ) : (
-            <div className="md:max-h-[600px] md:overflow-y-auto">
+            <div>
               {filteredCalls.map((c) => {
                 const conversed = hadConversation(c);
                 const abandoned = isScreenAbandoned(c);
@@ -1603,7 +1600,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                     className={cn(
                       "min-w-0 border-b border-zinc-200 py-3 pl-2 pr-2 md:pl-3",
                       isMissed
-                        ? "bg-alert-bg/40 border-l-[3px] border-l-alert-fg"
+                        ? "border-l-[3px] border-l-alert-fg"
                         : "border-l-[3px] border-l-transparent",
                     )}
                   >
@@ -1655,46 +1652,34 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                         in the background; a discreet Reprocess link is kept
                         so admins can re-run extraction on already-processed
                         rows. */}
-                    {(c.twilio_call_sid || getCallBackTarget(c)) && (
-                      <div className="mt-2 ml-8 flex gap-2 flex-wrap items-center">
+                    {(c.twilio_call_sid || getCallBackTarget(c)) && (<>
+                      <div className="mt-1 ml-7 u-scroll-strip flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
                         {getCallBackTarget(c) && (
                           <>
                             <Button
-                              variant={isMissed ? "primary" : "secondary"}
+                              variant="primary"
                               size="sm"
                               onClick={() => handleCallBack(c)}
                               disabled={!!callbackCallingId}
-                              title="Call via Waves — rings your phone first, press 1 to connect"
+                              title="Call via Waves: rings your phone first, press 1 to connect"
                             >
-                              <PhoneCall
-                                size={13}
-                                strokeWidth={1.75}
-                                className="mr-1.5"
-                                aria-hidden
-                              />
                               {callbackCallingId === c.id
                                 ? "Calling…"
                                 : "Call back"}
                             </Button>
                             <Button
-                              variant="secondary"
+                              variant="primary"
                               size="sm"
                               onClick={() => handleTextBack(c)}
                               title="Open SMS composer for this caller"
                             >
-                              <MessageSquare
-                                size={13}
-                                strokeWidth={1.75}
-                                className="mr-1.5"
-                                aria-hidden
-                              />
                               Text back
                             </Button>
                           </>
                         )}
                         {isUnknown && getCallBackTarget(c) && (
                           <Button
-                            variant="secondary"
+                            variant="primary"
                             size="sm"
                             onClick={() =>
                               handleCreateLead(
@@ -1718,7 +1703,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                             );
                             if (isManual) {
                               return (
-                                <span className="text-12 text-ink-tertiary italic">
+                                <span className="text-14 text-ink-tertiary italic">
                                   {isProcessed
                                     ? "Reprocessing…"
                                     : "Processing…"}
@@ -1731,95 +1716,79 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                             // rows safely no-op, stale 'processing' rows (>10min) get reclaimed.
                             if (c.recording_available && !hasTranscript) {
                               return (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    handleProcessCall(c.twilio_call_sid)
-                                  }
-                                  disabled={!!processingCallSid}
-                                  className="text-11 uppercase tracking-label text-ink-tertiary hover:text-ink-primary u-focus-ring"
-                                >
+                                <Button size="sm" onClick={() => handleProcessCall(c.twilio_call_sid)} disabled={!!processingCallSid}>
                                   Process
-                                </button>
+                                </Button>
                               );
                             }
                             if (isProcessed) {
                               return (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    // Reprocess: this row already finished, so
-                                    // force applies as well as operator.
-                                    handleProcessCall(c.twilio_call_sid, true)
-                                  }
-                                  disabled={!!processingCallSid}
-                                  className="text-11 uppercase tracking-label text-ink-tertiary hover:text-ink-primary u-focus-ring"
-                                >
+                                <Button size="sm" disabled={!!processingCallSid}
+                                  // Reprocess: this row already finished, so force applies as well as operator.
+                                  onClick={() => handleProcessCall(c.twilio_call_sid, true)}>
                                   Reprocess
-                                </button>
+                                </Button>
                               );
                             }
                             return null;
                           })()}
+                      </div>
                         {processResult &&
                           processResult.callSid === c.twilio_call_sid && (
-                            <span
+                            <div
                               className={cn(
-                                "text-12",
+                                "mt-1 ml-8 text-14",
                                 PROCESS_RESULT_CLASS[processResult.severity],
                               )}
                             >
                               {processResult.text}
-                            </span>
+                            </div>
                           )}
                         {callbackResult &&
                           callbackResult.callId === c.id && (
-                            <span
+                            <div
                               className={cn(
-                                "text-12",
+                                "mt-1 ml-8 text-14",
                                 callbackResult.ok
                                   ? "text-ink-secondary"
                                   : "text-alert-fg",
                               )}
                             >
                               {callbackResult.text}
-                            </span>
+                            </div>
                           )}
-                      </div>
-                    )}
+                    </>)}
                     {routeDecision && (
                       <div className="mt-2 ml-8 bg-zinc-50 border-hairline rounded-md p-2">
                         <div className="flex items-center justify-between gap-3 flex-wrap">
                           <div className="min-w-0">
-                            <div className="text-12 text-ink-primary font-medium capitalize">
+                            <div className="text-14 text-ink-primary font-medium capitalize">
                               AI route: {routeActionLabel(routeDecision.finalAction)}
                             </div>
-                            <div className="text-11 text-ink-tertiary">
+                            <div className="text-14 text-ink-tertiary">
                               {routeFeedbackLabel(routeFeedback)}
                               {routeBlockedReasons.length > 0
                                 ? ` · ${routeBlockedReasons.slice(0, 3).map(routeActionLabel).join(", ")}`
                                 : ""}
                             </div>
                           </div>
-                          <div className="flex items-center gap-2 flex-wrap">
+                          <div className="grid w-full grid-cols-2 gap-2 md:w-auto">
                             <Button
-                              variant="secondary"
+                              variant="primary"
                               size="sm"
                               onClick={() => handleRouteFeedback(c, "accept")}
                               disabled={!!routeFeedbackSavingId}
                               title="Save this routing decision as correct training feedback"
                             >
-                              <CheckCircle2 size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
                               Right
                             </Button>
                             <Button
-                              variant="secondary"
+                              variant="primary"
                               size="sm"
                               onClick={() => handleRouteFeedback(c, "deny")}
                               disabled={!!routeFeedbackSavingId}
                               title="Save this routing decision as incorrect training feedback"
                             >
-                              <XCircle size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
                               Wrong
                             </Button>
                           </div>
@@ -1828,7 +1797,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                           routeFeedbackResult.callId === c.id && (
                             <div
                               className={cn(
-                                "mt-2 text-12",
+                                "mt-2 text-14",
                                 routeFeedbackResult.ok
                                   ? "text-ink-secondary"
                                   : "text-alert-fg",
@@ -1844,7 +1813,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                     {c.recording_available && (
                       <div className="mt-2 ml-8 p-2 bg-zinc-50 border-hairline rounded-md">
                         {" "}
-                        <div className="text-13 md:text-11 text-ink-tertiary font-medium mb-1">
+                        <div className="text-14 text-ink-tertiary font-medium mb-1">
                           Recording
                           {c.recording_duration_seconds
                             ? ` (${Math.floor(c.recording_duration_seconds / 60)}:${String(c.recording_duration_seconds % 60).padStart(2, "0")})`
@@ -1855,7 +1824,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                           active={active}
                           recordingId={c.recording_sid || c.id}
                           playOnLoad
-                          className="w-full h-8"
+                          className="w-full"
                           onTimeUpdate={syncedSegmentsById.has(c.id) ? (seconds) => setPlaybackById((prev) => ({ ...prev, [c.id]: seconds * 1000 })) : undefined}
                         />{" "}
                       </div>
@@ -1922,11 +1891,11 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                             <button
                               type="button"
                               onClick={() => toggleTranscript(c.id)}
-                              className="w-full flex items-center justify-between gap-2 p-2 text-left u-focus-ring"
+                              className="w-full min-h-11 flex items-center justify-between gap-2 p-2 text-left u-focus-ring"
                               aria-expanded={open}
                             >
                               {" "}
-                              <span className="text-13 md:text-11 text-ink-tertiary font-medium">
+                              <span className="text-14 text-ink-tertiary font-medium">
                                 Transcription
                                 {shown.length > 120
                                   ? ` · ${shown.length} chars`
@@ -1934,7 +1903,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                               </span>{" "}
                               <span
                                 aria-hidden
-                                className="text-12 text-ink-tertiary"
+                                className="text-14 text-ink-tertiary"
                               >
                                 {open ? "▾" : "▸"}
                               </span>{" "}
@@ -1952,7 +1921,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                                 />
                               </div>
                             ) : (
-                              <div className="px-2 pb-2 text-14 md:text-12 text-ink-secondary italic leading-relaxed">
+                              <div className="px-2 pb-2 text-14 text-ink-secondary italic leading-relaxed">
                                 "{renderTranscriptWithHighlight(open ? shown : preview, open ? transcriptHighlights.get(c.id) : null, c.id)}"
                               </div>
                             )}{" "}
@@ -1975,7 +1944,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
             </div>
           )}
           {!loadedSearch && historyRows.length >= callLimit && (
-            <Button variant="ghost" density="comfortable" className="mt-3 w-full" onClick={() => setCallLimit((n) => n + CALL_PAGE)}>
+            <Button variant="primary" density="comfortable" className="mt-3 w-full" onClick={() => setCallLimit((n) => n + CALL_PAGE)}>
               Show older calls
             </Button>
           )}

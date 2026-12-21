@@ -508,7 +508,8 @@ describe('MobileDispatchList drive legs', () => {
     expect(within(tickerPrimary).getByText('2 left')).toBeInTheDocument();
     expect(screen.queryByText(/Today|Tomorrow|July/)).toBeNull();
     // Owner 2026-11-02: the chance shows on every stop, under 40% too, and
-    // each window keeps its minutes.
+    // each window keeps its minutes. The done stop is folded: open it.
+    fireEvent.click(screen.getByRole('button', { name: /Sample One/, expanded: false }));
     const low = screen.getByText('· 20% rain', { exact: false });
     expect(low).not.toHaveClass('font-bold');
     expect(low.parentElement).toHaveTextContent(/^8:00–9:00 AM · 20% rain$/);
@@ -516,6 +517,19 @@ describe('MobileDispatchList drive legs', () => {
     expect(screen.getByText('· 45% rain', { exact: false })).not.toHaveClass('text-alert-fg');
     expect(screen.getByText('· 60% rain', { exact: false })).toHaveClass('text-alert-fg');
     expect(screen.getByText('1:00–2:00 PM', { exact: false })).toBeInTheDocument();
+    // Owner 2026-12-20: a drifting cloud from 40%, a raining cloud from 50%,
+    // and no cloud below 40%. The figure itself stays on every stop.
+    expect(low.parentElement.querySelector('.rain-cloud')).toBeNull();
+    // Each cloud sits inside its figure, so it shares the figure's colour and
+    // the white chip the highlighted next visit puts behind a red figure.
+    expect(screen.getByText('· 60% rain', { exact: false }).querySelector('.rain-cloud--coming')).not.toBeNull();
+    expect(screen.getByText('· 45% rain', { exact: false }).querySelector('.rain-cloud--forecast')).not.toBeNull();
+    const forecast = screen.getByRole('img', { name: 'Rain in the forecast' });
+    expect(forecast).toHaveClass('rain-cloud--forecast');
+    expect(forecast.querySelectorAll('.rain-cloud__drop')).toHaveLength(0);
+    const coming = screen.getByRole('img', { name: 'Rain coming' });
+    expect(coming).toHaveClass('rain-cloud--coming');
+    expect(coming.querySelectorAll('.rain-cloud__drop')).toHaveLength(3);
   });
 
   it('hides the day total when a leg could not be measured', () => {
@@ -691,6 +705,55 @@ describe('MobileDispatchList card button labels', () => {
 });
 
 describe('MobileDispatchList completed visits', () => {
+  it('folds a done visit to one line and opens the full stop on tap', () => {
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[{ ...SERVICE, status: 'completed', customerName: 'Sample Done', address: '1 Sample Way' }]}
+        technicians={[]}
+      />,
+    );
+    expect(screen.queryByText('1 Sample Way')).toBeNull();
+    expect(screen.queryByRole('link', { name: /map/i })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Sample Done/, expanded: false }));
+    expect(screen.getByText('1 Sample Way')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Sample Done/, expanded: true }));
+    expect(screen.queryByText('1 Sample Way')).toBeNull();
+  });
+
+  it('opens the stop menu on a long-press of a folded done visit, without unfolding it', () => {
+    vi.useFakeTimers();
+    try {
+      const onOpenStopMenu = vi.fn();
+      const service = { ...SERVICE, status: 'completed', customerName: 'Sample Done', address: '1 Sample Way' };
+      render(<MobileDispatchList mode="day" date="2026-07-15" services={[service]} technicians={[]} onOpenStopMenu={onOpenStopMenu} />);
+      const line = screen.getByRole('button', { name: /Sample Done/, expanded: false });
+      fireEvent.pointerDown(line, { clientX: 10, clientY: 10 });
+      act(() => { vi.advanceTimersByTime(500); });
+      fireEvent.pointerUp(line);
+      fireEvent.click(line);
+      expect(onOpenStopMenu).toHaveBeenCalledWith(service);
+      expect(screen.queryByText('1 Sample Way')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a done visit that owes its closeout at full size', () => {
+    render(
+      <MobileDispatchList
+        mode="day"
+        date="2026-07-15"
+        services={[{ ...SERVICE, status: 'completed', customerName: 'Sample Owed', address: '2 Sample Way' }]}
+        technicians={[]}
+        owesCompletion={() => true}
+      />,
+    );
+    expect(screen.getByText('2 Sample Way')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Sample Owed/, expanded: false })).toBeNull();
+  });
+
   it('drops the red at once when the last at-risk visit at the stop is completed', () => {
     render(
       <MobileDispatchList
@@ -777,7 +840,8 @@ describe('MobileDispatchList booked window display (no guessed planned arrival t
       />,
     );
     expect(screen.getByText('7:00–10:00 AM')).toBeInTheDocument();
-    expect(screen.getByText('8:00–9:00 AM')).toBeInTheDocument();
+    // The done stop is folded to one line that carries its start time.
+    expect(screen.getByText('8:00 AM')).toBeInTheDocument();
     expect(screen.getByText('9:00–10:00 AM')).toBeInTheDocument();
     expect(screen.queryByText(/~7:54 AM/)).not.toBeInTheDocument();
     expect(screen.queryByText(/~9:50 AM/)).not.toBeInTheDocument();
@@ -966,11 +1030,11 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     const tickerItems = header.querySelectorAll('[data-ticker-primary="true"] .schedule-status-item');
     expect(tickerItems.length).toBeGreaterThanOrEqual(2);
     tickerItems.forEach((item) => expect(item.querySelector('svg')).not.toBeNull());
-    expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).toBeNull();
 
     // Single-row horizontal slider: Map and En route show first; remaining actions scroll horizontally.
     const actionsRow = container.querySelector('.phone-stop-actions');

@@ -14,6 +14,7 @@
 // pinned to the customer the panel was opened for.
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { captureDialogSession, showAdminDialog } from "../showAdminDialog";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Button, Textarea } from "../../ui";
@@ -26,7 +27,7 @@ import { isAcceptedSms } from "../../../utils/sms-delivery";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { notifyUnreadChanged } from "../../../hooks/useUnreadConversations";
 import { getAdminUser } from "../../../lib/adminAuth";
-import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf, removeLink, reviewEmailNote } from "../../../lib/composerLinks";
+import { appendStaticLinkClause, bodyHasLink, buildCustomerLinkPrefill, combineAppendedDraft, consultationLineOf } from "../../../lib/composerLinks";
 import { applyQuickReply, quickReplyDraftRows } from "../../../lib/scheduleQuickReplies";
 import AuthenticatedCallAudio from "../AuthenticatedCallAudio";
 import GreetingNameNote, { useGreetingNameCheck } from "../GreetingNameCheck";
@@ -63,16 +64,18 @@ export function canMessageCustomer(customer, isAdmin = false) {
 // Estimate contacts are historical snapshots after acceptance. Resolve the
 // account's current phone before opening an account-scoped conversation.
 export async function openEstimateMessages(estimate, openMessages) {
+  const current = captureDialogSession();
   try {
     if (!estimate.customerId) {
       openMessages?.({ firstName: estimate.customerName, phone: estimate.customerPhone });
       return;
     }
     const { customer } = await adminFetch(`/admin/customers/${estimate.customerId}/estimates-summary`);
+    if (!current()) return;
     if (!customer?.phone) throw new Error("This customer has no current phone number.");
     openMessages?.({ id: customer.id, firstName: customer.first_name, lastName: customer.last_name, phone: customer.phone });
   } catch (err) {
-    window.alert(err?.message || "Could not load the customer's current contact.");
+    if (current()) await showAdminDialog(err?.message || "Could not load the customer's current contact.", { confirmLabel: "OK", cancelLabel: null });
   }
 }
 
@@ -154,32 +157,10 @@ function writeReviewAsk(identity, entry) {
   }
 }
 const liveReviewAsk = (entry, body) => (entry?.requestId && bodyHasLink(body, entry.url) ? entry : null);
-// The send names the review row only while its link is in the body; Both also asks for the email.
+// The send names the review row only while its link is in the body (SMS only; owner 2026-12-21).
 function reviewSendFields(entry, body) {
   const live = liveReviewAsk(entry, body);
-  if (!live) return {};
-  return live.emailToo ? { reviewRequestId: live.requestId, reviewRequestEmail: true } : { reviewRequestId: live.requestId };
-}
-
-// The Email channel sent the review request, so its cooldown has started and /sms would refuse a send that still
-// carries the menu's Text or Both link. That link comes out of the saved draft (the sheet is closed while the stop
-// menu is open, so storage holds the only copy): the greeted text whole if the menu started the draft and it is
-// unchanged, else the menu's line, then the address wherever bodyHasLink finds it, so the person's words stay. While
-// the link is somehow still there, its review row stays tracked (without the email), so a send names it and /sms
-// refuses it. Returns whether the link came out.
-export function dropEmailedReviewLink(identity) {
-  const entry = readReviewAsk(identity);
-  const draft = readDraft(identity);
-  if (!entry?.url || !bodyHasLink(draft, entry.url)) {
-    writeReviewAsk(identity, null);
-    return false;
-  }
-  const kept = draft.trim() === entry.prefill ? "" : draft.split(entry.line).join("");
-  const next = removeLink(kept, entry.url).replace(/\n{3,}/g, "\n\n").trim();
-  writeDraft(identity, next);
-  const out = !bodyHasLink(next, entry.url);
-  writeReviewAsk(identity, out ? null : { ...entry, emailToo: false });
-  return out;
+  return live ? { reviewRequestId: live.requestId } : {};
 }
 
 function stampLabel(iso) {
@@ -201,16 +182,16 @@ function MessageBubble({ m }) {
       <div className={cn("flex", inbound ? "justify-start" : "justify-end")}>
         <div
           className={cn(
-            "max-w-[85%] px-3.5 py-2.5 rounded-md border-hairline text-16 md:text-14 leading-normal",
-            inbound ? "bg-zinc-50 text-zinc-900 border-zinc-200 rounded-bl-xs" : "bg-zinc-900 text-white border-zinc-900 rounded-br-xs",
+            "max-w-[85%] px-3 py-2 rounded-md border-hairline text-16 md:text-14 leading-normal",
+            inbound ? "bg-surface-sunken text-ink-primary border-zinc-200 rounded-bl-xs" : "bg-[color:var(--waves-ice)] text-ink-primary border-[color:var(--waves-ice-border)] rounded-br-xs",
           )}
         >
           <div className="whitespace-pre-wrap break-words">
             {(typeof m.body === "string" && m.body.trim() ? m.body : "") || (Array.isArray(m.media) && m.media.length ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}` : "")}
           </div>
-          <div className={cn("flex items-center gap-2 mt-1 text-14", inbound ? "text-ink-tertiary" : "text-white/70")}>
+          <div className="flex items-center gap-2 mt-1 text-14 text-ink-secondary">
             <span className="u-nums">{stampLabel(m.createdAt)}</span>
-            {receipt ? <span className={cn(receipt.tone === "alert" && "text-red-200")}>{receipt.label}</span> : null}
+            {receipt ? <span className={cn(receipt.tone === "alert" && "text-alert-fg")}>{receipt.label}</span> : null}
           </div>
         </div>
       </div>
@@ -221,7 +202,7 @@ function MessageBubble({ m }) {
   const summary = m.aiSummary || null;
   return (
     <div className={cn("flex", inbound ? "justify-start" : "justify-end")}>
-      <div className="max-w-[90%] px-3.5 py-2.5 bg-zinc-50 border-hairline border-zinc-200 rounded-md text-14">
+      <div className="max-w-[90%] px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-md text-14">
         <div className="flex items-center gap-2 text-ink-secondary">
           <span className="font-medium text-zinc-900">{inbound ? "Incoming call" : "Outgoing call"}</span>
           {duration ? <span className="u-nums">{duration}</span> : null}
@@ -230,9 +211,9 @@ function MessageBubble({ m }) {
         </div>
         {summary ? <div className="text-zinc-900 mt-1 whitespace-pre-wrap break-words">{summary}</div> : null}
         {(rec?.available || m.recordingSid) && (rec?.sid || m.recordingSid) ? (
-          <AuthenticatedCallAudio recordingId={rec?.sid || m.recordingSid} className="mt-1.5 w-full h-9" />
+          <AuthenticatedCallAudio recordingId={rec?.sid || m.recordingSid} className="mt-2 w-full h-11" />
         ) : null}
-        <div className="u-nums text-14 text-ink-tertiary mt-1">{stampLabel(m.createdAt)}</div>
+        <div className="u-nums text-14 text-ink-secondary mt-1">{stampLabel(m.createdAt)}</div>
       </div>
     </div>
   );
@@ -547,22 +528,16 @@ function QuickReplyStrip({ chips, draft, sending, resetKey, onSelect }) {
         {chips.map((chip) => {
           const active = trimmedDraft === chip.fullText;
           return (
-            <button
+            <Button
               key={chip.id || chip.label}
-              type="button"
-              disabled={sending}
               aria-pressed={active}
+              disabled={sending}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onSelect(chip)}
-              className={cn(
-                "min-h-[44px] shrink-0 whitespace-nowrap rounded-full border-hairline px-3.5 text-14 font-medium transition-colors u-focus-ring disabled:opacity-50",
-                active
-                  ? "bg-zinc-900 border-zinc-900 text-white"
-                  : "bg-zinc-50 border-zinc-300 text-zinc-900 hover:bg-zinc-100 active:bg-zinc-200",
-              )}
+              className="shrink-0 whitespace-nowrap"
             >
               {chip.label}
-            </button>
+            </Button>
           );
         })}
       </div>
@@ -581,8 +556,6 @@ function CustomerSmsComposer({
   nameCheck,
   quickReplies,
   quickReplyResetKey,
-  review,
-  onDontEmail,
   onDraftChange,
   onQuickReplySelect,
   onComposerFocus,
@@ -618,20 +591,12 @@ function CustomerSmsComposer({
             disabled={sending}
           />
           <GreetingNameNote check={nameCheck} disabled={sending} />
-          {review?.emailToo ? (
-            <div role="status" className="flex items-center justify-between gap-3 mt-2 text-14 text-zinc-700">
-              <span>Review email also goes out when you send.</span>
-              <Button size="sm" variant="secondary" onMouseDown={(e) => e.preventDefault()} onClick={onDontEmail} disabled={sending} className="shrink-0">
-                Don't email
-              </Button>
-            </div>
-          ) : null}
-          <div className="flex items-center justify-between gap-3 mt-2">
+          <div className="flex flex-col gap-2 mt-2 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0 text-14" aria-live="polite">
               {sendError ? <span className="text-alert-fg">{sendError}</span> : null}
               {!sendError && sentNote ? <span className="text-ink-secondary">{sentNote}</span> : null}
             </div>
-            <Button onMouseDown={(e) => e.preventDefault()} onClick={onSend} disabled={sending || !draft.trim()} className="shrink-0">
+            <Button onMouseDown={(e) => e.preventDefault()} onClick={onSend} disabled={sending || !draft.trim()} className="w-full shrink-0 sm:w-auto">
               {sending ? "Sending…" : "Send text"}
             </Button>
           </div>
@@ -765,7 +730,7 @@ export default function CustomerSmsPanel({
       setDraft(next);
       writeDraft(identity, next);
       if (link.kind === "review_request") {
-        const entry = { url: link.url, line: link.line, requestId: link.requestId, emailToo: link.emailToo, prefill: current.trim() ? null : next };
+        const entry = { url: link.url, line: link.line, requestId: link.requestId, prefill: current.trim() ? null : next };
         setReviewAsk(entry);
         writeReviewAsk(identity, entry);
       }
@@ -864,12 +829,6 @@ export default function CustomerSmsPanel({
     setLiveNote(`${chip.label} reply inserted.`);
   };
 
-  const dontEmailReview = () => {
-    const entry = { ...reviewAsk, emailToo: false };
-    setReviewAsk(entry);
-    writeReviewAsk(identity, entry);
-  };
-
   const send = async () => {
     const body = draft.trim();
     if (sendingRef.current || !body || !phone || !identity) return;
@@ -893,7 +852,7 @@ export default function CustomerSmsPanel({
       if (customerRef.current === forCustomerId) {
         setDraft("");
         setReviewAsk(null);
-        setSentNote(`Provider accepted; delivery is not yet confirmed.${reviewEmailNote(result.reviewEmail)}`);
+        setSentNote("Provider accepted; delivery is not yet confirmed.");
       }
       writeDraft(forCustomerId, "");
       writeReviewAsk(forCustomerId, null);
@@ -948,9 +907,9 @@ export default function CustomerSmsPanel({
       <div ref={listRef} onScroll={onListScroll} className="customer-sms-list flex-1 min-h-0 overflow-y-auto overscroll-contain px-4 py-3 flex flex-col gap-2" aria-busy={loading}>
         {loading && !loaded ? <div className="text-14 text-ink-secondary text-center py-6" role="status">Loading messages…</div> : null}
         {loadError ? (
-          <div role="alert" className="flex items-center justify-between gap-3 px-3 py-2 rounded-sm border-hairline border-zinc-300 bg-zinc-50 text-14">
+          <div role="alert" className="flex items-center justify-between gap-3 px-3 py-2 rounded-md border border-[color:var(--waves-tint-alert-border)] bg-[color:var(--waves-tint-alert-bg)] text-14 text-alert-fg">
             <span>{loaded ? "Could not refresh — showing the last loaded messages." : loadError}</span>
-            <Button size="sm" variant="secondary" onClick={() => load()}>Retry</Button>
+            <Button onClick={() => load()}>Retry</Button>
           </div>
         ) : null}
         {loaded && !messages.length && !loadError ? <div className="text-14 text-ink-secondary text-center py-6">No messages yet.</div> : null}
@@ -960,8 +919,6 @@ export default function CustomerSmsPanel({
       {pendingNew > 0 ? (
         <div className="px-4 pb-2 shrink-0">
           <Button
-            size="sm"
-            variant="secondary"
             className="w-full"
             onClick={() => {
               setPendingNew(0);
@@ -983,7 +940,6 @@ export default function CustomerSmsPanel({
         sentNote={sentNote}
         nameCheck={nameCheck}
         quickReplies={quickReplies} quickReplyResetKey={identity}
-        review={liveReviewAsk(reviewAsk, draft)} onDontEmail={dontEmailReview}
         onDraftChange={onDraftChange} onQuickReplySelect={handleQuickReplyTap}
         onComposerFocus={composerFocus.onFocus} onComposerBlur={composerFocus.onBlur}
         onSend={send} sendOnEnter={!isMobile}

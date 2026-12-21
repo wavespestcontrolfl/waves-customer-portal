@@ -22,7 +22,7 @@ const CATEGORY = 'access_codes';
 const DEDUPE_KEY = 'access-codes-found';
 const AREA = 'Customers';
 // The page opens on its "Found in messages" view for this marker.
-const LINK = '/admin/customers/gate-codes?view=found';
+const LINK = '/admin/dispatch?tab=gate-codes&view=found';
 // The newest codes the row's words name. The count, the ring check and the
 // oldest day use every waiting code, so a code that only moves into these 50
 // when a newer one is saved never reads as new.

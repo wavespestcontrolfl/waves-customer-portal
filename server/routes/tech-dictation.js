@@ -42,9 +42,12 @@
  * any audio is buffered, and every mic keeps the browser's behavior.
  */
 const express = require('express');
+const rateLimit = require('express-rate-limit');
+const { MemoryStore } = rateLimit;
 
 const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { rateLimitKey } = require('../middleware/rate-limit-key');
 const { dictationAudioUpload, dictationClipType, dictationLimiter, formatCaptureTelemetry } = require('../services/dictation-upload');
 const featureGates = require('../config/feature-gates');
 const logger = require('../services/logger');
@@ -52,7 +55,7 @@ const { normalizeSpokenMoney } = require('../utils/spoken-money');
 const { scrubPansDetailed } = require('../utils/pan-scrub');
 const { respellRecordName } = require('../utils/name-spelling');
 const { cleanupDictationTranscript } = require('../services/dictation-cleanup');
-const { formatDictationDeterministic, normalizeSmsPunctuation } = require('../utils/dictation-format');
+const { formatDictationDeterministic, formatSmsNumbers, normalizeSmsPunctuation } = require('../utils/dictation-format');
 const { buildDictationSuggestions } = require('../utils/dictation-suggestions');
 
 const ALLOWED_CHANNELS = new Set(['sms', 'tech_note', 'search', 'general']);
@@ -87,6 +90,50 @@ const tidyGateOn = () => featureGates.dictationCleanupLive?.() === true;
 const NOT_AVAILABLE = { error: 'Server dictation is not available' };
 const TIDY_NOT_AVAILABLE = { error: 'Dictation tidy is not available' };
 const MAX_TIDY_CHARS = 4000;
+const OUTCOME_SURFACES = new Set(['sms', 'visit_note']);
+const OUTCOME_ACTIONS = new Set(['submitted', 'discarded']);
+const OUTCOME_KEYS = new Set([
+  'surface', 'action', 'clips', 'dictatedChars', 'finalChars', 'editDistance',
+  'tidyCount', 'undoCount', 'rawCount', 'retryCount', 'msToSubmit',
+]);
+
+// Dedicated zero-cost limiter for outcome telemetry so logging never spends paid transcription quota.
+const outcomeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 120,
+  store: new MemoryStore(),
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: rateLimitKey,
+  message: { error: 'Too many dictation outcome events.' },
+});
+
+function boundedIntField(v, min, max) {
+  return typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max ? v : null;
+}
+
+function validateOutcomePayload(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return null;
+  const keys = Object.keys(body);
+  if (keys.length !== OUTCOME_KEYS.size || keys.some((k) => !OUTCOME_KEYS.has(k))) return null;
+  if (typeof body.surface !== 'string' || !OUTCOME_SURFACES.has(body.surface)) return null;
+  if (typeof body.action !== 'string' || !OUTCOME_ACTIONS.has(body.action)) return null;
+  const clips = boundedIntField(body.clips, 1, 50);
+  const dictatedChars = boundedIntField(body.dictatedChars, 0, 20000);
+  const finalChars = boundedIntField(body.finalChars, 0, 20000);
+  const editDistance = body.editDistance === null ? null : boundedIntField(body.editDistance, 0, 20000);
+  const tidyCount = boundedIntField(body.tidyCount, 0, 50);
+  const undoCount = boundedIntField(body.undoCount, 0, 50);
+  const rawCount = boundedIntField(body.rawCount, 0, 50);
+  const retryCount = boundedIntField(body.retryCount, 0, 50);
+  const msToSubmit = boundedIntField(body.msToSubmit, 0, 3600000);
+  if ([clips, dictatedChars, finalChars, tidyCount, undoCount, rawCount, retryCount, msToSubmit].includes(null)) return null;
+  if (body.editDistance !== null && editDistance === null) return null;
+  return {
+    surface: body.surface, action: body.action, clips, dictatedChars, finalChars, editDistance,
+    tidyCount, undoCount, rawCount, retryCount, msToSubmit,
+  };
+}
 
 router.get('/availability', (req, res) => {
   const available = gateOn() && Boolean(process.env.OPENAI_API_KEY);
@@ -116,12 +163,15 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       // from its OWN stops only (the word list reads req's scope from the login, never from
       // the client).
       const hintsStart = Date.now();
-      const { prompt, keywords, recordName, cleanupContext } = await buildDictationHints({
+      const channel = req.dictationChannel || 'general';
+      const { prompt, keywords, recordName, cleanupContext, meta: hintsMeta } = await buildDictationHints({
         customerId,
         serviceId,
+        ...(channel !== 'general' ? { channel } : {}),
         scope: isTechnicianRequest(req) ? { technicianId: req.technicianId } : {},
       });
       const hintsMs = Date.now() - hintsStart;
+      const bankMeta = ` bankSize=${hintsMeta?.bankSize ?? 0} productsSent=${hintsMeta?.productsSent ?? 0}`;
 
       const { transcribeWithOpenAI, isImplausibleTranscript } = require('../services/call-recording-processor');
       const voiceFill = require('../services/fast-complete-voice-fill');
@@ -139,10 +189,9 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
       const heard = String(result?.text || '').trim();
       const context = serviceId ? 'service' : customerId ? 'customer' : 'none';
       const durationSeconds = Number(req.body?.duration_seconds) || 0;
-      const channel = req.dictationChannel || 'general';
       const captureMeta = formatCaptureTelemetry(req);
       if (!result) {
-        logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
+        logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=false chars=0 hintsMs=${hintsMs} transcribeMs=${transcribeMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
         return res.status(502).json({ error: 'Transcription unavailable. Type instead.' });
       }
       // Same hallucination guard as call recordings and field dictation: far
@@ -159,7 +208,7 @@ router.post('/', (req, res, next) => (gateOn() ? next() : res.status(404).json(N
         cleanupContext,
       });
       const cleanupMs = Date.now() - finalizeStart;
-      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${captureMeta}`);
+      logger.info(`[server-dictation] tech=${req.technicianId} bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds} channel=${channel} context=${context} promptChars=${prompt.length} ok=true chars=${heard.length} hintsMs=${hintsMs} transcribeMs=${transcribeMs} cleanupMs=${cleanupMs} totalMs=${Date.now() - totalStart}${bankMeta}${captureMeta}`);
       return res.json(finalPayload);
     } catch (err) { return next(err); }
   });
@@ -189,13 +238,24 @@ router.post('/tidy', (req, res, next) => (gateOn() && tidyGateOn() ? next() : re
       const moneyChanged = hasMoneyNotes(rawMoney) && moneySignature(rawMoney) !== moneySignature(normalizeSpokenMoney(cleanupRes.text));
       const base = moneyChanged ? raw : cleanupRes.text;
       const { text: respelled } = respellRecordName(base, recordName || {});
-      const finalText = scrubPansDetailed(channel === 'sms' ? normalizeSmsPunctuation(respelled) : respelled).text.trim();
+      const channelFormatted = channel === 'sms' ? normalizeSmsPunctuation(formatSmsNumbers(normalizeSmsPunctuation(respelled))) : respelled;
+      const finalText = scrubPansDetailed(channelFormatted).text.trim();
       const cleaned = !moneyChanged && cleanupRes.cleaned && finalText !== raw;
       const suggestions = suggestionsForChannel(channel, finalText, recordName, cleanupContext);
       logger.info(`[server-dictation] tidy tech=${req.technicianId} channel=${channel} rawChars=${raw.length} outChars=${finalText.length} cleaned=${cleaned} totalMs=${Date.now() - totalStart}`);
       return res.json({ ...dictationAnswer(finalText, { rawText: raw, cleaned, suggestions }), cleaned });
     } catch (err) { return next(err); }
   });
+
+// Zero-PII single-event dictation edit telemetry (owner 2026-12-20): counts & enums only, never text/ids.
+router.post('/outcome', outcomeLimiter, (req, res) => {
+  const v = validateOutcomePayload(req.body);
+  if (!v) return res.status(400).json({ error: 'Invalid dictation outcome payload' });
+  logger.info(
+    `[dictation-outcome] tech=${req.technicianId} surface=${v.surface} action=${v.action} clips=${v.clips} dictatedChars=${v.dictatedChars} finalChars=${v.finalChars} editDistance=${v.editDistance === null ? 'null' : v.editDistance} tidy=${v.tidyCount} undo=${v.undoCount} raw=${v.rawCount} retries=${v.retryCount} msToSubmit=${v.msToSubmit}`,
+  );
+  return res.status(204).end();
+});
 
 const hasMoneyNotes = (m) => Boolean(m && (m.changes.length || m.ambiguous.length));
 const moneySignature = (m) => JSON.stringify([m.changes.map((c) => c.to), m.ambiguous.map((a) => a.heard)]);

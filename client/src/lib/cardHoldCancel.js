@@ -1,3 +1,4 @@
+import { captureDialogSession, showAdminDialog } from '../components/admin/showAdminDialog';
 import { getAdminAuthToken, getAdminUser } from './adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -10,6 +11,16 @@ function fmtFee(amount) {
   const n = Number(amount);
   if (!(n > 0)) return 'the late-cancel fee';
   return `the $${Number.isInteger(n) ? n : n.toFixed(2)} late-cancel fee`;
+}
+
+function chargeMessage(preview, fee) {
+  // Prefer the server's rule sentence (sticky reschedules charge days
+  // outside the visit's own window — "inside the late-cancel window" would
+  // be wrong; Codex #3800 r4 P2). Older servers without `rule` keep the
+  // legacy copy.
+  return preview.rule?.willCharge === true && preview.rule.text
+    ? preview.rule.text
+    : `This one-time visit has a card on hold, and cancelling now is inside the late-cancel window — ${fee} will be charged.`;
 }
 
 /**
@@ -36,10 +47,7 @@ export async function fetchCardHoldCancelPreview(serviceId) {
  * through the fee decision:
  *
  *   1. "This cancel charges $X — continue?"  Cancel → abort the whole cancel.
- *   2. Admins only: "Waive the fee?"  OK → waive (Waves-initiated: rain-out,
- *      sick day); Cancel/Escape → charge (customer-initiated late cancel —
- *      the pre-existing default, so backing out of the prompt never silently
- *      waives disclosed revenue).
+ *   2. Admins explicitly choose waive or charge. Dismissal stops the cancellation.
  *
  * The waive question is offered only when the stored admin user is
  * role=admin, mirroring the server's req.techRole === 'admin' gate on
@@ -59,6 +67,8 @@ export async function fetchCardHoldCancelPreview(serviceId) {
  * @returns {Promise<{proceed: boolean, waiveCardHoldFee: boolean}>}
  */
 export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' } = {}) {
+  const current = captureDialogSession();
+  const stopped = { proceed: false, waiveCardHoldFee: false };
   const preview = await fetchCardHoldCancelPreview(serviceId) || {
     rule: {
       code: 'unresolved',
@@ -66,6 +76,7 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' 
       text: "Couldn't check the saved card right now. Cancelling may charge a late-cancel fee. Check billing after cancelling if the fee remains unverified.",
     },
   };
+  if (!current()) return stopped;
   const isAdmin = () => getAdminUser()?.role === 'admin';
   // Series cancel (following / all): the server applies ONE waive choice to
   // every target, and siblings are judged on their own saved cards without
@@ -75,8 +86,20 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' 
   // prompt (Codex #3806 r3 P1). Undetermined / chargeable verdicts fall
   // through to their own prompts below, which already carry the waiver.
   const seriesWide = scope !== 'this_only';
-  const seriesWaiverPrompt = () => window.confirm(
-    'The other appointments in this series are cancelled with this one and are judged on their own saved cards. If any of them draws a late-cancel fee, waive it?\n\nOK = waive — Waves-initiated cancel (rain-out, sick day).\nCancel = charge the customer if it applies — customer-initiated late cancel.',
+  const proceed = async (text) => (await showAdminDialog(text, {
+    confirmLabel: 'Continue', cancelLabel: 'Keep appointment',
+  })) === true && current();
+  const chooseFee = async (question) => {
+    const scopeNote = seriesWide ? 'This choice applies to all appointments being cancelled. ' : '';
+    const choice = await showAdminDialog(
+      question + '\n\n' + scopeNote + 'Waive the fee if Waves initiated the cancellation. Charge it if the customer cancelled late and the fee applies.',
+      { confirmLabel: 'Waive fee', alternateLabel: 'Apply fee', cancelLabel: 'Go back' },
+    );
+    if (!current() || !isAdmin() || (choice !== true && choice !== 'alternate')) return stopped;
+    return { proceed: true, waiveCardHoldFee: choice === true };
+  };
+  const seriesWaiverPrompt = () => chooseFee(
+    'The other appointments in this series use their own saved cards. Waive any late-cancel fees?',
   );
 
   // Undetermined verdict: the in-window "will be charged" prompt would lie,
@@ -89,38 +112,26 @@ export async function confirmCardHoldFeeChoice(serviceId, { scope = 'this_only' 
   // waive, but a series cancel still judges the siblings on their own
   // cards, so the series-wide waiver stays on offer (r5 P1).
   if (preview?.rule && preview.rule.willCharge === null) {
-    if (!window.confirm(`${preview.rule.text}\n\nContinue with the cancellation?`)) {
-      return { proceed: false, waiveCardHoldFee: false };
+    if (!await proceed(`${preview.rule.text}\n\nContinue with the cancellation?`)) {
+      return stopped;
     }
     if (!isAdmin()) return { proceed: true, waiveCardHoldFee: false };
     if (!WAIVABLE_UNRESOLVED_CODES.has(preview.rule.code)) {
-      return { proceed: true, waiveCardHoldFee: seriesWide ? seriesWaiverPrompt() : false };
+      return seriesWide ? seriesWaiverPrompt() : { proceed: true, waiveCardHoldFee: false };
     }
-    const waiveIfApplies = window.confirm(
-      `If the fee turns out to apply when you confirm, waive it?\n\nOK = waive — Waves-initiated cancel (rain-out, sick day).\nCancel = charge the customer if it applies — customer-initiated late cancel.`,
-    );
-    return { proceed: true, waiveCardHoldFee: waiveIfApplies };
+    return chooseFee('If the fee turns out to apply when you confirm, waive it?');
   }
 
   if (!preview?.feeApplies) {
-    if (seriesWide && isAdmin()) return { proceed: true, waiveCardHoldFee: seriesWaiverPrompt() };
+    if (seriesWide && isAdmin()) return seriesWaiverPrompt();
     return { proceed: true, waiveCardHoldFee: false };
   }
 
   const fee = fmtFee(preview.feeAmount);
-  // Prefer the server's rule sentence (sticky reschedules charge days
-  // outside the visit's own window — "inside the late-cancel window" would
-  // be wrong; Codex #3800 r4 P2). Older servers without `rule` keep the
-  // legacy copy.
-  const chargeCopy = preview.rule?.willCharge === true && preview.rule.text
-    ? preview.rule.text
-    : `This one-time visit has a card on hold, and cancelling now is inside the late-cancel window — ${fee} will be charged.`;
-  if (!window.confirm(`${chargeCopy}\n\nContinue with the cancellation?`)) {
-    return { proceed: false, waiveCardHoldFee: false };
+  const chargeCopy = chargeMessage(preview, fee);
+  if (!await proceed(`${chargeCopy}\n\nContinue with the cancellation?`)) {
+    return stopped;
   }
   if (!isAdmin()) return { proceed: true, waiveCardHoldFee: false };
-  const waive = window.confirm(
-    `Waive ${fee}?\n\nOK = waive — Waves-initiated cancel (rain-out, sick day).\nCancel = charge the customer — customer-initiated late cancel.`,
-  );
-  return { proceed: true, waiveCardHoldFee: waive };
+  return chooseFee(`Waive ${fee}?`);
 }

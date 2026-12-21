@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import React, { useContext, useEffect, useRef, useState } from "react";
-import AdminSectionNav from "./AdminSectionNav";
+import AdminSectionNav, { revealRowButton } from "./AdminSectionNav";
 import { AdminMobileTitleContext } from "./AdminMobileTitleContext";
 import { ChevronDown } from "lucide-react";
 import { Button, cn, useUiDensity } from "../ui";
@@ -111,7 +111,6 @@ const HEADER_DEFAULTS = {
   navGridClassName: "grid-cols-2 lg:grid-cols-4",
   secondarySections: [],
   secondaryNavGridClassName: "grid-cols-2 lg:grid-cols-4",
-  hideSectionPicker: false,
   headingLevel: 1,
   sticky: true,
   variant: "workspace",
@@ -128,7 +127,6 @@ function withHeaderDefaults(rawProps) {
 const PHONE_TITLE_ALIASES = {
   Recovery: "Billing recovery",
   Social: "Social media",
-  "Gate codes": "Neighborhood gate codes",
   Matching: "Price match",
 };
 
@@ -140,6 +138,20 @@ function usePhoneHeadingClass(title, headingLevel) {
     : "";
 }
 
+// A partially visible action can get keyboard focus without the browser revealing its label.
+function revealFocusedAction({ currentTarget, target }) {
+  if (target.matches(":focus-visible")) revealRowButton(currentTarget, target);
+}
+
+function actionRowProps(variant, actions) {
+  const quiet = actions.every((item) => item.variant === "ghost");
+  const canScroll = variant === "workspace" && actions.length > 2;
+  return {
+    className: cn("ui-command-actions", quiet && "ui-command-way-out"),
+    onFocus: canScroll ? revealFocusedAction : undefined,
+  };
+}
+
 // Put primary actions first for phones and keyboard users. Desktop places them on the right.
 function orderHeaderActions(actions, action) {
   const resolved = actions?.length ? actions : [action].filter(Boolean);
@@ -149,6 +161,8 @@ function orderHeaderActions(actions, action) {
   ];
 }
 
+// workspaceKey: a stable name for page CSS (data-workspace-key), so a page can
+// rename its visible title without losing its styles.
 export default function AdminCommandHeader(rawProps) {
   const {
     title,
@@ -173,7 +187,7 @@ export default function AdminCommandHeader(rawProps) {
     className,
     headingLevel,
     sticky,
-    variant, hideSectionPicker,
+    variant,
   } = withHeaderDefaults(rawProps);
   const density = useUiDensity();
   const presentation = PRESENTATIONS[variant];
@@ -192,7 +206,7 @@ export default function AdminCommandHeader(rawProps) {
   if (phoneHeadingClass && controlCount === 0) return <h1 className="sr-only">{title}</h1>;
 
   const renderSections = (list, active, onChange) =>
-    list.map(({ key, label, Icon: SectionIcon, className: sectionClassName }) => {
+    list.map(({ key, label, className: sectionClassName }) => {
       const isActive = active === key;
       return (
         <button
@@ -208,7 +222,6 @@ export default function AdminCommandHeader(rawProps) {
             sectionClassName,
           )}
         >
-          {SectionIcon && <SectionIcon size={15} strokeWidth={1.8} aria-hidden />}
           {label}
         </button>
       );
@@ -232,7 +245,7 @@ export default function AdminCommandHeader(rawProps) {
         className,
       )}
     >
-      <div className={presentation.frame} data-workspace={title}>
+      <div className={presentation.frame} data-workspace={title} data-workspace-key={rawProps.workspaceKey}>
         <div
           className={cn(
             presentation.heading,
@@ -259,7 +272,7 @@ export default function AdminCommandHeader(rawProps) {
             </Heading>
           </div>
           {orderedActions.length > 0 && (
-            <div className={cn("ui-command-actions", orderedActions.every((item) => item.variant === "ghost") && "ui-command-way-out")}>
+            <div {...actionRowProps(variant, orderedActions)}>
               {orderedActions.map((item) => {
                 const ActionIcon = item.icon;
                 return (
@@ -287,12 +300,11 @@ export default function AdminCommandHeader(rawProps) {
         {rawProps.beforeSections}
         {hasSections && (
           <AdminSectionNav
-            workspace={variant === "workspace"} hideSectionPicker={hideSectionPicker}
+            workspace={variant === "workspace"}
             label={ariaLabel || `${title} section`}
             className={cn(presentation.nav, navGridClassName)}
             active={activeKey}
             items={[...sections, ...overflowSections]}
-            onChange={onSectionChange}
           >
             {renderSections(sections, activeKey, onSectionChange)}
             <OverflowSectionsTrigger
@@ -308,14 +320,14 @@ export default function AdminCommandHeader(rawProps) {
         )}
         {hasSecondary && (
           <AdminSectionNav
-            workspace={variant === "workspace"} hideSectionPicker={hideSectionPicker}
+            workspace={variant === "workspace"}
             active={secondaryActiveKey}
             items={secondarySections}
-            onChange={onSecondaryChange}
             label={secondaryAriaLabel || `${title} sub-section`}
             className={cn(
               presentation.nav,
-              "border-t border-hairline border-zinc-200",
+              // The second row is plain words, so it reads as part of the selected section.
+              "ui-workspace-subnav border-t border-hairline border-zinc-200",
               secondaryNavGridClassName,
             )}
           >

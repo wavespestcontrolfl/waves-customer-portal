@@ -130,7 +130,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     ["Profit", "/admin/dashboard/service-mix", "service mix", "0 completed services this month", { mix: [], total_services: 8 }, "8 completed services this month"],
     ["Retention", "/admin/dashboard/review-trend", "reviews", "0 reviews · —★ avg", { trend: [], total: 12, avgRating: 5 }, "12 reviews · 5★ avg"],
     ["Cash", "/admin/dashboard/aging", "accounts receivable", "No outstanding invoices", { aging: {}, invoice_count: 4 }, "4 open invoices"],
-    ["Cash", "/admin/billing-health", "billing health", "0 billable", { summary: { total_billable: 7 } }, "7 billable"],
+    ["Cash", "/admin/billing-health", "billing health", "0 billable · 0 charged this month", { summary: { total_billable: 7 } }, "7 billable · 0 charged this month"],
   ])("shows loading and recovery for deferred %s feed %s", async (tab, path, label, falseEmpty, value, loadedText) => {
     const fetchFixture = adminFetch.getMockImplementation();
     let fail;
@@ -139,7 +139,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     render(<MemoryRouter><DashboardPageV2 /></MemoryRouter>);
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton(tab));
-    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to Put Ad Dollars", {}, { timeout: 20000 }));
+    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to put ad dollars", {}, { timeout: 20000 }));
     await screen.findByText(`Loading ${label}…`, {}, { timeout: 20000 });
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     // Shared, already-loaded KPI tiles remain available beside the held feed.
@@ -245,6 +245,6 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     );
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     expect(screen.queryByText("What is this?")).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open Alerts" })).toHaveAttribute("href", "/admin/alerts");
+    expect(screen.getByRole("link", { name: "Open alerts" })).toHaveAttribute("href", "/admin/alerts");
   });
 });

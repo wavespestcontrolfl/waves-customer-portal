@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Dashboard charts. Colours come from the theme variables in chartPrimitives:
 // green = revenue and healthy, blue = main data, amber = soft warning, red = failing only.
 
@@ -6,11 +7,9 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
-  Cell,
   Line,
   LineChart,
-  Pie,
-  PieChart,
+  PolarAngleAxis,
   RadialBar,
   RadialBarChart,
   ResponsiveContainer,
@@ -18,7 +17,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Badge, Button, Card, CardBody, UiSurface, cn } from '../ui';
+import { Badge, Button, Card, CardBody, Field, Select, Table, TBody, TD, TH, THead, TR, Tab, TabList, Tabs, UiSurface, cn } from '../ui';
 import {
   CHART_INK,
   CHART_GRID,
@@ -28,7 +27,6 @@ import {
   CHART_PRIMARY,
   CHART_SUCCESS,
   CHART_WARN,
-  CHART_SERIES,
   CHART_TICK_STYLE,
   CHART_TOOLTIP_STYLE,
   fmtMoney,
@@ -40,6 +38,7 @@ import {
   EmptyState,
   Sparkline,
 } from './chartPrimitives';
+import useIsMobile from '../../hooks/useIsMobile';
 
 export {
   CHART_INK,
@@ -58,15 +57,13 @@ export {
 };
 
 const RESPONSIVE_INITIAL_DIMENSION = { width: 1, height: 1 };
-const SPARKLINE_INITIAL_DIMENSION = { width: 88, height: 28 };
 
 // ─── KPI tile w/ sparkline + delta ────────────────────────────────
 
-// Big number, tiny inline area sparkline, period-over-period delta.
+// Big number, small sparkline, period-over-period delta.
 // Pass `series` as an array of numbers (oldest → newest). If `delta`
 // is null, the chip is suppressed.
 export function KpiSparklineTile({ label, value, sub, delta, deltaSuffix, alert, series }) {
-  const data = (series || []).map((v, i) => ({ i, v: Number(v) || 0 }));
   return (
     <Card className="max-md:min-h-[128px]">
       <CardBody className="p-4 max-md:p-4">
@@ -87,33 +84,7 @@ export function KpiSparklineTile({ label, value, sub, delta, deltaSuffix, alert,
           >
             {value}
           </div>
-          {data.length > 1 && (
-            <div className="w-[88px] h-[28px] flex-shrink-0 opacity-90">
-              <ResponsiveContainer
-                width="100%"
-                height="100%"
-                minWidth={0}
-                initialDimension={SPARKLINE_INITIAL_DIMENSION}
-              >
-                <AreaChart data={data} margin={{ top: 2, right: 0, bottom: 0, left: 0 }}>
-                  <defs>
-                    <linearGradient id="sparkfill" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor={CHART_PRIMARY} stopOpacity={0.22} />
-                      <stop offset="100%" stopColor={CHART_PRIMARY} stopOpacity={0} />
-                    </linearGradient>
-                  </defs>
-                  <Area
-                    type="monotone"
-                    dataKey="v"
-                    stroke={CHART_PRIMARY}
-                    strokeWidth={1.5}
-                    fill="url(#sparkfill)"
-                    isAnimationActive={false}
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-          )}
+          <Sparkline series={(series || []).map((v) => ({ value: Number(v) || 0 }))} width={88} height={28} stroke={CHART_PRIMARY} />
         </div>
         {delta != null && (
           <div
@@ -146,7 +117,7 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
     prior: prior[i]?.total ?? null,
   }));
   return (
-    <div style={{ height }}>
+    <div role="img" aria-label="Revenue by day against the month before" style={{ height }}>
       <ResponsiveContainer
         width="100%"
         height="100%"
@@ -163,12 +134,14 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
           <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
           <XAxis
             dataKey="day"
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
+            interval="equidistantPreserveStart"
+            tick={CHART_TICK_STYLE}
             tickLine={false}
+            tickMargin={8}
             axisLine={{ stroke: CHART_GRID }}
           />
           <YAxis
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
+            tick={CHART_TICK_STYLE}
             tickFormatter={fmtMoneyCompact}
             tickLine={false}
             axisLine={false}
@@ -206,14 +179,14 @@ export function RevenueTrendArea({ current = [], prior = [], height = 240 }) {
 // ─── One line over time ───────────────────────────────────────────
 
 // `data` rows carry a `label` for the axis. A null point breaks the line instead of drawing a false zero.
-export function TrendLine({ data, dataKey, label, format, color = CHART_PRIMARY, height = 160, domain }) {
+export function TrendLine({ data, dataKey, label, format, tickFormat = format, color = CHART_PRIMARY, height = 160, domain }) {
   return (
     <div role="img" aria-label={label} style={{ height }}>
       <ResponsiveContainer width="100%" height="100%" minWidth={0} initialDimension={RESPONSIVE_INITIAL_DIMENSION}>
         <LineChart data={data} margin={{ top: 8, right: 24, bottom: 0, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
           <XAxis dataKey="label" tick={CHART_TICK_STYLE} tickLine={false} tickMargin={8} axisLine={{ stroke: CHART_GRID }} interval="equidistantPreserveStart" />
-          <YAxis tick={CHART_TICK_STYLE} tickFormatter={format} tickLine={false} axisLine={false} width={60} domain={domain} />
+          <YAxis tick={CHART_TICK_STYLE} tickFormatter={tickFormat} tickLine={false} axisLine={false} width={60} domain={domain} />
           <Tooltip contentStyle={CHART_TOOLTIP_STYLE} formatter={(v) => [v == null ? 'none' : format(v), label]} />
           <Line
             type="monotone"
@@ -245,7 +218,7 @@ export function ReviewTrendChart({ trend = [], height = 240 }) {
     avgRating: t.avgRating ?? null,
   }));
   return (
-    <div style={{ height }}>
+    <div role="img" aria-label="Reviews by month" style={{ height }}>
       <ResponsiveContainer
         width="100%"
         height="100%"
@@ -262,12 +235,13 @@ export function ReviewTrendChart({ trend = [], height = 240 }) {
           <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
           <XAxis
             dataKey="month"
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
+            tick={CHART_TICK_STYLE}
             tickLine={false}
+            tickMargin={8}
             axisLine={{ stroke: CHART_GRID }}
           />
           <YAxis
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
+            tick={CHART_TICK_STYLE}
             allowDecimals={false}
             tickLine={false}
             axisLine={false}
@@ -294,59 +268,17 @@ export function ReviewTrendChart({ trend = [], height = 240 }) {
   );
 }
 
-// ─── Service mix donut ────────────────────────────────────────────
+// ─── Service mix ──────────────────────────────────────────────────
 
-// `mix` is an array of { category, service_count, pct_of_total, revenue }.
-export function ServiceMixDonut({ mix = [], height = 220 }) {
-  const data = mix.map((m, i) => ({
-    name: m.category,
-    value: m.service_count,
-    pct: m.pct_of_total,
-    revenue: m.revenue,
-    fill: CHART_SERIES[i % CHART_SERIES.length],
-  }));
-  if (data.length === 0) {
-    return <EmptyState>No completed services this period</EmptyState>;
-  }
+// `mix` is an array of { category, service_count, pct_of_total }.
+export function ServiceMixBars({ mix = [] }) {
+  if (!mix.length) return <EmptyState>No completed services this period</EmptyState>;
   return (
-    <div className="grid grid-cols-2 gap-4 items-center" style={{ minHeight: height }}>
-      <div style={{ height }}>
-        <ResponsiveContainer
-          width="100%"
-          height="100%"
-          minWidth={0}
-          initialDimension={RESPONSIVE_INITIAL_DIMENSION}
-        >
-          <PieChart>
-            <Pie
-              data={data}
-              dataKey="value"
-              nameKey="name"
-              innerRadius="58%"
-              outerRadius="92%"
-              stroke="#FFFFFF"
-              strokeWidth={1}
-              isAnimationActive={false}
-            >
-              {data.map((d, i) => (<Cell key={i} fill={d.fill} />))}
-            </Pie>
-            <Tooltip
-              contentStyle={CHART_TOOLTIP_STYLE}
-              formatter={(v, name, p) => [`${v} (${p?.payload?.pct}%)`, name]}
-            />
-          </PieChart>
-        </ResponsiveContainer>
-      </div>
-      <ul className="space-y-2 text-ui-caption">
-        {data.map((d) => (
-          <li key={d.name} className="flex items-center gap-2 min-w-0">
-            <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: d.fill }} />
-            <span className="truncate">{d.name}</span>
-            <span className="ml-auto u-nums text-ink-secondary">{d.pct}%</span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="m-0 list-none space-y-3 p-0">
+      {mix.map((m) => (
+        <BarRow as="li" key={m.category} label={m.category} value={`${fmtInt(m.service_count)} · ${m.pct_of_total}%`} share={m.pct_of_total} />
+      ))}
+    </ul>
   );
 }
 
@@ -354,9 +286,9 @@ export function ServiceMixDonut({ mix = [], height = 220 }) {
 
 // `funnel` { sent, viewed, accepted, declined, pending } counts what happened in
 // the period; `cohort` counts only the quotes SENT in it. Every row shows the
-// sent quotes' own count with its own share, and quotes sent before the period
-// but viewed or decided in it follow as "+N older", so a count and its percent
-// always describe the same quotes.
+// sent quotes' own count with its own share. The period's other views and
+// decisions (older quotes, or quotes never sent) follow as "+N other", so a
+// count and its percent always describe the same quotes.
 function buildEstimateFunnelStages(funnel, cohort) {
   const all = funnel || {};
   // `pending` already counts only the sent quotes, so the cohort does not carry it.
@@ -367,7 +299,7 @@ function buildEstimateFunnelStages(funnel, cohort) {
     return {
       label,
       count,
-      older: Math.max(0, (all[key] || 0) - count),
+      other: Math.max(0, (all[key] || 0) - count),
       pct: sent > 0 && count <= sent ? Math.round((count / sent) * 100) : null,
       dim,
     };
@@ -388,95 +320,89 @@ export function EstimateFunnel({ funnel = {}, cohort = null, byService }) {
   // sent on an earlier day even when sent === 0; only show empty when every
   // stage is zero.
   const stages = buildEstimateFunnelStages(funnel, cohort);
-  if (!stages.some((s) => s.count + s.older > 0)) return <EmptyState>No estimates sent this period</EmptyState>;
+  if (!stages.some((s) => s.count + s.other > 0)) return <EmptyState>No estimates sent this period</EmptyState>;
   return (
     <div className="space-y-3">
       {stages.map((s) => (
-        <div key={s.label}>
-          <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-            <span className={cn('font-medium', s.dim ? 'text-ink-tertiary' : 'text-ink-secondary')}>{s.label}</span>
-            <span className="u-nums">
-              <span className={cn('font-medium', s.dim ? 'text-ink-tertiary' : 'text-zinc-900')}>{s.count}</span>
-              {s.pct != null && <span className="text-ink-tertiary ml-2">{s.pct}%</span>}
-              {s.older > 0 && <span className="text-ink-tertiary ml-2">+{s.older} older</span>}
-            </span>
-          </div>
-          <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-            <div
-              className="h-full"
-              style={{ width: `${s.pct ?? 0}%`, background: s.dim ? CHART_PRIOR : CHART_PRIMARY }}
-            />
-          </div>
-        </div>
+        <BarRow
+          key={s.label}
+          label={s.label}
+          value={(
+            <>
+              <span className="font-medium text-zinc-900">{s.count}</span>
+              {s.pct != null && <span className="ml-2">{s.pct}%</span>}
+              {s.other > 0 && <span className="ml-2">+{s.other} other</span>}
+            </>
+          )}
+          share={s.pct}
+          color={s.dim ? CHART_PRIOR : CHART_PRIMARY}
+        />
       ))}
 
-      {/* What leads asked for — the sent cohort grouped by requested service,
-          with each row's current outcome. Won/lost colors reuse the documented
-          dashboard triage exception. */}
+      {/* What leads asked for: the sent quotes by requested service, with how each stands now. */}
       {Array.isArray(byService) && byService.length > 0 && (
-        <div className="pt-3 mt-3 border-t border-hairline border-zinc-100">
-          <div className="ui-label mb-2 text-ink-secondary">What leads asked for</div>
-          <div className="space-y-1.5">
+        <div className="border-0 border-t border-solid border-[var(--border-default)] pt-3">
+          <div className="mb-2 text-14 font-medium text-ink-secondary">What leads asked for</div>
+          <ul className="m-0 list-none space-y-2 p-0">
             {byService.map((s) => (
-              <div key={s.service} className="flex items-baseline justify-between gap-3 text-ui-caption">
-                <span className="text-ink-primary truncate">{s.service}</span>
-                <span className="u-nums whitespace-nowrap text-ink-tertiary">
-                  {fmtInt(s.sent)} sent
-                  <span className="ml-2" style={{ color: s.won > 0 ? '#10B981' : undefined }}>{fmtInt(s.won)} won</span>
-                  <span className="ml-2" style={{ color: s.lost > 0 ? '#C8312F' : undefined }}>{fmtInt(s.lost)} lost</span>
-                  {s.open > 0 && <span className="ml-2">{fmtInt(s.open)} open</span>}
-                </span>
-              </div>
+              <li key={s.service} className="flex flex-wrap items-baseline justify-between gap-x-3 text-14">
+                <span className="min-w-0 text-zinc-900 [overflow-wrap:anywhere]">{s.service}</span>
+                <span className="u-nums shrink-0 whitespace-nowrap text-ink-secondary">{serviceOutcome(s)}</span>
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
       )}
     </div>
   );
 }
 
+const serviceOutcome = ({ sent, won, lost, open }) => [
+  `${fmtInt(sent)} sent`, `${fmtInt(won)} won`, `${fmtInt(lost)} lost`, open > 0 && `${fmtInt(open)} open`,
+].filter(Boolean).join(' · ');
+
 // ─── AR aging stacked bar ─────────────────────────────────────────
 
-// `aging` { current, days_30, days_60, days_90, days_120, days_120_plus }. Six
-// ST-style stacked segments on a green→red severity ramp so the oldest, least-
-// collectible debt (91–120, 121+) stands out for collections triage; those two
-// oldest buckets render in alert red.
-export function AgingBar({ aging = {}, totalOutstanding, totalOverdue, height = 180 }) {
-  const buckets = [
-    { key: 'current',       label: 'Current',     amount: aging.current       || 0, fill: CHART_SUCCESS },
-    { key: 'days_30',       label: '1–30 days',   amount: aging.days_30       || 0, fill: CHART_PRIMARY },
-    { key: 'days_60',       label: '31–60 days',  amount: aging.days_60       || 0, fill: CHART_WARN },
-    { key: 'days_90',       label: '61–90 days',  amount: aging.days_90        || 0, fill: '#FB923C' },
-    { key: 'days_120',      label: '91–120 days', amount: aging.days_120      || 0, fill: '#F87171', severe: true },
-    { key: 'days_120_plus', label: '121+ days',   amount: aging.days_120_plus || 0, fill: CHART_ALERT, severe: true },
-  ];
-  const total = buckets.reduce((s, b) => s + b.amount, 0);
+// Open invoices by age, green for current to red for the oldest, which are the hardest to collect.
+const agingTone = (redPct) => `color-mix(in srgb, ${CHART_ALERT} ${redPct}%, ${CHART_WARN})`;
+const AGING_BUCKETS = [
+  { key: 'current', label: 'Current', fill: CHART_SUCCESS },
+  { key: 'days_30', label: '1–30 days', fill: CHART_PRIMARY },
+  { key: 'days_60', label: '31–60 days', fill: CHART_WARN },
+  { key: 'days_90', label: '61–90 days', fill: agingTone(35) },
+  { key: 'days_120', label: '91–120 days', fill: agingTone(70), severe: true },
+  { key: 'days_120_plus', label: '121+ days', fill: CHART_ALERT, severe: true },
+];
+
+export function AgingBar({ aging = {}, totalOutstanding, totalOverdue }) {
+  const buckets = AGING_BUCKETS.map((b) => ({ ...b, amount: aging[b.key] || 0 }));
+  const total = buckets.reduce((sum, b) => sum + b.amount, 0);
   if (total === 0) return <EmptyState>No outstanding invoices</EmptyState>;
   return (
-    <div>
-      <div className="flex items-baseline justify-between mb-3">
+    <div className="text-14 text-ink-secondary">
+      <div className="mb-3 flex items-baseline justify-between gap-3">
         <div>
-          <div className="u-nums text-22 font-medium tracking-tight">{fmtMoney(totalOutstanding ?? total)}</div>
-          <div className="mt-1 text-ui-caption text-ink-secondary">Outstanding</div>
+          <div className="u-nums text-22 font-medium text-zinc-900">{fmtMoney(totalOutstanding ?? total)}</div>
+          <div className="mt-1">Outstanding</div>
         </div>
-        {totalOverdue != null && totalOverdue > 0 && (
+        {totalOverdue > 0 && (
           <div className="text-right">
-            <div className="u-nums text-14 font-medium text-alert-fg">{fmtMoney(totalOverdue)}</div>
-            <div className="mt-1 text-ui-caption text-ink-secondary">Overdue</div>
+            <div className="u-nums text-22 font-medium text-alert-fg">{fmtMoney(totalOverdue)}</div>
+            <div className="mt-1">Overdue</div>
           </div>
         )}
       </div>
-      <div className="h-3 flex rounded-sm overflow-hidden">
+      <div className="waves-progress-track flex h-3 overflow-hidden">
         {buckets.map((b) => b.amount > 0 && (
           <div key={b.key} style={{ width: `${(b.amount / total) * 100}%`, background: b.fill }} />
         ))}
       </div>
-      <ul className="mt-4 grid grid-cols-3 gap-3 text-ui-caption md:grid-cols-6">
+      <ul className="m-0 mt-4 grid list-none grid-cols-3 gap-3 p-0 md:grid-cols-6">
         {buckets.map((b) => (
           <li key={b.key} className="min-w-0">
-            <div className="ui-label flex items-center gap-2 text-ink-secondary">
-              <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: b.fill }} />
-              <span className="truncate">{b.label}</span>
+            <div className="flex items-center gap-2">
+              <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: b.fill }} />
+              <span className="whitespace-nowrap">{b.label}</span>
             </div>
             <div className={cn('u-nums mt-1 font-medium', b.severe && b.amount > 0 ? 'text-alert-fg' : 'text-zinc-900')}>
               {fmtMoneyCompact(b.amount)}
@@ -488,35 +414,15 @@ export function AgingBar({ aging = {}, totalOutstanding, totalOverdue, height = 
   );
 }
 
-// ─── Revenue by city (horizontal bar list) ────────────────────────
-//
-// ServiceTitan-style geo cut: where the selected period's completed-service
-// revenue comes from. Lightweight div-bar list (no Recharts), matching
-// the ChannelMixBar / AgingBar style already in this file.
+// ─── Revenue by city ──────────────────────────────────────────────
 
-export function RevenueByCity({ cities = [], total = 0 }) {
-  if (!cities.length) {
-    return <EmptyState>No completed-service revenue this period</EmptyState>;
-  }
-  const maxRevenue = Math.max(...cities.map((c) => c.revenue || 0), 1);
+export function RevenueByCity({ cities = [] }) {
+  if (!cities.length) return <EmptyState>No completed-service revenue this period</EmptyState>;
+  const top = Math.max(...cities.map((c) => c.revenue || 0), 1);
   return (
-    <ul className="space-y-2.5">
+    <ul className="m-0 list-none space-y-3 p-0">
       {cities.map((c) => (
-        <li key={c.city} className="flex items-center gap-3 text-ui-caption">
-          <span className="w-24 flex-shrink-0 truncate text-ink-secondary" title={c.city}>
-            {c.city}
-          </span>
-          <div className="flex-1 h-2 rounded-sm overflow-hidden bg-surface-sunken">
-            <div
-              className="h-full rounded-sm"
-              style={{ width: `${(c.revenue / maxRevenue) * 100}%`, background: CHART_PRIMARY }}
-            />
-          </div>
-          <span className="flex-shrink-0 u-nums text-right whitespace-nowrap">
-            <span className="font-medium text-zinc-900">{fmtMoneyCompact(c.revenue)}</span>
-            <span className="text-ink-tertiary"> · {c.jobs} jobs</span>
-          </span>
-        </li>
+        <BarRow as="li" key={c.city} label={c.city} value={`${fmtMoneyCompact(c.revenue)} · ${c.jobs} jobs`} share={(c.revenue / top) * 100} />
       ))}
     </ul>
   );
@@ -528,8 +434,8 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
   const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
   const data = [{ name: 'Completed', value: pct, fill: CHART_SUCCESS }];
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_minmax(8rem,auto)] gap-4 items-center">
-      <div style={{ height: 180 }}>
+    <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-2">
+      <div role="img" aria-label={total === 0 ? "No visits scheduled today" : `${pct}% of today's visits completed`} style={{ height: 180 }}>
         <ResponsiveContainer
           width="100%"
           height="100%"
@@ -541,8 +447,9 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
             outerRadius="100%"
             data={data}
             startAngle={90}
-            endAngle={90 - (pct / 100) * 360}
+            endAngle={-270}
           >
+            <PolarAngleAxis type="number" domain={[0, 100]} tick={false} axisLine={false} />
             <RadialBar
               dataKey="value"
               background={{ fill: CHART_GRID }}
@@ -553,8 +460,8 @@ export function CompletionGauge({ completed = 0, total = 0, remaining = 0, cance
               x="50%" y="50%"
               textAnchor="middle"
               dominantBaseline="middle"
-              fill="#18181B"
-              style={{ fontSize: 28, fontWeight: 500, letterSpacing: '-0.02em' }}
+              fill={CHART_INK}
+              style={{ fontSize: 28, fontWeight: 500 }}
             >
               {total === 0 ? '—' : `${pct}%`}
             </text>
@@ -589,10 +496,8 @@ function Row({ label, value, fill, dim }) {
 
 // ─── Sales-capture speedometer (semicircle gauge) ─────────────────
 //
-// ServiceTitan-style "captured vs missed" hero gauge: a 180° arc split into
-// three risk zones (red 0–40 / amber 40–70 / green 70–100) with a needle at
-// the capture rate. Pure SVG — no Recharts — matching KpiRing's lightweight,
-// hand-rolled-arc style.
+// A 180° arc split into three zones (red 0–40, amber 40–70, green 70–100) with a
+// needle at the capture rate. The money and the counts are in the line below the card.
 
 // Map a gauge fraction t∈[0,1] to a point on the semicircle. The arc spans the
 // TOP half: t=0 is the left end (180°), t=1 the right end (0°), so the angle
@@ -623,7 +528,7 @@ function captureZoneColor(rate) {
   return CHART_SUCCESS;
 }
 
-export function CaptureGauge({ captureRate, captured = 0, missed = 0, wonCount = 0, lostCount = 0 }) {
+export function CaptureGauge({ captureRate, wonCount = 0, lostCount = 0 }) {
   const present = captureRate != null && Number.isFinite(Number(captureRate));
   const rate = present ? Math.max(0, Math.min(100, Number(captureRate))) : 0;
   const t = rate / 100;
@@ -664,7 +569,6 @@ export function CaptureGauge({ captureRate, captured = 0, missed = 0, wonCount =
           fill="none"
           stroke={CHART_GRID}
           strokeWidth={band}
-          strokeLinecap="round"
         />
         {/* Colored risk zones. */}
         {zones.map((z) => (
@@ -697,255 +601,132 @@ export function CaptureGauge({ captureRate, captured = 0, missed = 0, wonCount =
         <text x={cx + radius} y={cy + 16} textAnchor="middle" fill={CHART_TICK} style={{ fontSize: 14, fontWeight: 400 }}>100%</text>
       </svg>
 
-      {/* Big rate %, toned by zone, with the captured/missed money + counts. */}
       <div className="mt-1 text-center">
-        <div
-          className="u-nums leading-none"
-          style={{ fontSize: 40, fontWeight: 500, letterSpacing: '-0.02em', color: present ? needleColor : CHART_PRIOR }}
-        >
-          {present ? `${Math.round(rate)}%` : '—'}
-        </div>
-        <div className="ui-label mt-1 text-ink-secondary">Capture rate</div>
-        <div className="mt-2 u-nums text-ui-caption text-ink-secondary">
-          {fmtMoneyCompact(captured)} captured · {fmtMoneyCompact(missed)} missed
-        </div>
-        <div className="mt-1 u-nums text-ui-caption text-ink-secondary">
-          {fmtInt(wonCount)} won / {fmtInt(lostCount)} lost
-        </div>
+        <div className="u-nums text-28 font-medium leading-none text-zinc-900">{present ? `${Math.round(rate)}%` : '—'}</div>
+        <div className="mt-1 text-14 text-ink-secondary">Capture rate</div>
+        {/* Without a rate there is no sentence below that names these two. */}
+        {!present && <div className="mt-1 text-14 text-ink-secondary">{fmtInt(wonCount)} won · {fmtInt(lostCount)} lost</div>}
       </div>
     </div>
-  );
-}
-
-// ─── MRR trend (line + customer-count bars) ───────────────────────
-
-// `trend` is an array of { month, mrr, customer_count }.
-export function MrrTrendChart({ trend = [], height = 220 }) {
-  if (!trend.length) return <EmptyState>No MRR history yet</EmptyState>;
-  return (
-    <div style={{ height }}>
-      <ResponsiveContainer
-        width="100%"
-        height="100%"
-        minWidth={0}
-        initialDimension={RESPONSIVE_INITIAL_DIMENSION}
-      >
-        <LineChart data={trend} margin={{ top: 8, right: 8, bottom: 0, left: -12 }}>
-          <CartesianGrid strokeDasharray="3 3" stroke={CHART_GRID} vertical={false} />
-          <XAxis dataKey="month" tick={{ fill: CHART_TICK, fontSize: 14 }} tickLine={false} axisLine={{ stroke: CHART_GRID }} />
-          <YAxis
-            tick={{ fill: CHART_TICK, fontSize: 14 }}
-            tickFormatter={fmtMoneyCompact}
-            tickLine={false}
-            axisLine={false}
-            width={56}
-          />
-          <Tooltip
-            contentStyle={CHART_TOOLTIP_STYLE}
-            formatter={(v, name) => name === 'mrr' ? [fmtMoney(v), 'MRR'] : [v, 'Customers']}
-          />
-          <Line
-            type="monotone"
-            dataKey="mrr"
-            stroke={CHART_SUCCESS}
-            strokeWidth={1.75}
-            dot={{ r: 2, fill: CHART_SUCCESS, strokeWidth: 0 }}
-            activeDot={{ r: 4 }}
-            isAnimationActive={false}
-          />
-        </LineChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-// ─── Lead source attribution (horizontal bars) ────────────────────
-
-// `bySource` is an array of { source, count, mrr_added }, ranked by count.
-export function LeadSourceBars({ bySource = [], maxRows = 8 }) {
-  if (!bySource.length) return <EmptyState>No new customers acquired this period</EmptyState>;
-  const top = bySource.slice(0, maxRows);
-  const max = Math.max(...top.map(r => r.count), 1);
-  return (
-    <ul className="space-y-2">
-      {top.map((r) => (
-        <li key={r.source}>
-          <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-            <span className="text-zinc-900 truncate pr-2">{r.source}</span>
-            <span className="u-nums">
-              <span className="font-medium">{r.count}</span>
-              <span className="text-ink-tertiary ml-2">{fmtMoneyCompact(r.mrr_added)} MRR</span>
-            </span>
-          </div>
-          <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-            <div className="h-full" style={{ width: `${(r.count / max) * 100}%`, background: CHART_PRIMARY }} />
-          </div>
-        </li>
-      ))}
-    </ul>
   );
 }
 
 // ─── Retention cohort grid ────────────────────────────────────────
 
-// Signup-cohort retention heatmap. Rows = the month a customer converted,
-// columns = whole months since signup (M0 = signup month = 100% base), cell =
-// % of that cohort still a live customer. Monochrome zinc heat (darker = higher
-// retention); the % is always printed so small differences in the high range
-// stay legible. Future cells (a cohort hasn't aged that far yet) are blank.
+// Rows are the month customers joined, columns the whole months since (M0 = the month itself), cells the share still
+// active, darker for more. A phone shows four milestone months, so the grid never scrolls sideways inside the page.
+function cohortColumns(maxOffset, isMobile) {
+  const all = Array.from({ length: maxOffset + 1 }, (_, m) => m);
+  if (!isMobile) return all;
+  const milestones = [Math.min(1, maxOffset), 3, 6, maxOffset];
+  return all.filter((m) => milestones.includes(m));
+}
+
+// Stays under half strength, so the theme's own text colour is readable on every cell. Revenue kept can pass 100%.
+const cohortFill = (pct) => `color-mix(in srgb, ${CHART_PRIMARY} ${Math.round(Math.max(0, Math.min(pct, 100)) * 0.45)}%, transparent)`;
+
+const COHORT_WEIGHTS = [
+  ['retention', 'Customers'],
+  ['retentionMrr', 'Net MRR'],
+];
+
 export function RetentionCohortGrid({ cohorts = [], maxOffset = 0 }) {
-  // Toggle between headcount retention (% of customers still active) and
-  // MRR-weighted retention (% of the cohort's recurring revenue still active).
-  const [weight, setWeight] = useState("customers");
+  const isMobile = useIsMobile();
+  const [weight, setWeight] = useState('retention');
   if (!cohorts.length) return <EmptyState>Not enough customer history yet</EmptyState>;
-  const mrrAvailable = cohorts.some(
-    (c) => Array.isArray(c.retentionMrr) && c.retentionMrr.some((v) => v != null),
-  );
-  const byMrr = weight === "mrr" && mrrAvailable;
-  const cols = Array.from({ length: maxOffset + 1 }, (_, i) => i);
-  // Zinc-900 wash whose opacity tracks retention; text flips to white once the
-  // wash is dark enough to keep contrast readable. Net MRR retention can exceed
-  // 100% (expansion), so the fill is capped — the number still shows the real value.
-  const cellStyle = (pct) => {
-    const fill = Math.min(Math.max(pct, 0), 100) / 100;
-    return {
-      backgroundColor: `rgba(24, 24, 27, ${0.06 + fill * 0.84})`,
-      color: pct >= 45 ? "#fff" : "#3f3f46",
-    };
-  };
+  const hasRevenue = cohorts.some((c) => c.retentionMrr?.some((v) => v != null));
+  const shown = hasRevenue ? weight : 'retention'; // a refresh can come back without revenue
+  const cols = cohortColumns(maxOffset, isMobile);
+  const cellTitle = (c, m, pct) => (shown === 'retentionMrr'
+    ? `${c.label} · month ${m}: ${pct}% net revenue retention vs ${fmtMoney(c.baseMrr)} at signup`
+    : `${c.label} · month ${m}: ${pct}% of ${c.size} retained`);
   return (
-    <UiSurface density="comfortable">
-      {mrrAvailable && (
-        // The explanation wraps under the switch on a narrow phone; the
-        // switch itself never shrinks, so both labels stay whole.
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-3">
-          <div className="inline-flex shrink-0 border-hairline border-zinc-300 rounded-sm overflow-hidden">
-            {[["customers", "Customers"], ["mrr", "Net MRR"]].map(([k, lbl]) => (
-              <Button
-                key={k}
-                type="button"
-                onClick={() => setWeight(k)}
-                variant={weight === k ? "primary" : "secondary"}
-                className="px-3"
-              >
-                {lbl}
-              </Button>
-            ))}
-          </div>
-          <span className="text-ui-caption text-ink-secondary">
-            {byMrr ? "net revenue retained — >100% = expansion" : "share of customers retained"}
-          </span>
-        </div>
+    <UiSurface className="text-14 text-ink-secondary">
+      {hasRevenue && (
+        <Tabs value={weight} onValueChange={setWeight} variant="section" className="mb-3">
+          <TabList scrollable aria-label="Retention of">
+            {COHORT_WEIGHTS.map(([key, label]) => <Tab key={key} value={key}>{label}</Tab>)}
+          </TabList>
+        </Tabs>
       )}
-      <div className="overflow-x-auto">
-        <div className="min-w-max">
-          <div className="flex items-center gap-1 mb-1">
-            <div className="ui-label w-20 shrink-0 text-ink-secondary">Cohort</div>
-            <div className="ui-label w-12 shrink-0 text-right text-ink-secondary">N</div>
-            {cols.map((m) => (
-              <div key={m} className="ui-label w-12 shrink-0 text-center text-ink-secondary">{`M${m}`}</div>
-            ))}
-          </div>
-          {cohorts.map((c) => {
-            const series = byMrr ? c.retentionMrr : c.retention;
-            return (
-              <div key={c.month} className="flex items-center gap-1 mb-1">
-                <div className="w-20 shrink-0 truncate text-ui-caption text-ink-secondary">{c.label}</div>
-                <div className="w-12 shrink-0 text-right u-nums text-ui-caption text-ink-secondary">{fmtInt(c.size)}</div>
-                {cols.map((m) => {
-                  const pct = series?.[m];
-                  if (pct == null) return <div key={m} className="h-11 w-12 shrink-0" />;
-                  const title = byMrr
-                    ? `${c.label} · month ${m}: ${pct}% net revenue retention vs ${fmtMoney(c.baseMrr)} at signup${pct > 100 ? ' (expansion)' : ''}`
-                    : `${c.label} · month ${m}: ${pct}% of ${c.size} retained`;
-                  return (
-                    <div
-                      key={m}
-                      className="flex h-11 w-12 shrink-0 items-center justify-center rounded-xs text-ui-caption u-nums"
-                      style={cellStyle(pct)}
-                      title={title}
-                    >
-                      {Math.round(pct)}
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })}
-        </div>
-      </div>
+      {shown === 'retentionMrr' && <div className="mb-3">Net revenue retained. Over 100% = expansion.</div>}
+      <table aria-label="Retention by month joined" className="-mx-1 w-[calc(100%+8px)] table-fixed border-separate border-spacing-1">
+        <thead>
+          <tr>
+            <th scope="col" className="w-16 p-0 text-left font-medium">Joined</th>
+            <th scope="col" className="w-8 p-0 text-right font-medium">N</th>
+            {cols.map((m) => <th key={m} scope="col" className="p-0 text-center font-medium">{`M${m}`}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {cohorts.map((c) => (
+            <tr key={c.month}>
+              <th scope="row" className="whitespace-nowrap p-0 text-left font-normal">{c.label}</th>
+              <td className="p-0 text-right u-nums">{fmtInt(c.size)}</td>
+              {cols.map((m) => {
+                const pct = c[shown]?.[m];
+                if (pct == null) return <td key={m} className="p-0" />;
+                return (
+                  <td
+                    key={m}
+                    className="h-9 rounded-[6px] p-0 text-center u-nums text-zinc-900"
+                    style={{ background: cohortFill(pct) }}
+                    title={cellTitle(c, m, pct)}
+                  >
+                    {Math.round(pct)}
+                  </td>
+                );
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </UiSurface>
   );
 }
 
-// ─── Tech leaderboard bars ────────────────────────────────────────
+// ─── Tech leaderboard ─────────────────────────────────────────────
 
-// Horizontal-bar variant of the existing leaderboard table — same data,
-// tuned for a glance instead of a scan.
+// The unassigned row is work nobody is credited for (visits saved without a technician), so it is red.
 export function TechLeaderboardBars({ leaderboard = [] }) {
   if (!leaderboard.length) return <EmptyState>No technician activity this period</EmptyState>;
-  const max = Math.max(...leaderboard.map(t => t.revenue || 0), 1);
+  const top = Math.max(...leaderboard.map((t) => t.revenue || 0), 1);
   return (
-    <ul className="space-y-3">
-      {leaderboard.map((t, i) => {
-        // Unassigned bucket = service_records without technician_id.
-        // Render in alert-fg if any unassigned jobs exist — that's
-        // a true alert (work nobody is being credited for, callback
-        // rates undercounted, leaderboard inflated).
-        const unassigned = !!t.unassigned;
-        return (
-          <li key={t.techId || `unassigned-${i}`}>
-            <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-              <span className={cn('text-zinc-900', unassigned && 'text-alert-fg')}>
-                <span className="text-ink-tertiary u-nums mr-2">{i + 1}.</span>
-                <span className="font-medium">{t.name}</span>
-                <span className="text-ink-tertiary ml-2 u-nums">· {t.jobs} jobs</span>
-              </span>
-              <span className={cn('u-nums font-medium', unassigned && 'text-alert-fg')}>{fmtMoney(t.revenue)}</span>
-            </div>
-            <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-              <div
-                className="h-full"
-                style={{
-                  width: `${(t.revenue / max) * 100}%`,
-                  background: unassigned ? CHART_ALERT : CHART_SUCCESS,
-                }}
-              />
-            </div>
-            <div className="mt-1 flex justify-between text-ui-caption text-ink-secondary u-nums">
-              <span>RPMH {fmtMoney(t.rpmh)}</span>
-              <span className={cn(t.margin < 40 && 'text-alert-fg font-medium')}>{t.margin}% margin</span>
-              <span className={cn(t.callbackRate >= 6 && 'text-alert-fg font-medium')}>{t.callbackRate}% callbacks</span>
-            </div>
-          </li>
-        );
-      })}
+    <ul className="m-0 list-none space-y-4 p-0">
+      {leaderboard.map((t, i) => (
+        <BarRow
+          as="li"
+          key={t.techId || `unassigned-${i}`}
+          label={<span className={cn(t.unassigned && 'text-alert-fg')}>{i + 1}. {t.name} · {t.jobs} jobs</span>}
+          value={fmtMoney(t.revenue)}
+          share={(t.revenue / top) * 100}
+          color={t.unassigned ? CHART_ALERT : CHART_SUCCESS}
+        >
+          <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-14 text-ink-secondary u-nums">
+            <span>{fmtMoney(t.rpmh)} per man-hour</span>
+            <span className={cn(t.margin < 40 && 'font-medium text-alert-fg')}>{t.margin}% margin</span>
+            <span className={cn(t.callbackRate >= 6 && 'font-medium text-alert-fg')}>{t.callbackRate}% callbacks</span>
+          </div>
+        </BarRow>
+      ))}
     </ul>
   );
 }
 
-// Capital allocation — channels banded by LTV:CAC so the owner can see at a glance
-// where to pour cash and where it's leaking. Traffic-light band colors mirror the
-// documented Customers-surface triage palette (the dashboard's color exception).
-const CAP_TONE_COLOR = {
-  great: '#10B981', // pour_in
-  good: '#10B981', // healthy / scale
-  warn: '#F59E0B', // below 3:1
-  bad: '#C8312F', // losing
-  neutral: '#9CA3AF', // no paid spend
-};
-function fmtRatio(v) {
-  return v == null ? '—' : `${v}:1`;
-}
-// Payback display against the ratio's 12-month gross-profit horizon (mirrors
-// scorecard-metrics fmtPayback, kept local so charts.jsx stays page-independent).
+// ─── Where to put ad dollars ──────────────────────────────────────
+
+// Channels banded by lifetime gross profit per marketing dollar (server/services/capital-allocation.js).
+const CAP_TONE_COLOR = { great: CHART_SUCCESS, good: CHART_SUCCESS, warn: CHART_WARN, bad: CHART_ALERT, neutral: CHART_PRIOR };
+const capColor = (tone) => CAP_TONE_COLOR[tone] || CHART_PRIOR;
+const fmtRatio = (v) => (v == null ? '—' : `${v}:1`);
+// The ratio covers 12 months of gross profit, so a longer payback has no exact number.
 function fmtPaybackShort(m) {
   if (m == null || !Number.isFinite(Number(m))) return null;
   if (m > 12) return '>12 mo payback';
   if (m < 1) return '<1 mo payback';
   return `${Math.round(Number(m) * 10) / 10} mo payback`;
 }
-// Visible small-sample pill — the warning IS the badge, never a tooltip.
+// The warning is the badge itself, never a tooltip.
 function LowSamplePill({ n }) {
   return (
     <Badge tone="warn" className="shrink-0 whitespace-nowrap">
@@ -954,126 +735,71 @@ function LowSamplePill({ n }) {
   );
 }
 
+function CapitalHeadline({ h }) {
+  const known = h.blendedLtvCac != null;
+  const facts = [
+    h.blendedCac != null && `CAC ${fmtMoney(h.blendedCac)}`,
+    fmtPaybackShort(h.blendedPaybackMonths),
+    h.blendedCustomers != null && `${fmtInt(h.blendedCustomers)} paid customers`,
+  ].filter(Boolean).join(' · ');
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-3">
+      <div>
+        <div className="text-14 text-ink-secondary">Blended LTV : CAC</div>
+        <div className="mt-1 u-nums text-28 font-medium leading-none" style={{ color: known ? capColor(h.blendedTone) : undefined }}>
+          {fmtRatio(h.blendedLtvCac)}
+        </div>
+        {known && <div className="mt-2 text-14 text-ink-secondary">{facts}</div>}
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {h.blendedBandLabel && <Badge tone="neutral">{h.blendedBandLabel}</Badge>}
+        {known && h.blendedConfidence === 'low' && <LowSamplePill n={h.blendedCustomers} />}
+      </div>
+    </div>
+  );
+}
+
+function CapitalChannel({ c }) {
+  const spend = c.allInSpend ?? c.adSpend;
+  const facts = [
+    c.bandLabel,
+    c.cac > 0 && `CAC ${fmtMoney(c.cac)}`,
+    fmtPaybackShort(c.paybackMonths),
+    spend > 0 && `${fmtMoney(spend)} spend`,
+    `${fmtInt(c.customers)} customer${c.customers === 1 ? '' : 's'}`,
+  ].filter(Boolean).join(' · ');
+  return (
+    <li className="border-0 border-t border-solid border-[var(--border-default)] py-3">
+      <div className="flex items-center gap-2 text-14">
+        <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: capColor(c.tone) }} />
+        <span className="min-w-0 truncate text-zinc-900">{c.source}</span>
+        {c.confidence === 'low' && c.ltvCac != null && <LowSamplePill n={c.customers} />}
+        <span className="ml-auto shrink-0 u-nums font-medium text-zinc-900">{fmtRatio(c.ltvCac)}</span>
+      </div>
+      <div className="mt-1 pl-4 text-14 text-ink-secondary">{facts}</div>
+    </li>
+  );
+}
+
 export function CapitalAllocationCard({ data }) {
   const channels = data?.channels || [];
   if (!channels.length) return <EmptyState>No ad spend tracked yet</EmptyState>;
-  const h = data.headline || {};
-  const blendedColor = h.blendedLtvCac == null ? undefined : (CAP_TONE_COLOR[h.blendedTone] || CAP_TONE_COLOR.neutral);
-  // Small-sample blends keep the faded number AND a visible pill — the fade
-  // alone is too easy to miss, and the biggest number on the card must not
-  // read as a confident "scale up" when it's really one customer's ratio.
-  const hasBlend = h.blendedLtvCac != null;
-  const blendedLow = hasBlend && h.blendedConfidence === 'low';
-  const blendedPayback = fmtPaybackShort(h.blendedPaybackMonths);
   return (
     <UiSurface density="comfortable">
-      <div className="flex items-end justify-between gap-3">
-        <div style={{ opacity: blendedLow ? 0.55 : 1 }}>
-          <div className="ui-label text-ink-secondary">Blended LTV : CAC</div>
-          <div className="u-nums text-28 font-medium tracking-tight leading-none" style={{ color: blendedColor }}>
-            {fmtRatio(h.blendedLtvCac)}
-          </div>
-          {hasBlend && (
-            <div className="mt-1 text-ui-caption text-ink-secondary">
-              {[
-                h.blendedCac != null ? `CAC ${fmtMoney(h.blendedCac)}` : null,
-                blendedPayback,
-                h.blendedCustomers != null ? `${fmtInt(h.blendedCustomers)} paid customers` : null,
-              ].filter(Boolean).join(' · ')}
-            </div>
-          )}
-        </div>
-        <div className="flex flex-col items-end gap-1 shrink-0">
-          {h.blendedBandLabel && (
-            <Badge
-              tone="neutral"
-              style={{ color: blendedColor || '#71717a', border: `1px solid ${blendedColor || '#d4d4d8'}` }}
-            >
-              {h.blendedBandLabel}
-            </Badge>
-          )}
-          {blendedLow && <LowSamplePill n={h.blendedCustomers} />}
-        </div>
-      </div>
-
-      {h.topOpportunity && (
-        <div className="mt-2 text-ui-caption" style={{ color: CAP_TONE_COLOR.good }}>
-          ▲ <span className="font-medium">{h.topOpportunity.source}</span> {fmtRatio(h.topOpportunity.ltvCac)} —{' '}
-          {h.topOpportunity.band === 'pour_in' ? 'pour cash in' : 'scale up'}
-        </div>
-      )}
-      {h.biggestLeak && (
-        <div className="mt-1 text-ui-caption" style={{ color: CAP_TONE_COLOR.bad }}>
-          ▼ <span className="font-medium">{h.biggestLeak.source}</span> {fmtRatio(h.biggestLeak.ltvCac)} — losing money, cut or fix
-        </div>
-      )}
-
-      <div className="mt-3 divide-y divide-zinc-100">
-        {channels.map((c) => {
-          const color = CAP_TONE_COLOR[c.tone] || CAP_TONE_COLOR.neutral;
-          const spend = c.allInSpend != null ? c.allInSpend : c.adSpend;
-          const low = c.confidence === 'low';
-          // CAC, payback, spend, and customer count live ON the row (the old
-          // tooltip hid them — and hid the small-sample context with them).
-          const detail = [
-            c.cac != null && c.cac > 0 ? `CAC ${fmtMoney(c.cac)}` : null,
-            fmtPaybackShort(c.paybackMonths),
-            spend > 0 ? `${fmtMoney(spend)} spend` : null,
-            `${fmtInt(c.customers)} customer${c.customers === 1 ? '' : 's'}`,
-          ].filter(Boolean).join(' · ');
-          return (
-            <div key={c.sourceKey} className="py-2 first:pt-0 last:pb-0">
-              <div className="flex items-center gap-2" style={{ opacity: low ? 0.7 : 1 }}>
-                <span className="w-2 h-2 rounded-full shrink-0" style={{ background: color }} />
-                <span className="truncate text-ui-body text-ink-primary">{c.source}</span>
-                {low && c.ltvCac != null && <LowSamplePill n={c.customers} />}
-                <span
-                  className="ml-auto shrink-0 u-nums text-ui-body font-medium"
-                  style={{ color: c.ltvCac == null ? undefined : color }}
-                >
-                  {fmtRatio(c.ltvCac)}
-                </span>
-              </div>
-              <div className="mt-0.5 truncate pl-4 text-ui-caption text-ink-secondary" style={{ opacity: low ? 0.85 : 1 }}>
-                {c.bandLabel} · {detail}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="mt-3 border-t border-hairline border-zinc-100 pt-2 text-ui-caption text-ink-secondary">
-        LTV = 12-month lifetime <span className="font-medium">gross profit</span> (not revenue). CAC = all-in
-        marketing cost — ad spend + retainers + referral rewards (no separate sales
-        payroll exists to include). ≥30:1 pour cash in; under 3:1 fix or cut.
-      </div>
+      <CapitalHeadline h={data.headline || {}} />
+      <ul className="m-0 mt-3 list-none p-0">
+        {channels.map((c) => <CapitalChannel key={c.sourceKey} c={c} />)}
+      </ul>
     </UiSurface>
   );
 }
 
-// ─── Calls / Leads / Channel attribution panels ───────────────────
-//
-// All three live below the existing MRR trend and replace the prior
-// downstream-string Lead Source Attribution panel with the upstream
-// signal we actually capture (call_log + leads + lead_sources).
+// ─── Marketing attribution ────────────────────────────────────────
 
-// Channel chip — small zinc pill that renders the attribution channel
-// (organic / paid / direct / offline / unmapped). `paid` is rendered
-// slightly more prominent so paid spend is easy to spot.
 function ChannelChip({ channel }) {
   if (!channel) return null;
-  const isPaid = channel === 'paid';
-  return <Badge tone={isPaid ? 'strong' : 'neutral'}>{channel}</Badge>;
+  return <Badge className="shrink-0">{channel}</Badge>;
 }
-
-// ─── Marketing Attribution scorecard ──────────────────────────────
-//
-// ServiceTitan-style unified view: a Calls → Leads → Booked funnel strip
-// over a single sortable per-source table (merging calls-by-source and
-// leads-by-source by source name), plus a slim first-contact channel-mix
-// bar. Replaces the prior three separate cards (calls list / leads list /
-// channel donut). Same data/endpoints — purely a visual rework. The caller
-// wraps it in a ChartCard / MobileFold.
 
 // Merge calls-by-source + leads-by-source into one record per source name. A
 // source can have calls but no leads (a tracking DID / "Unmapped — …") or leads
@@ -1148,21 +874,30 @@ function mergeAttributionRows(calls, leads) {
 // Sortable value for a metric, treating a metric the row doesn't have (a
 // call-only DID has no leads; a lead-only web source has no calls) as null so
 // it sorts last in BOTH directions — matching the "—" the cell renders.
+const freeRevenue = (r) => r.roi != null && r.revenue > 0 && !r.cost; // a free Google listing has no finite ROI
 function attributionMetric(row, key) {
+  if (key === 'roi' && freeRevenue(row)) return Infinity;
   if ((key === 'calls' || key === 'uniqueCallers') && !row.hasCalls) return null;
   if ((key === 'leads' || key === 'booked' || key === 'conversionPct') && !row.hasLeads) return null;
   if (key === 'revenue' && !row.hasRevenue) return null;
   return row[key]; // roi is already null when absent
 }
 
+const DASH = '—';
+const whenKnown = (known, text) => (known ? text : DASH);
+function roiText(r) {
+  if (r.roi == null) return DASH;
+  if (freeRevenue(r)) return '∞';
+  return `${Math.round(r.roi).toLocaleString()}%`;
+}
 const SCORECARD_COLUMNS = [
-  { key: 'calls', label: 'Calls' },
-  { key: 'uniqueCallers', label: 'Unique' },
-  { key: 'leads', label: 'Leads' },
-  { key: 'booked', label: 'Booked' },
-  { key: 'conversionPct', label: 'Conv' },
-  { key: 'revenue', label: 'Revenue' },
-  { key: 'roi', label: 'ROI' },
+  { key: 'calls', label: 'Calls', text: (r) => whenKnown(r.hasCalls, fmtInt(r.calls)) },
+  { key: 'uniqueCallers', label: 'Unique callers', text: (r) => whenKnown(r.hasCalls, fmtInt(r.uniqueCallers)) },
+  { key: 'leads', label: 'Leads', text: (r) => whenKnown(r.hasLeads, fmtInt(r.leads)) },
+  { key: 'booked', label: 'Booked', text: (r) => whenKnown(r.hasLeads, fmtInt(r.booked)) },
+  { key: 'conversionPct', label: 'Booked %', text: (r) => whenKnown(r.conversionPct != null, `${r.conversionPct}%`) },
+  { key: 'revenue', label: 'Revenue', text: (r) => whenKnown(r.hasRevenue, fmtMoneyCompact(r.revenue)) },
+  { key: 'roi', label: 'ROI', text: roiText },
 ];
 
 function sortAttributionRows(rows, key, dir) {
@@ -1176,304 +911,128 @@ function sortAttributionRows(rows, key, dir) {
     if (av == null && bv == null) return 0;
     if (av == null) return 1;
     if (bv == null) return -1;
-    return (av - bv) * m;
+    return av === bv ? 0 : (av - bv) * m; // ∞ - ∞ is not a number
   });
 }
 
-// Tapering visual funnel — Calls → Leads → Booked as proportional bars (each
-// width = value / calls, floored so the tiny Booked stage stays visible), with
-// the stage-to-stage pass-through % called out on the right, then a Won-rev line.
-function AttributionFunnel({ calls, leads, booked, leadsToBookedPct, revenue }) {
-  const base = calls > 0 ? calls : null;
-  const widthFor = (value) => {
-    if (base == null || value == null) return 6;
-    return Math.max((value / base) * 100, 6);
-  };
-  const leadsPct = base != null && leads != null ? Math.round((leads / base) * 100) : null;
-  const stages = [
-    { label: 'Calls', value: calls, pct: null },
-    { label: 'Leads', value: leads, pct: leadsPct },
-    { label: 'Booked', value: booked, pct: leadsToBookedPct ?? null },
+// Four numbers, not a funnel: web leads never call, so leads are not a share of calls.
+function AttributionTotals({ calls, leads }) {
+  const count = (n) => whenKnown(n != null, fmtInt(n));
+  const tiles = [
+    ['Calls', count(calls?.total_inbound_calls)],
+    ['Leads', count(leads?.total_leads)],
+    ['Booked', count(leads?.total_booked), leads?.overall_conversion_pct != null && `${leads.overall_conversion_pct}% of leads`],
+    ['Won revenue', whenKnown(leads?.total_revenue != null, fmtMoneyCompact(leads?.total_revenue))],
   ];
   return (
-    <div className="pb-3 mb-3 border-b border-hairline border-zinc-200">
-      <div className="ui-label mb-2 text-ink-secondary">Funnel</div>
-      <div className="flex flex-col gap-1.5">
-        {stages.map((s) => (
-          <div key={s.label} className="flex items-center gap-3">
-            <span className="ui-label w-16 shrink-0 text-ink-secondary">{s.label}</span>
-            <div className="relative flex-1 h-5 rounded-xs overflow-hidden bg-surface-sunken" style={{ background: CHART_GRID }}>
-              <div
-                className="absolute inset-y-0 left-0 rounded-xs"
-                style={{ width: `${widthFor(s.value)}%`, background: CHART_PRIMARY }}
-              />
-            </div>
-            {/* value sits OUTSIDE the bar so it stays legible even when the bar
-                is floored to its 6% minimum (e.g. the small Booked stage). */}
-            <span className="w-12 shrink-0 text-right u-nums text-ui-caption text-ink-primary">
-              {s.value == null ? '—' : fmtInt(s.value)}
-            </span>
-            <span className="w-14 shrink-0 whitespace-nowrap text-right u-nums text-ui-caption text-ink-secondary">
-              {s.pct != null ? `↓ ${s.pct}%` : ''}
-            </span>
-          </div>
-        ))}
-      </div>
-      <div className="flex items-baseline gap-2 mt-2 pl-[3.75rem]">
-        <span className="ui-label text-ink-secondary">Won rev</span>
-        <span className="u-nums text-16 font-medium text-ink-primary">
-          {revenue == null ? '—' : fmtMoneyCompact(revenue)}
-        </span>
-      </div>
-    </div>
+    <dl className="m-0 mb-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+      {tiles.map(([label, value, note]) => (
+        <div key={label} className="waves-surface-tile p-3 text-14 text-ink-secondary">
+          <dt>{label}</dt>
+          <dd className="m-0 mt-1">
+            <span className="u-nums text-22 font-medium text-zinc-900">{value}</span>
+            {note && <span className="ml-2 u-nums">{note}</span>}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
-function ChannelMixBar({ channels }) {
-  if (!channels.length) return null;
-  const total = channels.reduce((s, c) => s + (c.leads || 0), 0) || 1;
-  return (
-    <div className="mt-4 pt-3 border-t border-hairline border-zinc-200">
-      <div className="ui-label mb-2 text-ink-secondary">Channel mix · first contact</div>
-      <div className="flex h-2 rounded-sm overflow-hidden mb-2 bg-surface-sunken">
-        {channels.map((c, i) => (
-          <div
-            key={c.channel}
-            style={{ width: `${(c.leads / total) * 100}%`, background: CHART_SERIES[i % CHART_SERIES.length] }}
-            title={`${c.channel}: ${c.leads} (${c.pctOfTotal}%)`}
-          />
-        ))}
-      </div>
-      <div className="flex flex-wrap gap-x-4 gap-y-1">
-        {channels.map((c, i) => (
-          <span key={c.channel} className="flex items-center gap-1.5 text-ui-caption">
-            <span
-              className="w-2 h-2 rounded-full flex-shrink-0"
-              style={{ background: CHART_SERIES[i % CHART_SERIES.length] }}
-            />
-            <span className="capitalize text-ink-secondary">{c.channel}</span>
-            <span className="u-nums text-ink-tertiary">{c.pctOfTotal}%</span>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-const SCORECARD_GRID =
-  'grid-cols-[minmax(0,1fr)_3rem_3rem_3rem_3rem_3rem_4.25rem_3.75rem]';
-
-// Source rows that don't map to a real lead_sources.name (synthetic fallbacks /
-// calls-only buckets) can't be filtered in the Leads list, so they aren't
-// drillable — gating on these avoids a click that lands on an empty list.
+// Rows without a real lead_sources.name cannot be filtered in the Leads list, so they do not open it.
 const DRILL_BLOCKED_SOURCE_TYPES = new Set(['unattributed', 'unmapped']);
+const canDrill = (r) => !!r.sourceType && !DRILL_BLOCKED_SOURCE_TYPES.has(r.sourceType) && r.hasLeads;
 
-export function AttributionScorecard({ callsBySource, leadsBySource, channelMix, loading, error, onDrillSource }) {
-  const [sortKey, setSortKey] = useState('leads');
-  const [sortDir, setSortDir] = useState('desc');
+function SourceName({ r, onDrillSource }) {
+  const name = canDrill(r) && onDrillSource
+    ? <Button variant="ghost" className="min-w-0 justify-start px-0 text-left" aria-label={`View ${r.name} leads`} onClick={() => onDrillSource(r.name)}><span className="[overflow-wrap:anywhere]">{r.name}</span></Button>
+    : <span className="min-w-0 [overflow-wrap:anywhere]">{r.name}</span>;
+  return (
+    <span className="flex min-w-0 items-center gap-2">
+      {name}
+      <ChannelChip channel={r.channel} />
+      {r.sourceType === 'unmapped' && <Badge tone="alert" className="shrink-0">unmapped</Badge>}
+    </span>
+  );
+}
+
+// Every source with every number. On a phone each source is a short record of the numbers it has, and the
+// column headings are hidden, so a Sort by list ranks the records there.
+function SourceTable({ rows, sort, setSort, onDrillSource }) {
+  const firstDir = (key) => (key === 'name' ? 'asc' : 'desc');
+  const onSort = (key) => setSort((was) => (was.key === key ? { key, dir: was.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: firstDir(key) }));
+  const columns = [{ key: 'name', label: 'Source' }, ...SCORECARD_COLUMNS];
+  const heading = ({ key, label }) => (
+    <TH key={key} align={key === 'name' ? 'left' : 'right'} aria-sort={sort.key === key ? `${sort.dir}ending` : undefined}>
+      <Button variant="ghost" className="min-w-11 whitespace-nowrap px-1 max-[1100px]:invisible" onClick={() => onSort(key)}>
+        {label}{sort.key === key && (sort.dir === 'desc' ? ' ↓' : ' ↑')}
+      </Button>
+    </TH>
+  );
+  return (
+    <>
+      <Field label="Sort by" className="mb-3 min-[1101px]:hidden">
+        <Select value={sort.key} onChange={(e) => setSort({ key: e.target.value, dir: firstDir(e.target.value) })}>
+          {columns.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+        </Select>
+      </Field>
+      <Table layout="records" aria-label="All sources">
+        <THead><TR>{columns.map(heading)}</TR></THead>
+        <TBody>
+          {sortAttributionRows(rows, sort.key, sort.dir).map((r) => (
+            <TR key={r.name}>
+              <TD className="!align-middle"><SourceName r={r} onDrillSource={onDrillSource} /></TD>
+              {SCORECARD_COLUMNS.map((c) => {
+                const text = c.text(r);
+                const low = c.key === 'conversionPct' && r.leads >= 5 && r.conversionPct < 20;
+                return <TD key={c.key} data-label={c.label} align="right" nums className={cn('!align-middle', low && 'text-alert-fg', text === DASH && 'max-[1100px]:!hidden')}>{text}</TD>;
+              })}
+            </TR>
+          ))}
+        </TBody>
+      </Table>
+    </>
+  );
+}
+
+const TOP_SOURCES = 6;
+
+export function AttributionScorecard({ callsBySource, leadsBySource, channelMix, onDrillSource }) {
   const [showAll, setShowAll] = useState(false);
-
-  if (loading) return <EmptyState>Loading…</EmptyState>;
-  if (error) return <EmptyState>Failed to load attribution</EmptyState>;
-
+  const [sort, setSort] = useState({ key: 'leads', dir: 'desc' });
   const rows = mergeAttributionRows(callsBySource?.sources || [], leadsBySource?.sources || []);
   if (!rows.length) return <EmptyState>No attribution data in this window</EmptyState>;
-
-  // Ranked "where leads & revenue come from" bars: lead-bearing sources only,
-  // most leads first, top 6. Winners (booked > 0) get a ★ + revenue call-out.
-  const leadRows = rows.filter((r) => r.hasLeads && r.leads > 0).sort((a, b) => b.leads - a.leads);
-  const topLeadRows = leadRows.slice(0, 6);
-  const maxLeads = Math.max(...leadRows.map((r) => r.leads), 1);
-  const shownCount = topLeadRows.length;
-
-  const sorted = sortAttributionRows(rows, sortKey, sortDir);
-  // The faint in-row bar tracks the sorted column (falls back to leads for the
-  // name / conversion sorts), so visual weight always matches the ranking.
-  const barKey = ['calls', 'uniqueCallers', 'leads', 'booked', 'revenue'].includes(sortKey) ? sortKey : 'leads';
-  const barMax = Math.max(...sorted.map((r) => r[barKey] || 0), 1);
-
-  const onSort = (key) => {
-    if (key === sortKey) {
-      setSortDir((d) => (d === 'desc' ? 'asc' : 'desc'));
-    } else {
-      setSortKey(key);
-      setSortDir(key === 'name' ? 'asc' : 'desc');
-    }
-  };
-  const arrow = (key) => (key === sortKey ? (sortDir === 'desc' ? ' ↓' : ' ↑') : '');
-  const cell = (has, value) =>
-    has ? value : <span className="text-ink-disabled">—</span>;
-
-  // A row drills into the Leads list filtered by its source name (matching the
-  // panel's name-based grouping). Only real, lead-bearing sources are clickable.
-  const canDrill = (r) =>
-    typeof onDrillSource === 'function'
-    && !!r.sourceType
-    && !DRILL_BLOCKED_SOURCE_TYPES.has(r.sourceType)
-    && r.hasLeads;
-  const drillProps = (r) =>
-    canDrill(r)
-      ? {
-          role: 'button',
-          tabIndex: 0,
-          onClick: () => onDrillSource(r.name),
-          onKeyDown: (e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              onDrillSource(r.name);
-            }
-          },
-          title: `View ${r.name} leads`,
-        }
-      : {};
-
+  const byLeads = rows.filter((r) => r.leads > 0).sort((a, b) => b.leads - a.leads);
+  const channels = channelMix?.channels || [];
   return (
     <UiSurface density="comfortable">
-      <AttributionFunnel
-        calls={callsBySource?.total_inbound_calls ?? null}
-        leads={leadsBySource?.total_leads ?? null}
-        booked={leadsBySource?.total_booked ?? null}
-        leadsToBookedPct={leadsBySource?.overall_conversion_pct ?? null}
-        revenue={leadsBySource?.total_revenue ?? null}
-      />
-
-      <div className="ui-label mb-2 text-ink-secondary">Where leads &amp; revenue come from</div>
-      <div className="flex flex-col gap-2">
-        {topLeadRows.map((r, i) => {
-          const won = r.booked > 0;
-          const drill = canDrill(r);
-          return (
-            <div
-              key={`${r.name}-${i}`}
-              {...drillProps(r)}
-              className={cn(
-                'flex items-center gap-2 sm:gap-3',
-                // A drillable row is a button: give it the 44px touch target
-                // the dashboard's other controls have.
-                drill
-                  && 'min-h-11 cursor-pointer rounded-xs -mx-1 px-1 py-0.5 hover:bg-surface-sunken focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400',
-              )}
-            >
-              {/* Narrower name column on phones so the bar + revenue still fit;
-                  the bar keeps a min width and the revenue column is content-sized
-                  on mobile (sm:w-24 aligns desktop) so neither collapses or clips. */}
-              <div className="flex items-center gap-1.5 min-w-0 w-28 sm:w-40 shrink-0">
-                <span className="truncate text-ui-caption text-ink-secondary">{r.name}</span>
-                <ChannelChip channel={r.channel} />
-              </div>
-              <div className="relative flex-1 min-w-[16px] h-4 rounded-xs overflow-hidden bg-surface-sunken">
-                <div
-                  className="absolute inset-y-0 left-0 rounded-xs"
-                  style={{ width: `${(r.leads / maxLeads) * 100}%`, background: CHART_PRIMARY }}
-                />
-              </div>
-              <span className="w-8 shrink-0 text-right u-nums text-ui-caption text-ink-primary">{fmtInt(r.leads)}</span>
-              <span className="shrink-0 whitespace-nowrap text-right u-nums text-ui-caption sm:w-24">
-                {won ? (
-                  <>
-                    <span className="font-medium" style={{ color: CHART_SUCCESS }}>★{r.booked}</span>
-                    {r.hasRevenue && (
-                      <span className="text-ink-secondary ml-1.5">{fmtMoneyCompact(r.revenue)}</span>
-                    )}
-                  </>
-                ) : (
-                  <span className="text-ink-disabled">·</span>
-                )}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-
-      {rows.length > shownCount && (
-        <Button
-          type="button"
-          onClick={() => setShowAll((v) => !v)}
-          variant="ghost"
-          className="mt-3"
-        >
-          {showAll
-            ? 'Hide source detail ▴'
-            : `▸ ${rows.length - shownCount} more sources · Show all`}
-        </Button>
+      <AttributionTotals calls={callsBySource} leads={leadsBySource} />
+      {showAll ? <SourceTable rows={rows} sort={sort} setSort={setSort} onDrillSource={onDrillSource} /> : (
+        <ul className="m-0 list-none space-y-3 p-0">
+          {byLeads.slice(0, TOP_SOURCES).map((r) => (
+            <BarRow
+              as="li"
+              key={r.name}
+              label={<SourceName r={r} onDrillSource={onDrillSource} />}
+              value={[`${fmtInt(r.leads)} leads`, r.booked > 0 && `${fmtInt(r.booked)} booked`, r.booked > 0 && r.hasRevenue && fmtMoneyCompact(r.revenue)].filter(Boolean).join(' · ')}
+              share={(r.leads / byLeads[0].leads) * 100}
+            />
+          ))}
+        </ul>
       )}
-
-      {showAll && (
-        <div className="overflow-x-auto mt-3 pt-3 border-t border-hairline border-zinc-200">
-          <div className="min-w-[600px]">
-            <div className={cn('grid gap-x-2 pb-2 text-ink-tertiary', SCORECARD_GRID)}>
-              <Button type="button" onClick={() => onSort('name')} variant="ghost" className="justify-start px-1 text-left">
-                Source{arrow('name')}
-              </Button>
-              {SCORECARD_COLUMNS.map((c) => (
-                <Button
-                  key={c.key}
-                  type="button"
-                  onClick={() => onSort(c.key)}
-                  variant="ghost"
-                  className="justify-end whitespace-nowrap px-1 text-right"
-                >
-                  {c.label}
-                  {arrow(c.key)}
-                </Button>
-              ))}
-            </div>
-            {sorted.map((r, i) => {
-              const unmapped = r.sourceType === 'unmapped';
-              const dormant = r.isActive === false;
-              const lowConv = r.conversionPct != null && r.conversionPct < 20 && r.leads >= 5;
-              const barPct = ((r[barKey] || 0) / barMax) * 100;
-              return (
-                <div
-                  key={`${r.name}-${i}`}
-                  {...drillProps(r)}
-                  className={cn(
-                    'relative grid gap-x-2 items-center py-2 text-ui-caption border-t border-hairline border-zinc-100',
-                    canDrill(r)
-                      && 'cursor-pointer hover:bg-surface-sunken focus:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400',
-                    SCORECARD_GRID,
-                  )}
-                >
-                  <div
-                    className="absolute inset-y-0.5 left-0 rounded-xs pointer-events-none"
-                    style={{ width: `${barPct}%`, background: CHART_PRIMARY, opacity: 0.08 }}
-                  />
-                  <div className={cn('relative flex items-center gap-2 min-w-0', dormant && 'text-ink-tertiary')}>
-                    <span className="truncate">{r.name}</span>
-                    <ChannelChip channel={r.channel} />
-                    {unmapped && (
-                      <Badge tone="alert" className="shrink-0">unmapped</Badge>
-                    )}
-                  </div>
-                  <span className="relative text-right u-nums">{cell(r.hasCalls, r.calls)}</span>
-                  <span className="relative text-right u-nums text-ink-tertiary">{cell(r.hasCalls, r.uniqueCallers)}</span>
-                  <span className="relative text-right u-nums">{cell(r.hasLeads, r.leads)}</span>
-                  <span className="relative text-right u-nums text-ink-secondary">{cell(r.hasLeads, r.booked)}</span>
-                  <span className={cn('relative text-right u-nums', lowConv ? 'text-alert-fg font-medium' : 'text-ink-tertiary')}>
-                    {r.conversionPct != null ? `${r.conversionPct}%` : <span className="text-ink-disabled">—</span>}
-                  </span>
-                  <span className="relative text-right u-nums">
-                    {r.hasRevenue ? fmtMoneyCompact(r.revenue) : <span className="text-ink-disabled">—</span>}
-                  </span>
-                  <span className="relative text-right u-nums text-ink-tertiary">
-                    {r.roi == null ? (
-                      <span className="text-ink-disabled">—</span>
-                    ) : r.revenue > 0 && (r.cost == null || r.cost === 0) ? (
-                      // Revenue with no cost (e.g. a free GBP listing) → ROI is
-                      // infinite; "∞" reads cleaner than the 9999 sentinel.
-                      '∞'
-                    ) : (
-                      `${Math.round(r.roi).toLocaleString()}%`
-                    )}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
+      <Button variant="ghost" className="mt-3" aria-expanded={showAll} onClick={() => setShowAll((v) => !v)}>
+        {showAll ? 'Show top sources' : `Show all ${rows.length} sources`}
+      </Button>
+      {channels.length > 0 && (
+        <div className="mt-4 border-0 border-t border-solid border-[var(--border-default)] pt-4">
+          <div className="mb-3 text-14 font-medium text-ink-secondary">Channel mix · first contact</div>
+          <ul className="m-0 list-none space-y-3 p-0">
+            {channels.map((c) => (
+              <BarRow as="li" key={c.channel} label={<span className="capitalize">{c.channel}</span>} value={`${fmtInt(c.leads)} · ${c.pctOfTotal}%`} share={c.pctOfTotal} />
+            ))}
+          </ul>
         </div>
       )}
-
-      <ChannelMixBar channels={channelMix?.channels || []} />
     </UiSurface>
   );
 }

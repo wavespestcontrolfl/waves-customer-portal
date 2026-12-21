@@ -29,22 +29,10 @@
   font-weight: 500;
 }
 .phone-day-tools button:active { background: var(--waves-ice); }
-.phone-day-tools button[aria-expanded="true"],
-.admin-phone-days [role="option"][aria-selected="true"],
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 {
-  background: #065a8c;
-  color: white;
-  border-color: #065a8c;
+.phone-day-tools button[aria-expanded="true"] {
+  background: var(--waves-ice);
+  color: var(--waves-ocean);
 }
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 .text-white {
-  color: white;
-}
-html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-selected="true"].bg-zinc-900 .bg-white {
-  background-color: white;
-}
-.admin-phone-days [role="option"] { border-radius: 10px; }
-.admin-phone-days [role="option"] > span:not([aria-hidden]) { color: inherit; }
-
 .phone-day-stop {
   margin-block: 8px;
   border: 1px solid var(--border-default);
@@ -110,9 +98,21 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   column-gap: 6px;
   text-decoration: none;
 }
-.phone-stop-actions > :is(a, button) svg { flex-shrink: 0; }
-.phone-stop-actions > a { min-width: 122px; }
-.phone-stop-actions > button.phone-en-route-btn { min-width: 132px; }
+/* Rain clouds (owner 2026-12-20): two looks that are alike but not the same. */
+.rain-cloud { display: inline-block; vertical-align: -3px; margin-left: 6px; overflow: visible; }
+.rain-cloud__body { fill: currentColor; }
+.rain-cloud__drop { stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; animation: rain-cloud-drop .7s linear infinite; }
+.rain-cloud__drop:nth-of-type(3) { animation-delay: .2s; }
+.rain-cloud__drop:nth-of-type(4) { animation-delay: .4s; }
+.rain-cloud--forecast { animation: rain-cloud-drift 4s ease-in-out infinite; }
+.rain-cloud--forecast .rain-cloud__body { fill: none; stroke: currentColor; stroke-width: 1.8; }
+@keyframes rain-cloud-drop { 0% { transform: translateY(-3px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(4px); opacity: 0; } }
+@keyframes rain-cloud-drift { 50% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .rain-cloud, .rain-cloud__drop { animation: none; } }
+/* Stop button motion (owner 2026-12-20: press darken only): the fill darkens
+   on press and eases back in 120ms. Nothing scales, slides or starts by itself. */
+.stop-action-btn { transition-duration: 120ms; }
+@media (prefers-reduced-motion: reduce) { .stop-action-btn { transition: none; } }
 :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] {
   min-width: 46px;
   width: 46px;
@@ -126,8 +126,6 @@ html.admin-app[data-admin-theme="dark"] .admin-phone-days [role="option"][aria-s
   .phone-day-tools button { padding-inline: 0; }
   .phone-stop-actions { gap: 6px; }
   .phone-stop-actions > :is(a, button) { padding: 0 12px; }
-  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a { min-width: 104px; }
-  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button.phone-en-route-btn { min-width: 118px; }
   :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { min-width: 44px; width: 44px; padding: 0; }
 }
 

@@ -1,10 +1,12 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Loader2, Mic, MicOff } from "lucide-react";
 import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { tidyDictationText } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
-import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble } from "../tech/DictationButton";
+import { useDictationOutcome } from "../../lib/dictationOutcome";
+import { dictationButtonLabel, MicGlyph } from "../tech/DictationButton";
+import DictationTalkBar, { talkBarPhase } from "../tech/DictationTalkBar";
 
 function spliceComposerWithCaret(base, start, end, snippet) {
   const text = String(base || "");
@@ -183,6 +185,35 @@ function useSmsDraftLock({ threadKey, msgBodyRef, smsComposerRef, onInsert }) {
   return { pendingInsert, markEdited, captureSnapshot, clearSnapshot, deliverTranscript, applyPendingInsert, discardPendingInsert };
 }
 
+function computeInsertRange(el, opts) {
+  const start = typeof opts.start === "number" ? opts.start : (el ? el.selectionStart : null);
+  const end = typeof opts.end === "number" ? opts.end : (el ? el.selectionEnd : start);
+  return { start, end };
+}
+
+function buildInsertUndo(opts, { base, nextBody, snippet, start, end, baseMoney, baseSuggestions, prevMoney, prevSuggestions }) {
+  if (!opts.preserveUndo) return null;
+  const rawBody = opts.rawSnippet && opts.rawSnippet !== snippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null;
+  return { prevBody: base, afterBody: nextBody, snippet, start, end, rawBody, tidied: false, prevMoney: baseMoney, prevSuggestions: baseSuggestions, undoMoney: prevMoney, undoSuggestions: prevSuggestions };
+}
+
+function useTrackExternalAutomation(outcome, threadKey, msgBody) {
+  const ref = useRef({ key: threadKey, body: String(msgBody || ""), human: false });
+  useEffect(() => {
+    const curr = String(msgBody || "");
+    if (ref.current.key !== threadKey) { ref.current = { key: threadKey, body: curr, human: false }; return; }
+    if (curr === ref.current.body) { ref.current.human = false; return; }
+    const { body: prev, human } = ref.current;
+    ref.current.body = curr;
+    ref.current.human = false;
+    if (!human && outcome.isActive()) outcome.onMachineWrite(prev, curr, "machine");
+  }, [outcome, threadKey, msgBody]);
+  return {
+    markHumanEdit: useCallback(() => { ref.current.human = true; }, []),
+    syncBody: useCallback((nextBody) => { ref.current.body = String(nextBody || ""); ref.current.human = false; }, []),
+  };
+}
+
 /** Encapsulates SMS dictation, cursor/draft-revision locking, inline retry, paragraph breaks, optional 1-tap Tidy, Undo, money warnings, and tap-to-fix chips. */
 export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled = false }) {
   const [undo, setUndo] = useState(null);
@@ -192,74 +223,77 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   const moneyRef = useRef(money); moneyRef.current = money;
   const suggestionsRef = useRef(suggestions); suggestionsRef.current = suggestions;
   const threadKey = `${selectedCustomerId || ""}|${toNumber || ""}`;
+  const outcome = useDictationOutcome("sms", { key: threadKey, text: msgBody });
+  const autoTrack = useTrackExternalAutomation(outcome, threadKey, msgBody);
 
   const insertAtCursor = useCallback((snippet, opts = {}) => {
     if (!snippet) return;
     const el = smsComposerRef.current;
-    const start = typeof opts.start === "number" ? opts.start : (el ? el.selectionStart : null);
-    const end = typeof opts.end === "number" ? opts.end : (el ? el.selectionEnd : start);
+    const { start, end } = computeInsertRange(el, opts);
     const base = el ? el.value : msgBodyRef.current;
     const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
-    msgBodyRef.current = nextBody;
+    msgBodyRef.current = nextBody; autoTrack.syncBody(nextBody);
+    if (opts.preserveUndo) outcome.onDictationInsert(base, nextBody, snippet.length);
+    else outcome.onMachineWrite(base, nextBody, "machine");
     const untouched = unchangedContextOf({ prevBody: base, start, end });
     const baseMoney = untouched === base ? moneyRef.current : pruneMoneyForBody(moneyRef.current, untouched);
     const baseSuggestions = untouched === base ? suggestionsRef.current : suggestionsRef.current.filter((s) => untouched.includes(s.found));
     if (untouched !== base) { setMoney(baseMoney); setSuggestions(baseSuggestions); }
-    const rawBody = opts.rawSnippet && opts.rawSnippet !== snippet ? spliceComposerText(base, start, end, opts.rawSnippet) : null;
-    setUndo(opts.preserveUndo ? { prevBody: base, afterBody: nextBody, snippet, start, end, rawBody, tidied: false, prevMoney: baseMoney, prevSuggestions: baseSuggestions, undoMoney: moneyRef.current, undoSuggestions: suggestionsRef.current } : null);
-    setMsgBody(nextBody);
-    if (opts.moveCaret) restoreCaret(el, caret);
-  }, [setMsgBody, smsComposerRef]);
-
+    setUndo(buildInsertUndo(opts, { base, nextBody, snippet, start, end, baseMoney, baseSuggestions, prevMoney: moneyRef.current, prevSuggestions: suggestionsRef.current }));
+    setMsgBody(nextBody); if (opts.moveCaret) restoreCaret(el, caret);
+  }, [autoTrack, outcome, setMsgBody, smsComposerRef]);
   const applyDictationPayload = useCallback((text, meta, snap) => {
     if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true, start: snap?.start, end: snap?.end });
     if (meta?.money) setMoney((prev) => mergeMoneyWarnings(prev, meta.money));
     if (meta?.suggestions?.length) setSuggestions((prev) => mergeSuggestions(prev, meta.suggestions));
   }, [insertAtCursor]);
-
   const lock = useSmsDraftLock({ threadKey, msgBodyRef, smsComposerRef, onInsert: applyDictationPayload });
   const insertParagraphBreak = useCallback(() => { if (!disabled) { lock.markEdited(); insertAtCursor("\n\n", { moveCaret: true }); } }, [disabled, insertAtCursor, lock]);
-  const clearTransient = useCallback(() => { lock.markEdited(); setUndo(null); }, [lock]);
-
-  useEffect(() => { setUndo(null); setMoney(null); setSuggestions([]); }, [selectedCustomerId, toNumber]);
+  const clearTransient = useCallback(() => { autoTrack.markHumanEdit(); lock.markEdited(); setUndo(null); }, [autoTrack, lock]);
+  useEffect(() => { setUndo(null); setMoney(null); setSuggestions([]); }, [threadKey]);
   useEffect(() => {
-    const body = String(msgBody || "");
-    if (!body.trim()) { setUndo(null); setMoney(null); setSuggestions([]); }
-    else setUndo((cur) => (cur && body !== cur.afterBody ? null : cur));
+    if (!String(msgBody || "").trim()) { setUndo(null); setMoney(null); setSuggestions([]); }
+    else setUndo((cur) => (cur && String(msgBody || "") !== cur.afterBody ? null : cur));
   }, [msgBody]);
-
-  const rawDictation = useSpeechDictation(lock.deliverTranscript, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" }, inlineRetry: true });
-  const toggleWithSnapshot = useCallback((event) => { if (!rawDictation.listening && !rawDictation.starting) lock.captureSnapshot(); rawDictation.toggle(event); }, [lock, rawDictation]);
-  const discardFailedClip = useCallback(() => { lock.clearSnapshot(); rawDictation.discardFailedClip(); }, [lock, rawDictation]);
-  const abandonWithClear = useCallback(() => { lock.clearSnapshot(); rawDictation.abandon(); }, [lock, rawDictation]);
-  const dictation = { ...rawDictation, toggle: toggleWithSnapshot, abandon: abandonWithClear, discardFailedClip };
-
+  const finishBtnRef = useRef(null);
+  const rawDictation = useSpeechDictation(lock.deliverTranscript, { dictationContext: { customerId: selectedCustomerId, phone: toNumber, channel: "sms" }, inlineRetry: true, micRef: finishBtnRef });
+  const dictation = {
+    ...rawDictation,
+    toggle: useCallback((event) => { if (!rawDictation.listening && !rawDictation.starting) lock.captureSnapshot(); rawDictation.toggle(event); }, [lock, rawDictation]),
+    discardFailedClip: useCallback(() => { lock.clearSnapshot(); rawDictation.discardFailedClip(); }, [lock, rawDictation]),
+    retryFailedClip: useCallback(() => { outcome.onRetry(); rawDictation.retryFailedClip(); }, [outcome, rawDictation]),
+    abandon: useCallback(() => { lock.clearSnapshot(); rawDictation.abandon(); }, [lock, rawDictation]),
+  };
   const handleTidied = useCallback((nextBody, res, targetUndo) => {
-    const prevMeta = { rawMoney: moneyRef.current, rawSuggestions: suggestionsRef.current };
+    autoTrack.syncBody(nextBody); outcome.onMachineWrite(targetUndo?.afterBody || "", nextBody, "tidy");
     const untouched = unchangedContextOf(targetUndo);
     setMoney(mergeMoneyWarnings(pruneMoneyForBody(targetUndo?.prevMoney, untouched), res?.money));
     setSuggestions(mergeSuggestions((targetUndo?.prevSuggestions || []).filter((s) => untouched.includes(s.found)), res?.suggestions));
-    return prevMeta;
-  }, []);
+    return { rawMoney: moneyRef.current, rawSuggestions: suggestionsRef.current };
+  }, [autoTrack, outcome]);
   const { tidying, tidyLast } = useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody, onTidied: handleTidied });
   const busy = Boolean(dictation.uploading || tidying);
-  const hearing = Boolean(dictation.listening || dictation.starting || busy);
-  const restoreBody = (body, snapMoney, snapSuggestions) => {
-    setMsgBody(body);
+  const restoreBody = (body, snapMoney, snapSuggestions, kind) => {
+    autoTrack.syncBody(body); outcome.onMachineWrite(msgBodyRef.current, body, kind); setMsgBody(body);
     setMoney((prev) => (snapMoney !== undefined ? snapMoney : pruneMoneyForBody(prev, body)));
     setSuggestions((prev) => (snapSuggestions !== undefined ? snapSuggestions : prev.filter((s) => body.includes(s.found))));
   };
-
+  const applyTrackedEdit = (fn, clear) => {
+    const before = msgBodyRef.current; const after = fn(before);
+    if (after === before) return;
+    autoTrack.syncBody(after); outcome.onMachineWrite(before, after, "machine"); lock.markEdited(); setUndo(null); setMsgBody((prev) => fn(String(prev || ""))); clear();
+  };
   return {
-    dictation, undo, tidying, busy, hearing, pendingInsert: lock.pendingInsert, money, suggestions,
+    dictation, finishBtnRef, undo, tidying, busy, hearing: Boolean(dictation.listening || dictation.starting || busy), pendingInsert: lock.pendingInsert, money, suggestions,
     insertParagraphBreak, breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
     applyPendingInsert: lock.applyPendingInsert, discardPendingInsert: lock.discardPendingInsert,
+    markSubmitted: outcome.markSubmitted, markDiscarded: outcome.markDiscarded, recordMachineWrite: (b, a) => { autoTrack.syncBody(a); outcome.onMachineWrite(b, a, "machine"); },
     dismissMoney: () => setMoney(null),
-    applyMoneyChange: (c) => { if (replaceMoneyPhrase(msgBodyRef.current, c.from, c.to) === msgBodyRef.current) return; lock.markEdited(); setUndo(null); setMsgBody((prev) => replaceMoneyPhrase(String(prev || ""), c.from, c.to)); setMoney((prev) => dropMoneyChange(prev, c)); },
-    applySuggestion: (item, option) => { if (replaceSuggestionWord(msgBodyRef.current, item.found, option) === msgBodyRef.current) return; lock.markEdited(); setUndo(null); setMsgBody((prev) => replaceSuggestionWord(String(prev || ""), item.found, option)); setSuggestions((prev) => prev.filter((s) => s.found !== item.found)); },
+    applyMoneyChange: (c) => applyTrackedEdit((s) => replaceMoneyPhrase(s, c.from, c.to), () => setMoney((prev) => dropMoneyChange(prev, c))),
+    applySuggestion: (item, opt) => applyTrackedEdit((s) => replaceSuggestionWord(s, item.found, opt), () => setSuggestions((prev) => prev.filter((s) => s.found !== item.found))),
     dismissSuggestion: (found) => setSuggestions((prev) => prev.filter((s) => s.found !== found)),
-    useRaw: () => { if (undo?.rawBody) restoreBody(undo.rawBody, undo.rawMoney, undo.rawSuggestions); setUndo(null); },
-    undoLast: () => { if (undo) restoreBody(undo.prevBody, undo.undoMoney, undo.undoSuggestions); setUndo(null); },
+    useRaw: () => { if (undo?.rawBody) restoreBody(undo.rawBody, undo.rawMoney, undo.rawSuggestions, "raw"); setUndo(null); },
+    undoLast: () => { if (undo) restoreBody(undo.prevBody, undo.undoMoney, undo.undoSuggestions, "undo"); setUndo(null); },
   };
 }
 
@@ -269,27 +303,32 @@ export function MoneyWarningBanner({ money, busy, onDismiss, onApply, testId = "
   if (!changes.length && !ambiguous.length) return null;
   return (
     <div
-      className="mt-2 px-3 py-2 bg-amber-50 border border-amber-300 rounded-sm text-ui-label text-amber-950"
+      className="waves-dictation-warn mt-2 px-3.5 py-2.5 text-ui-body"
       data-testid={testId}
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="font-medium">{heading}</span>
-        <button type="button" className="appearance-none border-0 bg-transparent p-0 cursor-pointer text-12 underline text-amber-900" disabled={busy} onClick={onDismiss}>
+        <span className="font-semibold">{heading}</span>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={onDismiss}>
           Dismiss
-        </button>
+        </Button>
       </div>
       {changes.map((c, idx) => (
-        <div key={`chg-${idx}`} className="mt-1 flex items-center justify-between gap-2">
+        <div key={`chg-${idx}`} className="mt-2 flex flex-wrap items-center justify-between gap-2">
           <span>
-            Heard &ldquo;{c.from}&rdquo; &rarr; <strong>{c.to}</strong>
+            Heard &ldquo;{c.from}&rdquo; &rarr; <strong className="u-nums">{c.to}</strong>
           </span>
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => onApply(c)}>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => onApply(c)}
+            className="waves-dictation-choice u-nums inline-flex min-h-[44px] sm:min-h-[34px] items-center justify-center px-3 py-1 text-ui-body disabled:opacity-50"
+          >
             Use {c.to}
-          </Button>
+          </button>
         </div>
       ))}
       {ambiguous.map((a, idx) => (
-        <div key={`amb-${idx}`} className="mt-1">
+        <div key={`amb-${idx}`} className="mt-2">
           Heard &ldquo;{a.heard}&rdquo; — confirm whether you meant {a.candidates.join(" or ")}.
         </div>
       ))}
@@ -300,11 +339,11 @@ export function MoneyWarningBanner({ money, busy, onDismiss, onApply, testId = "
 export function SuggestionChips({ suggestions, busy, onApply, onDismiss, testId = "dictation-suggestion-chips" }) {
   if (!Array.isArray(suggestions) || !suggestions.length) return null;
   return (
-    <div className="mt-2 flex flex-col gap-1.5" data-testid={testId}>
+    <div className="mt-2 flex flex-col gap-2" data-testid={testId}>
       {suggestions.map((item) => (
         <div
           key={item.found}
-          className="flex flex-wrap items-center gap-1.5 px-2.5 py-1.5 bg-zinc-50 border border-zinc-200 rounded-sm text-12 text-zinc-800"
+          className="waves-dictation-card flex flex-wrap items-center gap-2 px-3.5 py-2.5 text-ui-body"
         >
           <span className="text-ink-secondary">Fix &ldquo;{item.found}&rdquo;:</span>
           {item.options.map((opt) => (
@@ -313,19 +352,21 @@ export function SuggestionChips({ suggestions, busy, onApply, onDismiss, testId 
               type="button"
               disabled={busy}
               onClick={() => onApply(item, opt)}
-              className="px-2 py-0.5 rounded-sm bg-white border border-zinc-300 font-medium text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
+              className="waves-dictation-choice inline-flex min-h-[44px] sm:min-h-[34px] items-center justify-center px-3 py-1 text-ui-body disabled:opacity-50"
             >
               {opt}
             </button>
           ))}
-          <button
+          <Button
             type="button"
+            size="sm"
+            variant="ghost"
             disabled={busy}
             onClick={() => onDismiss(item.found)}
-            className="ml-auto appearance-none border-0 bg-transparent p-0 cursor-pointer text-12 underline text-ink-tertiary hover:text-zinc-900 disabled:opacity-50"
+            className="ml-auto"
           >
             Keep
-          </button>
+          </Button>
         </div>
       ))}
     </div>
@@ -350,75 +391,102 @@ export function SmsMicButton({ dictation, listening, disabled, onClick }) {
   const starting = Boolean(dictation?.starting);
   const uploading = Boolean(dictation?.uploading);
   const label = dictationButtonLabel({ starting, uploading, listening, title: "Start voice dictation" });
-  const busyIcon = starting || uploading;
   return (
-    <Button
-      variant={listening ? "danger" : "secondary"}
+    <button
+      type="button"
+      onPointerDown={(e) => e.preventDefault()}
+      onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
       disabled={disabled || uploading}
-      aria-busy={busyIcon || undefined}
+      aria-busy={starting || uploading || undefined}
       aria-label={label}
       title={label}
-      className={`sms-writing-tool ui-icon-action${listening || starting ? " animate-pulse" : ""}`}
+      aria-pressed={listening}
+      className="sms-writing-tool ui-mic u-focus-ring"
     >
-      {busyIcon ? <Loader2 size={16} strokeWidth={2.2} className="animate-spin" /> : listening ? <MicOff size={16} strokeWidth={2.2} /> : <Mic size={16} strokeWidth={2.2} />}
-    </Button>
+      <MicGlyph />
+    </button>
   );
 }
 
-const SMS_CAPTURE_BAR = {
-  starting: { testId: "sms-dictation-starting-bar", text: "Starting microphone… tap × or Esc to cancel" },
-  recording: { testId: "sms-dictation-recording-bar", text: "Recording… tap mic to finish or Esc to cancel" },
-};
+function activeSmsCancel(dictation) {
+  if (!dictation) return undefined;
+  const useCancel = Boolean((dictation.starting && !dictation.listening) || dictation.mode === "speech");
+  return useCancel && typeof dictation.cancel === "function" ? dictation.cancel : dictation.abandon;
+}
 
-function SmsLivePreviewBar({ dictation }) {
-  const state = dictation?.recording ? "recording" : dictation?.starting ? "starting" : null;
-  const bar = state ? SMS_CAPTURE_BAR[state] : null;
-  const liveText = String(dictation?.liveText || "");
-  useSmsEscapeAbandon(Boolean(bar), dictation?.abandon);
+/** Bordered SMS message box with the yellow mic bottom-right and talk bar overlay while dictating. */
+export function SmsTalkComposer({ dict, hasDraft = false, dictationSupported = false, disabled = false, onToggle, children }) {
+  const hearing = Boolean(dict?.hearing);
+  const docked = hearing && hasDraft;
   return (
-    <>
-      {bar && (
-        <div className="mt-2 flex items-center gap-2" data-testid={bar.testId}>
-          <DictationStatusPill
-            starting={state === "starting"}
-            recording={state === "recording"}
-            elapsedSeconds={dictation.elapsedSeconds}
-            audioLevel={dictation.audioLevel}
-            onCancel={dictation.abandon}
-            migrated
+    <div className="ui-field">
+      <label className="ui-label" htmlFor="sms-composer-message">Message</label>
+      <div className={`ui-talk-composer${docked ? " ui-talk-composer--docked" : ""}`}>
+        {children}
+        {dictationSupported && !hearing && (
+          <SmsMicButton
+            dictation={dict.dictation}
+            listening={Boolean(dict.dictation?.listening)}
+            disabled={disabled}
+            onClick={onToggle}
           />
-          <span className="text-12 text-ink-secondary">{bar.text}</span>
-        </div>
-      )}
-      {liveText && (
-        <div className="mt-2" data-testid="sms-dictation-live-strip">
-          <LiveWordsBubble text={liveText} migrated fullWidth />
-        </div>
-      )}
-    </>
+        )}
+        <SmsTalkBarOverlay dict={dict} hasDraft={hasDraft} onFinish={onToggle} />
+      </div>
+    </div>
+  );
+}
+
+/** Talk bar overlay inside the bordered SMS composer: full-box when empty, docked along the bottom when a draft exists. */
+export function SmsTalkBarOverlay({ dict, hasDraft = false, onFinish }) {
+  const dictation = dict?.dictation;
+  const phase = talkBarPhase(dictation);
+  if (!phase) return null;
+  return (
+    <div
+      className={hasDraft ? "ui-talk-composer__overlay--docked" : "ui-talk-composer__overlay"}
+      data-testid="sms-talk-bar-overlay"
+      data-docked={hasDraft ? "true" : "false"}
+    >
+      <DictationTalkBar
+        phase={phase}
+        size={hasDraft ? "slim" : "default"}
+        docked={hasDraft}
+        preserveFocus
+        elapsedSeconds={dictation.elapsedSeconds}
+        audioLevel={dictation.audioLevel}
+        liveText={dictation.liveText}
+        onCancel={activeSmsCancel(dictation)}
+        onFinish={onFinish || dictation.toggle}
+        finishRef={dict?.finishBtnRef}
+      />
+    </div>
   );
 }
 
 export function DictationRetryBar({ failedClip, busy, onRetry, onDiscard, testId = "dictation-retry-bar" }) {
   if (!failedClip) return null;
+  const isNotice = failedClip.kind === "empty" || failedClip.kind === "mic";
+  const text = isNotice ? failedClip.message : `Not transcribed — ${failedClip.message}`;
+  const closeLabel = isNotice ? "Dismiss" : "Discard";
   return (
     <div
       role="status"
       data-testid={testId}
       data-focused-box-mic="true"
-      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-amber-300 bg-amber-50 px-3 py-2 text-12 text-amber-950"
+      className="waves-dictation-warn mt-2 flex flex-col gap-2 px-3.5 py-2.5 text-ui-body sm:flex-row sm:items-center sm:justify-between"
     >
-      <span>Not transcribed — {failedClip.message}</span>
-      <div className="flex items-center gap-2">
+      <span>{text}</span>
+      <div className={failedClip.retryable ? "grid grid-cols-2 gap-2 sm:flex sm:items-center" : "flex items-center justify-end"}>
         {failedClip.retryable && (
-          <Button size="sm" variant="secondary" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onRetry}>
+          <Button type="button" size="sm" variant="primary" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onRetry}>
             Try again
           </Button>
         )}
-        <button type="button" className="appearance-none border-0 bg-transparent py-1 px-1 cursor-pointer underline text-amber-900 disabled:opacity-50" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
-          Discard
-        </button>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
+          {closeLabel}
+        </Button>
       </div>
     </div>
   );
@@ -430,16 +498,16 @@ export function PendingInsertBar({ label = "Draft changed while transcribing", b
       role="status"
       data-testid={testId}
       data-focused-box-mic="true"
-      className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-sm border border-zinc-300 bg-zinc-50 px-3 py-2 text-12 text-zinc-900"
+      className="waves-dictation-card mt-2 flex flex-col gap-2 px-3.5 py-2.5 text-ui-body sm:flex-row sm:items-center sm:justify-between"
     >
       <span>{label}</span>
-      <div className="flex items-center gap-2">
-        <Button size="sm" variant="secondary" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onInsert}>
+      <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
+        <Button type="button" size="sm" variant="primary" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onInsert}>
           Insert recording
         </Button>
-        <button type="button" className="appearance-none border-0 bg-transparent py-1 px-1 cursor-pointer underline text-ink-secondary disabled:opacity-50" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
+        <Button type="button" size="sm" variant="ghost" disabled={busy} onPointerDown={(e) => e.preventDefault()} onMouseDown={(e) => e.preventDefault()} onClick={onDiscard}>
           Discard
-        </button>
+        </Button>
       </div>
     </div>
   );
@@ -448,29 +516,29 @@ export function PendingInsertBar({ label = "Draft changed while transcribing", b
 function SmsUndoBar({ undo, showTidy, tidying, busy, onTidy, onUseRaw, onUndo }) {
   if (!undo) return null;
   const locked = busy || tidying;
-  const linkCls = "appearance-none border-0 bg-transparent py-1 px-0 cursor-pointer underline hover:text-zinc-900 disabled:opacity-50";
   return (
-    <div className="mt-2 flex flex-wrap items-center gap-3 text-12 text-ink-secondary" data-testid="dictation-undo-bar">
+    <div className="mt-2 flex flex-wrap items-center gap-2 text-ui-body" data-testid="dictation-undo-bar">
       {showTidy && (
-        <button type="button" data-testid="dictation-tidy-btn" className="rounded-sm border border-zinc-300 bg-white px-2.5 py-1 text-12 font-medium text-zinc-900 hover:bg-zinc-50 disabled:opacity-50" disabled={locked} onClick={onTidy}>
+        <Button type="button" size="sm" variant="primary" data-testid="dictation-tidy-btn" loading={tidying || undefined} disabled={locked} onClick={onTidy}>
           {tidying ? "Tidying…" : "Tidy"}
-        </button>
+        </Button>
       )}
-      {undo.rawBody && <button type="button" className={linkCls} disabled={locked} onClick={onUseRaw}>Use raw text</button>}
-      <button type="button" className={linkCls} disabled={locked} onClick={onUndo}>Undo dictation</button>
+      {undo.rawBody && <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={onUseRaw}>Use raw text</Button>}
+      <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={onUndo}>Undo dictation</Button>
     </div>
   );
 }
 
-/** Spoken-money warning, live preview strip, recording status, inline retry, draft-edit hold, tap-to-fix chips, and optional 1-tap Tidy / Undo links for SMS dictation. */
+/** Spoken-money warning, inline retry, draft-edit hold, tap-to-fix chips, Escape-to-cancel, and optional 1-tap Tidy / Undo for SMS dictation. */
 export default function SmsDictationAssist({ dict, busyFlags }) {
   const busy = Array.isArray(busyFlags) ? busyFlags.some(Boolean) : Boolean(busyFlags);
   const { dictation, money, suggestions, undo, tidying, pendingInsert, dismissMoney, applyMoneyChange, applySuggestion, dismissSuggestion, tidyLast, applyPendingInsert, discardPendingInsert, useRaw, undoLast } = dict;
+  const phase = talkBarPhase(dictation);
+  useSmsEscapeAbandon(phase === "starting" || phase === "recording", activeSmsCancel(dictation));
   const showTidy = Boolean(dictation?.tidyAvailable && undo && !undo.tidied);
 
   return (
     <>
-      <SmsLivePreviewBar dictation={dictation} />
       <DictationRetryBar failedClip={dictation?.failedClip} busy={busy} onRetry={dictation?.retryFailedClip} onDiscard={dictation?.discardFailedClip} />
       {pendingInsert && <PendingInsertBar busy={busy} onInsert={applyPendingInsert} onDiscard={discardPendingInsert} />}
       <MoneyWarningBanner money={money} busy={busy} onDismiss={dismissMoney} onApply={applyMoneyChange} />

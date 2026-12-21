@@ -245,7 +245,7 @@ const FIXTURES = {
     ebitda: 173,
     ebitdaMarginPct: 34.8,
     monthFraction: 0.033,
-    period: { from: "2026-07-01", to: "2026-07-01", label: "Month to date", elapsedDays: 1, daysInMonth: 31 },
+    period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
     uncostedRevenue: 0,
   },
   "/admin/dashboard/office-cost-per-stop": {
@@ -398,7 +398,7 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("Today's Completion"),
     );
     expect(document.getElementById("today")).toContainElement(
-      screen.getByRole("link", { name: "Open Alerts" }),
+      screen.getByRole("link", { name: "Open alerts" }),
     );
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Board alerts" }),
@@ -474,7 +474,9 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
     expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    expect(screen.getByText("61.2%")).toBeInTheDocument();
+    // The scorecard above the fold repeats the recurring share, so the fold's figure is read inside the buyer view.
+    expect(within(screen.getByLabelText("Buyer view")).getByText("61.2%")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(7);
     expect(screen.getByText("94.1%")).toBeInTheDocument();
     expect(screen.getByText(/per job at standard minutes 55.1%/)).toBeInTheDocument();
     expect(screen.getByText("$11.50")).toBeInTheDocument();
@@ -492,7 +494,7 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Recurring plans movement"),
     );
-    fireEvent.click(screen.getByRole("button", { name: "Monthly dues (MRR)" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues (MRR)" }));
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("14d Re-Service (30d)"),
     );
@@ -511,7 +513,7 @@ describe("DashboardPageV2 sections", () => {
       screen.getByText("42.9% unclassified"),
     );
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("Churned"),
+      screen.getByText("Churned (1)"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("in progress"),
@@ -630,10 +632,9 @@ describe("DashboardPageV2 sections", () => {
       return fetchFixture(path, options);
     });
     renderPage();
-    await screen.findByText("Where leads & revenue come from");
-    await screen.findByText("Failed to load channel ROI for this period");
-    expect(screen.queryByText("Failed to load attribution")).not.toBeInTheDocument();
-    expect(screen.getByText("Where leads & revenue come from")).toBeInTheDocument();
+    expect(await screen.findByText("Fixture source")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load channel ROI.")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load marketing attribution.")).not.toBeInTheDocument();
   });
 
   it("renders KPI history sparklines from the history response and removes them outside MTD", async () => {
@@ -715,7 +716,7 @@ describe("DashboardPageV2 sections", () => {
         .find((text) => text.startsWith(label) && text.includes("—"));
       expect(tile, label).toMatch(/unavailable$/);
     }
-    expect(screen.getAllByText("card balance not counted")).toHaveLength(2);
+    expect(screen.getAllByText(/ · card balance not counted$/)).toHaveLength(2);
     expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
   }, 30000);
 
@@ -729,6 +730,19 @@ describe("DashboardPageV2 sections", () => {
     const today = document.getElementById("today");
     expect(within(today).getByText("incomplete")).toBeInTheDocument();
     expect(within(today).queryByText(/All clear/)).not.toBeInTheDocument();
+  });
+
+  it("counts the critical alerts in the Today summary, without the standing ones", async () => {
+    const fetchFixture = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation((path, options) => path.includes("/dashboard/alerts")
+      ? Promise.resolve({ alerts: [
+        { id: "failed_payments", severity: "critical", label: "Failed payments", href: "/admin/invoices" },
+        { id: "drafts", severity: "warn", label: "Drafts", href: "/admin/invoices" },
+        { id: "backlog", severity: "critical", tier: "standing", label: "Backlog", href: "/admin/customers" },
+      ] })
+      : fetchFixture(path, options));
+    renderPage();
+    expect(await screen.findByText("2 open alerts · 1 critical · 0 overdue visits")).toBeInTheDocument();
   });
 
 });

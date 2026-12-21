@@ -1,68 +1,46 @@
-import { cn, UiSurface } from "../../../components/ui";
-import { EmptyState, fmtMoney } from "../../../components/dashboard/charts";
+// admin-ui-standard: v1
+import { UiSurface, cn } from "../../../components/ui";
+import {
+  BarRow, CHART_ALERT, CHART_PRIOR, CHART_SUCCESS, CHART_WARN, EmptyState, fmtMoney,
+} from "../../../components/dashboard/chartPrimitives";
 import SampleBadge from "./SampleBadge";
 
-// Gross margin by service line (/admin/revenue/overview byServiceLine —
-// job-costed revenue vs cost per line, zero new SQL). Horizontal bars with a
-// target tick at the company target margin; per-line tone reuses the
-// dashboard's documented triage palette. Small lines (<5 services) get a
-// visible low-sample note, matching the scorecard's no-tooltip-warnings rule.
-const TONE = { good: "#10B981", warn: "#F59E0B", bad: "#C8312F" };
+// Job-costed gross margin per service line (/admin/revenue/overview byServiceLine). The mark on each bar is the
+// company target. A line with fewer than 5 services stays neutral and says so: noise is not a verdict.
+const FLOOR_PCT = 45;
+
+function marginColor(line, targetPct) {
+  if ((line.services || 0) < 5) return CHART_PRIOR;
+  if (line.margin >= targetPct) return CHART_SUCCESS;
+  return line.margin >= FLOOR_PCT ? CHART_WARN : CHART_ALERT;
+}
 
 export default function MarginByLineBars({ byServiceLine, targetPct = 55 }) {
   const lines = (byServiceLine || []).filter((l) => l.revenue > 0);
-  if (!lines.length) return <EmptyState>No job-costed revenue this period</EmptyState>;
-  const max = Math.max(...lines.map((l) => l.margin), targetPct, 1);
-  const scale = (v) => `${Math.min(100, (Math.max(v, 0) / max) * 100)}%`;
-
+  if (!lines.length) return <EmptyState>No job-costed revenue this month</EmptyState>;
+  const top = Math.max(...lines.map((l) => l.margin), targetPct, 1);
   return (
     <UiSurface>
-      <div className="space-y-2.5">
-        {lines.map((l) => {
-          const lowN = (l.services || 0) < 5;
-          // Small samples stay neutral — noise isn't a verdict (KpiTile rule).
-          const color = lowN
-            ? "#9CA3AF"
-            : l.margin >= targetPct
-              ? TONE.good
-              : l.margin >= 45
-                ? TONE.warn
-                : TONE.bad;
-          return (
-            <div key={l.serviceLine} className={cn(lowN && "opacity-75")}>
-              <div className="mb-0.5 flex items-baseline justify-between gap-3 text-ui-caption">
-                <span className="min-w-0 truncate text-ink-primary">
-                  {l.serviceLine}
-                  {lowN && (
-                    <SampleBadge n={l.services} className="ml-1.5" />
-                  )}
-                </span>
-                <span className="u-nums whitespace-nowrap">
-                  <span className="font-medium" style={{ color: lowN ? undefined : color }}>
-                    {l.margin}%
-                  </span>
-                  <span className="ml-2 text-ui-caption text-ink-secondary">
-                    {fmtMoney(l.revenue)} · {l.services} job{l.services === 1 ? "" : "s"}
-                  </span>
-                </span>
-              </div>
-              <div className="relative h-2 bg-surface-sunken rounded-sm overflow-hidden">
-                <div className="h-full rounded-sm" style={{ width: scale(l.margin), background: color }} />
-                {/* Company target tick */}
-                <div
-                  className="absolute top-0 bottom-0 w-px bg-zinc-900"
-                  style={{ left: scale(targetPct) }}
-                  aria-hidden="true"
-                />
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      <div className="mt-3 border-t border-hairline border-zinc-100 pt-2 text-ui-caption text-ink-secondary">
-        Fully-burdened margin per line (labor · materials · drive from job
-        costing). Tick = {targetPct}% company target; under 45% is the floor.
-      </div>
+      <ul className="m-0 list-none space-y-3 p-0">
+        {lines.map((l) => (
+          <BarRow
+            as="li"
+            key={l.serviceLine}
+            label={l.serviceLine}
+            value={(
+              <>
+                <span className={cn("font-medium", marginColor(l, targetPct) === CHART_ALERT ? "text-alert-fg" : "text-zinc-900")}>{l.margin}%</span>
+                <span className="ml-2">{fmtMoney(l.revenue)} · {l.services} job{l.services === 1 ? "" : "s"}</span>
+              </>
+            )}
+            share={(l.margin / top) * 100}
+            color={marginColor(l, targetPct)}
+            tick={(targetPct / top) * 100}
+          >
+            <SampleBadge n={l.services} className="mt-2" />
+          </BarRow>
+        ))}
+      </ul>
     </UiSurface>
   );
 }

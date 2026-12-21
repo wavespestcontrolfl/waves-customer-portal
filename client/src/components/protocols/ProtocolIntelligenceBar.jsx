@@ -1,12 +1,12 @@
 // admin-ui-standard: v1
 import { Button, SearchInput } from "../ui";
 import React, { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { ArrowDownToLine } from "lucide-react";
 import { adminFetch } from "../../lib/adminFetch";
 import { productLabelLink } from "../../lib/product-label";
 import { etDateString } from "../../lib/timezone";
 import { productSearch, namedProduct, matchingProducts } from "./fieldProductSearch";
+import DictationButton from "../tech/DictationButton";
 
 const API = "/admin/protocols/programs?";
 const topics = ["Mix rate", "This month", "Safety", "Label"];
@@ -63,6 +63,22 @@ function LabelSections({ product }) {
   </div>;
 }
 
+const partTitle = { heading: "Table heading", instructions: "Instructions", restriction: "Restriction" };
+
+function RatePassage({ direction }) {
+  const parts = direction.context || [];
+  const ordered = [...parts.filter(c => c.kind === "heading"), direction, ...parts.filter(c => c.kind !== "heading")];
+  return <div className="mt-2">
+    <strong>{[direction.useSite, direction.targets, direction.method].filter(Boolean).join(" · ")}</strong>
+    {ordered.map((part, i) => <div key={i}>
+      <p className="whitespace-pre-line">{part.quote}</p>
+      <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={part.url}>
+        {partTitle[part.kind] || "Label"} · Page {part.page}
+      </a>
+    </div>)}
+  </div>;
+}
+
 function Sources({ products, rates, reference }) {
   if (!products.length) return <p>See the booked job for product details.</p>;
   return products.map((p, i) => {
@@ -73,11 +89,7 @@ function Sources({ products, rates, reference }) {
       {!rates && <LabelSections product={p} />}
       {p.documentNote && <p>{p.documentNote}</p>}
       {rates && (!p.directions?.length ? <p>{p.noMatch ? "No reviewed match for that use." : "Rate not verified."} Check the label.</p> :
-        p.directions.map((d, j) => <div key={j} className="mt-2">
-          <strong>{[d.useSite, d.targets, d.method].filter(Boolean).join(" · ")}</strong>
-          <p>{d.quote}</p>
-          <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={d.url}>Label · Page {d.page}</a>
-        </div>))}
+        p.directions.map((d, j) => <RatePassage key={j} direction={d} />))}
       <div className="flex flex-wrap items-center gap-x-4">
         {label ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={label.href}>{p.archived ? "Archived label" : label.text}</a> : <span>Label unavailable</span>}
         {p.sdsUrl ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={p.sdsUrl}>Safety sheet</a> : <span>SDS unavailable</span>}
@@ -146,11 +158,10 @@ function ServiceAnswer({ selected, detail, topic, choose, question }) {
   return <p>{selected.serviceKey === "general_appointment" ? "Choose the booked service for its SOP." : "SOP unavailable."}</p>;
 }
 
-function Answers({ catalog, selected, selection, message, detail, topic, retry, choose, question, reference }) {
+function Answers({ catalog, selected, selection, detail, topic, retry, choose, question, reference }) {
   return <>
     {catalog.error ? <div role="alert">Could not load protocols. <Button variant="primary" density="comfortable" className="min-h-12 w-full" onClick={retry}>Retry</Button></div> :
       !catalog.data ? <p>Loading services…</p> : selection && !selected ? <p role="alert">Service unavailable.</p> : null}
-    {message && <p role="status" className="pg-muted">{message}</p>}
     {reference ? <section className="space-y-2">
       <h2 className="text-[20px] font-bold pg-heading">{reference.product}</h2>
       <p className="pg-muted">Product reference · Check the booked job before use.</p>
@@ -166,41 +177,23 @@ function Answers({ catalog, selected, selection, message, detail, topic, retry, 
   </>;
 }
 
-function ServiceCategories({ services, category, filter }) {
-  const keys = [...new Set(services.map(s => s.category).filter(Boolean))];
-  const selected = React.useRef(null);
-  useEffect(() => {
-    if (category) selected.current?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
-  }, [category, services]);
-  return <div role="group" aria-label="Service category" className="u-scroll-strip flex w-full gap-2 overflow-x-auto">
-    {["", ...keys].map(k => (
-      <button type="button" key={k} ref={category === k ? selected : null}
-        aria-pressed={category === k} className={active(category === k) + " whitespace-nowrap"}
-        onClick={() => filter(k)}>{k ? groups[k] || k : "All services"}</button>
-    ))}
-  </div>;
-}
-
-function Filters({ catalog, services, category, month, grass, filter, chooseMonth, chooseGrass }) {
+function Filters({ catalog, grass, chooseGrass, children }) {
   return (
     <div className="flex flex-wrap gap-2 items-center">
       <h2 className="text-[20px] font-bold pg-heading mr-auto">Service SOPs</h2>
-      <select aria-label="Protocol month" className="pg-input px-2" style={{ width: "auto" }} value={month} onChange={e => { chooseMonth(e.target.value); }}>
-        {months.map(m => <option key={m}>{m}</option>)}
-      </select>
-      {catalog.data?.grassTracks?.length > 0 && <select aria-label="Grass type" value={grass} className="pg-input px-2" onChange={e => { chooseGrass(e.target.value); }}>
+      {catalog.data?.grassTracks?.length > 0 && <select aria-label="Grass type" value={grass} className="pg-input px-2" style={{ width: "auto" }} onChange={e => { chooseGrass(e.target.value); }}>
         <option value="">Grass type</option>
         {catalog.data.grassTracks.map(t => <option key={t.key} value={t.key}>{t.name}</option>)}
       </select>}
-      <ServiceCategories services={services} category={category} filter={filter} />
+      {children}
     </div>
   );
 }
 
-function serviceSearch(services, query, category) {
+function serviceSearch(services, query) {
   const needle = query.trim().toLowerCase();
-  const matches = services.filter(s => s.name.toLowerCase().includes(needle));
-  const visible = needle && (matches.length || !topicFor(needle)) ? matches : services.filter(s => !category || s.category === category);
+  const matches = services.filter(s => (s.name + " " + (groups[s.category] || "")).toLowerCase().includes(needle));
+  const visible = needle && (matches.length || !topicFor(needle)) ? matches : services;
   return { needle, matches, visible };
 }
 
@@ -245,15 +238,15 @@ function ServiceDownloads({ visible, selected, pick, params, setMessage }) {
     </div>;
 }
 
-export default function ProtocolIntelligenceBar({ searchParams, query: sharedQuery, onQueryChange, onCatalogKeys, barSlot }) {
-  const [text, setText] = useState("");
+// Inventory's ?category= link opens with that category already searched.
+export default function ProtocolIntelligenceBar({ searchParams, query: sharedQuery, onQueryChange, onCatalogKeys }) {
+  const [text, setText] = useState(groups[searchParams.get("category")] || "");
   const query = sharedQuery ?? text;
   const change = onQueryChange || setText;
-  const [month, setMonth] = useState(() => initialMonth(searchParams.get("month")));
+  const [month] = useState(() => initialMonth(searchParams.get("month")));
   const [grass, setGrass] = useState("");
   const [selection, setSelection] = useState(searchParams.get("serviceId") || searchParams.get("serviceKey") || "");
   const [stage, setStage] = useState(searchParams.get("card") || "");
-  const [category, setCategory] = useState(searchParams.get("category") || "");
   const [productId, setProductId] = useState("");
   const [answer, setAnswer] = useState({});
   const { topic, question } = answer;
@@ -262,12 +255,11 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
   const { catalog, services, products, reference, selected, detail, params, retry } =
     useFieldLibrary({ month, grass, stage, selection, productId, onCatalogKeys });
   const choices = productSearch(products, query);
-  const { needle, matches, visible } = serviceSearch(services, query, category);
+  const { needle, matches, visible } = serviceSearch(services, query);
   const top = React.useRef(null);
   function pick(s) {
     top.current?.scrollIntoView?.({ block: "start" });
     setSelection(s.id);
-    if (category && category !== s.category) setCategory(s.category);
     if (s !== selected) setStage("");
     reset();
   }
@@ -286,25 +278,26 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
     else if (exact) openProduct(exact);
     else if (choices.length) setMessage("Choose the exact product.");
     else if (!matches.length && kind && (reference || selected?.available)) {
+      top.current.scrollIntoView?.({ block: "start" });
       setAnswer({ topic: reference && kind !== "Mix rate" ? "Label" : kind, question: query });
       setMessage(""); change("");
     } else setMessage("Choose a service or product.");
   }
-  const bar = <form onSubmit={ask} className="protocol-glance-root flex items-center gap-2" aria-label="Protocol Intelligence Bar">
-    <SearchInput aria-label={barSlot ? "Search" : "Search protocols"} value={query} density="comfortable" className="flex-1 min-h-12"
-      onChange={e => { change(e.target.value); setMessage(""); setAnswer({}); }} />
-    <Button type="submit" variant="primary" density="comfortable" className="min-h-12 shrink-0 px-4">Ask</Button>
-  </form>;
+  const type = value => { change(value); setMessage(""); setAnswer({}); };
   return <div ref={top} className="protocol-glance-root space-y-3 font-sans text-[14px]">
-    {barSlot ? createPortal(bar, barSlot) : bar}
-    {!query && !selection && !productId && <p className="pg-muted">Search by service, product or EPA number.</p>}
-    <ProductChoices products={choices} pick={openProduct} />
-    <Answers {...{ catalog, selected, selection, message, detail, topic, question, reference }} retry={retry}
+    <Answers {...{ catalog, selected, selection, detail, topic, question, reference }} retry={retry}
       choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
-    <Filters {...{ catalog, services, category, month, grass }}
-      filter={value => { setCategory(value); setSelection(""); setStage(""); reset(); }}
-      chooseMonth={value => { setMonth(value); reset(); if (selected?.isMonthly) setStage(""); }}
-      chooseGrass={value => { setGrass(value); reset(); }} />
+    <Filters {...{ catalog, grass }}
+      chooseGrass={value => { setGrass(value); reset(); }}>
+      <form data-own-mic="true" onSubmit={ask} className="flex w-full items-center gap-2" aria-label="Protocol search">
+        <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="flex-1 min-h-12"
+          onChange={e => type(e.target.value)} />
+        <DictationButton size={48} title="Dictate search" onAppend={said => type(query ? query + " " + said : said)} />
+        <Button type="submit" variant="primary" density="comfortable" className="min-h-12 shrink-0 px-4">Search</Button>
+      </form>
+    </Filters>
+    {message && <p role="status" className="pg-muted">{message}</p>}
+    <ProductChoices products={choices} pick={openProduct} />
     {catalog.data && !choices.length && !visible.length && <p className="pg-muted">No matching services.</p>}
     <ServiceDownloads {...{ visible, selected, pick, params, setMessage }} />
   </div>;

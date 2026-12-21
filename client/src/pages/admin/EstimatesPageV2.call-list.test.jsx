@@ -24,10 +24,7 @@ import EstimatesPageV2, {
   callOutcomesUnreadNote,
   stillDecidingLine,
   useCallOutcomes,
-  v3ChipMatches,
 } from "./EstimatesPageV2";
-
-const flags = { estimates_v2_status_pills: false };
 
 vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
   useCustomerSms: () => vi.fn(),
@@ -35,7 +32,7 @@ vi.mock("../../components/admin/customer360/CustomerSmsPanel", () => ({
   openEstimateMessages: vi.fn(),
 }));
 vi.mock("../../hooks/useFeatureFlag", () => ({
-  useFeatureFlag: (key) => !!flags[key],
+  useFeatureFlag: () => false,
 }));
 vi.mock("../../components/schedule/CreateAppointmentModal", () => ({
   default: () => null,
@@ -141,7 +138,6 @@ function renderPage(width = 1440, search = "?tab=estimates") {
 }
 
 beforeEach(() => {
-  flags.estimates_v2_status_pills = false;
   patches = [];
   posts = [];
   savedOutcomes = new Map();
@@ -317,22 +313,6 @@ it.each([
   await waitFor(() => expect(routerProbe.search).toBe("?tab=estimates"));
 });
 
-it("(mobile) the status-pills flag loading after the link keeps Call today; after the customer picks All it stays All", async () => {
-  flags.estimates_v2_status_pills = false;
-  const { container, rerenderSame } = renderPage(390, "?tab=estimates&view=call_today");
-  await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  flags.estimates_v2_status_pills = true; // the flag resolves after mount
-  rerenderSame();
-  await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
-  fireEvent.click(await screen.findByText(/^All \(\d+\)$/));
-  await waitFor(() => expect(rowIds(container)).toContain("v-1h"));
-  flags.estimates_v2_status_pills = false; // a flag refetch flips it again
-  rerenderSame();
-  await waitFor(() => expect(rowIds(container)).toContain("v-1h"));
-  expect(routerProbe.search).toBe("?tab=estimates");
-});
-
 it.each([
   ["an unknown view", "?tab=estimates&view=nope"],
   ["no view", "?tab=estimates"],
@@ -360,14 +340,9 @@ it("(desktop) Pick reason lists recently expired opened offers and saves a reaso
   expect(patches[0].body).not.toHaveProperty("status");
 });
 
-it.each([
-  ["status pills off", false],
-  ["status pills on", true],
-])("(mobile, %s): both filters join the chip set and Call today runs oldest first", async (_label, pills) => {
-  flags.estimates_v2_status_pills = pills;
+it("(mobile): both filters join the chip set and Call today runs oldest first", async () => {
   const { container } = renderPage(390);
   await screen.findByText("Fresh View");
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
   expect(await screen.findByText(/^Pick reason \(1\)$/)).toBeInTheDocument();
   fireEvent.click(screen.getByText(/^Call today \(2\)$/));
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
@@ -377,9 +352,9 @@ it.each([
 // carries the zero-follow-up contract: the list row's undeliveredSelfServe keeps it out of every
 // follow-up prompt on the page (codex pre-push P1). The same row unflagged is the control.
 it.each([
-  ["a staff quote (control)", false, { followUp: 6, awaiting: 0, action: 4 }],
-  ["a self-serve quote nobody delivered", true, { followUp: 5, awaiting: 1, action: 3 }],
-])("%s viewed 3 days ago: row badge, Follow Up Now, Awaiting Response and Action Required", async (_label, flagged, counts) => {
+  ["a staff quote (control)", false, { followUp: 6, awaiting: 0 }],
+  ["a self-serve quote nobody delivered", true, { followUp: 5, awaiting: 1 }],
+])("%s viewed 3 days ago: row badge, Follow Up Now and Awaiting Response", async (_label, flagged, counts) => {
   listRows = [...ROWS, viewed("ss-1", "Portal Quote", 3 * DAY, { source: "plan_start", undeliveredSelfServe: flagged })];
   const { container } = renderPage();
   await screen.findByText("Portal Quote");
@@ -392,16 +367,8 @@ it.each([
 
   renderPage(390);
   await screen.findByText("Portal Quote");
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
   expect(await screen.findByText(`Follow Up Now (${counts.followUp})`)).toBeInTheDocument();
   expect(screen.getByText(`Awaiting Response (${counts.awaiting})`)).toBeInTheDocument();
-  cleanup();
-
-  flags.estimates_v2_status_pills = true;
-  renderPage(390);
-  await screen.findByText("Portal Quote");
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
-  expect(await screen.findByText(`Action Required (${counts.action})`)).toBeInTheDocument();
 });
 
 // The Sent tile counts the rows its drilldown lists (codex pre-push P1): a self-serve quote nobody
@@ -478,14 +445,19 @@ it.each([
   await waitFor(() => expect(rowIds(container)).toEqual(["v-5h"]));
 });
 
+// A call asks first in the shared confirm, whose yellow button says "Call".
+async function placeCall(container, id) {
+  fireEvent.click(within(rowOf(container, id)).getByRole("button", { name: /via Waves$/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Call" }));
+}
+
 it.each([
   ["desktop", 1440],
   ["mobile", 390],
 ])("(%s) a call placed from the list keeps its row until an outcome is tapped, even once the call connects", async (_label, width) => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   const { container } = renderPage(width, "?tab=estimates&view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: /via Waves$/ }));
+  await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
   // The answered call lands: a fresh read carries lastCalledAt after the last open, which alone takes a row off.
   listRows = ROWS.map((r) => (r.id === "v-5h" ? { ...r, lastCalledAt: new Date().toISOString() } : r));
@@ -502,10 +474,9 @@ it.each([
   ["desktop", 1440, "Follow Up"],
   ["mobile", 390, "Follow up"],
 ])("(%s) a follow-up text sent after a call from the list ends the hold: the row leaves", async (_label, width, name) => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   const { container } = renderPage(width, "?tab=estimates&view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: /via Waves$/ }));
+  await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
   fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name }));
   const box = await screen.findByRole("textbox");
@@ -521,10 +492,9 @@ it.each([
   ["desktop", 1440],
   ["mobile", 390],
 ])("(%s) a call placed from another list holds nothing: once it connects, the row is off Call today", async (_label, width) => {
-  vi.spyOn(window, "confirm").mockReturnValue(true);
   const { container } = renderPage(width, "?tab=estimates");
   await screen.findByText("Five Hours");
-  fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: /via Waves$/ }));
+  await placeCall(container, "v-5h");
   await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
   listRows = ROWS.map((r) => (r.id === "v-5h" ? { ...r, lastCalledAt: new Date().toISOString() } : r));
   act(() => routerProbe.navigate("/admin/pipeline?tab=estimates&view=call_today"));
@@ -540,10 +510,9 @@ it.each([
 ])("(%s) a held row leaves at the next minute's quiet re-read when the customer accepts during the call", async (_label, width) => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     const { container } = renderPage(width, "?tab=estimates&view=call_today");
     await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
-    fireEvent.click(within(rowOf(container, "v-5h")).getByRole("button", { name: /via Waves$/ }));
+    await placeCall(container, "v-5h");
     await waitFor(() => expect(posts.map((p) => p.path)).toEqual(["/api/admin/communications/call"]));
     listRows = ROWS.map((r) =>
       r.id === "v-5h" ? { ...r, status: "accepted", lastCalledAt: new Date().toISOString() } : r,
@@ -735,18 +704,6 @@ it("a held row keeps the rule's row checks; only the answered call and a touch d
   expect(result.current.onCallToday({ ...called, id: "h-other" })).toBe(false);
 });
 
-it("sends an expired offer whose customer booked another way to Closed, not Action Required; other expired rows still need action", () => {
-  const booked = { status: "expired", disposition: "converted_other_path" };
-  const lost = { status: "expired", disposition: "expired_viewed" };
-  expect(v3ChipMatches(booked, "closed")).toBe(true);
-  expect(v3ChipMatches(booked, "action")).toBe(false);
-  expect(v3ChipMatches(lost, "action")).toBe(true);
-  expect(v3ChipMatches(lost, "closed")).toBe(false);
-  // The code on a non-expired row is not a booked win.
-  expect(v3ChipMatches({ status: "declined", disposition: "converted_other_path" }, "closed")).toBe(true);
-  expect(v3ChipMatches({ status: "viewed", disposition: "converted_other_path" }, "closed")).toBe(false);
-});
-
 function buildAwaitingApprovalFixture() {
   const base = (id, name, extra = {}) => ({
     id,
@@ -796,11 +753,7 @@ function buildAwaitingApprovalFixture() {
   ];
 }
 
-it.each([
-  ["status pills off", false],
-  ["status pills on", true],
-])("(desktop, %s) Awaiting approval filter button lists only valid open sent offers and excludes terminal/invalid rows", async (_label, pills) => {
-  flags.estimates_v2_status_pills = pills;
+it("(desktop) Awaiting approval filter button lists only valid open sent offers and excludes terminal/invalid rows", async () => {
   listRows = buildAwaitingApprovalFixture();
   draftRows = [{ ...listRows[0], id: "ex-draft", customerName: "Unsent Draft", status: "draft" }];
   const { container } = renderPage(1440);
@@ -820,11 +773,7 @@ it.each([
   expect(screen.getByRole("button", { name: "Awaiting approval (2)" })).toHaveAttribute("aria-pressed", "false");
 });
 
-it.each([
-  ["status pills off", false],
-  ["status pills on", true],
-])("(mobile, %s) Awaiting approval chip filters exclusions, preserves sort, and shows text-14 Sent age only in this filter", async (_label, pills) => {
-  flags.estimates_v2_status_pills = pills;
+it("(mobile) Awaiting approval chip filters exclusions, preserves sort, and shows text-14 Sent age only in this filter", async () => {
   listRows = buildAwaitingApprovalFixture();
   draftRows = [{ ...listRows[0], id: "ex-draft", customerName: "Unsent Draft", status: "draft" }];
   const { container } = renderPage(390);
@@ -833,7 +782,6 @@ it.each([
   // Outside Awaiting approval, mobile rows do not show the dedicated Sent age line.
   expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
 
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: / }));
   fireEvent.click(await screen.findByText("Awaiting approval (2)"));
 
   await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
@@ -843,29 +791,22 @@ it.each([
   expect(sentSentAge).toHaveClass("text-14");
 
   // Switching back to All hides the mobile Sent age line again.
-  fireEvent.click(screen.getByRole("button", { name: /^Filter: Awaiting approval/ }));
   fireEvent.click(await screen.findByText(/^All \(\d+\)$/));
   await waitFor(() => expect(rowIds(container)).toContain("ex-draft"));
   expect(within(rowOf(container, "aw-viewed")).queryByText(/^Sent /)).not.toBeInTheDocument();
 });
 
 it.each([
-  ["desktop, pills off", 1440, false],
-  ["desktop, pills on", 1440, true],
-  ["mobile, pills off", 390, false],
-  ["mobile, pills on", 390, true],
-])("(%s) ?filter=awaiting_approval opens directly on Awaiting approval, drops filter from URL, and survives flag flip", async (_label, width, pills) => {
-  flags.estimates_v2_status_pills = pills;
+  ["desktop", 1440],
+  ["mobile", 390],
+])("(%s) ?filter=awaiting_approval opens directly on Awaiting approval and drops filter from URL", async (_label, width) => {
   listRows = buildAwaitingApprovalFixture();
-  const { container, rerenderSame } = renderPage(width, "?tab=estimates&filter=awaiting_approval");
+  const { container } = renderPage(width, "?tab=estimates&filter=awaiting_approval");
   await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
   expect(routerProbe.search).toBe("?tab=estimates");
   if (width === 390) {
     expect(within(rowOf(container, "aw-viewed")).getByText("Sent 4h ago")).toHaveClass("text-14");
   }
-  flags.estimates_v2_status_pills = !pills;
-  rerenderSame();
-  await waitFor(() => expect(rowIds(container)).toEqual(["aw-viewed", "aw-sent"]));
 });
 
 it("(desktop) empty Awaiting approval state labels the filter clearly", async () => {

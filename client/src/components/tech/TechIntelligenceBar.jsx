@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * Tech Intelligence Bar
  * client/src/components/tech/TechIntelligenceBar.jsx
@@ -19,7 +20,6 @@ import TechSnapId from './TechSnapId';
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 // Waves Admin look (DECISIONS 2026-10-03): ink and stone surfaces; `teal` is the ink accent.
 const D = { bg: '#fafaf9', card: '#ffffff', border: '#d6d3d1', teal: '#1c1917', green: '#1c1917', amber: '#854d0e', text: '#1c1917', muted: '#57534e', white: '#fff' };
-const MIC_PALETTE = { accent: D.teal, muted: D.muted, red: '#dc2626', card: D.bg };
 const FONT = "'Roboto', system-ui, sans-serif";
 // Owner-reported bug (#5218 was the admin fix, this is the owner-approved
 // tech-bar follow-up): the composer was a single-line <input>, so dictated
@@ -109,7 +109,7 @@ function TechComposerRow({
         enterKeyHint="send"
         style={{
           flex: 1, minWidth: 0, padding: '8px 10px', background: D.bg, border: `1px solid ${D.border}`,
-          borderRadius: 4, color: D.text, fontSize: 14, fontFamily: FONT,
+          borderRadius: 4, color: D.text, fontSize: 16, fontFamily: FONT,
           outline: 'none', boxSizing: 'border-box', resize: 'none',
         }}
       />
@@ -132,9 +132,8 @@ function TechComposerRow({
             onPendingChange={onPendingChange}
             resendWanted={resendWanted}
             disabled={loading || attachmentsLoading}
-            size={32}
+            size={48}
             title="Dictate question"
-            palette={MIC_PALETTE}
           />
         </>
       )}
@@ -191,16 +190,15 @@ function TechFollowUpRow({
         onKeyDown={onKeyDown}
         placeholder="Follow up..."
         enterKeyHint="send"
-        style={{ flex: 1, minWidth: 0, padding: '7px 10px', background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4, color: D.text, fontSize: 14, fontFamily: FONT, outline: 'none', boxSizing: 'border-box', resize: 'none' }}
+        style={{ flex: 1, minWidth: 0, padding: '7px 10px', background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4, color: D.text, fontSize: 16, fontFamily: FONT, outline: 'none', boxSizing: 'border-box', resize: 'none' }}
       />
       <DictationButton
         onAppend={onDictate}
         onPendingChange={onPendingChange}
         resendWanted={resendWanted}
         disabled={loading || attachmentsLoading}
-        size={32}
+        size={48}
         title="Dictate follow-up"
-        palette={MIC_PALETTE}
       />
       <button type="button" onClick={onSubmit} disabled={!canSend} style={{
         padding: '7px 12px', background: D.teal, color: D.white, border: 'none', borderRadius: 4, fontSize: 14, fontWeight: 500,

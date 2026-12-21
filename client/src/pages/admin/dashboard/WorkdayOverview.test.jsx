@@ -10,7 +10,7 @@ import WorkdayOverview from "./WorkdayOverview";
 afterEach(cleanup);
 
 const today = { date: etDateString(), total: 10, completed: 5, remaining: 3 };
-const kpis = { periodLabel: "Month to date", sales: { leads: 18, booked: 0 }, billing: { collected: 42.75, collectionFailed: false } };
+const kpis = { periodLabel: "This month", sales: { leads: 18, booked: 0 }, billing: { collected: 42.75, collectionFailed: false } };
 const show = (props = {}) => render(<MemoryRouter><WorkdayOverview today={today} kpis={kpis} errors={{}} {...props} /></MemoryRouter>);
 
 it("uses the dispatch count, separates periods and links directly to work", () => {
@@ -18,7 +18,7 @@ it("uses the dispatch count, separates periods and links directly to work", () =
   expect(screen.getByRole("link", {name: /3 Visits left today/})).toHaveAttribute("href", "/admin/dispatch?tab=schedule");
   expect(screen.getByRole("link", {name: /Work queue/})).toHaveAttribute("href", "/admin/communications#tab=queue");
   expect(screen.getByRole("link", {name: /Leads 18/})).toHaveAttribute("href", "/admin/pipeline?tab=leads");
-  for (const value of ["Month to date", "0", "$42.75"]) expect(screen.getByText(value)).toBeVisible();
+  for (const value of ["This month", "0", "$42.75"]) expect(screen.getByText(value)).toBeVisible();
 });
 
 it("preserves verified zero collections", () => {

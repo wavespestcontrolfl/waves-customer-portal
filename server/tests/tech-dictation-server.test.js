@@ -86,11 +86,13 @@ function clip(baseUrl, { token = 'tech', type = 'audio/webm;codecs=opus', fields
 
 describe('technician reach (GATE_STAFF_DEFAULT_DENY allow-list)', () => {
   const { technicianMayReach } = jest.requireActual('../middleware/technician-scope');
-  test('a technician login reaches exactly the three dictation routes', () => {
+  test('a technician login reaches exactly the four dictation routes', () => {
     expect(technicianMayReach('POST', '/api/tech/dictation')).toBe(true);
     expect(technicianMayReach('POST', '/api/tech/dictation/tidy')).toBe(true);
+    expect(technicianMayReach('POST', '/api/tech/dictation/outcome')).toBe(true);
     expect(technicianMayReach('GET', '/api/tech/dictation/availability')).toBe(true);
     expect(technicianMayReach('GET', '/api/tech/dictation')).toBe(false);
+    expect(technicianMayReach('GET', '/api/tech/dictation/outcome')).toBe(false);
     expect(technicianMayReach('DELETE', '/api/tech/dictation')).toBe(false);
   });
 });
@@ -449,6 +451,16 @@ describe('server dictation endpoint', () => {
         const panBody = await panRes.json();
         expect(JSON.stringify(panBody)).not.toContain('4111 1111 1111 1111');
 
+        // Post-Tidy re-applies SMS number style when channel=sms while leaving tech_note numerals intact.
+        mockCleanup.mockImplementationOnce(async () => ({ text: 'We can return in 2 days and treat 1500 square feet.', cleaned: true }));
+        const smsNumRes = await fetch(`${baseUrl}/api/tech/dictation/tidy?channel=sms`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: 'Um we can return in 2 days and treat 1500 square feet.' }),
+        });
+        expect(smsNumRes.status).toBe(200);
+        expect((await smsNumRes.json()).text).toBe('We can return in two days and treat 1,500 square feet.');
+
         // Gate off -> POST /tidy returns 404.
         delete process.env.GATE_DICTATION_CLEANUP;
         const offRes = await fetch(`${baseUrl}/api/tech/dictation/tidy`, {
@@ -473,12 +485,17 @@ describe('server dictation endpoint', () => {
           'X-Dictation-Tap-Start-Ms': '142',
           'X-Dictation-Sample-Rate': '48000',
           'X-Dictation-Audio-Ec': '1',
+          'X-Dictation-Audio-Ns': '1',
+          'X-Dictation-Audio-Agc': '0',
+          'X-Dictation-Audio-Route': 'builtin',
+          'X-Dictation-Peak-Level': '74',
+          'X-Dictation-First-Audio-Ms': '310',
         },
         body: form1,
       });
       expect(res1.status).toBe(200);
       const okLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.includes('ok=true'));
-      expect(okLine).toContain('tapStartMs=142 sampleRate=48000 ec=1');
+      expect(okLine).toContain('tapStartMs=142 sampleRate=48000 ec=1 ns=1 agc=0 route=builtin peak=74 firstAudioMs=310');
 
       logger.info.mockClear();
       const form2 = new FormData();
@@ -490,12 +507,107 @@ describe('server dictation endpoint', () => {
           'X-Dictation-Tap-Start-Ms': 'bad-value',
           'X-Dictation-Sample-Rate': '9999999',
           'X-Dictation-Audio-Ec': 'Adam-iPhone',
+          'X-Dictation-Audio-Ns': 'yes',
+          'X-Dictation-Audio-Route': 'Adams-AirPods',
+          'X-Dictation-Peak-Level': '500',
+          'X-Dictation-First-Audio-Ms': '-10',
         },
         body: form2,
       });
       expect(res2.status).toBe(200);
       const badLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.includes('ok=true'));
-      expect(badLine).not.toMatch(/\btapStartMs=|\bsampleRate=|\bec=|Adam/);
+      expect(badLine).not.toMatch(/\btapStartMs=|\bsampleRate=|\bec=|\bns=|\bagc=|\broute=|\bpeak=|\bfirstAudioMs=|Adam|AirPods/);
+    });
+  });
+
+  describe('POST /api/tech/dictation/outcome (zero-PII edit telemetry)', () => {
+    const validPayload = {
+      surface: 'sms',
+      action: 'submitted',
+      clips: 2,
+      dictatedChars: 95,
+      finalChars: 102,
+      editDistance: 7,
+      tidyCount: 1,
+      undoCount: 0,
+      rawCount: 0,
+      retryCount: 1,
+      msToSubmit: 8400,
+    };
+
+    test('accepts technician and admin tokens (204), rejects anon/customer, and logs numeric counts only', async () => {
+      const logger = require('../services/logger');
+      await withServer(async (baseUrl) => {
+        const post = (token, body) => fetch(`${baseUrl}/api/tech/dictation/outcome`, {
+          method: 'POST',
+          headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}), 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        expect((await post(null, validPayload)).status).toBe(401);
+        expect((await post('customer', validPayload)).status).toBe(403);
+
+        // Technician login succeeds with 204 and logs one [dictation-outcome] line.
+        const techRes = await post('tech', validPayload);
+        expect(techRes.status).toBe(204);
+        const techLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.startsWith('[dictation-outcome]'));
+        expect(techLine).toBe(
+          '[dictation-outcome] tech=tech-1 surface=sms action=submitted clips=2 dictatedChars=95 finalChars=102 editDistance=7 tidy=1 undo=0 raw=0 retries=1 msToSubmit=8400',
+        );
+
+        // Admin login + null editDistance (>2000 char draft) also succeeds with 204.
+        logger.info.mockClear();
+        const adminRes = await post('admin', { ...validPayload, surface: 'visit_note', action: 'discarded', editDistance: null });
+        expect(adminRes.status).toBe(204);
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('surface=visit_note action=discarded'));
+        expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('editDistance=null'));
+      });
+    });
+
+    test('rejects unknown keys and invalid values with 400 and NEVER logs the rejected payload', async () => {
+      const logger = require('../services/logger');
+      await withServer(async (baseUrl) => {
+        const post = (body) => fetch(`${baseUrl}/api/tech/dictation/outcome`, {
+          method: 'POST',
+          headers: { Authorization: 'Bearer tech', 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        const withSecretText = await post({ ...validPayload, text: 'CONFIDENTIAL_CUSTOMER_NOTE_DO_NOT_LOG' });
+        expect(withSecretText.status).toBe(400);
+        expect((await post({ ...validPayload, surface: 'ib' })).status).toBe(400);
+        expect((await post({ ...validPayload, clips: 0 })).status).toBe(400);
+        expect((await post({ ...validPayload, editDistance: -1 })).status).toBe(400);
+
+        const allLogs = [
+          ...logger.info.mock.calls.flat(),
+          ...logger.warn.mock.calls.flat(),
+          ...logger.error.mock.calls.flat(),
+        ].join('\n');
+        expect(allLogs).not.toContain('CONFIDENTIAL_CUSTOMER_NOTE_DO_NOT_LOG');
+      });
+    });
+  });
+
+  test('passes non-default channel to buildDictationHints and logs bankSize and productsSent counts only', async () => {
+    const logger = require('../services/logger');
+    mockHints.mockResolvedValue({
+      prompt: 'SERVER-BUILT WORD LIST',
+      keywords: ['Examplesmith'],
+      meta: { bankSize: 512, productsSent: 18 },
+    });
+    await withServer(async (baseUrl) => {
+      const res = await clip(baseUrl, { token: 'admin', query: { channel: 'sms', customer_id: CUSTOMER_ID } });
+      expect(res.status).toBe(200);
+      expect(mockHints).toHaveBeenCalledWith({
+        customerId: CUSTOMER_ID,
+        serviceId: null,
+        channel: 'sms',
+        scope: {},
+      });
+      const logLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.startsWith('[server-dictation]'));
+      expect(logLine).toContain('bankSize=512 productsSent=18');
+      expect(logLine).not.toContain('SERVER-BUILT WORD LIST');
     });
   });
 

@@ -1,7 +1,8 @@
+// admin-ui-standard: v1
 import { useLayoutEffect, useRef, useState } from "react";
-import { ChevronRight, Plus, Search, X } from "lucide-react";
+import { ChevronRight, Plus, X } from "lucide-react";
 import {
-  ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, cn,
+  ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, SearchInput, Select, cn,
 } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -28,12 +29,12 @@ export function adminFetch(path, options = {}) {
 // A read that failed: the error and Retry, never "Loading..." forever.
 export function LoadRetry({ what, error, onRetry }) {
   return (
-    <ActionFeedback error>
-      Failed to load {what}: {error}{" "}
-      <Button type="button" onClick={onRetry} variant="primary" className="ml-[8px]">
+    <div className="grid gap-2 md:flex md:items-center">
+      <ActionFeedback error>Failed to load {what}: {error}</ActionFeedback>
+      <Button type="button" onClick={onRetry} variant="primary" className="w-full md:w-auto">
         Retry
       </Button>
-    </ActionFeedback>
+    </div>
   );
 }
 
@@ -240,9 +241,8 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
     <>
       <div ref={start} aria-hidden="true" className="md:scroll-mt-3" />
       <div className="inv-search-sticky">
-        <div className="inv-search-field">
-          <Search size={16} aria-hidden="true" className="inv-search-icon" />
-          <Input type="search" aria-label="Search" value={search} onChange={(e) => onSearchChange(e.target.value)} className="inv-search-input" />
+        <div className="relative">
+          <SearchInput value={search} onChange={(e) => onSearchChange(e.target.value)} />
           {search && (
             <Button type="button" variant="ghost" aria-label="Clear search" onClick={() => onSearchChange("")} className="inv-search-clear">
               <X size={16} aria-hidden="true" />

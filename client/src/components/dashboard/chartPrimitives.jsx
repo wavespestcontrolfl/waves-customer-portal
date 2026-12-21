@@ -17,9 +17,6 @@ export const CHART_SUCCESS = 'var(--waves-ring-quality)'; // revenue, healthy, c
 export const CHART_WARN = 'var(--waves-ring-reports)';    // aging, soft warnings
 export const CHART_ALERT = 'var(--waves-ring-alert)'; // failing only
 
-// Two older charts still take their colours from this list. It goes with them.
-export const CHART_SERIES = [CHART_PRIMARY, CHART_SUCCESS, CHART_WARN, '#A855F7', '#EC4899', '#14B8A6'];
-
 export const CHART_TICK_STYLE = { fill: CHART_TICK, fontSize: 14 };
 export const CHART_TOOLTIP_STYLE = {
   background: 'var(--surface-primary)',
@@ -84,7 +81,7 @@ export function BarRow({ as: Component = 'div', label, value, share, color = CHA
       <div className="waves-progress-track relative h-2 overflow-hidden">
         <div className="h-full rounded-full" style={{ width: width(share), background: color }} />
         {tick != null && (
-          <div className="absolute inset-y-0 w-0.5" style={{ left: width(tick), background: CHART_INK }} aria-hidden="true" />
+          <div className="absolute inset-y-0 w-0.5" style={{ left: `min(${width(tick)}, calc(100% - 2px))`, background: CHART_INK }} aria-hidden="true" />
         )}
       </div>
       {children}

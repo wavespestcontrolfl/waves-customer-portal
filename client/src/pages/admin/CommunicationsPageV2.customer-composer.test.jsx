@@ -58,41 +58,8 @@ it("keeps inbox filters and log loading out of the Customer360 composer", () => 
   expect(fetch.mock.calls.some(([url]) => String(url).includes("/admin/communications/log?"))).toBe(false);
 });
 
-it("shows gated customer-history feedback, retries through the existing loader, and preserves the draft", () => {
-  const retryHistory = vi.fn();
-  const view = render(
-    <SmsTab
-      active
-      customer={customer}
-      customerMessages={[]}
-      customerHistoryError="Message history could not be loaded."
-      feedbackEnabled
-      onRetryCustomerHistory={retryHistory}
-    />,
-    { wrapper: MemoryRouter },
-  );
-  const field = screen.getByRole("textbox", { name: "Text message" });
-  fireEvent.change(field, { target: { value: "Keep this draft while retrying" } });
-
-  expect(screen.getByRole("alert")).toHaveTextContent("Message history could not be loaded.");
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(retryHistory).toHaveBeenCalledOnce();
-  expect(field).toHaveValue("Keep this draft while retrying");
-
-  view.rerender(
-    <SmsTab
-      active
-      customer={customer}
-      customerMessages={customerMessages}
-      feedbackEnabled
-      onRetryCustomerHistory={retryHistory}
-    />,
-  );
-  expect(screen.queryByText("Message history could not be loaded.")).not.toBeInTheDocument();
-  expect(field).toHaveValue("Keep this draft while retrying");
-});
-
-it("keeps customer-history feedback hidden when the gate is off", () => {
+// The profile shows a failed history read with Try again itself; the text box never repeats it.
+it("leaves a failed customer-history read to the profile, not the text box", () => {
   const retryHistory = vi.fn();
   render(
     <SmsTab
@@ -114,7 +81,7 @@ it("keeps the profile recipient and thread line, sends once, and clears only on 
   let accept;
   responses["/admin/communications/sms"] = () => new Promise((resolve) => { accept = resolve; });
   const { field, onSent } = setup();
-  expect(screen.queryByPlaceholderText("Search by name or enter phone number…")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Search by name or enter phone number")).not.toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "Send from" })).toHaveValue(line);
   expect(screen.getByRole("combobox", { name: "Send from" })).toBeDisabled();
   fireEvent.change(field, { target: { value: "Hello" } });

@@ -1147,6 +1147,12 @@ async function runThreeMinuteInboxAndRescueTick() {
   } catch (err) {
     logger.error(`[call-booking-rescue] tick failed (${err?.code || err?.name || 'error'})`);
   }
+  // Deliver non-urgent milestones only after inbox polling and booking rescue.
+  try {
+    await require('./tech-win-alerts').dispatchTechWins();
+  } catch (err) {
+    logger.error(`[tech-wins] check failed (${err.code || err.name || 'error'})`);
+  }
 }
 
 async function runDaytimeHourlyAlertsTick() {
@@ -8556,7 +8562,7 @@ function initScheduledJobs() {
     } catch (err) {
       logger.error(`Late-sent bill check failed: ${err.message}`);
     }
-    await require('./card-pause-truncation-check').runScheduledTick(runExclusive);
+    await require('./card-pause-truncation-check').runScheduledTick(runExclusive).finally(() => require('./lawn-report-photo-check').runScheduledTick(runExclusive));
   }, { timezone: 'America/New_York' });
 
   // =========================================================================

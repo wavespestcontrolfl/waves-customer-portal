@@ -353,7 +353,6 @@ describe('a WDO line in the modal', () => {
         return json({ error: 'The WDO price for this home is now $225.00, not the $200.00 shown. This visit was not booked.', code: 'WDO_PRICE_CHANGED' }, { ok: false, status: 409 });
       },
     });
-    const shownAlert = vi.spyOn(window, 'alert').mockImplementation(() => {});
     mount();
     await addWdoLine();
     await waitFor(() => expect(hint()?.textContent).toContain('$200.00'));
@@ -363,7 +362,7 @@ describe('a WDO line in the modal', () => {
     await waitFor(() => expect(hint()?.textContent).toBe('Table price: $225.00 (3,600 sq ft, wood frame).'));
     expect(total()).toContain('$225');
     // The office is told why nothing was booked.
-    expect(shownAlert.mock.calls.flat().join(' ')).toContain('This visit was not booked.');
+    await screen.findByText(/This visit was not booked\./);
   });
 
   it('a failed read offers Retry; Retry reads again and shows the price', async () => {
@@ -418,7 +417,7 @@ describe('a WDO line in the modal', () => {
     // stacking stores part of that price on the line, and the WDO filing reads it as paid).
     fireEvent.change(screen.getByPlaceholderText('0.00'), { target: { value: '50' } });
     await waitFor(() => expect(hint()?.textContent).toBe(`Catalog price: $250.00. ${note}`));
-    fireEvent.focus(screen.getByPlaceholderText(/Search discounts for One-Time Pest/));
+    fireEvent.focus(screen.getByLabelText(/Search discounts for One-Time Pest/));
     fireEvent.click(await screen.findByRole('button', { name: /Free add-on/ }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Remove discount' })).toBeTruthy());
     expect(hint()?.textContent).toBe(`Catalog price: $250.00. ${note}`);

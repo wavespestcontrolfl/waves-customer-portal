@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useId } from "react";
 import { Tabs, TabList, Tab } from "../ui";
 

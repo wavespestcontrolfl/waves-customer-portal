@@ -6,8 +6,6 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { _resetAdminReadCacheForTests } from "../../lib/adminReadCache";
 
-const popup = vi.hoisted(() => vi.fn(() => <div>Create report form</div>));
-vi.mock("../../components/tech/CreateProjectModal", () => ({ default: popup }));
 vi.mock("../../components/admin/IssueWarrantyDialog", () => ({ IssueWarrantyAction: () => null }));
 vi.mock("../../components/tech/WdoIntelligenceBar", () => ({ default: () => null }));
 vi.mock("../../components/tech/WdoSignaturePad", () => ({ default: () => null }));
@@ -48,7 +46,6 @@ const rows = () => screen.queryAllByText(/^Customer /).map((node) => node.textCo
 beforeEach(() => {
   _resetAdminReadCacheForTests();
   phone.value = false;
-  popup.mockClear();
   reports = [report("a"), report("b", { project_type: "wdo_inspection", status: "draft" })];
   asked = [];
   answers = { list: () => reply({ projects: reports }), types: () => reply({ types }) };
@@ -190,22 +187,11 @@ describe("Reports list", () => {
     expect(asked.filter((path) => path.startsWith("/admin/projects?"))).toHaveLength(1);
   });
 
-  it("starts a new report on the only type that can start here", async () => {
-    mount();
+  it("offers no standalone New report button for admin or technician (reports start from booked visits)", async () => {
+    mount({ role: "admin" });
     await screen.findByText("Customer a");
-    fireEvent.click(screen.getByRole("button", { name: "New report" }));
-    expect(popup.mock.calls.at(-1)[0]).toMatchObject({ defaultProjectType: "one_time_pest_treatment", allowedProjectTypes: ["one_time_pest_treatment"] });
-  });
-
-  it("offers no type while the registry is missing", async () => {
-    answers.types = () => reply({ error: "down" }, 500);
-    mount();
-    await screen.findByText("Could not load the report fields.");
-    fireEvent.click(screen.getByRole("button", { name: "New report" }));
-    expect(popup.mock.calls.at(-1)[0]).toMatchObject({ defaultProjectType: "", allowedProjectTypes: [] });
-  });
-
-  it("gives a technician no New report button, which the server always refuses", async () => {
+    expect(screen.queryByRole("button", { name: "New report" })).toBeNull();
+    cleanup();
     mount({ role: "technician" });
     await screen.findByText("Customer a");
     expect(screen.queryByRole("button", { name: "New report" })).toBeNull();

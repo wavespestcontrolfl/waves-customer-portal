@@ -1,6 +1,6 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Ban, Inbox, Mail, Plus, Send } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { UiSurface } from "../../components/ui/UiSurface";
 import { Button } from "../../components/ui/Button";
@@ -13,8 +13,8 @@ import { useScheduledSection } from "./email/useScheduledEmails";
 import ScheduledEmails from "./email/ScheduledEmails";
 
 const EMAIL_SECTIONS = [
-  { key: "inbox", label: "Inbox", Icon: Inbox },
-  { key: "blocked", label: "Blocked", Icon: Ban },
+  { key: "inbox", label: "Inbox" },
+  { key: "blocked", label: "Blocked" },
 ];
 const NAV_GRID = { 2: "grid-cols-2", 3: "grid-cols-3" };
 
@@ -47,7 +47,7 @@ function EmailActivityDisclosure({ mailbox }) {
       <summary className="u-focus-ring flex min-h-[44px] cursor-pointer items-center justify-between gap-2 px-4 py-3 text-14 font-medium">
         <span>Email activity</span>
         {showMeta && (
-          <span className="text-14 md:text-12 font-normal text-ink-secondary u-nums">
+          <span className="text-14 font-normal text-ink-secondary u-nums">
             {mailbox.stats.unread ?? 0} unread · {mailbox.stats.today ?? 0} today
           </span>
         )}
@@ -67,6 +67,27 @@ function ScheduledWhileDisconnected({ scheduled, editor, mailbox }) {
   </div>;
 }
 
+function EmailWarnings({ editor, connected, pane, mailbox }) {
+  const { replies, compose } = editor.sendFeedback;
+  const visibleId = connected && pane === "inbox" && !mailbox.messageState.error ? mailbox.selectedEmail?.id : null;
+  const hiddenError = Object.values(replies || {}).some((reply) => reply.error && reply.messageId !== visibleId);
+  return <>
+    {compose && (!connected || !editor.showCompose) &&
+      <ActionFeedback error={compose.error} className="mb-4">{compose.message}</ActionFeedback>}
+    {hiddenError && <ActionFeedback error className="mb-4">{mailbox.messageState.error ? "A reply needs attention. Reopen the original email to review it." : "A reply in another conversation needs attention. Open the original email to review it."}</ActionFeedback>}
+  </>;
+}
+
+function InboxWithFeedback({ active, mailbox, editor }) {
+  const reply = editor.sendFeedback.replies?.[mailbox.selectedEmail?.id];
+  const sendFeedback = { ...editor.sendFeedback, reply };
+  return <>
+    {editor.draftError && editor.draftError.messageId === mailbox.selectedEmail?.id &&
+      <ActionFeedback error className="mb-4">Could not create an AI draft. Your text is still here.</ActionFeedback>}
+    <EmailInbox active={active} mailbox={mailbox} editor={{ ...editor, sendFeedback }} />
+  </>;
+}
+
 export default function EmailPage({ navigation, active }) {
   const { user } = useOutletContext();
   const editor = useEmailEditor(user.id);
@@ -81,15 +102,12 @@ export default function EmailPage({ navigation, active }) {
   const action = connected ? {
     key: "compose",
     label: hasComposeDraft ? "Resume draft" : "New email",
-    icon: Plus,
-    variant: mailbox.selectedEmail ? "secondary" : "primary",
     onClick: (event) => {
       event.currentTarget.focus({ preventScroll: true });
       setShowCompose(true);
     },
   } : status && !statusState.error ? {
     label: "Connect Gmail",
-    icon: Send,
     onClick: handleConnectGmail,
     disabled: connecting,
   } : undefined;
@@ -100,15 +118,14 @@ export default function EmailPage({ navigation, active }) {
       secondaryActiveKey={tab} onSecondaryChange={setTab}
       secondaryAriaLabel="Email section" secondaryNavGridClassName={NAV_GRID[sections.length]} action={action} />
     {actionFeedback && <ActionFeedback error={actionFeedback.error} className="mb-4">{actionFeedback.message}</ActionFeedback>}
-    {editor.sendFeedback.compose && !editor.showCompose && <ActionFeedback error={editor.sendFeedback.compose.error} className="mb-4">{editor.sendFeedback.compose.message}</ActionFeedback>}
+    <EmailWarnings editor={editor} connected={connected} pane={pane} mailbox={mailbox} />
     {statusState.error ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6">
       <ActionFeedback error onRetry={mailbox.retryStatus}>Email connection status is unavailable.</ActionFeedback>
     </div> : !status ? <div className="min-h-64 rounded-md border-hairline border-zinc-200 bg-white p-6" role="status">Loading email…</div>
       : !connected ? <div className="mx-auto my-10 max-w-lg rounded-md border-hairline border-zinc-200 bg-white p-6 text-center">
-        <Mail size={28} className="mx-auto mb-4 text-ink-secondary" aria-hidden />
         <h2 className="mb-2 text-18 leading-[1.35] font-medium">Connect Gmail</h2>
-        <p className="mb-5 text-ink-secondary">Connect your contact@wavespestcontrol.com inbox to view, reply, and manage emails directly from the portal.</p>
-        <Button onClick={handleConnectGmail} loading={connecting}>Connect Gmail account</Button>
+        <p className="mb-5 text-ink-secondary">Use the contact@wavespestcontrol.com Google account.</p>
+        <Button onClick={handleConnectGmail} loading={connecting} className="w-full md:w-auto">Connect Gmail account</Button>
         <ScheduledWhileDisconnected scheduled={scheduled} editor={editor} mailbox={mailbox} />
       </div> : <>
         {(hasDrafts || storageError) && <ActionFeedback error={storageError} className="mb-4">{recoveryNotice}</ActionFeedback>}
@@ -116,7 +133,7 @@ export default function EmailPage({ navigation, active }) {
         {{
           blocked: () => <BlockedSenders mailbox={mailbox} />,
           scheduled: () => <ScheduledEmails scheduled={scheduled} editor={editor} mailbox={mailbox} />,
-          inbox: () => <EmailInbox active={active} mailbox={mailbox} editor={mailEditor} />,
+          inbox: () => <InboxWithFeedback active={active} mailbox={mailbox} editor={mailEditor} />,
         }[pane]()}
       </>}
     <EmailComposer active={active && connected} editor={mailEditor} onSent={mailbox.loadStats} />

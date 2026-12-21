@@ -794,63 +794,76 @@ async function sweepSavedGateCodes({
 // below see no neighborhood for such a home.
 const CONFIRMED_NEIGHBORHOOD_SQL = "CASE WHEN neighborhood_source = 'caller' THEN NULL ELSE neighborhood_id END AS neighborhood_id";
 
-// Visit id → the neighborhood its stop is in: the visit's own property, or
-// for a visit with no property the customer's ONLY active property when the
-// visit carries no stamped address or the same street and ZIP. A visit that
-// resolves to none is absent.
-async function visitNeighborhoodIds(conn, visits) {
-  const visitNeighborhood = new Map();
-  if (!visits?.length) return visitNeighborhood;
+// Visit id → the home its stop is at, { propertyId, neighborhoodId, live }:
+// the visit's own property, or for a visit with no property the customer's
+// ONLY active property when the visit carries no stamped address or the same
+// street and ZIP. `live` is an active home of the visit's customer (a code
+// can be saved to it). A visit that resolves to no home is absent.
+async function visitHomes(conn, visits) {
+  const homes = new Map();
   const withProperty = visits.filter((v) => v.property_id);
   const withoutProperty = visits.filter((v) => !v.property_id && v.customer_id);
-  const propertyNeighborhood = new Map();
+  const byId = new Map();
   if (withProperty.length) {
     const rows = await conn('customer_properties')
       .whereIn('id', [...new Set(withProperty.map((v) => v.property_id))])
-      .select('id', conn.raw(CONFIRMED_NEIGHBORHOOD_SQL));
-    for (const r of rows) propertyNeighborhood.set(r.id, r.neighborhood_id);
+      .select('id', 'customer_id', 'active', conn.raw(CONFIRMED_NEIGHBORHOOD_SQL));
+    for (const r of rows) byId.set(r.id, r);
   }
-  const customerNeighborhood = new Map();
+  const soleHome = new Map();
   if (withoutProperty.length) {
     const rows = await conn('customer_properties')
       .whereIn('customer_id', [...new Set(withoutProperty.map((v) => v.customer_id))])
       .where({ active: true })
-      .select('customer_id', conn.raw(CONFIRMED_NEIGHBORHOOD_SQL), 'address_line1', 'zip');
+      .select('id', 'customer_id', 'active', conn.raw(CONFIRMED_NEIGHBORHOOD_SQL), 'address_line1', 'zip');
     const byCustomer = new Map();
     for (const r of rows) byCustomer.set(r.customer_id, [...(byCustomer.get(r.customer_id) || []), r]);
-    for (const [customerId, props] of byCustomer) if (props.length === 1) customerNeighborhood.set(customerId, props[0]);
+    for (const [customerId, props] of byCustomer) if (props.length === 1) soleHome.set(customerId, props[0]);
   }
   // A real five-digit ZIP or nothing: two blank or malformed ZIPs never
   // "match" (the street alone does not establish the town).
   const zip5 = (z) => { const m = /^(\d{5})(?:-?\d{4})?$/.exec(String(z || '').trim()); return m ? m[1] : null; };
+  const atSoleHome = (v, p) => {
+    const stamped = String(v.service_address_line1 || '').trim();
+    return !stamped
+      || (sameStreetLine(stamped, p.address_line1) && zip5(v.service_address_zip) !== null
+        && zip5(v.service_address_zip) === zip5(p.zip));
+  };
   for (const v of visits) {
-    let n = null;
-    if (v.property_id) n = propertyNeighborhood.get(v.property_id);
-    else {
-      const p = customerNeighborhood.get(v.customer_id);
-      const stamped = String(v.service_address_line1 || '').trim();
-      const atProperty = !stamped
-        || (sameStreetLine(stamped, p?.address_line1) && zip5(v.service_address_zip) !== null
-          && zip5(v.service_address_zip) === zip5(p?.zip));
-      n = p && atProperty ? p.neighborhood_id : null;
-    }
-    if (n) visitNeighborhood.set(v.id, n);
+    const sole = v.property_id ? null : soleHome.get(v.customer_id);
+    const p = v.property_id ? byId.get(v.property_id) : (sole && atSoleHome(v, sole) ? sole : null);
+    if (!p) continue;
+    homes.set(v.id, {
+      propertyId: p.id, neighborhoodId: p.neighborhood_id, live: p.active === true && p.customer_id === v.customer_id,
+    });
+  }
+  return homes;
+}
+
+// Visit id → the neighborhood its stop is in. A visit that resolves to none
+// is absent.
+async function visitNeighborhoodIds(conn, visits) {
+  const visitNeighborhood = new Map();
+  for (const [visitId, home] of await visitHomes(conn, visits || [])) {
+    if (home.neighborhoodId) visitNeighborhood.set(visitId, home.neighborhoodId);
   }
   return visitNeighborhood;
 }
 
-// The visits whose stop is in an ACTIVE neighborhood: where a gate code can
-// be added or marked wrong from the visit (routes/admin-neighborhood-access.js
-// lockVisitNeighborhood applies the same two tests).
+// The visits where a gate code can be added from the visit: the stop is in an
+// ACTIVE neighborhood (the code is the neighborhood's, and a code there can
+// be marked wrong), or it is at a live home in none (the code is saved to
+// that home; owner 2026-12-20). routes/admin-neighborhood-access.js
+// lockVisitNeighborhood applies the same tests.
 // A cancelled, skipped or no-show row never counts: the routes refuse it for
 // a technician (lockOwnedLiveVisit), so the screen must not offer it.
 async function gateActionVisitIds(conn, visits) {
   const live = (visits || []).filter((v) => !TECH_DEAD_ASSIGNMENT_STATUSES.includes(v.status));
-  const visitNeighborhood = await visitNeighborhoodIds(conn, live);
-  if (!visitNeighborhood.size) return new Set();
-  const active = new Set(await conn('neighborhoods')
-    .whereIn('id', [...new Set(visitNeighborhood.values())]).where({ active: true }).pluck('id'));
-  return new Set([...visitNeighborhood].filter(([, n]) => active.has(n)).map(([visitId]) => visitId));
+  const homes = await visitHomes(conn, live);
+  if (!homes.size) return new Set();
+  const hoodIds = [...new Set([...homes.values()].map((h) => h.neighborhoodId).filter(Boolean))];
+  const active = new Set(hoodIds.length ? await conn('neighborhoods').whereIn('id', hoodIds).where({ active: true }).pluck('id') : []);
+  return new Set([...homes].filter(([, h]) => active.has(h.neighborhoodId) || h.live).map(([visitId]) => visitId));
 }
 
 // ---- gate location (owner 2026-10-24) ---------------------------------------
@@ -977,6 +990,7 @@ module.exports = {
   countyHint,
   VALUE_HASH_SQL,
   neighborhoodGateEntriesForVisits,
+  visitHomes,
   visitNeighborhoodIds,
   gateActionVisitIds,
   parseGateLocation,

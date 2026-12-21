@@ -44,38 +44,31 @@ vi.mock("../../components/admin/AdminCommandHeader", () => ({
 }));
 
 vi.mock("../../components/admin/MobileServiceLibrary", () => ({
-  default: ({ initialView, onBackToCatalog, onSecondaryNav }) => {
+  default: ({ onBackToCatalog, onSecondaryNav }) => {
     React.useEffect(() => {
-      if (!onSecondaryNav) return undefined;
-      const discount = initialView === "discounts";
-      onSecondaryNav({
-        actions: [{
-          key: discount ? "add-discount" : "add-service",
-          label: discount ? "Add Discount" : "Add Service",
-          onClick: () => {},
-        }],
-      });
+      onSecondaryNav({ actions: [{ key: "add-discount", label: "Add Discount", onClick: () => {} }] });
       return () => onSecondaryNav(null);
-    }, [initialView, onSecondaryNav]);
+    }, [onSecondaryNav]);
     return (
-      <div data-testid="mobile-service-library" data-initial-view={initialView}>
-        Mobile services workspace ({initialView})
-        {onBackToCatalog && (
-          <button type="button" onClick={onBackToCatalog}>
-            Back to catalog
-          </button>
-        )}
+      <div data-testid="phone-discounts">
+        <button type="button" onClick={onBackToCatalog}>
+          Back to catalog
+        </button>
       </div>
     );
   },
 }));
 
-vi.mock("./LawnProtocolCommandCenterPage", () => ({
-  default: ({ embedded }) => (
-    <div>{embedded ? "Embedded protocol workspace" : "Protocol page"}</div>
-  ),
+vi.mock("./ProtocolReferenceTabV2", () => ({ default: () => <div>Mixing screen</div> }));
+vi.mock("./MixSafetySection", () => ({ default: () => <div>Mix safety screen</div> }));
+vi.mock("./TruckCardsSection", () => ({ default: () => <div>Truck cards screen</div> }));
+vi.mock("../../lib/adminUsage", async (importOriginal) => ({
+  ...(await importOriginal()),
+  trackAdminPageView: vi.fn(),
 }));
 
+import { getAdminWorkspaceGroups, searchAdminWorkspacePages } from "../../config/adminNavigation";
+import { trackAdminPageView } from "../../lib/adminUsage";
 import ServiceLibraryPage from "./ServiceLibraryPage";
 
 function LocationProbe() {
@@ -104,10 +97,6 @@ function renderServices(entry = "/admin/service-library") {
 describe("ServiceLibraryPage hub", () => {
   beforeEach(() => {
     mockIsMobile = false;
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1024,
-    });
     vi.stubGlobal("fetch", vi.fn(async () => ({
       ok: true,
       json: async () => ({ services: [] }),
@@ -139,58 +128,47 @@ describe("ServiceLibraryPage hub", () => {
     else expect(payload).not.toHaveProperty("default_duration_minutes");
   });
 
-  it("deep-links to the embedded Treatment Plans workspace", async () => {
-    renderServices(
-      "/admin/service-library?alert=alert-123&tab=protocols&protocolTab=readiness",
-    );
+  it.each([
+    ["tab=mixing", "mixing", "Mixing"],
+    ["tab=mix-safety", "mix-safety", "Mix safety"],
+    ["tab=truck-cards", "truck-cards", "Truck cards"],
+    // Links saved before the treatment screens had their own tabs.
+    ["tab=protocols", "mixing", "Mixing"],
+    ["tab=protocols&protocolTab=mixing", "mixing", "Mixing"],
+    ["tab=protocols&protocolTab=mix-safety", "mix-safety", "Mix safety"],
+    ["tab=protocols&protocolTab=truck-cards", "truck-cards", "Truck cards"],
+    ...["overview", "products", "bridges", "audit", "readiness", "gates", "calibration", "unknown"]
+      .map((screenKey) => [`tab=protocols&protocolTab=${screenKey}`, "mixing", "Mixing"]),
+  ])("opens ?%s on the %s screen and reports that screen as viewed", async (query, key, label) => {
+    trackAdminPageView.mockClear();
+    renderServices(`/admin/service-library?${query}`);
 
-    expect(await screen.findByText("Embedded protocol workspace"))
-      .toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: "Treatments" }),
-    ).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByText(`${label} screen`)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-current", "page");
+    expect(trackAdminPageView.mock.calls.map(([view]) => view.search)).toEqual([`?tab=${key}`]);
   });
 
-  it("switches areas without dropping unrelated query context", async () => {
-    renderServices("/admin/service-library?source=settings");
+  it.each(["", "?tab=catalog", "?tab=constructor"])("opens the catalog for %j", (query) => {
+    renderServices(`/admin/service-library${query}`);
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "Treatments" }),
-    );
-
-    expect(await screen.findByText("Embedded protocol workspace"))
-      .toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByTestId("location-search")).toHaveTextContent(
-        "?source=settings&tab=protocols",
-      );
-    });
+    expect(screen.getByRole("button", { name: "Catalog" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("keeps the exact empty-detail instruction copy", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1440,
-    });
-    renderServices();
+  it("shows every area as a tab that menu search also finds, and switches without dropping unrelated query context", async () => {
+    renderServices("/admin/service-library?source=settings&tab=protocols&protocolTab=audit");
+    const tabs = ["Catalog", "Mixing", "Mix safety", "Truck cards", "Discounts"];
+    for (const name of tabs) {
+      expect(screen.getByRole("button", { name })).toBeInTheDocument();
+      const found = searchAdminWorkspacePages(getAdminWorkspaceGroups("admin"), name).map((page) => page.id);
+      expect(found, `menu search for ${name}`).toContain("services");
+    }
 
-    expect(screen.getByText("+ Add Service").parentElement).toHaveTextContent(
-      "Or click + Add Serviceto create one.",
-    );
-  });
+    fireEvent.click(screen.getByRole("button", { name: "Truck cards" }));
+    expect(await screen.findByText("Truck cards screen")).toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent).toBe("?source=settings&tab=truck-cards");
 
-  it("keeps saved views and search copy in the stacked catalog", () => {
-    renderServices();
-
-    expect(
-      screen.getByRole("searchbox", { name: "Search services" }),
-    ).toHaveAttribute("placeholder", "Search services...");
-    expect(
-      screen.getByRole("button", { name: /Recurring/ }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("button", { name: /One-Time/ }),
-    ).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
+    expect(screen.getByTestId("location-search").textContent).toBe("?source=settings");
   });
 
   it("keeps unsaved detail fields mounted during a catalog refresh", async () => {
@@ -233,19 +211,6 @@ describe("ServiceLibraryPage hub", () => {
     );
   });
 
-  it("keeps the existing catalog retry label and request", async () => {
-    vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new Error("down"))));
-    renderServices();
-
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(
-      screen.queryByRole("button", { name: "Try again" }),
-    ).not.toBeInTheDocument();
-    fireEvent.click(retry);
-
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
-  });
-
   it("keeps the existing service saving label", async () => {
     const service = {
       id: "fixture-service",
@@ -277,38 +242,33 @@ describe("ServiceLibraryPage hub", () => {
     expect(screen.getByRole("button", { name: "● Active" })).toBeInTheDocument();
   });
 
-  it("shares Catalog, Treatments, and Discounts header on mobile without fetching the desktop catalog", async () => {
+  it("gives the phone the same catalog, and its own discount screen with its own header action", async () => {
     mockIsMobile = true;
     renderServices("/admin/service-library?source=settings");
+    const headerAction = (name) => screen.queryByRole("button", { name });
 
     expect(screen.getByRole("button", { name: "Catalog" })).toHaveAttribute("aria-current", "page");
-    expect(screen.getByRole("button", { name: "Treatments" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Discounts" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Add Service" })).toHaveAttribute("data-header-action", "true");
-    expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
-    expect(fetch).not.toHaveBeenCalled();
+    expect(headerAction("Add Service")).toHaveAttribute("data-header-action", "true");
+    expect(screen.getByRole("searchbox", { name: "Search" })).toBeInTheDocument();
+    expect(screen.queryByTestId("phone-discounts")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
-    expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "discounts");
-    expect(screen.getByRole("button", { name: "Add Discount" })).toHaveAttribute("data-header-action", "true");
-    expect(screen.queryByRole("button", { name: "Add Service" })).not.toBeInTheDocument();
-    await waitFor(() => {
-      expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings&tab=discounts");
-    });
+    expect(screen.getByTestId("phone-discounts")).toBeInTheDocument();
+    expect(headerAction("Add Discount")).toHaveAttribute("data-header-action", "true");
+    expect(headerAction("Add Service")).not.toBeInTheDocument();
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings&tab=discounts");
 
     fireEvent.click(screen.getByRole("button", { name: "Back to catalog" }));
-    expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
-    expect(screen.getByRole("button", { name: "Add Service" })).toHaveAttribute("data-header-action", "true");
-    await waitFor(() => {
-      expect(screen.getByTestId("location-search")).toHaveTextContent("?source=settings");
-    });
+    expect(screen.queryByTestId("phone-discounts")).not.toBeInTheDocument();
+    expect(headerAction("Add Service")).toHaveAttribute("data-header-action", "true");
+    expect(headerAction("Add Discount")).not.toBeInTheDocument();
+    expect(screen.getByTestId("location-search").textContent).toBe("?source=settings");
 
-    fireEvent.click(screen.getByRole("button", { name: "Treatments" }));
-    expect(await screen.findByText("Embedded protocol workspace")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Add Service" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Mixing" }));
+    expect(await screen.findByText("Mixing screen")).toBeInTheDocument();
+    expect(headerAction("Add Service")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Catalog" }));
-    expect(screen.getByTestId("mobile-service-library")).toHaveAttribute("data-initial-view", "services");
-    expect(screen.getByRole("button", { name: "Add Service" })).toHaveAttribute("data-header-action", "true");
-    expect(fetch).not.toHaveBeenCalled();
+    expect(headerAction("Add Service")).toHaveAttribute("data-header-action", "true");
   });
 });

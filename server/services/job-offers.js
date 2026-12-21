@@ -27,6 +27,7 @@ const { hash: canonicalHash } = require('./staff-document-source');
 const { WAVES_SUPPORT_PHONE_DISPLAY } = require('../constants/business');
 
 const TERMS_TEMPLATE_KEY = 'staff.offer-letter';
+const VEHICLE_AGREEMENT_TEMPLATE_KEY = 'staff.vehicle-use-commuting-agreement';
 const LIVE_STATUSES = ['draft', 'sent', 'date_requested'];
 const OUT_STATUSES = ['sent', 'date_requested']; // the offer the applicant can act on
 const CLOSED_APPLICATION_STATUSES = ['hired', 'rejected', 'withdrawn'];
@@ -250,7 +251,7 @@ function renderLetterMarkdown(view) {
     '# Your job offer',
     `Signed by ${view.owner.name}, ${view.owner.title} · ${fmtDay(view.owner.sentOn, { year: true })}`,
     rows.join('\n'),
-    "Please don't give notice at your current job until you have signed this offer.",
+    "Please don't give notice at your current job until you have signed this offer with a start date and received written clearance from the owner.",
   ];
   if (view.terms && view.terms.markdown) parts.push(`## ${view.terms.title}\n\n${view.terms.markdown}`);
   else parts.push('The Technician Terms are not issued yet.');
@@ -320,9 +321,45 @@ async function loadIssuedTerms(conn = db, now = new Date()) {
   };
 }
 
+/**
+ * Companion read-only preview on the applicant's offer page: the staff document
+ * `staff.vehicle-use-commuting-agreement`, its ISSUED version in force now (never a draft),
+ * with no unresolved [DECISION or {{ placeholder markers. Optional: returns null when not
+ * set up, unpublished, or undecided so it never blocks sending a Technician offer.
+ */
+async function loadIssuedVehicleAgreement(conn = db, now = new Date()) {
+  const document = await conn('document_templates')
+    .where({ template_key: VEHICLE_AGREEMENT_TEMPLATE_KEY, audience: 'staff' })
+    .first('id', 'name');
+  if (!document) return null;
+  const version = await conn('document_template_versions')
+    .where({ template_id: document.id })
+    .whereNotNull('published_at').whereNotNull('content_snapshot')
+    .where('effective_at', '<=', now)
+    .orderBy('effective_at', 'desc').orderBy('version_number', 'desc')
+    .first('id', 'content_hash', 'published_at', 'content_snapshot');
+  if (!version) return null;
+
+  const snapshot = asObject(version.content_snapshot);
+  const title = typeof snapshot.title === 'string' ? snapshot.title.trim() : '';
+  const body = typeof snapshot.body === 'string' ? snapshot.body : '';
+  if (!title || !body.trim()) return null;
+  if (/\[DECISION|\{\{/.test(`${title}\n${body}`)) return null;
+  const markdown = readableTerms(body).trim();
+  if (!markdown) return null;
+  return {
+    templateId: document.id,
+    versionId: version.id,
+    title,
+    issuedAt: iso(version.published_at),
+    contentHash: version.content_hash,
+    markdown,
+  };
+}
+
 // --------------------------------------------------------------- snapshot
 
-function buildSnapshot({ offer, application, owner, terms, payDayLine, expiresAt, sentAt }) {
+function buildSnapshot({ offer, application, owner, terms, vehicleAgreement = null, payDayLine, expiresAt, sentAt }) {
   const input = inputOfRow(offer);
   return {
     version: 1,
@@ -340,6 +377,16 @@ function buildSnapshot({ offer, application, owner, terms, payDayLine, expiresAt
     owner: { name: owner.name, title: 'owner', sentOn: etDateString(sentAt) },
     expiresAt: expiresAt.toISOString(),
     terms: { templateId: terms.templateId, versionId: terms.versionId, contentHash: terms.contentHash, title: terms.title, markdown: terms.markdown },
+    ...(vehicleAgreement ? {
+      vehicleAgreement: {
+        templateId: vehicleAgreement.templateId,
+        versionId: vehicleAgreement.versionId,
+        contentHash: vehicleAgreement.contentHash,
+        title: vehicleAgreement.title,
+        markdown: vehicleAgreement.markdown,
+      },
+    } : {}),
+    onboardingChecklist: true,
   };
 }
 
@@ -516,7 +563,7 @@ const money2 = (value) => (value === null || value === undefined ? null : Number
  * the preview used and the letter text the owner read. Any edit to the draft, a new Terms version, a new pay policy or a
  * new day changes it, so a Send of a stale preview is refused (DRAFT_CHANGED).
  */
-function draftHashOf(row, { terms, payDayLine, ownerName, now }) {
+function draftHashOf(row, { terms, vehicleAgreement = null, payDayLine, ownerName, now }) {
   const input = inputOfRow(row);
   const letter = renderLetterMarkdown(previewView({
     offerInput: input, application: null, actor: { name: ownerName }, terms, payDayLine, now, expiresAt: iso(expiryFor(now)),
@@ -527,6 +574,10 @@ function draftHashOf(row, { terms, payDayLine, ownerName, now }) {
       stepEffectiveOn: input.stepEffectiveOn, hoursLine: input.hoursLine,
     },
     termsVersionId: terms ? terms.versionId : null,
+    ...(vehicleAgreement ? {
+      vehicleAgreementVersionId: vehicleAgreement.versionId,
+      vehicleAgreementContentHash: vehicleAgreement.contentHash,
+    } : {}),
     letter,
   });
 }
@@ -534,7 +585,8 @@ function draftHashOf(row, { terms, payDayLine, ownerName, now }) {
 // The admin shape of a draft row, with its hash, for a writer that has the transaction at hand.
 async function presentDraft(conn, row, ownerName, now) {
   const { terms, payDayLine } = await loadIssuedTerms(conn, now);
-  return presentOffer(row, { draftHash: draftHashOf(row, { terms, payDayLine, ownerName, now }) });
+  const vehicleAgreement = await loadIssuedVehicleAgreement(conn, now);
+  return presentOffer(row, { draftHash: draftHashOf(row, { terms, vehicleAgreement, payDayLine, ownerName, now }) });
 }
 
 /** GET /:id/offer */
@@ -568,7 +620,8 @@ async function adminPanel(applicationId, actor, now = new Date()) {
   }, PANEL_SNAPSHOT);
   const names = await sentByNames(db, rows);
   const { terms, payDayLine, blockers } = await loadIssuedTerms(db, now);
-  const hashCtx = { terms, payDayLine, ownerName: actor.name, now };
+  const vehicleAgreement = await loadIssuedVehicleAgreement(db, now);
+  const hashCtx = { terms, vehicleAgreement, payDayLine, ownerName: actor.name, now };
   const present = (row) => presentOffer(row, {
     now,
     includeUrl: Boolean(actor.ownerAccount),
@@ -597,6 +650,7 @@ async function adminPanel(applicationId, actor, now = new Date()) {
     applicationStatus: application.status,
     termsIssued: !blockers.length,
     terms: terms ? { templateId: terms.templateId, versionId: terms.versionId, title: terms.title, issuedAt: terms.issuedAt } : null,
+    vehicleAgreement: vehicleAgreement ? { templateId: vehicleAgreement.templateId, versionId: vehicleAgreement.versionId, title: vehicleAgreement.title, issuedAt: vehicleAgreement.issuedAt } : null,
     termsBlockers: blockers,
     defaults,
     sendTo: sendTargetsOf(application),
@@ -634,7 +688,8 @@ async function actorName(conn, actor) {
 // then refuses the save, writing nothing). With no draft yet, the two are ignored.
 async function assertDraftUnchanged(trx, draft, input, ownerName, now) {
   const { terms, payDayLine } = await loadIssuedTerms(trx, now);
-  const current = draftHashOf(draft, { terms, payDayLine, ownerName, now });
+  const vehicleAgreement = await loadIssuedVehicleAgreement(trx, now);
+  const current = draftHashOf(draft, { terms, vehicleAgreement, payDayLine, ownerName, now });
   if (!input || input.draftId !== draft.id || input.draftHash !== current) {
     throw new OfferError(409, 'DRAFT_CHANGED', 'This draft changed after you opened it. Review the new preview, then save.');
   }
@@ -787,7 +842,8 @@ async function withdrawOffer(applicationId, offerId, actor, precondition = {}, f
     assertExpectedStatus(offer, expectedStatus, LIVE_STATUSES);
     if (expectedStatus === 'draft') {
       const { terms, payDayLine } = await loadIssuedTerms(trx, now);
-      const current = draftHashOf(offer, { terms, payDayLine, ownerName: await actorName(trx, actor), now });
+      const vehicleAgreement = await loadIssuedVehicleAgreement(trx, now);
+      const current = draftHashOf(offer, { terms, vehicleAgreement, payDayLine, ownerName: await actorName(trx, actor), now });
       if (current !== draftHash) throw new OfferError(409, 'DRAFT_CHANGED', 'This draft changed after you opened it. Review the new preview, then discard it.');
     }
     if (expiredByClock(offer, now)) {
@@ -916,14 +972,15 @@ async function assertSendable(trx, application, offer, { now, ownerName, draftHa
   if (issued.blockers.length) {
     throw new OfferError(409, 'TERMS_NOT_ISSUED', 'The Technician Terms are not issued.', { blockers: issued.blockers });
   }
+  const vehicleAgreement = await loadIssuedVehicleAgreement(trx, now);
   const { errors } = validateOffer(inputOfRow(offer), now);
   if (errors.length) throw new OfferError(400, 'INVALID_OFFER', errors[0].message, { errors });
   // The owner presses Send on the preview he read: any change since (another admin's edit, new Terms or pay policy, a new day) refuses the send.
-  const current = draftHashOf({ ...offer, report_to: ownerReportTo(ownerName) }, { terms: issued.terms, payDayLine: issued.payDayLine, ownerName, now });
+  const current = draftHashOf({ ...offer, report_to: ownerReportTo(ownerName) }, { terms: issued.terms, vehicleAgreement, payDayLine: issued.payDayLine, ownerName, now });
   if (current !== draftHash) {
     throw new OfferError(409, 'DRAFT_CHANGED', 'This draft changed after you opened it. Review the new preview, then send.');
   }
-  return issued;
+  return { ...issued, vehicleAgreement };
 }
 
 // The id of the offer out now that a Send of `draft` replaces (its link stops working at the send, before any text or
@@ -972,7 +1029,7 @@ async function commitSend(applicationId, offerId, actor, fixedNow, draftHash, ex
     // replaces, the new expiry).
     const { now, offers: live } = await lockLiveOffers(trx, applicationId, fixedNow);
     const name = await actorName(trx, actor);
-    const { terms, payDayLine } = await assertSendable(trx, application, offer, { now, ownerName: name, draftHash });
+    const { terms, vehicleAgreement, payDayLine } = await assertSendable(trx, application, offer, { now, ownerName: name, draftHash });
     // The owner sends on a read of the offers out now (the offer read's outStamp, which sendOffer requires). An answer, a
     // date request or any other write to them since that read refuses the send, before anything is replaced or sent: the
     // owner sees it first. Every offer writer locks the application row first, so this read holds until the commit.
@@ -985,7 +1042,7 @@ async function commitSend(applicationId, offerId, actor, fixedNow, draftHash, ex
     const owner = { name, reportTo: ownerReportTo(name) };
     const expiresAt = expiryFor(now);
     const token = crypto.randomBytes(32).toString('hex');
-    const snapshot = buildSnapshot({ offer: { ...offer, report_to: owner.reportTo }, application, owner, terms, payDayLine, expiresAt, sentAt: now });
+    const snapshot = buildSnapshot({ offer: { ...offer, report_to: owner.reportTo }, application, owner, terms, vehicleAgreement, payDayLine, expiresAt, sentAt: now });
     const [row] = await trx('job_offers').where({ id: offer.id }).update({
       status: 'sent', token, token_created_at: now, report_to: owner.reportTo, pay_day_line: payDayLine, expires_at: expiresAt,
       terms_template_id: terms.templateId, terms_version_id: terms.versionId, terms_content_hash: terms.contentHash,
@@ -1096,6 +1153,15 @@ const closedPayload = (state, offer, snapshot) => ({
 
 function openPayload(offer, state) {
   const snapshot = asObject(offer.snapshot);
+  const rawVehicle = snapshot.vehicleAgreement;
+  const vehicleAgreement = rawVehicle && typeof rawVehicle.markdown === 'string' && rawVehicle.markdown.trim()
+    ? {
+      title: typeof rawVehicle.title === 'string' && rawVehicle.title.trim()
+        ? rawVehicle.title.trim()
+        : 'Vehicle Use & Commuting Agreement',
+      markdown: rawVehicle.markdown,
+    }
+    : null;
   return {
     state,
     firstName: snapshot.firstName,
@@ -1115,6 +1181,8 @@ function openPayload(offer, state) {
     signedAt: iso(offer.signed_at),
     requestedStartDate: offer.requested_start_date ? ymdOf(offer.requested_start_date) : null,
     terms: { title: snapshot.terms.title, markdown: snapshot.terms.markdown },
+    vehicleAgreement,
+    onboardingChecklist: (state === 'open' || state === 'signed') && snapshot.onboardingChecklist === true,
   };
 }
 
@@ -1730,9 +1798,22 @@ async function makeDueStaffRecords() {
 // of Form I-9 and when an item passes its due day, and closed when nothing is due. A row the owner marked done stays
 // done between those rings. No day is stored.
 const I9_BUSINESS_DAYS = 3;
+const FL_NEW_HIRE_CALENDAR_DAYS = 20;
 const FIRST_DAYS_ITEMS = [
   { key: 'driving_record', label: 'Driving record copy', inBell: 'the driving record copy' },
   { key: 'license', label: "Driver's license check", inBell: "the driver's license check" },
+  {
+    key: 'written_clearance',
+    label: 'Written clearance sent',
+    inBell: 'written clearance',
+    note: 'Send written clearance after driving record, background check, references, and insurer approval.',
+  },
+  {
+    key: 'insurance_confirmation',
+    label: 'Written insurance confirmation',
+    inBell: 'written insurance confirmation',
+    note: 'Confirm commercial auto policy coverage in writing before the technician drives a Waves vehicle.',
+  },
   { key: 'fdacs_id_card', label: 'FDACS pest control ID card', inBell: 'the FDACS ID card', note: 'Apply with FDACS; required on the technician before any solo pest work.' },
   // Owner 2026-11-24 *fix checklist*: no workers' comp policy for the first technician (workers-comp skip ruling),
   // so that item is gone; a mark stored under it stays in job_offers.checklist and no longer shows. Form W-4 (none on
@@ -1742,6 +1823,11 @@ const FIRST_DAYS_ITEMS = [
   { key: 'w4', label: 'Form W-4', inBell: 'Form W-4' },
   { key: 'pay_method', label: 'Pay method form (direct deposit or check)', inBell: 'the pay method form' },
   { key: 'simple_ira', label: 'SIMPLE IRA election form (2% plan)', inBell: 'the SIMPLE IRA election', note: 'Give Form 5 + Form 6; enter in Payroll (even at 0% deferral) so Waves pays 2%.' },
+  { key: 'emergency_contact', label: 'Emergency contact', inBell: 'the emergency contact', note: 'Record the emergency contact name and phone number.' },
+  { key: 'min_paid_hours', label: 'Set minimum paid hours a week: 40', inBell: 'the 40-hour minimum setting', note: 'Set minimum paid hours to 40 on the staff record.' },
+  { key: 'pto_hours', label: 'Set time off: 80 hours a year', inBell: 'the 80-hour time-off bank', note: 'Set annual paid time off to 80 hours on the staff record.' },
+  { key: 'work_days', label: 'Set work days: Monday to Thursday', inBell: 'the Mon-Thu work days', note: 'Set scheduled work days to Monday to Thursday on the staff record.' },
+  { key: 'date_of_birth', label: 'Enter date of birth', inBell: 'the date of birth', note: 'Enter birth date on the staff record so the paid birthday day off is blocked.' },
   // Owner 2026-12-14: paid Day-1 live truck walk + HazCom/PPE/5-day FDACS sign-off (rings starting Day 1, never unpaid before hire).
   {
     key: 'osha_safety_training',
@@ -1752,6 +1838,22 @@ const FIRST_DAYS_ITEMS = [
     dueDaysAfterStart: 0,
   },
   { key: 'i9', label: 'Form I-9', inBell: 'Form I-9', afterStart: true, dueDaysAfterStart: I9_BUSINESS_DAYS },
+  {
+    key: 'e_verify',
+    label: 'E-Verify case (3 business days)',
+    inBell: 'the E-Verify case',
+    note: 'Create the E-Verify case within 3 business days of the start date, after Form I-9 is completed.',
+    afterStart: true,
+    dueDaysAfterStart: I9_BUSINESS_DAYS,
+  },
+  {
+    key: 'fl_new_hire_report',
+    label: 'Florida new-hire report (20 days)',
+    inBell: 'the Florida new-hire report',
+    note: 'File the Florida new-hire report within 20 calendar days of the start date.',
+    afterStart: true,
+    dueCalendarDaysAfterStart: FL_NEW_HIRE_CALENDAR_DAYS,
+  },
 ];
 // The hire's login (owner 2026-11-22 "press"): a person turns it on with the Team tab's Hired button, on a row with a
 // linked Waves Google address, and no job does it. This item is the reminder: first in the list, due before the first
@@ -1797,13 +1899,24 @@ function firstDaysItems(signed, marks, firstDay) {
   const dayAfterSignature = addStaffWorkDays(instantToEtDay(signed[signed.length - 1].signed_at), 1);
   return firstDaysList().map((item) => {
     const mark = marks[item.key];
-    const daysAfterStart = item.afterStart ? (item.dueDaysAfterStart ?? I9_BUSINESS_DAYS) : null;
-    const dueOn = item.afterStart && daysAfterStart > 0 ? addBusinessDays(firstDay, daysAfterStart) : firstDay;
+    const calendarDaysAfterStart = item.afterStart && item.dueCalendarDaysAfterStart != null
+      ? item.dueCalendarDaysAfterStart
+      : null;
+    const daysAfterStart = item.afterStart && calendarDaysAfterStart == null
+      ? (item.dueDaysAfterStart ?? I9_BUSINESS_DAYS)
+      : null;
+    let dueOn = firstDay;
     let due = `Due before the first day, ${fmtDay(firstDay, { year: true })}`;
     if (item.afterStart) {
-      due = daysAfterStart > 0
-        ? `Due ${fmtDay(dueOn, { year: true })}, ${daysAfterStart} business days after the first day`
-        : `Due on the first day, ${fmtDay(firstDay, { year: true })}`;
+      if (calendarDaysAfterStart != null && calendarDaysAfterStart > 0) {
+        dueOn = addStaffWorkDays(firstDay, calendarDaysAfterStart);
+        due = `Due ${fmtDay(dueOn, { year: true })}, ${calendarDaysAfterStart} days after the first day`;
+      } else if (daysAfterStart > 0) {
+        dueOn = addBusinessDays(firstDay, daysAfterStart);
+        due = `Due ${fmtDay(dueOn, { year: true })}, ${daysAfterStart} business days after the first day`;
+      } else {
+        due = `Due on the first day, ${fmtDay(firstDay, { year: true })}`;
+      }
     }
     return {
       key: item.key,
@@ -2162,6 +2275,7 @@ async function markOfferLoginActivated(trx, technicianId, actor, now = new Date(
 module.exports = {
   OfferError,
   TERMS_TEMPLATE_KEY,
+  VEHICLE_AGREEMENT_TEMPLATE_KEY,
   TOKEN_RE,
   DEFAULTS,
   LIMITS,
@@ -2169,9 +2283,9 @@ module.exports = {
   dowOf, isYmd, stepDateFor, suggestStartDate, expiryFor, fmtDay, defaultsFor,
   validateOffer, mergeOfferInput, inputOfRow, parseSignedName,
   snapshotHashOf, signatureHashOf, renderLetterMarkdown, readableTerms, payDayLineFrom,
-  publicStateOf, closedMessage, presentOffer, timelineOf, buildSnapshot,
+  publicStateOf, closedMessage, presentOffer, timelineOf, buildSnapshot, openPayload,
   // admin
-  loadIssuedTerms, draftHashOf, heldOffersOf, stageMoveClosesOffers, lockLiveOffers, offerStampOf, liveOfferStake, closeOffersWithApplication, adminPanel, saveDraft, sendOffer, withdrawOffer, reviseOffer, signedCopy,
+  loadIssuedTerms, loadIssuedVehicleAgreement, draftHashOf, heldOffersOf, stageMoveClosesOffers, lockLiveOffers, offerStampOf, liveOfferStake, closeOffersWithApplication, adminPanel, saveDraft, sendOffer, withdrawOffer, reviseOffer, signedCopy,
   // public
   publicView, setTextConsent, acceptOffer, requestDate, declineOffer,
   // scheduled

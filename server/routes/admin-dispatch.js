@@ -4228,6 +4228,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
         && (ctx.service?.isRecurring === true || ctx.service?.isCallback === true || ctx.service?.serviceKey === 'pest_re_service')
         ? { oneTap: true } : {}),
       ...(stockAdvisory ? { stockAdvisory: true } : {}),
+      ...require('../utils/closeout-voice-split').oneBreathContextField(req.techRole),
     });
   } catch (err) { next(err); }
 });
@@ -4553,6 +4554,24 @@ router.post('/:serviceId/schedule-followup', async (req, res, next) => {
       actorId: req.technicianId || null,
     });
     res.status(status).json(body);
+  } catch (err) { next(err); }
+});
+
+// GET /:serviceId/followup-visit-line?visitId= — the Waves-written line a Wrap-up follow-up text adds for a booked
+// visit of this customer ("Add the visit to this text"). Admin only, as the composer is; the completion re-derives it.
+router.get('/:serviceId/followup-visit-line', requireAdmin, async (req, res, next) => {
+  try {
+    const { isUuid } = require('../services/reservice-office-request');
+    const { serviceId } = req.params;
+    const visitId = String(req.query.visitId || '');
+    if (!require('../config/feature-gates').visitFollowupComposerLive()) return res.status(403).json({ error: 'Not available' });
+    if (!isUuid(serviceId) || !isUuid(visitId)) return res.status(400).json({ error: 'serviceId and visitId are required' });
+    const svc = await db('scheduled_services').where({ id: serviceId }).first('customer_id');
+    const visit = svc?.customer_id
+      ? await require('../services/post-visit-followup').attachedVisitLine(db, { visitId, customerId: svc.customer_id })
+      : null;
+    if (!visit) return res.status(404).json({ error: 'That visit is not on this customer\'s schedule.' });
+    res.json({ visitId: visit.visitId, line: visit.line, date: visit.date, noun: visit.noun });
   } catch (err) { next(err); }
 });
 
@@ -5423,6 +5442,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
       ...safeHandoff,
       ...treatmentAddons,
       ...undoSend,
+      ...(require('../config/feature-gates').oneBreathCloseoutAllowedForRole?.(req.techRole) ? { oneBreathCloseout: true } : {}),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
   } catch (err) { next(err); }
@@ -5712,7 +5732,7 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     if (!filename) return res.status(415).json({ error: `Unsupported audio type: ${baseType || 'unknown'}`, code: 'bad_audio_type' });
     const durationSeconds = Number(req.body?.duration_seconds) || 0;
     const result = await VoiceFill.transcribeVisitClip({
-      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename, durationSeconds,
+      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename, durationSeconds, techRole: req.techRole,
     });
     const size = `bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds}`;
     const captureMeta = formatCaptureTelemetry(req);
@@ -5747,14 +5767,16 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
     const note = req.body?.note;
     if (typeof note !== 'string') return res.status(400).json({ error: 'note must be text', code: 'bad_note' });
     const VoiceFill = require('../services/fast-complete-voice-fill');
-    const result = await VoiceFill.voiceProductsFromNote({ serviceId: req.params.serviceId, note });
+    const { buildCloseoutVoiceExtras } = require('../utils/closeout-voice-split');
+    const { split, extras } = await buildCloseoutVoiceExtras({ serviceId: req.params.serviceId, note, req, knex: db });
+    const result = await VoiceFill.voiceProductsFromNote({ serviceId: req.params.serviceId, note: split.hasExplicitMarker ? split.customerNote : note, techRole: req.techRole });
     if (!result.ok) {
       logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${note.trim().length} ok=false reason=${result.reason}`);
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);
-      return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [] });
+      return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [], ...extras });
     }
     logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${result.chars} ok=true products=${result.fill.products.length} unclear=${result.fill.unclear.length}`);
-    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear });
+    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear, ...extras });
   } catch (err) { next(err); }
 });
 

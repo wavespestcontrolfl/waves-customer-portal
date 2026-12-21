@@ -39,7 +39,8 @@ function installTransaction(technician) {
     merge: jest.fn(() => upsert),
     returning: jest.fn(async () => [{ id: 'sub-9' }]),
   };
-  const trx = jest.fn((table) => (table === 'technicians' ? lock : upsert));
+  const revoked = { where: jest.fn(() => revoked), first: jest.fn(async () => undefined) };
+  const trx = jest.fn((table) => table === 'staff_revoked_tokens' ? revoked : (table === 'technicians' ? lock : upsert));
   db.transaction.mockImplementation(async (callback) => callback(trx));
   return { trx, upsert };
 }
@@ -89,9 +90,12 @@ describe('POST /api/admin/push/native-subscribe', () => {
     const res = response();
     const req = request({ token: TOKEN, environment: 'production', reg: 'reg-0002' });
     req.staffToken.exp = 1800000000;
+    req.staffToken.jti = 'current-staff-token';
+    req.staffToken.sid = 'current-staff-session';
     await nativeSubscribe(req, res, jest.fn());
     expect(JSON.parse(upsert.insert.mock.calls[0][0].subscription_data)).toEqual({
       token: TOKEN, topic: 'com.wavespestcontrol.wavespay', environment: 'production', reg: 'reg-0002', session_exp: 1800000000,
+      session_jti: req.staffToken.jti, session_sid: req.staffToken.sid,
     });
   });
 

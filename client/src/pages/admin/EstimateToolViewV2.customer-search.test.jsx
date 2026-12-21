@@ -22,7 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 function input() {
-  return screen.getByRole('textbox', { name: 'Search customers by first name, last name, or full name' });
+  return screen.getByRole('searchbox', { name: 'Search customers by first name, last name, or full name' });
 }
 function mount() { render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>); }
 

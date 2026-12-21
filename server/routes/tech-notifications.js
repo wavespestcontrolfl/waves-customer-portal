@@ -7,67 +7,11 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
-const { VISIT_CARD_TYPES, hiddenVisitCardSql, staleVisitCardSql, rankedVisitCards, refreshVisitCards } = require('../services/tech-visit-notifications');
+const { VISIT_CARD_TYPES, staleVisitCardSql, rankedVisitCards, refreshVisitCards } = require('../services/tech-visit-notifications');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
-const UUID_PATTERN = '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+const { UUID_PATTERN, scopeRouteNotices, FEED_LIMIT } = require('../services/tech-notice-scope');
 const UUID_RE = new RegExp(UUID_PATTERN, 'i');
-
-// Day-scoped field route notices (owner 2026-12-19): hidden at read time once
-// their linked visit's ET calendar day has passed (zero database writes, never
-// marks rows read, never hides standing property notes, 11 PM auto clock-out
-// disputes, or tomorrow's stops).
-const DAY_SCOPED_NOTICE_TYPES_SQL = [
-  'customer_visit_photos',
-  'tech_open_visit_nudge',
-  'tech_clock_out_reminder',
-  'schedule_block_reminder',
-].map((type) => `'${type}'`).join(', ');
-
-// Written at visit completion: a visit scheduled yesterday but worked today
-// must stay visible for the rest of the completion day in ET, then hide.
-const CREATED_DAY_NOTICE_TYPES_SQL = [
-  'lawn_watering_tech_note',
-].map((type) => `'${type}'`).join(', ');
-
-const ISO_TS_PATTERN = '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}(:?[0-9]{2})?)$';
-
-function pastDayRouteNoticeSql(alias, today) {
-  // Prefer scheduled_service_id (grouped customer_visit_photos puts the group
-  // id in visit_id and the scheduled_services row id in scheduled_service_id)
-  // before falling back to visit_id.
-  const visitId = `CASE`
-    + ` WHEN ${alias}.payload->>'scheduled_service_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'scheduled_service_id')::uuid`
-    + ` WHEN ${alias}.payload->>'visit_id' ~* '${UUID_PATTERN}' THEN (${alias}.payload->>'visit_id')::uuid`
-    + ' END';
-  const createdDayEt = `to_char(${alias}.created_at AT TIME ZONE 'America/New_York', 'YYYY-MM-DD')`;
-  const fallbackDay = `CASE`
-    + ` WHEN ${alias}.payload->>'scheduled_date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(${alias}.payload->>'scheduled_date', 10)`
-    + ` WHEN ${alias}.payload->>'date' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(${alias}.payload->>'date', 10)`
-    + ` ELSE ${createdDayEt}`
-    + ' END';
-  // Arrival-check notices belong to one specific promised arrival window; that
-  // promise is authoritative when present (even across uncommunicated date
-  // moves). Consult scheduled_date only when no valid promised window exists.
-  const trackingPastDay = `CASE`
-    + ` WHEN ${alias}.payload->'promised_window'->>'start_at' ~ ?`
-    + ` THEN to_char((${alias}.payload->'promised_window'->>'start_at')::timestamptz AT TIME ZONE 'America/New_York', 'YYYY-MM-DD') < ?`
-    + ` WHEN EXISTS (SELECT 1 FROM scheduled_services hv_t WHERE hv_t.id = ${visitId})`
-    + ` THEN EXISTS (SELECT 1 FROM scheduled_services hv_t WHERE hv_t.id = ${visitId}`
-    + ` AND hv_t.scheduled_date < ?::date AND NOT (hv_t.customer_pick_by IS NOT NULL AND hv_t.window_start IS NULL))`
-    + ` ELSE ${createdDayEt} < ?`
-    + ' END';
-  return {
-    sql: `((${alias}.type = 'follow_through_tracking' AND (${trackingPastDay}))`
-      + ` OR (${alias}.type IN (${CREATED_DAY_NOTICE_TYPES_SQL}) AND ${createdDayEt} < ?)`
-      + ` OR (${alias}.type IN (${DAY_SCOPED_NOTICE_TYPES_SQL}) AND (`
-      + ` EXISTS (SELECT 1 FROM scheduled_services hv WHERE hv.id = ${visitId}`
-      + ` AND hv.scheduled_date < ?::date AND NOT (hv.customer_pick_by IS NOT NULL AND hv.window_start IS NULL))`
-      + ` OR (NOT EXISTS (SELECT 1 FROM scheduled_services hv_any WHERE hv_any.id = ${visitId}) AND (${fallbackDay}) < ?)`
-      + ')))',
-    bindings: [ISO_TS_PATTERN, today, today, today, today, today, today],
-  };
-}
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -77,54 +21,9 @@ router.get('/', async (req, res, next) => {
     const unreadOnly = req.query.unreadOnly !== 'false';
     let q = db('tech_notifications')
       .where({ technician_id: req.technicianId })
-      .whereNull('dismissed_at')
-      // Storm-watch nudges are only actionable for a couple of hours
-      // (sweep lookahead + service window). Without an age cutoff, unread
-      // alerts from earlier days pile up into a wall of cards that buries
-      // the tech home screen on the next load.
-      .where(function stormFreshness() {
-        this.whereNot({ type: 'storm_watch_alert' })
-          .orWhereRaw("created_at >= now() - interval '6 hours'");
-      })
-      .where(function weatherAdvisoryFreshness() {
-        this.whereNot({ type: 'weather_safety_advisory' })
-          .orWhereRaw("created_at >= now() - interval '6 hours'");
-      })
-      // The geofence notice types are retired (no card renders them): an old
-      // unread row must not take a slot under the feed limit.
-      .whereRaw("type NOT LIKE 'geofence\\_%'");
-    // GATE_NOSHOW_DETECTOR is the feature's kill switch, and turning it off
-    // stops the sweep — which is the only thing that dismisses a tracking
-    // notice when its visit completes, moves or is reassigned. Undismissed
-    // rows would otherwise keep showing (and, since round 8, leading the
-    // window) with no reconciliation behind them, so a disabled feature
-    // would leave stale cards on techs' phones indefinitely (codex P1, PR
-    // #4403 round 9). Read at request time, like every other gate here: a
-    // flip needs no redeploy, and re-enabling hands the rows straight back
-    // to the sweep, which reconciles them on its next tick.
-    if (!require('../config/feature-gates').gateEnvValue('GATE_NOSHOW_DETECTOR')) {
-      q = q.whereNot({ type: 'follow_through_tracking' });
-    }
-    // Photo cards point at the Visit Brief's customer photos, which 404
-    // while either visit-prep gate is off: hide them at request time the
-    // same way (Codex #5303 r2). Re-enabling brings undismissed ones back.
+      .whereNull('dismissed_at');
     const photoAlerts = require('../services/visit-prep-tech-alert');
-    if (!photoAlerts.isEnabled()) {
-      q = q.whereNot({ type: 'customer_visit_photos' });
-    } else {
-      // A photo card shows only while its visit is still this tech's and
-      // still on the route (reassigned / rescheduled / cancelled → hidden).
-      q = photoAlerts.scopePhotoCardsToLiveVisits(q, db);
-    }
-    // A schedule-change card shows only while it says something true about
-    // its visit, by the same rules as the Today page's own read (below), so
-    // the "notices on Today" count and the floating fallback agree with it.
-    const todayET = etDateString(new Date());
-    const hidden = hiddenVisitCardSql('tech_notifications', todayET);
-    q = q.whereRaw(`NOT ${hidden.sql}`, hidden.bindings);
-    const pastDay = pastDayRouteNoticeSql('tech_notifications', todayET);
-    q = q.whereRaw(`NOT ${pastDay.sql}`, pastDay.bindings);
-    if (unreadOnly) q = q.where({ read: false });
+    q = scopeRouteNotices(q, db, etDateString(new Date()), unreadOnly);
     // FRESH non-storm rows outrank everything else inside the 20-row window,
     // so a storm burst never crowds them out. The priority is
     // freshness-scoped, though: a stale backlog of 20 or more unread
@@ -154,7 +53,8 @@ router.get('/', async (req, res, next) => {
     // rescue what the server never returned (codex P2 round 8). Its OWN
     // bucket, ahead of every other fresh row (codex P2 round 17).
     const rows = await q
-      .orderByRaw("CASE WHEN type = 'follow_through_tracking' THEN 0 WHEN type LIKE 'visit\\_%' OR type IN ('tech_line_sms', 'customer_visit_photos') THEN 4 WHEN type = 'storm_watch_alert' THEN 3 WHEN type = 'weather_safety_advisory' THEN 3 WHEN created_at >= now() - interval '6 hours' THEN 2 ELSE 4 END")
+      .whereRaw("(type NOT IN ('scoreboard_win', 'tech_win') OR created_at >= now() - interval '96 hours')")
+      .orderByRaw("CASE WHEN type = 'follow_through_tracking' THEN 0 WHEN type LIKE 'visit\\_%' OR type IN ('tech_line_sms', 'customer_visit_photos') THEN 4 WHEN type IN ('scoreboard_win', 'tech_win') THEN 5 WHEN type = 'storm_watch_alert' THEN 3 WHEN type = 'weather_safety_advisory' THEN 3 WHEN created_at >= now() - interval '6 hours' THEN 2 ELSE 4 END")
       // Stage 2 before stage 1 INSIDE the tracking bucket, before the limit
       // truncates: a tech with more than 20 undismissed tracking cards would
       // otherwise lose an older critical arrival check behind 20 newer
@@ -162,9 +62,12 @@ router.get('/', async (req, res, next) => {
       // rescue a row the window never returned (codex P2, PR #4403 round 20).
       .orderByRaw("CASE WHEN type = 'follow_through_tracking' THEN COALESCE((payload->>'stage')::int, 0) ELSE 0 END DESC")
       .orderBy('created_at', 'desc')
-      .limit(20);
+      .limit(FEED_LIMIT);
     let parsed = await refreshVisitCards(rows.map(parseRow), db);
     if (photoAlerts.isEnabled()) parsed = await photoAlerts.refreshPhotoCardDates(parsed, db);
+    if (parsed.some((row) => ['scoreboard_win', 'tech_win'].includes(row.type))) {
+      parsed = await require('../services/tech-win-alerts').filterWinCards(db, req.technicianId, parsed, new Date(), q);
+    }
     parsed = parsed.map((row) => sanitizeNotificationForRole(row, req));
     res.json({ notifications: parsed });
   } catch (err) { next(err); }

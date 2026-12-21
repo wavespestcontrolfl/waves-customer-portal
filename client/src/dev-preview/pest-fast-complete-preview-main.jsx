@@ -58,6 +58,7 @@ const lawnContext = () => ({
 
 const EXACT_PREVIEW_ROUTES = {
   '/admin/dispatch/products/catalog': { products: CATALOG },
+  '/admin/dispatch/svc-preview/followup-visit-line': { visitId: 'visit-preview', line: 'Your re-service is set for Mon, Dec 28, arriving between 8:00 AM and 10:00 AM.', date: '2026-12-28', noun: 're-service' },
   '/admin/reviews/send-time-preview': {
     schedulerEnabled: true,
     reviewSequencesEnabled: true,
@@ -68,12 +69,13 @@ const EXACT_PREVIEW_ROUTES = {
     visitFollowupComposerEnabled: true,
     reviewComposerEnabled: true,
     aiRewriteEnabled: true,
-    composerHasEmail: true,
     composerServiceName: 'Quarterly Pest Control Service',
     composerFirstName: 'Ronni',
     composerTechName: 'Adam',
     composerClosing: 'Share how it went:',
     composerServiceDate: '2026-12-18',
+    composerServiceId: 'svc-preview',
+    composerCustomer: { id: 'cust-preview', firstName: 'Ronni', lastName: 'Sample' },
     pendingFollowups: [],
     composerPestChips: [
       { key: 'mud_daubers', label: 'Mud daubers', middle: 'Glad we handled those mud daubers for you.' },

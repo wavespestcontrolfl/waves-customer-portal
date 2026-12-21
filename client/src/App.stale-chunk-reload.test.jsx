@@ -152,7 +152,7 @@ test('in Waves Admin a report link opened directly whose code is missing gets th
     handleVitePreloadError(stale, reload);
     expect(stale.defaultPrevented).toBe(false);
     await act(async () => { failReport(new TypeError('Failed to fetch dynamically imported module: /assets/ReportViewPage-old.js')); });
-    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Retry' })).toHaveClass('ui-btn-primary', 'ui-control-touch');
     expect(reload).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(CHUNK_RELOAD_FLAG)).toBeNull();
     fireEvent.pointerDown(document.body);

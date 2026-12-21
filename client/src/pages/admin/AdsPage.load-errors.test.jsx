@@ -51,22 +51,6 @@ const open = (tab) =>
     </MemoryRouter>,
   );
 
-it("Overview: a failed campaigns read says so and retries, instead of 'No Campaigns Yet'", async () => {
-  let fail = true;
-  routes["GET /admin/ads/campaigns"] = () =>
-    fail
-      ? json({ error: "Service unavailable" }, 503)
-      : json({ campaigns: [{ id: "c1", campaign_name: "Search", last7d: { spend: 7 } }] });
-  open("overview");
-
-  expect(await screen.findByRole("alert")).toHaveTextContent("Campaigns did not load: Service unavailable");
-  expect(screen.queryByText("No Campaigns Yet")).not.toBeInTheDocument();
-
-  fail = false;
-  fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-  expect(await screen.findByText("Campaign Performance")).toBeInTheDocument();
-});
-
 it("Call bridge: a refused apply shows the server's reason and keeps the preview", async () => {
   routes["GET /admin/ads/call-bridge?period=30d"] = () => json(PREVIEW);
   routes["POST /admin/ads/call-bridge/apply"] = () =>

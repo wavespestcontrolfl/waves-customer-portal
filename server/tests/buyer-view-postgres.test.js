@@ -346,7 +346,7 @@ postgres('buyer view (live Postgres)', () => {
       expect(payload.revenue).toMatchObject({ value: 5000, growthPct: null, monthsCounted: 1 });
       expect(payload.recurring).toMatchObject({ recurringRevenue: 600, matureShareOfRecurring: 66.7 });
       expect(payload.ownerProfit.sde).toBe(Number(stored.sde));
-      expect(payload.ownerProfit.ownerPay).toEqual({ officeMonths: 1, fieldMonths: 1, months: 1 });
+      expect(payload.ownerProfit.ownerPay).toEqual({ officeMonths: 1, fieldMonths: 1, months: 1, missingMonths: 0 });
       expect(payload.officeCost.paidStops).toBe(Number(stored.paid_stops));
     });
   });

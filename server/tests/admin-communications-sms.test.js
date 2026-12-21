@@ -1915,23 +1915,21 @@ describe('admin communications SMS route', () => {
       }),
     });
 
-    test('emails the same ask after a real send and reports the outcome', async () => {
+    test('ignores stale reviewRequestEmail=true so the text sends once cleanly with zero email copy (owner 2026-12-21)', async () => {
       const ReviewService = require('../services/review-request');
       sendCustomerMessage.mockResolvedValue({ sent: true, blocked: false, providerMessageId: 'SM999' });
       wireInlineRow();
       await withServer(async (baseUrl) => {
         const res = await send(baseUrl, { reviewRequestEmail: true });
         expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ reviewEmail: { sent: true } });
+        expect((await res.json()).reviewEmail).toBeUndefined();
         expect(ReviewService.markInlineDelivered).toHaveBeenCalledWith('rr-1', expect.any(Date));
-        expect(ReviewService.sendInlineEmailCopy).toHaveBeenCalledWith('rr-1', { skipClickGuard: true });
-        // Both stamps the owed email leg on the claim — the Quick Links
-        // retry path's persisted evidence this ask asked for an email.
-        expect(ReviewService.claimInlineForSend).toHaveBeenCalledWith('rr-1', { emailRequested: true });
+        expect(ReviewService.sendInlineEmailCopy).not.toHaveBeenCalled();
+        expect(ReviewService.claimInlineForSend).toHaveBeenCalledWith('rr-1', { emailRequested: false });
       });
     });
 
-    test('a throw after provider acceptance still emails the Both copy and says so', async () => {
+    test('a throw after provider acceptance stamps delivery without emailing even when stale reviewRequestEmail=true is sent', async () => {
       const ReviewService = require('../services/review-request');
       const accepted = new Error('audit write failed');
       accepted.providerOutcome = { sent: true, deliveryOutcome: 'accepted', providerMessageId: 'SM-review' };
@@ -1943,9 +1941,9 @@ describe('admin communications SMS route', () => {
       await withServer(async (baseUrl) => {
         const res = await send(baseUrl, { reviewRequestEmail: true });
         expect(res.status).toBe(500);
-        expect((await res.json()).error).toMatch(/text was accepted; the review email was sent too/);
+        expect((await res.json()).error).not.toMatch(/review email was sent/);
         expect(ReviewService.markInlineDelivered).toHaveBeenCalledWith('rr-1', expect.any(Date));
-        expect(ReviewService.sendInlineEmailCopy).toHaveBeenCalledWith('rr-1', { skipClickGuard: true });
+        expect(ReviewService.sendInlineEmailCopy).not.toHaveBeenCalled();
         expect(ReviewService.releaseInlineClaim).not.toHaveBeenCalled();
       });
     });
@@ -1983,7 +1981,7 @@ describe('admin communications SMS route', () => {
       });
     });
 
-    test('a real send whose delivery stamp throws twice reports the withheld email', async () => {
+    test('a real send whose delivery stamp throws twice retries delivery stamp and never emails', async () => {
       const ReviewService = require('../services/review-request');
       sendCustomerMessage.mockResolvedValue({ sent: true, blocked: false, providerMessageId: 'SM999' });
       ReviewService.markInlineDelivered.mockRejectedValue(new Error('db down'));
@@ -1991,7 +1989,7 @@ describe('admin communications SMS route', () => {
       await withServer(async (baseUrl) => {
         const res = await send(baseUrl, { reviewRequestEmail: true });
         expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ reviewEmail: { sent: false, reason: 'email_not_attempted' } });
+        expect((await res.json()).reviewEmail).toBeUndefined();
         expect(ReviewService.markInlineDelivered).toHaveBeenCalledTimes(2);
         expect(ReviewService.sendInlineEmailCopy).not.toHaveBeenCalled();
       });
@@ -2005,7 +2003,7 @@ describe('admin communications SMS route', () => {
       await withServer(async (baseUrl) => {
         const res = await send(baseUrl, { reviewRequestEmail: true });
         expect(res.status).toBe(200);
-        expect(await res.json()).toMatchObject({ reviewEmail: { sent: false, reason: 'text_not_sent' } });
+        expect((await res.json()).reviewEmail).toBeUndefined();
         expect(ReviewService.releaseInlineClaim).toHaveBeenCalledWith('rr-1', expect.any(Date));
         expect(ReviewService.sendInlineEmailCopy).not.toHaveBeenCalled();
       });
@@ -3472,15 +3470,14 @@ describe('Communications review ask serialization', () => {
       expect(sendCustomerMessage).not.toHaveBeenCalled();
     });
   });
-  test('inline stamping and the owed email stay inside the lock', async () => {
+  test('inline stamping stays inside the lock and ignores stale reviewRequestEmail=true', async () => {
     reviews.markInlineDelivered.mockImplementation(async () => { expect(held.has('review-send:cust-A')).toBe(true); });
-    reviews.sendInlineEmailCopy.mockImplementation(async () => { expect(held.has('review-send:cust-A')).toBe(true); return { sent: true }; });
     await withServer(async baseUrl => {
       const response = await send(baseUrl, { ...inline, reviewRequestEmail: true });
       expect(response.status).toBe(200);
-      expect((await response.json()).reviewEmail).toEqual({ sent: true });
+      expect((await response.json()).reviewEmail).toBeUndefined();
       expect(reviews.markInlineDelivered).toHaveBeenCalledTimes(1);
-      expect(reviews.sendInlineEmailCopy).toHaveBeenCalledTimes(1);
+      expect(reviews.sendInlineEmailCopy).not.toHaveBeenCalled();
     });
   });
   test('an accepted provider throw stamps delivery before unlocking', async () => {

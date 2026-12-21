@@ -33,7 +33,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
-const input = () => screen.getByRole("textbox", { name: "Search customers by first name, last name, or full name" });
+const input = () => screen.getByRole("searchbox", { name: "Search customers by first name, last name, or full name" });
 const loyalty = () => document.getElementById("estimate-isRecurringCustomer");
 async function pick(rows, term, nameRe) {
   searchRows = rows;

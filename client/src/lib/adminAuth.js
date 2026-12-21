@@ -29,6 +29,10 @@ export const ADMIN_OFFLINE_SCHEDULE_CACHE_KEY = 'waves_admin_offline_schedule';
 // Capture-only offline New Quote notes queue (per staff id, zero offline price
 // math), wiped on every sign-out / 401 / MFA hold.
 export const ADMIN_OFFLINE_QUOTE_NOTES_PREFIX = 'waves_admin_offline_quote_notes:';
+// Weak-signal walk-up hand-phone intake draft (per staff id, 15-min TTL),
+// wiped on every sign-out / 401 / MFA hold so customer details never cross sessions.
+export const WALKUP_INTAKE_DRAFT_PREFIX = 'waves_walkup_intake_draft_v1:';
+export const WALKUP_INTAKE_DRAFT_LEGACY_KEY = 'waves_walkup_intake_draft_v1';
 export const ASK_RECENTS_KEY = 'admin_ib_recents';
 const STAFF_DEVICE_KEY_PREFIXES = [
   ASK_RECENTS_KEY,
@@ -36,6 +40,7 @@ const STAFF_DEVICE_KEY_PREFIXES = [
   'ib.favorites.',
   'waves_quote_draft:',
   ADMIN_OFFLINE_QUOTE_NOTES_PREFIX,
+  WALKUP_INTAKE_DRAFT_PREFIX,
 ];
 
 let staffDeviceDataEpoch = 0;
@@ -53,6 +58,7 @@ export function clearStaffDeviceData() {
     TECH_OFFLINE_ONSITE_KEY,
     STAFF_OFFLINE_PASS_KEY,
     ADMIN_OFFLINE_SCHEDULE_CACHE_KEY,
+    WALKUP_INTAKE_DRAFT_LEGACY_KEY,
   ]) {
     try { localStorage.removeItem(key); } catch { /* storage unavailable */ }
   }

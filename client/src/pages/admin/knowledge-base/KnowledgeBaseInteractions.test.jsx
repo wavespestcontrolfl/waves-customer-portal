@@ -216,4 +216,75 @@ describe("Unified Knowledge interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Run health check" }));
     expect(await screen.findByText("Checked 1 tokens: 1 healthy, 0 failed")).toBeInTheDocument();
   });
+
+  it("uses MobileListFilters beside search on phones and preserves create and typed search on clear", async () => {
+    adminFetch.mockImplementation(async (path) => {
+      if (path === "/admin/knowledge/ops-rules") return { rules: [], total: 0 };
+      if (path.startsWith("/admin/kb/search?")) return { results: [ENTRY], total: 1 };
+      return { entries: [ENTRY], total: 1 };
+    });
+    const onOpenCreate = vi.fn();
+    surface(<BrowseTab showFeedback={vi.fn()} onRefresh={vi.fn()} isMobile canEdit onOpenCreate={onOpenCreate} />);
+
+    const search = await screen.findByRole("searchbox", { name: "Search knowledge base" });
+    const toggle = screen.getByRole("button", { name: "Filters" });
+    expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(screen.getByRole("button", { name: "New article" }));
+    expect(onOpenCreate).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(search, { target: { value: "rodent" } });
+    fireEvent.click(toggle);
+    fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "protocols" } });
+    fireEvent.change(screen.getByRole("combobox", { name: "Status" }), { target: { value: "flagged" } });
+    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
+
+    await waitFor(() => {
+      const last = adminFetch.mock.calls.map(([p]) => String(p)).at(-1);
+      expect(last).toContain("/admin/kb/search?q=rodent");
+      expect(last).toContain("category=protocols");
+      expect(last).toContain("status=flagged");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(search).toHaveValue("rodent");
+    expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("");
+    await waitFor(() => {
+      const last = adminFetch.mock.calls.map(([p]) => String(p)).at(-1);
+      expect(last).toContain("/admin/kb/search?q=rodent");
+      expect(last).not.toContain("category=");
+      expect(last).not.toContain("status=");
+    });
+
+    fireEvent.change(screen.getByRole("combobox", { name: "Article collection" }), { target: { value: "ops-rules" } });
+    expect(screen.queryByRole("combobox", { name: "Status" })).toBeNull();
+  });
+
+  it("formats selected article Markdown without trapping content inside a 400px scroll box", async () => {
+    const markdownEntry = {
+      ...ENTRY,
+      content: [
+        "## Overview",
+        "Check **`ITEM-1`** and *verify logs*.",
+        "- Primary step",
+        "  - Nested detail",
+        "",
+        "| Phase | Step |",
+        "|---|---|",
+        "| Day 1 | Inspect<br>Document |",
+      ].join("\n"),
+    };
+    adminFetch.mockResolvedValue({ entries: [markdownEntry], total: 1 });
+    const { container } = surface(<BrowseTab showFeedback={vi.fn()} onRefresh={vi.fn()} isMobile={false} canEdit />);
+    fireEvent.click(await screen.findByRole("button", { name: /Rodent exclusion protocol/ }));
+
+    expect(screen.getByRole("heading", { name: "Overview" })).toBeInTheDocument();
+    expect(container.querySelector("strong code")).toHaveTextContent("ITEM-1");
+    expect(container.querySelector("em")).toHaveTextContent("verify logs");
+    expect(container.querySelector("li > ul > li")).toHaveTextContent("Nested detail");
+    expect(container.querySelector("table tbody td:nth-child(2) br")).toBeInTheDocument();
+    expect(container.querySelector(".max-h-\\[400px\\]")).toBeNull();
+  });
 });

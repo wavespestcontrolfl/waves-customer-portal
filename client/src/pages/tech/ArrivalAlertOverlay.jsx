@@ -1,6 +1,8 @@
 // Pop-over read-only stale/missing recovery sheet + state/UI helpers for Actionable Arrival Alerts (owner 2026-12-19).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { createPortal } from 'react-dom';
+import ActionSlider from '../../components/admin/ActionSlider';
+import { Button } from '../../components/ui/Button';
+import { Dialog, DialogBody } from '../../components/ui/Dialog';
 import { buildScheduleMessageTarget } from '../../components/schedule/customerMessageHref';
 import MobileAppointmentDetailSheet from '../../components/schedule/MobileAppointmentDetailSheet';
 import { findStopMember, findTrackingNoticeForVisit, isStoredVisitGroupService, resolveAlertVisitTarget, serviceWindowLabel } from './routeStops';
@@ -53,19 +55,29 @@ function readOnlyCopy({ loading, feedError, target }) {
 }
 
 function ReadOnlySheetActions({ loading, feedError, isAdminRole, notice, onClose, onRetry, onDismissNotice, onOpenDispatch }) {
+  const retry = !loading && feedError && onRetry;
+  const acknowledge = !loading && !feedError && notice && onDismissNotice;
+  const dispatch = !loading && isAdminRole && onOpenDispatch;
+  const actions = [
+    { key: 'back', label: 'Back to Today', density: 'touch', quiet: true, onClick: onClose },
+    retry && { key: 'retry', label: 'Try again', density: 'touch', onClick: onRetry },
+    acknowledge && {
+      key: 'acknowledge', label: 'Got it', density: 'touch',
+      onClick: () => { onDismissNotice(notice.id); onClose(); },
+    },
+    dispatch && {
+      key: 'dispatch', label: 'Open Dispatch', density: 'touch', quiet: Boolean(retry || acknowledge),
+      onClick: () => { onClose(); onOpenDispatch(); },
+    },
+  ].filter(Boolean);
   return (
-    <div className="flex flex-wrap gap-2">
-      <button type="button" onClick={onClose} className="flex-1 rounded-sm border-0 bg-[#065A8C] hover:bg-[#054A73] text-white font-bold u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Back to Today</button>
-      {!loading && feedError && onRetry && (
-        <button type="button" onClick={onRetry} className="flex-1 rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Try again</button>
-      )}
-      {!loading && isAdminRole && onOpenDispatch && (
-        <button type="button" onClick={() => { onClose(); onOpenDispatch(); }} className="flex-1 rounded-sm bg-white text-zinc-900 border border-hairline border-solid border-zinc-300 font-medium u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 15 }}>Open Dispatch</button>
-      )}
-      {!loading && !feedError && notice && onDismissNotice && (
-        <button type="button" onClick={() => { onDismissNotice(notice.id); onClose(); }} className="w-full rounded-sm bg-zinc-50 text-zinc-900 border border-hairline border-solid border-zinc-200 font-medium u-focus-ring" style={{ minHeight: 44, padding: '10px 14px', fontSize: 14 }}>Got it</button>
-      )}
-    </div>
+    <ActionSlider
+      label="Arrival alert actions"
+      actions={actions}
+      className={actions.length === 2
+        ? 'max-md:!grid max-md:grid-cols-2 max-md:!items-stretch [&>button]:px-2'
+        : 'u-scroll-strip [&>button]:px-2'}
+    />
   );
 }
 
@@ -73,17 +85,15 @@ export function ReadOnlyAlertVisitSheet({ target, isAdminRole, loading, feedErro
   if (typeof document === 'undefined') return null;
   const summary = readOnlySummary(target);
   const { title, body, testId } = readOnlyCopy({ loading, feedError, target });
-  return createPortal(
-    <div role="dialog" aria-modal="true" aria-label="Arrival alert status" data-testid={testId} onClick={onClose}
-      style={{ position: 'fixed', inset: 0, zIndex: 1000, background: 'rgba(15, 23, 42, 0.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, fontFamily: 'Roboto, system-ui, sans-serif' }}>
-      <div onClick={(e) => e.stopPropagation()} className="w-full bg-white rounded-sm border border-hairline border-solid border-zinc-200" style={{ maxWidth: 440, padding: 20 }}>
-        <div className="text-zinc-900 font-bold" style={{ fontSize: 18 }}>{title}</div>
-        {summary && <div className="text-ink-secondary mt-1" style={{ fontSize: 14, overflowWrap: 'anywhere' }}>{summary}</div>}
-        <p role="status" className="text-zinc-900 mt-3 mb-4" style={{ fontSize: 15 }}>{body}</p>
+  return (
+    <Dialog open size="sm" layer={1000} onClose={onClose} aria-label="Arrival alert status">
+      <DialogBody data-testid={testId}>
+        <h2 className="m-0 text-18 font-bold text-[color:var(--text-primary)]">{title}</h2>
+        {summary && <div className="text-ink-secondary mt-1 text-14 [overflow-wrap:anywhere]">{summary}</div>}
+        <p role="status" className="text-[color:var(--text-primary)] mt-3 mb-4 text-16">{body}</p>
         <ReadOnlySheetActions loading={loading} feedError={feedError} isAdminRole={isAdminRole} notice={target?.notice} onClose={onClose} onRetry={onRetry} onDismissNotice={onDismissNotice} onOpenDispatch={onOpenDispatch} />
-      </div>
-    </div>,
-    document.body,
+      </DialogBody>
+    </Dialog>
   );
 }
 
@@ -133,9 +143,9 @@ export function VisitArrivalBanner({ alert, onOpenActions, onDismiss }) {
   return (
     <div className="tf-alert" data-testid="visit-arrival-banner" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
       <span>{Number(alert.notice.payload?.stage) === 2 ? 'Arrival window passed' : 'Arrival window ending soon'}</span>
-      <div style={{ display: 'flex', gap: 8 }}>
-        <button type="button" className="tf-button" onClick={() => onOpenActions(alert.service)}>Actions</button>
-        {onDismiss && <button type="button" className="tf-button" onClick={() => onDismiss(alert.notice.id)}>Got it</button>}
+      <div className={onDismiss ? 'grid w-full grid-cols-2 gap-2 md:w-auto' : 'w-full md:w-auto'}>
+        <Button density="touch" className="w-full" onClick={() => onOpenActions(alert.service)}>Actions</Button>
+        {onDismiss && <Button density="touch" variant="ghost" className="w-full" onClick={() => onDismiss(alert.notice.id)}>Got it</Button>}
       </div>
     </div>
   );
@@ -148,22 +158,12 @@ export function TodayEnRouteFeedbackToast({ enRouteState, customerName, hidden, 
     <div
       data-testid="today-en-route-feedback"
       role={isErr ? 'alert' : 'status'}
-      style={{
-        position: 'fixed', bottom: stacked ? 68 : 16, left: 16, right: 16, zIndex: 1100,
-        padding: '10px 14px', borderRadius: 6, fontSize: 14, fontWeight: 500,
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10,
-        background: isErr ? '#fef2f2' : '#f5f5f4',
-        border: `1px solid ${isErr ? '#b91c1c' : '#1c1917'}`,
-        color: isErr ? '#991b1b' : '#1c1917',
-      }}
+      className={`fixed inset-x-4 z-[1100] rounded-md bg-[var(--surface-primary)] text-[color:var(--text-primary)] shadow-md ${stacked ? 'bottom-[68px]' : 'bottom-4'} ${isErr ? 'max-md:!bottom-[140px]' : ''}`}
     >
-      <span>{[customerName, enRouteState.message].filter(Boolean).join(' — ')}</span>
-      {isErr && (
-        <button type="button" onClick={onDismiss}
-          style={{ border: '1px solid #b91c1c', borderRadius: 4, background: '#fff', color: '#991b1b', padding: '4px 10px', fontSize: 13, fontWeight: 600 }}>
-          Dismiss
-        </button>
-      )}
+      <div className={`flex items-center justify-between gap-2 rounded-md px-3 py-2 text-14 font-medium ${isErr ? 'waves-tint-alert' : 'border-hairline border-solid border-[color:var(--border-default)]'}`}>
+        <span className="min-w-0 [overflow-wrap:anywhere]">{[customerName, enRouteState.message].filter(Boolean).join(' — ')}</span>
+        {isErr && <Button variant="ghost" density="touch" className="shrink-0" onClick={onDismiss}>Dismiss</Button>}
+      </div>
     </div>
   );
 }
@@ -202,11 +202,7 @@ export function computeArrivalAlertView({
 export function RainOutResultBanner({ message }) {
   if (!message) return null;
   return (
-    <div style={{
-      position: 'fixed', bottom: 16, left: 16, right: 16, zIndex: 1100,
-      padding: '10px 14px', borderRadius: 6, fontSize: 14, fontWeight: 500,
-      background: '#f5f5f4', border: '1px solid #1c1917', color: '#1c1917',
-    }}>
+    <div className="fixed inset-x-4 bottom-4 z-[1100] rounded-md border-hairline border-solid border-[color:var(--border-default)] bg-[var(--surface-primary)] px-3 py-2 text-14 font-medium text-[color:var(--text-primary)] shadow-md">
       {message}
     </div>
   );

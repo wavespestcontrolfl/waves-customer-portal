@@ -38,6 +38,9 @@ const DEFAULT_POLICY = {
 const PAYOUT_ELIGIBLE_SOURCES = ['google_review'];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Offer Letter v12 & Employee Handbook v17 (owner 2026-12-21, E4):
+// credit verified Google reviews when the customer was served (or sent a delivered review ask) within the prior 60 days.
+const REVIEW_ATTRIBUTION_WINDOW_DAYS = 60;
 
 function toInt(value, fallback = 0) {
   const parsed = Number.parseInt(value, 10);
@@ -643,7 +646,7 @@ async function resolveTechnicianForReviewRequest(request, conn = db) {
 // before a review is not always the visit that earned it. A pest + lawn
 // customer can see both technicians in one week, and two visits on one date tie.
 // The review ask that reached the customer names the visit: the latest ask
-// DELIVERED in the 45 days before the review, by email (sent_at) or by text
+// DELIVERED in the 60 days before the review, by email (sent_at) or by text
 // (sms_sent_at; the completion-SMS and composer asks stamp only that one).
 // A click on the ask link (redirected_at) is not used: nothing proves the
 // customer made it, and an undelivered ask's link can be opened by anyone who
@@ -651,7 +654,7 @@ async function resolveTechnicianForReviewRequest(request, conn = db) {
 // through to today's order.
 async function reviewAskTechnician(review, conn, reviewDate) {
   const reviewAt = asDate(reviewDate);
-  const since = new Date(reviewAt.getTime() - 45 * DAY_MS);
+  const since = new Date(reviewAt.getTime() - REVIEW_ATTRIBUTION_WINDOW_DAYS * DAY_MS);
   const inSpan = (value) => {
     const at = validDate(value);
     return at && at <= reviewAt && at >= since ? at : null;
@@ -680,7 +683,7 @@ async function resolveTechnicianForGoogleReview(review, conn = db) {
   if (!review?.customer_id) return null;
   const reviewDate = review.review_created_at || review.created_at || new Date();
   const reviewDateOnly = etBusinessDate(reviewDate);
-  const cutoff = etBusinessDateOffset(reviewDate, -45);
+  const cutoff = etBusinessDateOffset(reviewDate, -REVIEW_ATTRIBUTION_WINDOW_DAYS);
 
   if (reviewBonusAskFirstLive()) {
     const fromAsk = await reviewAskTechnician(review, conn, reviewDate);
@@ -730,16 +733,15 @@ async function resolveTechnicianForGoogleReview(review, conn = db) {
   }
 
   const reviewAt = asDate(reviewDate);
-  const since = new Date(reviewAt.getTime() - 45 * DAY_MS);
+  const since = new Date(reviewAt.getTime() - REVIEW_ATTRIBUTION_WINDOW_DAYS * DAY_MS);
   const request = await conn('review_requests')
     .where({ customer_id: review.customer_id })
     .whereNotNull('technician_id')
     .whereRaw(OUTREACH.ASK_TOUCH_SQL)
     .whereRaw('(sms_sent_at IS NOT NULL OR sent_at IS NOT NULL)')
     .whereIn('status', DELIVERED_REVIEW_REQUEST_STATUSES)
-    .where('created_at', '>=', since)
     .where('created_at', '<=', reviewAt)
-    .whereRaw('LEAST(sms_sent_at, sent_at) <= ?', [reviewAt])
+    .whereRaw('((sms_sent_at >= ? AND sms_sent_at <= ?) OR (sent_at >= ? AND sent_at <= ?))', [since, reviewAt, since, reviewAt])
     .orderBy([
       { column: 'created_at', order: 'desc' },
       { column: 'id', order: 'desc' },
@@ -1469,24 +1471,32 @@ async function reconcileExistingPayoutInTrx(trx, existingPayout, {
       .del();
     return { created: false, skipped: true, reason: 'payout_policy_ineligible', payoutRemoved: true };
   }
+  // The caller already locked this payout. Read only the existing audit data.
+  const { attribution_snapshot: priorSnapshot } = await trx('review_incentive_payouts')
+    .where({ id: existingPayout.id }).first('attribution_snapshot');
+  const recordId = serviceRecordId || null;
   const changed = existingPayout.technician_id !== technicianId
     || existingPayout.customer_id !== customerId
-    || (existingPayout.service_record_id || null) !== (serviceRecordId || null);
+    || (existingPayout.service_record_id || null) !== recordId;
   const payoutPatch = {
     customer_id: customerId,
     technician_id: technicianId,
-    service_record_id: serviceRecordId || null,
+    service_record_id: recordId,
     // Keep the audit snapshot consistent with the identity columns.
     attribution_snapshot: JSON.stringify({
       method: 'manual_admin_match',
       adminId: adminId || null,
       customerId,
       technicianId,
-      serviceRecordId: serviceRecordId || null,
+      serviceRecordId: recordId,
       locationId: review.location_id || null,
       starRating: review.star_rating || null,
       googleReviewId: review.google_review_id || null,
       reattributedFrom: existingPayout.technician_id || null,
+      // A payout keeps its original creation date. Keep the credit time
+      // across repeated confirmations and later payment updates.
+      technicianAssignedAtMs: existingPayout.technician_id !== technicianId
+        ? Date.now() : priorSnapshot?.technicianAssignedAtMs,
     }),
     updated_at: new Date(),
   };

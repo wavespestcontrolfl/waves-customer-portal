@@ -481,13 +481,10 @@ export default function ProductionSharePanel({ call, technicians }) {
   const options = (technicians || []).filter(tech => !tech.notW2);
   return <Card>
     <div className="grid gap-4 p-4">
-      <header>
+      <header className="flex items-center justify-between gap-3">
         <h2 className="m-0 text-18 font-medium text-zinc-900">Production share preview</h2>
-        <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-          This is an estimate: the credit each employee earned in a pay week and the share it would give. The preview pays nothing. When the production share is turned on for pay runs, a pay run pays the share from these numbers.
-        </p>
+        {!open && <Button aria-label="Open the production share preview" onClick={() => setOpen(true)}>Open</Button>}
       </header>
-      {!open && <div><Button onClick={() => setOpen(true)}>Open the production share preview</Button></div>}
       {open && <>
       <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); load(); }}>
         <Field label="Employee">

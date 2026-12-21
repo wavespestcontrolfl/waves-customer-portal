@@ -502,6 +502,11 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === origDate ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadLiveDestMeta: jest.fn(async () => ({
+        origin: { lat: 27.36, lng: -82.51 },
+        departureMin: 8 * 60 + 30,
+        returnByMin: 18 * 60,
+      })),
       loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
@@ -542,10 +547,29 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
     }));
     expect(rescheduleSpy).toHaveBeenCalledWith(
       'v_move', destDate, { start: '10:00', end: '11:00' }, 'auto_dispatch', 'auto_dispatch',
-      expect.objectContaining({ placeInRoute: false }),
+      expect.objectContaining({ placeInRoute: false, deferSharedArrivalCheckToCaller: true }),
     );
+    expect(deps.lockDayRows).toHaveBeenCalledWith(expect.anything(), origDate, true);
+    expect(deps.lockDayRows).toHaveBeenCalledWith(expect.anything(), destDate, true);
+    expect(deps.loadDayRows).toHaveBeenCalledWith(expect.anything(), origDate, true);
+    expect(deps.loadDayRows).toHaveBeenCalledWith(expect.anything(), destDate, true);
+    expect(deps.loadLiveDestMeta).toHaveBeenCalledWith(expect.anything(), {
+      techId: 't1', destDate, fallbackOrigin: { lat: 27.35, lng: -82.5 },
+    });
     expect(assertNoClashSpy).toHaveBeenCalledTimes(1);
+    expect(assertNoClashSpy).toHaveBeenCalledWith(expect.anything(), deps, expect.objectContaining({
+      dateStr: destDate,
+      fresh: expect.objectContaining({ origin: { lat: 27.36, lng: -82.51 }, returnByMin: 18 * 60 }),
+      env: expect.objectContaining({ departureMin: 8 * 60 + 30 }),
+      now,
+      verifyReturnCutoff: true,
+      includeBookedExpiredHolds: true,
+      includeInterviews: true,
+    }));
     expect(writeRouteOrderSpy).toHaveBeenCalledTimes(1);
+    expect(writeRouteOrderSpy).toHaveBeenCalledWith(expect.anything(), deps, expect.objectContaining({
+      includeBookedExpiredHolds: true,
+    }));
     expect(finalizeSpy).toHaveBeenCalledTimes(1);
     expect(afterCommitSpy).toHaveBeenCalledTimes(1);
   });
@@ -582,6 +606,11 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadLiveDestMeta: jest.fn(async () => ({
+        origin: { lat: 27.36, lng: -82.51 },
+        departureMin: 8 * 60 + 30,
+        returnByMin: 18 * 60,
+      })),
       loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
@@ -707,6 +736,11 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadLiveDestMeta: jest.fn(async () => ({
+        origin: { lat: 27.36, lng: -82.51 },
+        departureMin: 8 * 60 + 30,
+        returnByMin: 18 * 60,
+      })),
       loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: { startMin: 8 * 60, endMin: 11 * 60 } })),
       locationFields: [],
@@ -1229,5 +1263,357 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
     planSpy.mockRejectedValue(new Error('db read error'));
     expect(await rainTerm.isForecastWetDestination(state, indoorSvc, '2026-12-11', '2026-12-08', trx)).toBe(true);
     planSpy.mockRestore();
+  });
+
+  test('verifyPlannedDestRoute enforces shared-hour distance and consecutive-hour parity when sharedWindowsLive is true and skips when false', () => {
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+    try {
+      const origin = { lat: 27.4989, lng: -82.5748 };
+      const mkRow = (id, hour, lat, lng, custId = `cust-${id}`) => ({
+        id, customer_id: custId, technician_id: 't1', scheduled_date: '2026-12-26',
+        window_start: `${String(hour).padStart(2, '0')}:00`,
+        window_end: `${String(hour + 1).padStart(2, '0')}:00`,
+        estimated_duration_minutes: 60, service_type: 'Quarterly Pest Control Service',
+        is_recurring: true, lat, lng,
+      });
+
+      // Far pair (~5.5 mi apart) in shared 09:00 hour: rejected when sharedWindowsLive=true, untouched when false
+      const existing = mkRow('e1', 9, 27.4989, -82.5748);
+      const farCand = mkRow('c_far', 9, 27.5789, -82.5748);
+      const farArgs = {
+        order: ['e1', 'c_far'],
+        slots: { e1: 540, c_far: 540 },
+        groups: [[{ row: existing }]],
+        candidateRow: farCand,
+        origin,
+        departureMin: 480,
+        returnByMin: null,
+        movedIds: ['c_far'],
+      };
+      expect(R.verifyPlannedDestRoute({ ...farArgs, sharedWindowsLive: true })).toEqual({
+        ok: false, reason: 'shared_pair_too_far',
+      });
+      expect(R.verifyPlannedDestRoute({ ...farArgs, sharedWindowsLive: false }).ok).toBe(true);
+
+      // Clean nearby pair (~0.3 mi apart) in shared 09:00 hour: passes with sharedWindowsLive=true
+      const nearCand = mkRow('c_near', 9, 27.5030, -82.5748);
+      const nearRes = R.verifyPlannedDestRoute({
+        order: ['e1', 'c_near'],
+        slots: { e1: 540, c_near: 540 },
+        groups: [[{ row: existing }]],
+        candidateRow: nearCand,
+        origin,
+        departureMin: 480,
+        returnByMin: null,
+        sharedWindowsLive: true,
+        movedIds: ['c_near'],
+      });
+      expect(nearRes.ok).toBe(true);
+
+      // 3rd consecutive shared hour (08, 09, 10) touched by candidate -> rejected before Google/Claude
+      const stack = [
+        mkRow('s1', 8, 27.4989, -82.5748),
+        mkRow('s2', 8, 27.5000, -82.5745),
+        mkRow('s3', 9, 27.5010, -82.5740),
+        mkRow('s4', 9, 27.5020, -82.5735),
+        mkRow('s5', 10, 27.5030, -82.5730),
+      ];
+      const thirdCand = mkRow('c_3rd', 10, 27.5040, -82.5725);
+      expect(R.verifyPlannedDestRoute({
+        order: ['s1', 's2', 's3', 's4', 's5', 'c_3rd'],
+        slots: { s1: 480, s2: 480, s3: 540, s4: 540, s5: 600, c_3rd: 600 },
+        groups: stack.map((row) => [{ row }]),
+        candidateRow: thirdCand,
+        origin,
+        departureMin: 480,
+        returnByMin: null,
+        sharedWindowsLive: true,
+        movedIds: ['c_3rd'],
+      })).toEqual({ ok: false, reason: 'consecutive_shared_hours_exceeded' });
+    } finally {
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+    }
+  });
+
+  test('resolveSharedArrivalRebookerClash defers whole-day check only for night writers in trx and never for hard conflicts or non-night callers', async () => {
+    const SmartRebooker = require('../services/rebooker');
+    const sharedWindows = require('../services/scheduling/shared-arrival-windows');
+    const verifySpy = jest.spyOn(sharedWindows, 'verifyTechDaySharedHours');
+    const returnSpy = jest.spyOn(sharedWindows, 'verifyNonOverlappingReturnCutoff');
+    const baseService = {
+      id: 'svc-repack-1', customer_id: 'cust-1', technician_id: 't1', visit_id: null,
+      service_type: 'Quarterly Pest Control Service', estimated_duration_minutes: 60,
+      lat: 27.4989, lng: -82.5748, service_address_line1: '100 Main St', customer_address_line1: '100 Main St',
+    };
+    const fakeTrx = {};
+
+    // Night writer in trx with non-hard shared clash -> clears without calling stale-route verifyTechDaySharedHours
+    const deferred = await SmartRebooker.resolveSharedArrivalRebookerClash({
+      trx: fakeTrx,
+      service: baseService,
+      serviceId: 'svc-repack-1',
+      keptTechId: 't1',
+      newDateStr: '2026-12-26',
+      updates: { window_start: '08:00' },
+      occupancyGateEnd: '09:00',
+      excludeServiceIds: ['svc-repack-1'],
+      occupancyClash: [{ id: 'other-1', technician_id: 't1', visit_id: null }],
+      sharedHourAllowed: true,
+      coVisitSameHourAllowed: false,
+      initiatedBy: 'auto_dispatch',
+      deferSharedArrivalCheckToCaller: true,
+    });
+    expect(deferred).toEqual({ blocked: false, cleared: true, routeOrder: null });
+    expect(verifySpy).not.toHaveBeenCalled();
+
+    // Hard conflict (other technician / interview) is NEVER deferred
+    const hardConflict = await SmartRebooker.resolveSharedArrivalRebookerClash({
+      trx: fakeTrx,
+      service: baseService,
+      serviceId: 'svc-repack-1',
+      keptTechId: 't1',
+      newDateStr: '2026-12-26',
+      updates: { window_start: '08:00' },
+      occupancyGateEnd: '09:00',
+      excludeServiceIds: ['svc-repack-1'],
+      occupancyClash: [{ id: 'interview-1', _interview: true, technician_id: 't1' }],
+      sharedHourAllowed: true,
+      coVisitSameHourAllowed: false,
+      initiatedBy: 'auto_dispatch',
+      deferSharedArrivalCheckToCaller: true,
+    });
+    expect(hardConflict).toEqual({ blocked: false, cleared: false, routeOrder: null });
+
+    // Non-overlapping late return check is also deferred for night repack inside trx
+    const deferredReturn = await SmartRebooker.resolveSharedArrivalRebookerClash({
+      trx: fakeTrx,
+      service: baseService,
+      serviceId: 'svc-repack-1',
+      keptTechId: 't1',
+      newDateStr: '2026-12-26',
+      updates: { window_start: '17:00' },
+      occupancyGateEnd: '18:00',
+      excludeServiceIds: ['svc-repack-1'],
+      occupancyClash: [],
+      sharedHourAllowed: true,
+      coVisitSameHourAllowed: false,
+      initiatedBy: 'auto_dispatch',
+      deferSharedArrivalCheckToCaller: true,
+    });
+    expect(deferredReturn).toEqual({ blocked: false, cleared: false, routeOrder: null });
+    expect(returnSpy).not.toHaveBeenCalled();
+
+    // Non-night writer (customer_self_serve) NEVER defers even if flag were passed
+    verifySpy.mockResolvedValue({ fits: false, reason: 'denied' });
+    const nonNight = await SmartRebooker.resolveSharedArrivalRebookerClash({
+      trx: fakeTrx,
+      service: baseService,
+      serviceId: 'svc-repack-1',
+      keptTechId: 't1',
+      newDateStr: '2026-12-26',
+      updates: { window_start: '08:00' },
+      occupancyGateEnd: '09:00',
+      excludeServiceIds: ['svc-repack-1'],
+      occupancyClash: [{ id: 'other-1', technician_id: 't1', visit_id: null }],
+      sharedHourAllowed: true,
+      coVisitSameHourAllowed: false,
+      initiatedBy: 'customer_self_serve',
+      deferSharedArrivalCheckToCaller: true,
+    });
+    expect(nonNight.cleared).toBe(false);
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+
+    verifySpy.mockRestore();
+    returnSpy.mockRestore();
+  });
+
+  test('day-replan assertNoClash enforces returnByMin on non-overlapping days when verifyReturnCutoff is true', async () => {
+    const dayReplanApply = require('../services/day-replan/apply');
+    const prev = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+    process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+    try {
+      const farLateStop = {
+        id: 'late-1',
+        technician_id: 't1',
+        customer_id: 'c1',
+        scheduled_date: '2026-12-26',
+        window_start: '17:00:00',
+        window_end: '18:00:00',
+        status: 'confirmed',
+        service_type: 'Quarterly Pest Control Service',
+        estimated_duration_minutes: 60,
+        lat: 27.15,
+        lng: -82.45,
+      };
+      const deps = {
+        occupancyExcludeStatuses: ['cancelled', 'completed'],
+        findConflicts: jest.fn(async () => []),
+        loadDayRows: jest.fn(async () => [farLateStop]),
+      };
+      const args = {
+        dateStr: '2026-12-26',
+        techId: 't1',
+        written: [{ id: 'late-1', start: '17:00', end: '18:00' }],
+        route: { order: ['late-1'] },
+        fresh: { origin: { lat: 27.4989, lng: -82.5748 }, blocks: [], returnByMin: 18 * 60 },
+        env: { departureMin: 8 * 60 },
+        now: new Date('2026-12-20T12:00:00Z'),
+        verifyReturnCutoff: true,
+        includeBookedExpiredHolds: true,
+        includeInterviews: true,
+      };
+      await expect(dayReplanApply._internals.assertNoClash({}, deps, args))
+        .rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+      expect(deps.findConflicts).toHaveBeenCalledWith(expect.objectContaining({ includeInterviews: true }));
+      expect(deps.loadDayRows).toHaveBeenCalledTimes(1);
+      expect(deps.loadDayRows).toHaveBeenCalledWith(expect.anything(), '2026-12-26', true);
+
+      // Same solo stop passes when hired-tech return cutoff has enough room
+      await expect(dayReplanApply._internals.assertNoClash({}, deps, {
+        ...args,
+        fresh: { ...args.fresh, returnByMin: 19 * 60 },
+      })).resolves.toBeUndefined();
+    } finally {
+      if (prev === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+      else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prev;
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+    }
+  });
+
+  test('day-replan assertNoClash verifies unnumbered order beyond the 14-day route_order horizon', async () => {
+    const dayReplanApply = require('../services/day-replan/apply');
+    const prevShared = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
+    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+    process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+    try {
+      // Equal-hour pair in 16:00 (within 4.0 mi): stopA is close to HQ, stopB is ~3.5 mi south.
+      // Going stopB -> stopA returns earlier than stopA -> stopB, because stopA is closer to HQ.
+      // Beyond 14 days ET, persistDestRouteOrder clears route_order to NULL, so DB order is stopA -> stopB (created_at/id).
+      const origin = { lat: 27.4989, lng: -82.5748 };
+      const stopA = {
+        id: 'a-near', technician_id: 't1', customer_id: 'c1', scheduled_date: '2026-12-26',
+        window_start: '16:00:00', window_end: '17:00:00', status: 'confirmed',
+        service_type: 'Quarterly Pest Control Service', estimated_duration_minutes: 60,
+        created_at: '2026-12-01T00:00:00Z', lat: 27.495, lng: -82.574,
+      };
+      const stopB = {
+        id: 'b-south', technician_id: 't1', customer_id: 'c2', scheduled_date: '2026-12-26',
+        window_start: '16:00:00', window_end: '17:00:00', status: 'confirmed',
+        service_type: 'Quarterly Pest Control Service', estimated_duration_minutes: 60,
+        created_at: '2026-12-01T01:00:00Z', lat: 27.450, lng: -82.574,
+      };
+      const { verifyPlannedSharedDay } = require('../services/scheduling/shared-arrival-windows');
+      const { routeFitsSharedHour } = require('../services/scheduling/shared-arrival-windows');
+      const retBA = routeFitsSharedHour({ stops: [{ ...stopB, route_order: 1 }, { ...stopA, route_order: 2 }], origin, departureMin: 480 }).returnAtMin;
+      const retAB = routeFitsSharedHour({ stops: [{ ...stopA, route_order: null }, { ...stopB, route_order: null }], origin, departureMin: 480 }).returnAtMin;
+      expect(retAB).toBeGreaterThan(retBA);
+      const tightCutoff = Math.floor((retBA + retAB) / 2);
+
+      const deps = {
+        occupancyExcludeStatuses: ['cancelled', 'completed'],
+        findConflicts: jest.fn(async () => [{ id: 'b-south', technician_id: 't1', visit_id: null }]),
+        loadDayRows: jest.fn(async () => [stopA, stopB]),
+      };
+      const baseArgs = {
+        dateStr: '2026-12-26',
+        techId: 't1',
+        written: [{ id: 'a-near', start: '16:00', end: '17:00' }],
+        route: { order: ['b-south', 'a-near'] },
+        fresh: { origin, blocks: [], returnByMin: tightCutoff },
+        env: { departureMin: 480 },
+        verifyReturnCutoff: true,
+        includeBookedExpiredHolds: true,
+      };
+      // Inside 14 days (Dec 20 -> Dec 26 = 6 days): planned route_order ['b-south', 'a-near'] is persisted -> fits tightCutoff
+      expect(verifyPlannedSharedDay({
+        stops: [{ ...stopB, route_order: 1 }, { ...stopA, route_order: 2 }], origin, departureMin: 480, returnByMin: tightCutoff, touchedHours: [16],
+      }).ok).toBe(true);
+      await expect(dayReplanApply._internals.assertNoClash({}, deps, {
+        ...baseArgs, now: new Date('2026-12-20T12:00:00Z'),
+      })).resolves.toBeUndefined();
+
+      // Beyond 14 days (Dec 1 -> Dec 26 = 25 days): route_order is cleared -> unnumbered ['a-near', 'b-south'] breaches tightCutoff
+      await expect(dayReplanApply._internals.assertNoClash({}, deps, {
+        ...baseArgs, now: new Date('2026-12-01T12:00:00Z'),
+      })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+    } finally {
+      if (prevShared === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+      else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prevShared;
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
+    }
+  });
+
+  test('loadLiveDestMeta reloads live role, shift, departureMin, and origin inside trx and fails closed when unreadable', async () => {
+    const techElig = require('../services/technician-eligibility');
+    const techStart = require('../services/scheduling/tech-start-point');
+    const prevRules = process.env.GATE_AUTO_DISPATCH_DAY_RULES;
+    process.env.GATE_AUTO_DISPATCH_DAY_RULES = 'true';
+    const shiftSpy = jest.spyOn(techElig, 'loadTechShifts').mockResolvedValue(() => ({ startMin: 8 * 60, endMin: 15 * 60 }));
+    const homeSpy = jest.spyOn(techStart, 'loadTechStartPoints').mockResolvedValue(new Map([['t1', { lat: 27.36, lng: -82.51 }]]));
+    const makeTrx = (techRow, settingResult) => (table) => ({
+      where: () => ({
+        first: async () => {
+          if (table === 'technicians') return techRow;
+          if (table === 'system_settings') {
+            if (settingResult instanceof Error) throw settingResult;
+            return settingResult;
+          }
+          return null;
+        },
+      }),
+    });
+
+    try {
+      // Even an admin with a shortened 15:00 shift and saved 07:15 departure gets fresh live settings
+      await expect(A.loadLiveDestMeta(makeTrx({ role: 'admin' }, { value: '"07:15"' }), {}, {
+        techId: 't1', destDate: '2026-12-26', fallbackOrigin: { lat: 27.35, lng: -82.5 },
+      })).resolves.toEqual({
+        origin: { lat: 27.36, lng: -82.51 },
+        departureMin: 7 * 60 + 15,
+        returnByMin: 15 * 60,
+        shift: { startMin: 8 * 60, endMin: 15 * 60 },
+      });
+      // Live shift start/end guard rejects a shifted neighbor landing before a later live shift start
+      expect(() => A.assertNeighborsInsideLiveShift(
+        { startMin: 10 * 60, endMin: 18 * 60 },
+        [{ id: 'n1', start: '08:00', end: '09:00' }],
+        [{ id: 'n1', estimated_duration_minutes: 60 }],
+      )).toThrow(/live shift/);
+      expect(() => A.assertNeighborsInsideLiveShift(
+        { startMin: 10 * 60, endMin: 18 * 60 },
+        [{ id: 'n1', start: '10:00', end: '11:00' }],
+        [{ id: 'n1', estimated_duration_minutes: 60 }],
+      )).not.toThrow();
+      expect(shiftSpy).toHaveBeenCalledWith(expect.any(Function), { technicianIds: ['t1'] });
+      expect(homeSpy).toHaveBeenCalledWith(expect.any(Function), ['t1']);
+
+      // Missing technician fails closed with SLOT_TAKEN
+      await expect(A.loadLiveDestMeta(makeTrx(null, { value: '"07:30"' }), {}, {
+        techId: 't-missing', destDate: '2026-12-26',
+      })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+
+      // Shift query failure fails closed with SLOT_TAKEN
+      shiftSpy.mockRejectedValueOnce(new Error('db timeout'));
+      await expect(A.loadLiveDestMeta(makeTrx({ role: 'technician' }, { value: '"07:30"' }), {}, {
+        techId: 't1', destDate: '2026-12-26',
+      })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+
+      // Underlying system_settings DB failure fails closed with SLOT_TAKEN (never falls back to 08:00)
+      await expect(A.loadLiveDestMeta(makeTrx({ role: 'technician' }, new Error('settings timeout')), {}, {
+        techId: 't1', destDate: '2026-12-26',
+      })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+    } finally {
+      shiftSpy.mockRestore();
+      homeSpy.mockRestore();
+      if (prevRules === undefined) delete process.env.GATE_AUTO_DISPATCH_DAY_RULES;
+      else process.env.GATE_AUTO_DISPATCH_DAY_RULES = prevRules;
+    }
   });
 });

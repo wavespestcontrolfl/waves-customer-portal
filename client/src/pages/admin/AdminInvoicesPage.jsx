@@ -7991,7 +7991,6 @@ function CreateInvoice({
                   title={notes.trim() ? "Rewrite with AI" : "Write with AI"}
                 />
                 <DictationButton
-                  presentation="admin"
                   dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
                   disabled={builderBusy}
                   onAppend={(t) => {
@@ -7999,7 +7998,6 @@ function CreateInvoice({
                       setNotes((prev) => appendDictation(prev, t));
                   }}
                   title="Dictate notes"
-                  size={44}
                 />
               </div>
             </div>{" "}
@@ -8039,7 +8037,6 @@ function CreateInvoice({
                     }
                   />
                   <DictationButton
-                    presentation="admin"
                     dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
                     disabled={builderBusy}
                     onAppend={(t) =>
@@ -8047,7 +8044,6 @@ function CreateInvoice({
                       setEmailMessage((prev) => appendDictation(prev, t, 800))
                     }
                     title="Dictate thank-you"
-                    size={44}
                   />
                 </div>
               </div>{" "}

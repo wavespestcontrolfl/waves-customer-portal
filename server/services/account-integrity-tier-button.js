@@ -178,7 +178,104 @@ async function findDriftedTierCustomers({ database = db, now = new Date(), limit
   return out;
 }
 
-async function loadTierBellState(database, now) {
+function parseTierBellEntry(row) {
+  const meta = parseMeta(row);
+  const dk = String(meta.dedupeKey || '');
+  const suffix = dk.startsWith(DEDUPE_PREFIX) ? dk.slice(DEDUPE_PREFIX.length) : '';
+  const [keyCustId, keyTarget] = suffix.split(':');
+  const customerId = String(meta.customerId || keyCustId || '').trim() || null;
+  if (!row?.id || !customerId) return null;
+  return {
+    id: row.id,
+    customerId,
+    targetTier: normalizeTierName(meta.targetTier || keyTarget) || null,
+  };
+}
+
+async function loadCustomersAndServices(database, customerIds, today) {
+  const customers = await database('customers')
+    .whereIn('id', customerIds)
+    .select('id', 'first_name', 'last_name', 'waveguard_tier', 'waveguard_tier_source', 'billing_mode', 'monthly_rate', 'pipeline_stage', 'active', 'deleted_at', 'churned_at', 'property_type');
+  const custById = new Map((customers || []).map((c) => [String(c.id), c]));
+
+  const services = await database('scheduled_services as s')
+    .leftJoin('services as svc', 's.service_id', 'svc.id')
+    .whereIn('s.customer_id', customerIds)
+    .where('s.scheduled_date', '>=', today)
+    .where((q) => q.whereNull('s.status').orWhereNotIn('s.status', TERMINAL_STATUSES))
+    .select('s.*', 'svc.service_key', 'svc.name as service_name', 'svc.billing_type as catalog_billing_type');
+  const svcByCust = new Map();
+  for (const row of services || []) {
+    const k = String(row.customer_id);
+    if (!svcByCust.has(k)) svcByCust.set(k, []);
+    svcByCust.get(k).push(row);
+  }
+  return { custById, svcByCust };
+}
+
+function hasConfirmedTierMatch(customer, serviceRows, today) {
+  const currentTier = normalizeTierName(customer?.waveguard_tier) || null;
+  if (!currentTier) return false;
+  const families = uniqueServiceFamilies(collectUpcomingPlanKeys(serviceRows, today));
+  const inferred = inferTierFromServiceCount(families.length);
+  return Boolean(inferred && inferred === currentTier && tierSyncPreservesBillingLane(customer, inferred));
+}
+
+function tierBellResolution(item, customer, serviceRows, today) {
+  const activeResidential = isActiveResidentialCustomer(customer);
+  if (!customer || !activeResidential) return 'Customer is no longer an active residential account';
+  if (hasConfirmedTierMatch(customer, serviceRows, today)) {
+    return 'Loyalty tier badge already matches active recurring services';
+  }
+  return null;
+}
+
+function applyOpenToCloser(query, by) {
+  const openToCloser = require('./notification-service')._private?.openToCloser;
+  return typeof openToCloser === 'function' ? openToCloser(query, by) : query.whereNull('done_at');
+}
+
+function tierReconcilePatch(database, resolution, at) {
+  const doneColumns = require('./notification-service')._private?.doneColumns;
+  return typeof doneColumns === 'function'
+    ? doneColumns({ by: 'tier-badge-reconcile', resolution, at, keepExisting: true, conn: database })
+    : { done_at: at, read_at: at, done_by: 'tier-badge-reconcile', resolution };
+}
+
+async function closeResolvedTierBadgeBells(opts = {}) {
+  const database = opts.database || db;
+  const now = opts.now || new Date();
+  const today = etDateString(now);
+  const rows = Array.isArray(opts.openRows)
+    ? opts.openRows
+    : await applyOpenToCloser(
+      database('notifications')
+        .where({ recipient_type: 'admin' })
+        .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`]),
+      'tier-badge-reconcile',
+    ).select('id', 'metadata', 'done_at');
+  const entries = (rows || []).map(parseTierBellEntry).filter(Boolean);
+  if (!entries.length) return { closed: 0, resolvedCustomerIds: new Set() };
+
+  const customerIds = [...new Set(entries.map((item) => item.customerId))];
+  const { custById, svcByCust } = await loadCustomersAndServices(database, customerIds, today);
+  const resolvedCustomerIds = new Set();
+  let closed = 0;
+  for (const item of entries) {
+    const resolution = tierBellResolution(item, custById.get(item.customerId), svcByCust.get(item.customerId) || [], today);
+    if (!resolution) continue;
+    resolvedCustomerIds.add(item.customerId);
+    if (opts.dryRun) { closed += 1; continue; }
+    const updated = await applyOpenToCloser(
+      database('notifications').where({ id: item.id, recipient_type: 'admin' }),
+      'tier-badge-reconcile',
+    ).update(tierReconcilePatch(database, resolution, now));
+    if (updated) closed += Number(updated) || 1;
+  }
+  return { closed, resolvedCustomerIds };
+}
+
+async function loadTierBellState(database, now, { dryRun = false } = {}) {
   const today = etDateString(now);
   const countRow = await database('notifications')
     .where({ recipient_type: 'admin' })
@@ -188,21 +285,30 @@ async function loadTierBellState(database, now) {
     .first();
   const emittedToday = Number(countRow?.count || 0);
   const remaining = Math.max(0, DAILY_BELL_CAP - emittedToday);
-  if (remaining <= 0) return { emittedToday, remaining: 0, alreadyOpen: new Set(), candidates: [] };
 
-  const openRows = await database('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
-    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`])
-    .select('metadata');
+  // Include reopenable rows (open, person-done, quiet-72h) for reconciliation so
+  // resolved tier alerts lose their stale Reopen button, while counting only
+  // genuinely open rows (done_at == null) in alreadyOpen deduplication.
+  const reconcileRows = await applyOpenToCloser(
+    database('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`]),
+    'tier-badge-reconcile',
+  ).select('id', 'metadata', 'done_at');
+  const { closed, resolvedCustomerIds } = reconcileRows.length
+    ? await closeResolvedTierBadgeBells({ database, openRows: reconcileRows, now, dryRun })
+    : { closed: 0, resolvedCustomerIds: new Set() };
+  if (remaining <= 0) return { emittedToday, remaining: 0, alreadyOpen: new Set(), candidates: [], closed };
+
   const alreadyOpen = new Set(
-    (openRows || [])
+    (reconcileRows || [])
+      .filter((r) => r.done_at == null)
       .map((r) => parseMeta(r).customerId || r.customer_id)
-      .filter(Boolean)
+      .filter((id) => id && !resolvedCustomerIds.has(String(id)))
       .map(String),
   );
   const candidates = await findDriftedTierCustomers({ database, now, limit: remaining + alreadyOpen.size + 10 });
-  return { emittedToday, remaining, alreadyOpen, candidates };
+  return { emittedToday, remaining, alreadyOpen, candidates, closed };
 }
 
 async function dispatchSingleTierBell({ customer, drift, canQuickSync }, { trx } = {}) {
@@ -243,9 +349,15 @@ async function dispatchSingleTierBell({ customer, drift, canQuickSync }, { trx }
 }
 
 async function runTierBellDispatchLoop({ database, now, dryRun }) {
-  const { emittedToday, remaining, alreadyOpen, candidates } = await loadTierBellState(database, now);
+  const { emittedToday, remaining, alreadyOpen, candidates, closed } = await loadTierBellState(database, now, { dryRun });
   if (remaining <= 0) {
-    return { raised: 0, ...(dryRun ? { wouldRaise: 0, dryRun: true } : {}), capReached: true, emittedToday };
+    return {
+      raised: 0,
+      ...(closed ? { [dryRun ? 'wouldClose' : 'closed']: closed } : {}),
+      ...(dryRun ? { wouldRaise: 0, dryRun: true } : {}),
+      capReached: true,
+      emittedToday,
+    };
   }
 
   let raised = 0;
@@ -262,8 +374,8 @@ async function runTierBellDispatchLoop({ database, now, dryRun }) {
   }
 
   return dryRun
-    ? { raised: 0, wouldRaise, emittedToday, cap: DAILY_BELL_CAP, dryRun: true }
-    : { raised, emittedToday: emittedToday + raised, cap: DAILY_BELL_CAP };
+    ? { raised: 0, ...(closed ? { wouldClose: closed } : {}), wouldRaise, emittedToday, cap: DAILY_BELL_CAP, dryRun: true }
+    : { raised, ...(closed ? { closed } : {}), emittedToday: emittedToday + raised, cap: DAILY_BELL_CAP };
 }
 
 async function raiseTierBadgeBells({ database = db, now = new Date(), dryRun = false } = {}) {
@@ -451,6 +563,7 @@ module.exports = {
   evaluateCustomerTierDrift,
   findDriftedTierCustomers,
   raiseTierBadgeBells,
+  closeResolvedTierBadgeBells,
   buttonHandler,
   _private: {
     tierBadgeButtons,

@@ -14,10 +14,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
+  Field,
   SearchInput,
   Select,
   Textarea,
 } from "../../../components/ui";
+import MobileListFilters from "../../../components/admin/MobileListFilters";
+import SafeMarkdown from "../../../components/SafeMarkdown";
 import { adminFetch } from "../../../utils/admin-fetch";
 import { CATEGORIES, formatDate, parseArray } from "./config";
 
@@ -96,6 +99,15 @@ function EntryDetailMeta({ selected, readOnlyLabel }) {
   );
 }
 
+const ADMIN_ARTICLE_THEME = {
+  "--safe-md-navy": "var(--waves-navy)",
+  "--safe-md-ink": "var(--text-primary)",
+  "--safe-md-soft": "var(--surface-hover)",
+  "--safe-md-rule": "var(--border-default)",
+  "--safe-md-accent": "var(--waves-navy)",
+  "--safe-md-link-rule": "var(--waves-ocean)",
+};
+
 function EntryBodySection({ editing, editable, selected, editContent, setEditContent, setEditing, onSave, busy, isMobile }) {
   if (editing && editable) {
     return (
@@ -116,8 +128,8 @@ function EntryBodySection({ editing, editable, selected, editContent, setEditCon
     );
   }
   return (
-    <div className="max-h-[400px] overflow-auto whitespace-pre-wrap rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4 text-ui-body leading-relaxed">
-      {selected.content}
+    <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-4">
+      <SafeMarkdown markdown={selected.content} style={ADMIN_ARTICLE_THEME} />
     </div>
   );
 }
@@ -311,6 +323,52 @@ function BrowseToolbar({ view, isMobile, onSwitchView, onOpenCreate }) {
 
 function BrowseFilters({ isMobile, view, searchQuery, setSearchQuery, filterCategory, setFilterCategory, filterStatus, setFilterStatus }) {
   const controlDensity = isMobile ? "touch" : undefined;
+  const showStatus = view !== "ops-rules";
+  const categorySelect = (
+    <Select
+      aria-label="Category"
+      density={controlDensity}
+      value={filterCategory}
+      onChange={(event) => setFilterCategory(event.target.value)}
+    >
+      <option value="">All Categories</option>
+      {CATEGORIES.map((category) => (
+        <option key={category} value={category}>{category}</option>
+      ))}
+    </Select>
+  );
+  const statusSelect = showStatus ? (
+    <Select
+      aria-label="Status"
+      density={controlDensity}
+      value={filterStatus}
+      onChange={(event) => setFilterStatus(event.target.value)}
+    >
+      <option value="">All Status</option>
+      <option value="active">Active</option>
+      <option value="flagged">Flagged</option>
+      <option value="archived">Archived</option>
+    </Select>
+  ) : null;
+  if (isMobile) {
+    const activeFilterCount = Number(Boolean(filterCategory)) + Number(Boolean(showStatus && filterStatus));
+    return (
+      <MobileListFilters
+        className="mb-3"
+        search={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchLabel="Search knowledge base"
+        activeFilterCount={activeFilterCount}
+        onClearFilters={() => {
+          setFilterCategory("");
+          if (showStatus) setFilterStatus("");
+        }}
+      >
+        <Field label="Category">{categorySelect}</Field>
+        {statusSelect && <Field label="Status">{statusSelect}</Field>}
+      </MobileListFilters>
+    );
+  }
   return (
     <div className="mb-3 grid grid-cols-2 gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,180px)_minmax(0,160px)]">
       <SearchInput
@@ -320,30 +378,8 @@ function BrowseFilters({ isMobile, view, searchQuery, setSearchQuery, filterCate
         value={searchQuery}
         onChange={(event) => setSearchQuery(event.target.value)}
       />
-      <Select
-        aria-label="Category"
-        density={controlDensity}
-        value={filterCategory}
-        onChange={(event) => setFilterCategory(event.target.value)}
-      >
-        <option value="">All Categories</option>
-        {CATEGORIES.map((category) => (
-          <option key={category} value={category}>{category}</option>
-        ))}
-      </Select>
-      {view !== "ops-rules" && (
-        <Select
-          aria-label="Status"
-          density={controlDensity}
-          value={filterStatus}
-          onChange={(event) => setFilterStatus(event.target.value)}
-        >
-          <option value="">All Status</option>
-          <option value="active">Active</option>
-          <option value="flagged">Flagged</option>
-          <option value="archived">Archived</option>
-        </Select>
-      )}
+      {categorySelect}
+      {statusSelect}
     </div>
   );
 }
@@ -685,7 +721,7 @@ export default function BrowseTab({
         </div>
 
         {selected && (
-          <div className="min-w-0 self-start md:sticky md:top-5">
+          <div className="min-w-0 self-start">
             <KnowledgeEntryDetail {...detailProps} />
           </div>
         )}

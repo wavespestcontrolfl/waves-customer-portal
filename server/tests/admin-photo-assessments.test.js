@@ -303,6 +303,27 @@ describe('GET /:type/:id (detail)', () => {
     });
   });
 
+  // The staff preview shows the page the customer gets, so its "Based on N
+  // photos" line counts the same stored photos the public reader counts.
+  test('lawn customer preview carries the photo-count basis line only while the evidence gate is live', async () => {
+    const featureGates = require('../config/feature-gates');
+    mockRows.lawn_diagnostics = [lawnRow()];
+    mockPhotoRows = [0, 1, 2].map((i) => ({ id: `p${i}`, photo_index: i, mime_type: 'image/jpeg', s3_key: null }));
+    await withServer(async (base) => {
+      const off = await fetch(`${base}/api/admin/photo-assessments/lawn/${ROW_ID}`).then((r) => r.json());
+      expect(off.customer_preview.overall_status).toBe('Keep an eye on it');
+      expect(Object.prototype.hasOwnProperty.call(off.customer_preview, 'basis')).toBe(false);
+
+      featureGates.lawnDiagnosticEvidenceLive = () => true;
+      try {
+        const on = await fetch(`${base}/api/admin/photo-assessments/lawn/${ROW_ID}`).then((r) => r.json());
+        expect(on.customer_preview.basis).toBe('Based on 3 photos.');
+      } finally {
+        delete featureGates.lawnDiagnosticEvidenceLive;
+      }
+    });
+  });
+
   test('unknown type is a 404', async () => {
     await withServer(async (base) => {
       const res = await fetch(`${base}/api/admin/photo-assessments/bird/${ROW_ID}`);

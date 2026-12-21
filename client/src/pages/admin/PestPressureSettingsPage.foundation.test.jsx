@@ -70,7 +70,6 @@ function mount() {
 beforeEach(() => {
   vi.stubGlobal("localStorage", { getItem: () => "synthetic-token" });
   vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => response(route(url, options))));
-  vi.stubGlobal("confirm", vi.fn(() => true));
 });
 
 afterEach(() => {
@@ -123,6 +122,20 @@ describe("Pest Pressure settings new UI foundation", () => {
     await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
       url === "/api/admin/pest-pressure/scores/service-1/override" && options?.method === "PUT"
       && options.body === JSON.stringify({ displayedScore: 3.7, reason: "Corrected from technician notes" }))).toBe(true));
+  });
+
+  it("keeps the overridden score until the operator agrees to restore the calculated value", async () => {
+    mount();
+    const remove = await screen.findByRole("button", { name: "Remove override" });
+    const deletes = () => fetch.mock.calls.filter(([, options]) => options?.method === "DELETE");
+    fireEvent.click(remove);
+    expect(screen.getByRole("dialog")).toHaveTextContent("calculated score (3.2)");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(deletes()).toHaveLength(0);
+    fireEvent.click(remove);
+    fireEvent.click(screen.getByRole("button", { name: "Restore score" }));
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+    expect(deletes()[0][0]).toBe("/api/admin/pest-pressure/scores/service-2/override");
   });
 
   it("shows load failures through shared feedback", async () => {
@@ -229,6 +242,18 @@ describe("Pest Pressure score actions and refreshes", () => {
     expect(alert).toHaveTextContent("weights: Must total 100");
     expect(alert.textContent).not.toContain("[{");
     expect(alert.textContent).not.toContain("invalid_input");
+  });
+
+  it("refuses a blank override score on the client without calling PUT", async () => {
+    mount();
+    const overrideButtons = await screen.findAllByRole("button", { name: "Override" });
+    fireEvent.click(overrideButtons[0]);
+    const scoreInput = await screen.findByLabelText("New displayed score (0–5)");
+    fireEvent.change(scoreInput, { target: { value: "" } });
+    fireEvent.change(screen.getByPlaceholderText(/Why are you overriding this score/), { target: { value: "Blank check" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save override" }));
+    expect(await screen.findByText("Score must be a number between 0 and 5.")).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url, opts]) => String(url).includes("/override") && opts?.method === "PUT")).toHaveLength(0);
   });
 
   it("clears token and redirects with ?next= on 401", async () => {

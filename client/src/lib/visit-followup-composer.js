@@ -38,29 +38,27 @@ export function composerMetaFrom(data) {
     enabled: true,
     reviewComposerEnabled: data.reviewComposerEnabled !== false,
     aiRewriteEnabled: data.aiRewriteEnabled === true,
-    hasEmail: data.composerHasEmail === true,
     serviceName: String(data.composerServiceName || ''),
     pendingFollowups: Array.isArray(data.pendingFollowups) ? data.pendingFollowups : [],
     pestChips: Array.isArray(data.composerPestChips)
       ? data.composerPestChips.filter((c) => c && typeof c.label === 'string' && typeof c.middle === 'string')
       : [],
     firstName: String(data.composerFirstName || ''),
-    emailFirstName: String(data.composerEmailFirstName || data.composerFirstName || ''),
     techName: String(data.composerTechName || ''),
     closing: String(data.composerClosing || DEFAULT_CLOSING),
     serviceDate: String(data.composerServiceDate || ''),
+    // "Add a follow-up visit" (the New Appointment form opened for this customer) and the visit line's read.
+    serviceId: String(data.composerServiceId || ''),
+    customer: data.composerCustomer?.id ? data.composerCustomer : null,
   };
 }
 
-const GENERIC_EMAIL_INTRO = "We're a small, family-owned pest and lawn company here in Southwest Florida, and word of mouth is how neighbors find us. Would you take 15 seconds to share a quick Google review of your recent service?";
-
-export function formatReviewEmailPreview({ firstName = '', techName = '', middle = '' } = {}) {
-  const f = firstToken(firstName);
-  const subject = f ? `A quick favor, ${f}?` : 'A quick favor?';
-  const clean = normalizeComposerText(middle);
-  if (!clean) return { subject, body: GENERIC_EMAIL_INTRO };
-  const greeting = buildGreeting({ firstName, techName });
-  return { subject, body: `${greeting} ${ensurePunctuation(clean)} If you have 30 seconds, we'd love to hear how your visit went.` };
+export function normalizeReviewFollowupCount(raw) {
+  const s = String(raw ?? '').trim();
+  if (s === '0' || s === '1') return s;
+  // Legacy drafts saved before email review asks were turned off may hold "2".
+  if (s === '2') return '1';
+  return '';
 }
 
 export function normalizeComposerText(raw) {
@@ -113,7 +111,9 @@ export function checkComposerText(middle, opts = {}) {
   const rendered = isReview
     ? `${greeting} ${body} ${opts.closing || DEFAULT_CLOSING} ${DAY0_SAMPLE_URL}`.replace(/\s+/g, ' ').trim()
     : `${greeting} ${body}`.replace(/\s+/g, ' ').trim();
-  const seg = countGsm7(rendered);
+  // "Add the visit to this text": the server-written line for the booked visit rides after the typed sentence.
+  const visitLine = String(opts.visitLine || '');
+  const seg = countGsm7(`${rendered} ${visitLine}`.trim());
   if (seg.encoding !== 'GSM_7') errors.push('Use plain characters only (no special symbols).');
   if (seg.segmentCount > (isReview ? 1 : 2)) {
     errors.push(isReview
@@ -123,7 +123,7 @@ export function checkComposerText(middle, opts = {}) {
   const now = opts.now || new Date();
   const warnToday = TODAY_WORD_RE.test(clean) && (Number(opts.delayDays) > 0 || etParts(now).hour >= 19);
   const warnings = warnToday ? ['Avoid "today" on delayed or evening texts — it may arrive the next morning.'] : [];
-  return { ok: errors.length === 0, errors, warnings, clean, rendered, segmentCount: seg.segmentCount, septets: seg.septets };
+  return { ok: errors.length === 0, errors, warnings, clean, rendered, visitLine, segmentCount: seg.segmentCount, septets: seg.septets };
 }
 
 function nthWeekday(year, month, weekday, nth) {
@@ -180,14 +180,13 @@ export function parseDelayDaysInput(raw) {
   return Number.isInteger(n) && n >= 0 && n <= MAX_FOLLOWUP_DAYS ? n : NaN;
 }
 
-function appendReviewAiBodyFields(out, { aiRewriteEnabled, reviewChannel, reviewFollowupCount }) {
+function appendReviewAiBodyFields(out, { aiRewriteEnabled, reviewFollowupCount }) {
   if (!aiRewriteEnabled) return;
-  if (reviewChannel === 'email' || reviewChannel === 'sms') out.reviewChannel = reviewChannel;
-  const parsedCount = String(reviewFollowupCount ?? '').trim();
-  if (parsedCount === '0' || parsedCount === '1' || parsedCount === '2') out.reviewFollowupCount = Number(parsedCount);
+  const parsedCount = normalizeReviewFollowupCount(reviewFollowupCount);
+  if (parsedCount === '0' || parsedCount === '1') out.reviewFollowupCount = Number(parsedCount);
 }
 
-export function visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly, allowFollowups = true, reviewCustomNote, reviewDelayDays, reviewChannel, reviewFollowupCount, followups } = {}) {
+export function visitComposerBodyFields({ composerMeta, willReview, oneTimeRecapOnly, allowFollowups = true, reviewCustomNote, reviewDelayDays, reviewFollowupCount, followups } = {}) {
   if (!composerMeta?.enabled) return {};
   const out = {};
   if (willReview && !oneTimeRecapOnly && composerMeta.reviewComposerEnabled !== false) {
@@ -195,11 +194,14 @@ export function visitComposerBodyFields({ composerMeta, willReview, oneTimeRecap
     if (cleanNote) out.reviewCustomNote = cleanNote;
     const parsedDays = parseDelayDaysInput(reviewDelayDays);
     if (Number.isInteger(parsedDays)) out.reviewDelayDays = parsedDays;
-    appendReviewAiBodyFields(out, { aiRewriteEnabled: composerMeta.aiRewriteEnabled, reviewChannel, reviewFollowupCount });
+    appendReviewAiBodyFields(out, { aiRewriteEnabled: composerMeta.aiRewriteEnabled, reviewFollowupCount });
   }
   const rows = allowFollowups && Array.isArray(followups) ? followups : [];
   if (rows.length) {
-    out.visitFollowups = rows.map((row) => ({ delayDays: Number(row.delayDays), text: normalizeComposerText(row.text) }));
+    out.visitFollowups = rows.map((row) => ({
+      delayDays: Number(row.delayDays), text: normalizeComposerText(row.text),
+      ...(row.visit?.id ? { attachVisitId: row.visit.id } : {}),
+    }));
   }
   return out;
 }
@@ -232,19 +234,18 @@ export function visitComposerHasDraft(state) {
   return Boolean(
     String(s.reviewCustomNote || '').trim()
     || String(s.reviewDelayDays ?? '').trim() !== ''
-    || ['email', 'sms'].includes(s.reviewChannel)
-    || String(s.reviewFollowupCount ?? '').trim() !== ''
+    || normalizeReviewFollowupCount(s.reviewFollowupCount) !== ''
     || (Array.isArray(s.followups) && s.followups.length > 0),
   );
 }
 
 export function visitComposerDraftPayload(state) {
   const rows = Array.isArray(state?.followups) ? state.followups : [];
+  const count = normalizeReviewFollowupCount(state?.reviewFollowupCount);
   return {
     reviewCustomNote: String(state?.reviewCustomNote || ''),
     reviewDelayDays: String(state?.reviewDelayDays ?? ''),
-    ...(state?.reviewChannel === 'email' || state?.reviewChannel === 'sms' ? { reviewChannel: state.reviewChannel } : {}),
-    ...(String(state?.reviewFollowupCount ?? '').trim() !== '' ? { reviewFollowupCount: String(state.reviewFollowupCount) } : {}),
+    ...(count !== '' ? { reviewFollowupCount: count } : {}),
     visitFollowups: rows.map((r, i) => ({
       id: String(r?.id || `fu-draft-${i}`),
       delayDays: String(r?.delayDays ?? '7'),
@@ -312,9 +313,11 @@ function validateFollowupRows({ rows, meta, delayedDay, now }) {
   for (let i = 0; i < rows.length; i += 1) {
     const days = parseDelayDaysInput(rows[i]?.delayDays);
     if (!Number.isInteger(days)) return `Follow-up #${i + 1}: wait days must be 0 to ${MAX_FOLLOWUP_DAYS}.`;
-    const check = checkComposerText(rows[i]?.text, { kind: 'follow_up', firstName: meta.firstName, techName: meta.techName, delayDays: days, now });
+    const visit = rows[i].visit || {};
+    const check = checkComposerText(rows[i]?.text, { kind: 'follow_up', firstName: meta.firstName, techName: meta.techName, delayDays: days, now, visitLine: visit.line });
     if (!check.ok) return `Follow-up #${i + 1}: ${check.errors[0]}`;
     const day = previewSendDayET({ serviceDate: meta.serviceDate, delayDays: days, now }).ymd;
+    if (visit.date && day >= visit.date) return `Follow-up #${i + 1} would send on or after the visit it names. Send it sooner or turn off "Add the visit to this text".`;
     if (usedDays.has(day)) return `Follow-up #${i + 1} lands on the same day (${day}) as another scheduled text — pick a different day.`;
     usedDays.add(day);
   }

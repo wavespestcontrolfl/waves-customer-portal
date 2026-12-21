@@ -7,6 +7,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import LawnAssessmentPanel from "./LawnAssessmentPanel";
@@ -83,8 +84,8 @@ it("keeps the photo analysis, score adjustment, and confirmation payload intact"
     }),
   );
 
-  const view = render(<LawnAssessmentPanel embedded />);
-  fireEvent.click(await screen.findByText("Test Customer"));
+  const view = render(<LawnAssessmentPanel />);
+  fireEvent.click(await screen.findByRole("button", { name: "Assess" }));
   const fileInput = view.container.querySelector('input[type="file"]');
   const file = new File(["photo"], "lawn.jpg", { type: "image/jpeg" });
   fireEvent.change(fileInput, { target: { files: [file] } });
@@ -174,8 +175,8 @@ it("score scale 2: a Condition the AI left blank is filled here and posted; an A
         throw new Error(`Unexpected request: ${options.method || "GET"} ${url}`);
       }),
     );
-    const view = render(<LawnAssessmentPanel embedded />);
-    fireEvent.click(await screen.findByText("Test Customer"));
+    const view = render(<LawnAssessmentPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Assess" }));
     fireEvent.change(view.container.querySelector('input[type="file"]'), {
       target: { files: [new File(["photo"], "lawn.jpg", { type: "image/jpeg" })] },
     });
@@ -198,7 +199,7 @@ it("score scale 2: a Condition the AI left blank is filled here and posted; an A
   expect(await run(85)).not.toHaveProperty("stress_damage");
 });
 
-it("uses comfortable shared controls for turf profile editing and preserves save data", async () => {
+it("uses field-size shared controls for turf profile editing and preserves save data", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url, options = {}) => {
@@ -219,7 +220,7 @@ it("uses comfortable shared controls for turf profile editing and preserves save
     }),
   );
 
-  const view = render(<LawnAssessmentPanel embedded />);
+  const view = render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   expect(
     await screen.findByRole("heading", { name: /Turf Profile/ }),
@@ -248,7 +249,7 @@ it("uses comfortable shared controls for turf profile editing and preserves save
     );
   });
   expect(
-    view.container.querySelector('[data-ui-density="comfortable"]'),
+    view.container.querySelector('[data-ui-density="touch"]'),
   ).toBeInTheDocument();
   expect(
     [...view.container.querySelectorAll("button")].every((button) =>
@@ -287,7 +288,7 @@ const bermudaProfileFetch = ({ available, grass, bermuda = false }) =>
 
 it.each(["st_augustine", "zoysia"])("shows the bermuda removal switch for %s and saves it on its own", async (grass) => {
   vi.stubGlobal("fetch", bermudaProfileFetch({ available: true, grass }));
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   const box = await screen.findByLabelText(/Bermuda removal add-on/);
   expect(box.checked).toBe(false);
@@ -308,7 +309,7 @@ it.each([
   ["gate off with the switch already on", { available: false, grass: "zoysia", bermuda: true }],
 ])("hides the bermuda removal switch: %s", async (_label, options) => {
   vi.stubGlobal("fetch", bermudaProfileFetch(options));
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   await screen.findByRole("heading", { name: /Turf Profile/ });
   expect(screen.queryByLabelText(/Bermuda removal add-on/)).toBeNull();
@@ -316,7 +317,7 @@ it.each([
 
 it.each(["bermuda", "bahia"])("an already-enabled bermuda removal switch stays visible on %s so an admin can turn it off; it cannot be turned on there", async (grass) => {
   vi.stubGlobal("fetch", bermudaProfileFetch({ available: true, grass, bermuda: true }));
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   fireEvent.click(await screen.findByRole("button", { name: "Profile" }));
   const box = await screen.findByLabelText(/Bermuda removal add-on/);
   expect(box.checked).toBe(true);
@@ -343,11 +344,11 @@ it("opens directly to customer selection on a fresh device and keeps photo tips 
     }),
   );
 
-  render(<LawnAssessmentPanel embedded />);
+  render(<LawnAssessmentPanel />);
   expect(screen.queryByText("Lawn Assessment Guide")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /Got It/i })).not.toBeInTheDocument();
 
-  fireEvent.click(await screen.findByText("Test Customer"));
+  fireEvent.click(await screen.findByRole("button", { name: "Assess" }));
   expect(screen.getByText(/45° angle, 6–8 ft of turf/)).toBeInTheDocument();
   const tipsBtn = screen.getByRole("button", { name: "Photo tips" });
   expect(tipsBtn).toHaveAttribute("aria-expanded", "false");
@@ -358,12 +359,13 @@ it("opens directly to customer selection on a fresh device and keeps photo tips 
   expect(screen.getByText(/front yard, side yard, trouble spots/i)).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: /Back/i }));
-  fireEvent.click(await screen.findByText("Test Customer"));
+  fireEvent.click(await screen.findByRole("button", { name: "Assess" }));
   expect(screen.getByRole("button", { name: "Photo tips" })).toHaveAttribute("aria-expanded", "false");
 });
 
-it("renders native keyboard-accessible visit buttons without nested Profile/History buttons and keeps multi-visit serviceIds distinct", async () => {
-  const morningVisit = { ...customer, serviceId: "service-am", windowStart: "8:00 AM" };
+it("gives each visit its own named row of Assess, Profile and History and keeps multi-visit rows distinct", async () => {
+  // The server sends a TIME ("08:00:00"); a time already written out stays as sent.
+  const morningVisit = { ...customer, serviceId: "service-am", windowStart: "08:00:00" };
   const afternoonVisit = { ...customer, serviceId: "service-pm", windowStart: "1:00 PM" };
   vi.stubGlobal(
     "fetch",
@@ -377,18 +379,18 @@ it("renders native keyboard-accessible visit buttons without nested Profile/Hist
     }),
   );
 
-  render(<LawnAssessmentPanel embedded />);
-  const amBtn = await screen.findByRole("button", { name: /8:00 AM\s+Test Customer/ });
-  const pmBtn = screen.getByRole("button", { name: /1:00 PM\s+Test Customer/ });
-  expect(amBtn.querySelector("button")).toBeNull();
-  expect(pmBtn.querySelector("button")).toBeNull();
-  expect(screen.getAllByRole("button", { name: "Profile" })).toHaveLength(2);
-  expect(screen.getAllByRole("button", { name: "History" })).toHaveLength(2);
+  render(<LawnAssessmentPanel />);
+  const am = await screen.findByRole("group", { name: "Test Customer, 8:00 AM" });
+  const pm = screen.getByRole("group", { name: "Test Customer, 1:00 PM" });
+  for (const row of [am, pm]) {
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Assess", "Profile", "History"]);
+  }
 
-  fireEvent.click(screen.getAllByRole("button", { name: "History" })[0]);
+  fireEvent.click(within(am).getByRole("button", { name: "History" }));
   expect(await screen.findByText(/Assessment History/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /Back/i }));
 
-  fireEvent.click(await screen.findByRole("button", { name: /1:00 PM\s+Test Customer/ }));
+  const pmAgain = await screen.findByRole("group", { name: "Test Customer, 1:00 PM" });
+  fireEvent.click(within(pmAgain).getByRole("button", { name: "Assess" }));
   expect(await screen.findByText(/45° angle, 6–8 ft of turf/)).toBeInTheDocument();
 });

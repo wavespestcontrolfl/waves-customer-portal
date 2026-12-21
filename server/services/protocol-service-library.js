@@ -151,6 +151,13 @@ function documentFields(p, ref) {
   };
 }
 
+function fieldDirection({ quote, page, useSite, targets, method, context }, source) {
+  const link = n => source.split('#')[0] + '#page=' + n;
+  const result = { quote, page, useSite, targets, method, url: link(page) };
+  if (context?.length) result.context = context.map(c => ({ kind: c.kind, quote: c.quote, page: c.page, url: link(c.page) }));
+  return result;
+}
+
 async function withDirections(rows, matched, refs = []) {
   const status = await checkReviewedRateSources([...new Set(matched.filter(Boolean))]).catch(() => ({}));
   return rows.map((row, i) => {
@@ -160,8 +167,7 @@ async function withDirections(rows, matched, refs = []) {
     const source = review?.verified && safeLink(review.source?.url);
     const directions = source && Number.isInteger(review.source.pageCount) && Array.isArray(review.directions)
       ? review.directions.filter(d => validDirection(d, review.source.pageCount))
-        .map(({ quote, page, useSite, targets, method }) =>
-          ({ quote, page, useSite, targets, method, url: source.split('#')[0] + '#page=' + page })) : [];
+        .map(d => fieldDirection(d, source)) : [];
     return { product: clean(row.product), epa: row.epa || p?.epa_reg_number, ...documentFields(p, refs[i]), directions };
   }).filter(Boolean);
 }

@@ -1734,15 +1734,15 @@ describe('tips from your tech', () => {
     expect(completeCalls()[0].body.techTips).toEqual({ ids: ['tip-sedge'], custom: null });
   });
 
-  test('shows search-only Tips (no pre-listed chips, no Write your own), uses Lawn placeholders, and auto-pairs linked Waves blog post on search pick (owner 2026-12-19)', async () => {
+  test('shows search-only Tips (no pre-listed chips, no Write your own), shows no placeholder hints, and auto-pairs linked Waves blog post on search pick (owner 2026-12-19)', async () => {
     const linkedPost = { id: 'post-mow', title: 'How High Should You Mow St. Augustine?', url: 'https://wavespestcontrol.com/lawn-care/mow-height/' };
     tips = { ...lib(['Mow high', 'Dollarweed', 'Chinch bugs']), blogPosts: { 'tip-mow-high': linkedPost } };
     blogAnswer = { available: true, posts: [linkedPost] };
     await openSheet();
     await openLawnExtras();
     const searchBox = await screen.findByLabelText('Search tips');
-    expect(searchBox.getAttribute('placeholder')).toBe('e.g. mowing height, watering');
-    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBe('e.g. dollarweed');
+    expect(searchBox.getAttribute('placeholder')).toBeNull();
+    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick-pick tips' })).toBeNull();
     // Guard: zero tip chips render before typing in Search tips.
@@ -2201,17 +2201,21 @@ describe('header and customer block, as on the full form\'s Complete service pag
 
   test('tapping the phone asks Waves to ring the caller first, never dials from the handset', async () => {
     await openSheet({ props: { service: { ...SERVICE, customerId: 'cust-1', customerPhone: '+19415550100' } } });
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => ({ success: true }) });
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Call Pat Jones' }));
+      const phone = screen.getByRole('button', { name: 'Call Pat Jones' });
+      const question = () => screen.getByRole('dialog', { name: 'Confirmation' });
+      fireEvent.click(phone);
+      expect(question().textContent).toMatch(/Waves will call your phone first/);
+      await act(async () => { fireEvent.click(within(question()).getByRole('button', { name: 'Cancel' })); });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      fireEvent.click(phone);
+      fireEvent.click(within(question()).getByRole('button', { name: 'Call' }));
       await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(1));
       const [url, init] = fetchSpy.mock.calls[0];
       expect(url).toMatch(/\/admin\/communications\/call$/);
       expect(JSON.parse(init.body)).toMatchObject({ to: '+19415550100', customerIdHint: 'cust-1' });
-      expect(confirmSpy.mock.calls[0][0]).toMatch(/Waves will call your phone first/);
     } finally {
-      confirmSpy.mockRestore();
       fetchSpy.mockRestore();
     }
   });

@@ -411,10 +411,21 @@ export const firstAskReasonsFrom = (preview) => {
 
 // The reason a tech confirms for turning a first ask off, or null to keep it on. With the second
 // reason on offer, "Already left a review" is asked first, then "Complaint on site".
+export function firstAskOptOutChoices(reasons) {
+  return reasons.includes(ALREADY_LEFT_REVIEW_REASON)
+    ? [[ALREADY_LEFT_REVIEW_PROMPT, ALREADY_LEFT_REVIEW_REASON], [COMPLAINT_ON_SITE_PROMPT, COMPLAINT_ON_SITE_REASON]]
+    : [[FIRST_ASK_OPT_OUT_PROMPT, COMPLAINT_ON_SITE_REASON]];
+}
+
 export function pickFirstAskOptOutReason(reasons, confirm) {
-  if (!reasons.includes(ALREADY_LEFT_REVIEW_REASON)) return confirm(FIRST_ASK_OPT_OUT_PROMPT) ? COMPLAINT_ON_SITE_REASON : null;
-  if (confirm(ALREADY_LEFT_REVIEW_PROMPT)) return ALREADY_LEFT_REVIEW_REASON;
-  return confirm(COMPLAINT_ON_SITE_PROMPT) ? COMPLAINT_ON_SITE_REASON : null;
+  return firstAskOptOutChoices(reasons).find(([message]) => confirm(message))?.[1] ?? null;
+}
+
+export async function pickFirstAskOptOutReasonAsync(reasons, confirmAsync) {
+  for (const [message, reason] of firstAskOptOutChoices(reasons)) {
+    if (await confirmAsync(message)) return reason;
+  }
+  return null;
 }
 
 // What the box does when toggled. A first ask turned off needs a confirmed reason; cancelling

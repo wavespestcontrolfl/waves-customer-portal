@@ -15,7 +15,7 @@ export default function TechEmergencySosDrawer({ open, onClose, serviceId = null
         <div className="tf-drawer-head">
           <div>
             <strong>Emergency Contacts &amp; Chemical Index</strong>
-            <div className="tf-muted">Eye flush: truck eyewash bottles + fresh-water supply</div>
+            <div className="tf-muted">Eye flush: fresh-water tank or nearest hose spigot (never a mix tank)</div>
           </div>
           <button type="button" className="tf-button" onClick={onClose}>Close</button>
         </div>

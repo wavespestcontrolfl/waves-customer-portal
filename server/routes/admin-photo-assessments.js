@@ -328,8 +328,9 @@ router.get('/:type/:id', async (req, res, next) => {
       // raw observations) — admin/tech eyes only.
       tech_view: config.techView(row, contract),
       // Exactly what the customer sees at the tokenized report URL (null
-      // for a type with no customer report page).
-      customer_preview: config.customerPreview(row),
+      // for a type with no customer report page). The photo count feeds the
+      // lawn report's "Based on N photos" line, as the public reader does.
+      customer_preview: config.customerPreview(row, { photoCount: photos.length }),
     });
   } catch (err) {
     next(err);

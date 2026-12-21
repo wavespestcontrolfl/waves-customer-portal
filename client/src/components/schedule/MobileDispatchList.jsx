@@ -12,7 +12,7 @@
 // against America/New_York — the business is in SW Florida. No UTC.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
+import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles } from '../ui';
@@ -241,7 +241,6 @@ function MessageStopButton({ compact, service, onMessage, requireCustomerId, cla
       title="Message customer"
       aria-label={label ? `Message ${label}` : 'Message customer'}
     >
-      {compact && <MessageCircle size={16} aria-hidden />}
       <ButtonLabel>Message</ButtonLabel>
     </button>
   );
@@ -260,7 +259,6 @@ function MapStopButton({ compact, service, className, style }) {
       title="Open in Google Maps"
       aria-label={`Open ${service.address} in Google Maps`}
     >
-      {compact && <MapPin size={16} aria-hidden />}
       <ButtonLabel>Map</ButtonLabel>
     </a>
   );
@@ -291,7 +289,6 @@ function MoveStopButton({ compact, service, canAssign, onReschedule, className, 
   return (
     <button type="button" className={className} style={style}
       aria-label={`Reschedule ${service.customerName || 'visit'}`} onClick={() => onReschedule(service)}>
-      {compact && <CalendarClock size={16} aria-hidden />}
       <ButtonLabel>Move</ButtonLabel>
     </button>
   );
@@ -318,6 +315,23 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
   );
 }
 
+// Rain at the stop, drawn at the two lines the figure already uses: an outline
+// cloud that drifts from 40% ("in the forecast"), a filled cloud with falling
+// drops from 50% ("coming"). Under 40% the figure stands alone. It sits inside
+// the figure's own span, so it takes that span's colour and its white chip on
+// the highlighted next visit.
+function RainCloud({ rain }) {
+  if (!(rain >= 40)) return null;
+  const coming = rain >= 50;
+  return (
+    <svg className={`rain-cloud ${coming ? 'rain-cloud--coming' : 'rain-cloud--forecast'}`} viewBox="0 0 26 22" width="20" height="17"
+      role="img" aria-label={coming ? 'Rain coming' : 'Rain in the forecast'}>
+      <path className="rain-cloud__body" d="M7 12a4 4 0 0 1 1-8 6 6 0 0 1 11 2 3.5 3.5 0 0 1 0 6z" />
+      {coming && [9, 13, 17].map((x) => <path key={x} className="rain-cloud__drop" d={`M${x} 15v3`} />)}
+    </svg>
+  );
+}
+
 function VisitSummary({ service, compact }) {
   const label = compact ? [serviceDisplayName(service), service.technicianName].filter(Boolean).join(' · ') : serviceDisplayName(service);
   const rain = service.rainAtStop;
@@ -332,6 +346,7 @@ function VisitSummary({ service, compact }) {
             <span className={rain >= 50 ? 'text-alert-fg font-bold' : rain >= 40 ? 'font-bold' : undefined}
               title={`${rain}% chance of rain at this stop`}>
               {`${compact ? '' : ' · '}${rain}% rain`}
+              <RainCloud rain={rain} />
             </span>
           )}
         </span>
@@ -392,7 +407,6 @@ function EnRouteStopButton({ service, compact, showEnRoute, onEnRoute, className
       title="Tech En Route"
       aria-label="Tech En Route"
     >
-      {compact && <Navigation size={16} aria-hidden />}
       <ButtonLabel>En route</ButtonLabel>
     </button>
   );
@@ -407,14 +421,13 @@ function ReviewVisitButton({ service, inlineVisit, compact, onEdit, className, b
       style={btnStyle}
       onClick={(e) => { e.stopPropagation(); onEdit(service); }}
     >
-      <ClipboardCheck size={16} aria-hidden />
       <ButtonLabel>Review visit</ButtonLabel>
     </button>
   );
 }
 
 const STOP_ACTION_BTN_CLASS = buttonStyles({
-  variant: 'primary', density: 'comfortable', className: 'flex-col shrink-0 min-h-12',
+  variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12',
 });
 
 function stopActionFlags({ service, inlineVisit, compact, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
@@ -511,18 +524,19 @@ function AppointmentRowBadges({ service, done, owesCompletion }) {
   return (
     <>
       {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
-      {!done && service.status === 'on_site' && <Badge tone="strong">On site</Badge>}
-      {!done && service.status === 'en_route' && <Badge tone="neutral">En route</Badge>}
+      {!done && service.status === 'on_site' && <Badge tone="strong" active>On site</Badge>}
+      {!done && service.status === 'en_route' && <Badge tone="accent" active>En route</Badge>}
       {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
-      {owesCompletion?.(service) && <Badge tone="alert">Closeout owed</Badge>}
-      {paidReportNotSent(service) && <Badge tone="warn">Paid, report not sent</Badge>}
+      {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
+      {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}
       {hasPrepaid && (
         done ? (
           <span
-            className="inline-flex items-center rounded-xs font-bold"
-            style={{ minHeight: 24, padding: '2px 8px', background: '#DCFCE7', color: '#166534', fontSize: 14 }}
+            className="ui-tag inline-flex items-center gap-1.5 font-bold"
+            style={{ minHeight: 24, color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
             title={prepaidBadgeTitle(service, false)}
           >
+            <span aria-hidden className="ui-tag-dot" />
             Paid
           </span>
         ) : (
@@ -533,23 +547,72 @@ function AppointmentRowBadges({ service, done, owesCompletion }) {
   );
 }
 
-function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, owesCompletion, technicians = [], canAssign = true, onOpenStopMenu, onRefresh }) {
+// The tappable stop: its details, the readiness strip and the action row.
+// `heading` sits inside the tap target; `press` carries the long-press.
+function StopBody({ heading, press, padding, ...props }) {
+  const { service, inlineVisit, compact, onEdit, onProtocol } = props;
+  return (
+    <div style={{ padding }}>
+      <button
+        type="button"
+        onClick={press.tap((event) => {
+          event.currentTarget.focus({ preventScroll: true });
+          onEdit?.(service);
+        })}
+        {...press.pressProps}
+        className="phone-visit-info block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring select-none"
+        style={{ WebkitTouchCallout: 'none' }}
+      >
+        {heading}
+        <VisitDetails service={service} compact={compact} inlineVisit={inlineVisit} />
+      </button>
+      <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} className="mt-2" />
+      <StopActionSlider {...props} />
+    </div>
+  );
+}
+
+// A finished visit folds to one line so the work still ahead sits closer
+// (owner 2026-12-20); tapping the line opens and closes the full stop.
+function DoneVisitFold({ displayName, badges, press, ...props }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button" onClick={press.tap(() => setOpen((v) => !v))} aria-expanded={open} {...press.pressProps}
+        className="flex items-center w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring select-none"
+        style={{ minHeight: 48, padding: '6px 14px', gap: 8, WebkitTouchCallout: 'none' }}
+      >
+        <span className="phone-visit-name font-bold text-16 text-ink-tertiary truncate min-w-0">{displayName}</span>
+        <span className="flex items-center shrink-0" style={{ gap: 6 }}>{badges}</span>
+        <span className="ml-auto shrink-0 u-nums text-ink-secondary" style={{ fontSize: 14 }}>{formatTimeWindow(props.service.windowStart) || '—'}</span>
+        <ChevronDown size={18} aria-hidden className="shrink-0 text-ink-secondary" style={open ? { transform: 'rotate(180deg)' } : undefined} />
+      </button>
+      {open && <StopBody {...props} press={press} padding="0 14px 12px" />}
+    </>
+  );
+}
+
+function AppointmentRow(props) {
+  const { service, inlineVisit, compact, owesCompletion, onOpenStopMenu } = props;
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
   const needsAttention =
     service.status === 'skipped' || !service.technicianId || customerMissing;
 
   const accent = needsAttention
-    ? '#C8312F'
+    ? 'var(--waves-ring-alert)'
     : service.status === 'completed'
-    ? '#A1A1AA'
+    ? 'var(--text-tertiary)'
     : serviceColor(service.serviceType).bg;
 
   const displayName = customerMissing ? 'Unassigned' : name;
   // A finished visit reads quieter than the work still ahead (owner
   // 2026-10-05, idea 6): grey name and a "Done" tag. Badges and buttons
-  // (Closeout owed, Audit) keep full strength.
+  // (Closeout owed, Audit) keep full strength, and a visit that still owes
+  // its closeout stays unfolded.
   const done = service.status === 'completed';
+  const folds = done && !owesCompletion?.(service);
   // Long-press opens the stop menu like ⋯ (owner 2026-12-03); a 10 px move, a scroll or a cancelled pointer drops it.
   const longPress = useRef({ timer: null, x: 0, y: 0, triggered: false, onScroll: null });
   const endLongPress = useCallback(() => {
@@ -579,6 +642,15 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
     const press = longPress.current;
     if (press.timer && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 10) endLongPress();
   }, [endLongPress]);
+  const press = {
+    // The tap that ends a long-press is not a tap.
+    tap: (onTap) => (event) => { if (!longPress.current.triggered) onTap(event); },
+    pressProps: {
+      onPointerDown: handlePointerDown, onPointerMove: handlePointerMove, onPointerUp: endLongPress,
+      onPointerCancel: endLongPress, onPointerLeave: endLongPress, onContextMenu: (e) => e.preventDefault(),
+    },
+  };
+  const badges = <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />;
 
   return (
     <div
@@ -589,34 +661,19 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
         aria-hidden
         style={{ width: 4, background: accent, borderRadius: 2, flexShrink: 0 }}
       />
-      <div className="flex-1 min-w-0" style={{ padding: compact ? '10px' : '12px 14px' }}>
-        <button
-          type="button"
-          onClick={(event) => {
-            if (longPress.current.triggered) return;
-            event.currentTarget.focus({ preventScroll: true });
-            onEdit?.(service);
-          }}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={endLongPress}
-          onPointerCancel={endLongPress}
-          onPointerLeave={endLongPress}
-          onContextMenu={(e) => e.preventDefault()}
-          className="phone-visit-info block w-full border-0 text-left bg-white active:bg-zinc-50 u-focus-ring select-none"
-          style={{ WebkitTouchCallout: 'none' }}
-        >
-          <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
-            <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />
-          </VisitHeading>
-          <VisitDetails service={service} compact={compact} inlineVisit={inlineVisit} />
-        </button>
-        <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} className="mt-2" />
-        <StopActionSlider
-          service={service} inlineVisit={inlineVisit} compact={compact} onEdit={onEdit} onReschedule={onReschedule}
-          onEnRoute={onEnRoute} onProtocol={onProtocol} onViewAudit={onViewAudit} onMessage={onMessage}
-          technicians={technicians} canAssign={canAssign} onOpenStopMenu={onOpenStopMenu} onRefresh={onRefresh}
-        />
+      <div className="flex-1 min-w-0">
+        {folds ? (
+          <DoneVisitFold {...props} press={press} displayName={displayName} badges={badges} />
+        ) : (
+          <StopBody
+            {...props} press={press} padding={compact ? '10px' : '12px 14px'}
+            heading={(
+              <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
+                {badges}
+              </VisitHeading>
+            )}
+          />
+        )}
       </div>
     </div>
   );
@@ -630,17 +687,17 @@ function AppointmentRow({ service, inlineVisit, compact, onEdit, onReschedule, o
 function OpenHourRow({ hour, onBook, free }) {
   const names = (free || []).map((t) => t.name).filter(Boolean);
   return (
-    <div className="bg-zinc-50 border-b border-hairline border-zinc-200" style={{ padding: '6px 10px' }}>
+    <div className="bg-[var(--surface-page)] border-b border-hairline border-[var(--border-default)]" style={{ padding: '6px 10px' }}>
       <button
         type="button"
         onClick={onBook}
-        className="open-hour-row flex items-center w-full text-left rounded-xs border border-dashed border-zinc-300 bg-zinc-50 hover:border-zinc-900 hover:bg-white active:bg-white u-focus-ring"
+        className="open-hour-row flex items-center w-full text-left rounded-[10px] border border-dashed border-[var(--border-strong)] bg-[var(--surface-primary)] hover:border-[var(--waves-ocean)] hover:bg-[var(--surface-hover)] active:bg-[var(--surface-active)] u-focus-ring"
         style={{ height: 44, padding: '0 12px', gap: 12 }}
         aria-label={`Book open hour ${formatOpenRow(hour)}`}
         aria-description={names.length ? `Free: ${names.join(', ')}` : undefined}
         title={names.length ? `Free: ${names.join(', ')}` : undefined}
       >
-        <span className="u-nums font-bold text-zinc-900" style={{ fontSize: 14, minWidth: 92 }}>
+        <span className="u-nums font-bold text-[color:var(--text-primary)]" style={{ fontSize: 14, minWidth: 92 }}>
           {formatOpenRow(hour)}
         </span>
         {free && free.length > 0 && (
@@ -648,7 +705,7 @@ function OpenHourRow({ hour, onBook, free }) {
             {free.slice(0, 3).map((t) => (
               <span
                 key={t.id}
-                className="inline-flex items-center justify-center rounded-xs bg-zinc-900 text-white font-bold u-nums"
+                className="inline-flex items-center justify-center rounded-md waves-pill-selected font-bold u-nums"
                 style={{ minWidth: 28, height: 24, padding: '0 6px', fontSize: 14 }}
               >
                 {techInitials(t.name)}
@@ -658,7 +715,7 @@ function OpenHourRow({ hour, onBook, free }) {
           </span>
         )}
         <span className="text-ink-tertiary" style={{ fontSize: 14 }}>Open</span>
-        <span className="open-hour-book ml-auto font-bold text-[#065A8C]" style={{ fontSize: 14 }}>+ Book</span>
+        <span className="open-hour-book ml-auto font-bold text-[color:var(--waves-ocean)]" style={{ fontSize: 14 }}>+ Book</span>
       </button>
     </div>
   );
@@ -745,7 +802,7 @@ function DaySegmentHeader({ weekDay, dateStr, rainChance, inlineVisit, dayWeathe
   }
   return (
     <header data-route-totals={false}
-      className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-bold text-zinc-900"
+      className="sticky top-0 z-10 bg-white border-b border-hairline border-zinc-200 flex flex-wrap items-center justify-between u-nums font-bold text-[color:var(--text-primary)]"
       style={DAY_HEADER_STYLE}
     >
       {/* A week section names its day and carries that day's rain chance

@@ -150,11 +150,11 @@ describe('every surface reads the condition', () => {
     expect(buildAftercare(apps, { instruction, reentryText: TODAY.wet }).reentry).toBe(TODAY.wet);
   });
 
-  test('the report email: the summary is the condition, with no ready-at row', () => {
+  test('the report email: the summary is the condition (without tech-confirms hedge) plus keep-off, with no ready-at row', () => {
     const data = { serviceLine: 'lawn', applications: [], findings: [], dynamicContext: dynamicContext(frozenCtx(WET)) };
     const email = buildServiceReportV1Email({ reportUrl: 'https://example.test/r', data });
-    expect(email.text).toContain(TODAY.wet);
-    expect(email.text).not.toMatch(/ready at|Exterior re-entry|Exterior ready/i);
+    expect(email.text).toContain('Ready to walk on once today’s treatment has dried and, after you water it in, the grass is dry again. Keep people and pets off the lawn until then.');
+    expect(email.text).not.toMatch(/technician confirms timing|ready at|Exterior re-entry|Exterior ready/i);
   });
 
   test('Ask Waves facts: the fixed sentence, no time', () => {

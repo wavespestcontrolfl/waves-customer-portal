@@ -9,6 +9,7 @@ vi.mock("qrcode", () => ({
   default: { toDataURL: vi.fn(async () => "data:image/png;base64,QR") },
 }));
 import QRCode from "qrcode";
+import { AdminPortalShellContext, FieldPortalClassContext } from "../tech/fieldPortal";
 import InPersonCardSheet, { POLL_INTERVAL_MS } from "./InPersonCardSheet";
 import { CAPABILITIES_TIMEOUT_MS } from "../../lib/wavesAdminHandoff";
 
@@ -67,6 +68,23 @@ function installAdminApp({ capabilities = ["handoffOpen"] } = {}) {
 }
 
 describe("InPersonCardSheet", () => {
+  it.each([
+    ["admin-shell-v2", ""],
+    ["", "tech-field-portal"],
+  ])("carries the active staff theme into the booking dialog (%s, %s)", async (admin, field) => {
+    render(
+      <AdminPortalShellContext.Provider value={admin}>
+        <FieldPortalClassContext.Provider value={field}>
+          <InPersonCardSheet {...BASE} adminFetch={makeFetch({ inPerson: LINK })} onClose={vi.fn()} />
+        </FieldPortalClassContext.Provider>
+      </AdminPortalShellContext.Provider>,
+    );
+    const qr = await screen.findByRole("button", { name: "Show a QR code" });
+    expect(qr.closest(".admin-shell-v2")).toEqual(admin ? expect.any(HTMLElement) : null);
+    expect(qr.closest(".tech-field-portal")).toEqual(field ? expect.any(HTMLElement) : null);
+    expect(qr).toHaveClass("ui-control-touch");
+  });
+
   it("shows the booking rows exactly, then the card section and its actions", async () => {
     const { fetcher } = renderSheet();
     expect(screen.getByRole("heading", { name: "Booked" })).toBeInTheDocument();

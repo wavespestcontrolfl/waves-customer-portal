@@ -3,7 +3,7 @@
 // never asked for a review sees the box as "First review ask", on and kept on; turning it off asks to confirm
 // the one reason, "Complaint on site", and cancelling keeps it on. A customer asked before keeps today's box.
 // Synthetic data only; every request is a stub.
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CompletionPanel } from './SchedulePage';
 
@@ -45,10 +45,15 @@ async function submit(onSubmit) {
   return onSubmit.mock.calls[0][1];
 }
 
+async function answer(label, expectedMessage) {
+  const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+  expect(dialog.textContent).toMatch(expectedMessage);
+  await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: label })); });
+}
+
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal('scrollTo', vi.fn());
-  vi.stubGlobal('alert', vi.fn());
 });
 afterEach(() => {
   cleanup();
@@ -72,11 +77,9 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
 
   it('turning it off asks to confirm "Complaint on site"; cancelling keeps it on', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const onSubmit = await renderPanel();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0][0]).toMatch(/Complaint on site/);
+    await answer('Cancel', /Complaint on site/);
     expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true);
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(true);
@@ -85,13 +88,14 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
 
   it('confirming turns it off, keeps the label, and the submit carries the reason; turning it on again drops the reason', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const onSubmit = await renderPanel();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
+    await answer('OK', /Complaint on site/i);
     expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(false);
     fireEvent.click(screen.getByRole('checkbox', { name: 'First review ask' }));
     expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true);
     fireEvent.click(screen.getByRole('checkbox', { name: 'First review ask' }));
+    await answer('OK', /Complaint on site/i);
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body.reviewOptOutReason).toBe('complaint_on_site');
@@ -99,10 +103,9 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
 
   it('a customer asked before keeps today\'s box: no confirm, no reason', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: false });
-    const confirm = vi.spyOn(window, 'confirm');
     const onSubmit = await renderPanel();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body).not.toHaveProperty('reviewOptOutReason');
@@ -110,10 +113,9 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('the review box at %i px (%s)
 
   it('gate off (the preview carries no verdict): today\'s box and body', async () => {
     stubFetch(PREVIEW);
-    const confirm = vi.spyOn(window, 'confirm');
     const onSubmit = await renderPanel();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'Send review request' }));
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog', { name: 'Confirmation' })).toBeNull();
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body).not.toHaveProperty('reviewOptOutReason');
@@ -139,11 +141,9 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('GATE_REVIEW_ALREADY_REVIEWED
 
   it('a first ask turned off asks "already reviewed" first; OK posts that reason', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH_REASONS });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const onSubmit = await renderPanel();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
-    expect(confirm).toHaveBeenCalledTimes(1);
-    expect(confirm.mock.calls[0][0]).toMatch(/already leave a Google review/);
+    await answer('OK', /already leave a Google review/);
     expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(false);
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
@@ -152,14 +152,14 @@ describe.each([[1024, 'desktop'], [390, 'phone']])('GATE_REVIEW_ALREADY_REVIEWED
 
   it('Cancel on "already reviewed", then OK on the complaint, posts the complaint; Cancel on both keeps the ask on', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true, alreadyReviewed: null, firstAskReasons: BOTH_REASONS });
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(false);
     const onSubmit = await renderPanel();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
-    expect(confirm).toHaveBeenCalledTimes(2);
+    await answer('Cancel', /already leave a Google review/);
+    await answer('Cancel', /complaint on site/i);
     expect(screen.getByRole('checkbox', { name: 'First review ask' }).checked).toBe(true);
-    confirm.mockReturnValueOnce(false).mockReturnValueOnce(true);
     fireEvent.click(screen.getByRole('checkbox', { name: 'First review ask' }));
-    expect(confirm.mock.calls[3][0]).toMatch(/complaint on site/);
+    await answer('Cancel', /already leave a Google review/);
+    await answer('OK', /Complaint on site/i);
     const body = await submit(onSubmit);
     expect(body.requestReview).toBe(false);
     expect(body.reviewOptOutReason).toBe('complaint_on_site');
@@ -177,9 +177,9 @@ describe('a saved draft (autosave and restore)', () => {
 
   it('the confirmed reason is saved with the draft and restored: the box stays off and the submit carries it', async () => {
     stubFetch({ ...PREVIEW, firstReviewAsk: true });
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     await renderPanel();
     fireEvent.click(await screen.findByRole('checkbox', { name: 'First review ask' }));
+    await answer('OK', /Complaint on site/i);
     fireEvent.change(screen.getByPlaceholderText('Notes about this service...'), { target: { value: 'Draft note' } });
     await waitFor(() => expect(JSON.parse(localStorage.getItem(draftKey) || '{}')).toMatchObject({ requestReview: false, reviewOptOutReason: 'complaint_on_site' }), { timeout: 3000 });
     cleanup();

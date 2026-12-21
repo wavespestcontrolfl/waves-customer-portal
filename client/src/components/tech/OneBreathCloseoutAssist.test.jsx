@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
+import { useLawnVoiceFill } from './FastCompleteVoiceFill';
 
 let capturedMicCallback = null;
 vi.mock('../../hooks/useSpeechDictation', () => ({
@@ -18,11 +19,11 @@ afterEach(() => {
   capturedMicCallback = null;
 });
 
-function Harness({ enabled = true, initialNote = '', readImpl, wrapUp, activeRows = [], needsProduct = true, onUpdateRow = vi.fn(), dictationPending = false, restoredFromUndo = null }) {
+function Harness({ enabled = true, initialNote = '', readImpl, wrapUp, activeRows = [], needsProduct = true, onUpdateRow = vi.fn(), dictationPending = false, restoredFromUndo = null, noteOutcome = null }) {
   const [note, setNote] = useState(initialNote);
   const productVoice = { read: readImpl, settle: vi.fn(), confirms: [], checks: [] };
   const closeout = useOneBreathCloseout({
-    enabled, serviceId: 'svc-1', note, setNote, productVoice,
+    enabled, serviceId: 'svc-1', note, setNote, noteOutcome, productVoice,
     activeRows, needsProduct, hasAmountFn: (r) => Number(r.totalAmount) > 0,
     onUpdateRow, wrapUp, dictationPending, restoredFromUndo,
   });
@@ -268,5 +269,91 @@ describe('OneBreathCloseoutAssist (Phase 2 Regular Pest)', () => {
     // Overflowing office text is preserved intact (never silently truncated) and activates the shorten hold.
     expect(screen.getByTestId('office-field').textContent).toContain('New dog warning beyond 800 chars');
     expect(screen.getByTestId('hold-reason')).toHaveTextContent('Shorten the office note.');
+  });
+
+  test('records automated office-note split as a machine write so noteOutcome editDistance stays 0', async () => {
+    const { createDictationOutcomeTracker } = await import('../../lib/dictationOutcome');
+    const send = vi.fn();
+    const tracker = createDictationOutcomeTracker({ surface: 'visit_note', send, now: () => 5000 });
+    const raw = 'Treated foundation. Office note: loose dog in back yard.';
+    tracker.onDictationInsert('', raw, raw.length);
+
+    const readImpl = vi.fn().mockResolvedValue({
+      status: 'read',
+      products: [],
+      unclear: [],
+      customerNote: 'Treated foundation.',
+      officeNote: 'loose dog in back yard.',
+      internalChecks: [],
+      estimateIntent: { barAvailable: false, primary: null, extras: [] },
+    });
+    render(<Harness initialNote={raw} readImpl={readImpl} noteOutcome={tracker} />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Move to office note' })); });
+    expect(screen.getByLabelText('Note')).toHaveValue('Treated foundation.');
+
+    tracker.close('submitted', 'Treated foundation.');
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({
+      surface: 'visit_note',
+      action: 'submitted',
+      clips: 1,
+      editDistance: 0,
+    }));
+  });
+
+  test('useLawnVoiceFill preserves office-note split and clears completion hold when product extraction fails', async () => {
+    const applyVoiceFill = vi.fn();
+    const request = vi.fn().mockResolvedValue({
+      status: 'failed',
+      reason: 'model_unavailable',
+      products: [],
+      unclear: [],
+      customerNote: 'Spot treated sedge in front lawn.',
+      officeNote: 'gate code 4422',
+      internalChecks: [],
+      estimateIntent: { barAvailable: false, primary: null, extras: [] },
+    });
+    function LawnHarness() {
+      const [note, setNote] = useState('Spot treated sedge in front lawn. Office note: gate code 4422');
+      const lawnVoice = useLawnVoiceFill({
+        enabled: true,
+        request,
+        serviceId: 'svc-lawn-1',
+        products: { rows: [], makeRow: vi.fn(), applyVoiceFill },
+        ctx: { products: [], methods: [] },
+      });
+      const closeout = useOneBreathCloseout({
+        gate: true,
+        serviceId: 'svc-lawn-1',
+        note,
+        setNote,
+        productVoice: lawnVoice,
+        activeRows: [],
+        needsProduct: false,
+        hasAmountFn: () => true,
+        onUpdateRow: vi.fn(),
+        wrapUp: { enabled: false },
+        dictationPending: false,
+      });
+      return (
+        <div>
+          <textarea aria-label="Note" value={note} onChange={(e) => setNote(e.target.value)} />
+          <div data-testid="hold-reason">{closeout.holdReason('')}</div>
+          <div data-testid="office-field">{closeout.officeNoteField.officeNote || ''}</div>
+          <div data-testid="voice-error">{lawnVoice.error || ''}</div>
+          <OneBreathCloseoutStrip closeout={closeout} />
+        </div>
+      );
+    }
+
+    render(<LawnHarness />);
+    expect(screen.getByTestId('hold-reason')).toHaveTextContent('Move the office note out of the customer note first.');
+
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Move to office note' })); });
+    expect(screen.getByLabelText('Note')).toHaveValue('Spot treated sedge in front lawn.');
+    expect(screen.getByTestId('office-field')).toHaveTextContent('gate code 4422');
+    expect(screen.getByTestId('hold-reason')).toHaveTextContent('');
+    expect(screen.getByTestId('voice-error').textContent).not.toBe('');
+    expect(applyVoiceFill).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Fill closeout' })).toBeInTheDocument();
   });
 });

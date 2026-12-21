@@ -10,11 +10,6 @@ vi.mock("../../hooks/useIsMobile", () => ({ default: () => viewport.mobile }));
 vi.mock("../../components/tech/CreateProjectModal", () => ({ default: ({ onClose }) => <div role="dialog" aria-label="Create report"><button onClick={onClose}>Cancel creation</button></div> }));
 vi.mock("../../components/tech/WdoIntelligenceBar", () => ({ default: () => <div>WDO intelligence fixture</div> }));
 vi.mock("../../components/tech/WdoSignaturePad", () => ({ default: () => <div>WDO signature fixture</div> }));
-vi.mock("../../components/tech/ProjectFindingFieldInput", () => ({
-  default: ({ field, id, value, onChange }) => <input id={id} aria-label={field.label} value={value} onChange={(event) => onChange(event.target.value)} />,
-  hasCatalogBackedProjectFields: () => false,
-  normalizeApplicationRows: (value) => Array.isArray(value) ? value : [],
-}));
 vi.mock("../ProjectReportViewPage", () => ({ parseSections: () => null, TERMITE_COMPLIANCE_SECTIONS: {} }));
 
 import ProjectsPage, { PhotoThumb, ProjectDetail } from "./ProjectsPage";
@@ -68,6 +63,11 @@ function mount(entry = "/admin/projects?projectId=project-1", role = "admin") {
   return render(<MemoryRouter initialEntries={[entry]}><ProjectsPage /></MemoryRouter>);
 }
 
+async function openPreview() {
+  fireEvent.click(await screen.findByRole("button", { name: "Preview report" }));
+  return screen.findByText("Customer report preview");
+}
+
 beforeEach(() => {
   projectPhotos = [];
   vi.stubGlobal("React", React);
@@ -80,10 +80,9 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("Reports Tier 2 token pass", () => {
   it("renders the preserved deep-linked workspace with a readable list row", async () => {
     mount();
-    expect(await screen.findByRole("heading", { name: "Reports", level: 1 })).toBeInTheDocument();
-    expect(await screen.findByText("Customer report preview")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Forms", level: 1 })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Synthetic customer", level: 2 })).toBeInTheDocument();
     expect(screen.getByText("Synthetic report created.")).toBeInTheDocument();
-    expect(screen.getByText("Pre-send review")).toBeInTheDocument();
     const projectRow = screen.getByRole("button", { name: /Synthetic customer/ });
     const status = within(projectRow).getByText("Draft");
     expect(status).toHaveClass("text-14");
@@ -98,6 +97,7 @@ describe("Reports Tier 2 token pass", () => {
     Object.assign(project, { poison_control: true, applicator_name: "Alex", applicator_fdacs_id: "JE000001" });
     try {
       mount();
+      await openPreview();
       const block = await screen.findByTestId("preview-poison-control");
       expect(block.querySelector('a[href="tel:+18002221222"]')).not.toBeNull();
       expect(within(block).getByTestId("preview-applicator-id")).toHaveTextContent("Applicator: Alex · FDACS ID card #JE000001");
@@ -109,15 +109,44 @@ describe("Reports Tier 2 token pass", () => {
 
   it("previews no Poison Control block without the server verdict", async () => {
     mount();
-    await screen.findByText("Customer report preview");
+    await openPreview();
     expect(screen.queryByTestId("preview-poison-control")).toBeNull();
   });
 
-  it("preserves the create-report action", async () => {
+  it("previews the words on screen, before they are saved", async () => {
+    mount();
+    fireEvent.change(await screen.findByLabelText("Report title"), { target: { value: "Unsaved synthetic title" } });
+    await openPreview();
+    const preview = screen.getByRole("dialog", { name: "Report preview" });
+    expect(preview).toHaveTextContent("Unsaved synthetic title");
+    fireEvent.click(within(preview).getByRole("button", { name: "Close" }));
+    expect(screen.queryByText("Customer report preview")).toBeNull();
+    expect(screen.getByLabelText("Report title")).toHaveValue("Unsaved synthetic title");
+  });
+
+  it("names what the report still needs, and nothing once it is complete", async () => {
+    mount();
+    const date = await screen.findByLabelText("Inspection / project date");
+    expect(screen.queryByText(/^Missing:/)).toBeNull();
+    fireEvent.change(date, { target: { value: "" } });
+    expect(screen.getByText("Missing: Inspection date")).toBeInTheDocument();
+  });
+
+  it("shows a refused save in the bar that stays in view", async () => {
+    fetch.mockImplementation(async (url, options = {}) => (options.method === "PUT"
+      ? response({ error: "Synthetic refusal" }, 422)
+      : response(fixtureFor(url, options))));
+    mount();
+    fireEvent.change(await screen.findByLabelText("Report title"), { target: { value: "Changed" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+    const message = await screen.findByText("Synthetic refusal");
+    expect(message.closest(".sticky")).toContainElement(screen.getByRole("heading", { name: "Synthetic customer", level: 2 }));
+  });
+
+  it("offers no standalone New report button (reports start from scheduled visits)", async () => {
     mount("/admin/projects");
     await screen.findByText("Synthetic customer");
-    fireEvent.click(screen.getByRole("button", { name: "New report" }));
-    expect(screen.getByRole("dialog", { name: "Create report" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "New report" })).toBeNull();
   });
 
   it("preserves project edit and two-step report-send payloads", async () => {
@@ -143,7 +172,7 @@ describe("Reports Tier 2 token pass", () => {
 
   it("keeps admin-only delivery and close actions hidden from technicians", async () => {
     mount("/admin/projects?projectId=project-1", "technician");
-    await screen.findByText("Customer report preview");
+    await screen.findByRole("button", { name: "Preview report" });
     expect(screen.queryByRole("button", { name: "Send report" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Close project" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Portal invite" })).not.toBeInTheDocument();
@@ -387,7 +416,7 @@ describe("Reports deep link outside the loaded lists", () => {
   it("opens a report the lists did not return", async () => {
     listWithout((_path, url, options) => response(fixtureFor(url, options)));
     mount();
-    expect(await screen.findByText("Customer report preview")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Report title")).toHaveValue("Synthetic inspection");
     expect(fetch).toHaveBeenCalledWith("/api/admin/projects/project-1", expect.anything());
     expect(screen.getByText("No reports yet.")).toBeInTheDocument();
   });

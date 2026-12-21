@@ -21,7 +21,7 @@ function stubDiscounts(rows) {
 }
 
 async function openEdit() {
-  fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Summer/ }));
   return screen.findByRole("textbox", { name: "Code" });
 }
 

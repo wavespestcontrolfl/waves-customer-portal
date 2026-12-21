@@ -26,7 +26,7 @@
 //   not just locally. Otherwise we keep firing pushes to an
 //   endpoint the browser has revoked.
 import { useState, useEffect } from "react";
-import { Button, Card, CardBody, Switch, cn } from "../../components/ui";
+import { Button, Card, CardBody, Switch, UiSurface, cn } from "../../components/ui";
 import {
   ensurePushSubscription,
   disablePush,
@@ -84,7 +84,7 @@ const BELL_CATEGORY_LABELS = {
   visit_prep_photos: "Customer photos before a visit",
   truck_kit: "Truck check tool issues",
   truck_photo_check: "Truck photo check reviews",
-  access_codes: "Gate codes found in messages",
+  access_codes: "Gate codes for the office to review",
   alert: "Operational alerts",
   system: "System events",
   service: "Service events",
@@ -151,6 +151,16 @@ export function applyOwnerQuietPreset(list) {
       ? { ...pref, push_enabled: false, sound_enabled: false }
       : pref
   ));
+}
+
+function PreferenceSwitch({ name, ...props }) {
+  return (
+    <Switch
+      aria-label={name}
+      className="aria-checked:!bg-[var(--waves-ocean)] aria-checked:[&>span]:!bg-[var(--surface-primary)]"
+      {...props}
+    />
+  );
 }
 
 export default function PushSettingsV2() {
@@ -288,7 +298,7 @@ export default function PushSettingsV2() {
   }, {});
 
   return (
-    <Card id="notifications">
+    <UiSurface as={Card} id="notifications" density="touch">
       {" "}
       <CardBody>
         {/* Header */}
@@ -296,14 +306,11 @@ export default function PushSettingsV2() {
           {" "}
           <div>
             {" "}
-            <div className="text-16 font-medium text-ink-primary">
+            <div className="text-18 font-semibold text-ink-primary">
               Notifications
             </div>{" "}
-            <div className="text-12 text-ink-tertiary mt-1">
-              Choose how you'd like to be alerted for each event type.
-            </div>{" "}
           </div>{" "}
-          <div className="flex gap-2 flex-wrap">
+          <div className="flex gap-2 u-mobile-slider w-full sm:w-auto [&>button]:flex-1 [&>button]:!min-h-12 sm:[&>button]:flex-none">
             {" "}
             {prefs.some((p) => p.ownerOnly) && (
               <Button
@@ -333,24 +340,24 @@ export default function PushSettingsV2() {
         {/* Device push card. Waves Admin (the iOS staff app) registers its own
             iPhone notifications at sign-in; web push cannot run there. */}
         {isWavesAdminApp() ? (
-          <div className="p-3 mb-4 bg-zinc-50 border-hairline rounded-md">
-            <div className="text-13 font-medium text-ink-primary">
+          <div className="p-3 mb-4 bg-[var(--surface-hover)] border-hairline border-[color:var(--border-default)] rounded-md">
+            <div className="text-14 font-medium text-ink-primary">
               Push notifications on this iPhone
             </div>
-            <div className="text-12 text-ink-tertiary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               The Waves Admin app delivers them. To turn them off, open iPhone
               Settings, then Waves Admin, then Notifications.
             </div>
           </div>
         ) : (
-        <div className="p-3 mb-4 bg-zinc-50 border-hairline rounded-md flex items-center justify-between gap-3 flex-wrap">
+        <div className="p-3 mb-4 bg-[var(--surface-hover)] border-hairline border-[color:var(--border-default)] rounded-md flex items-center justify-between gap-3 flex-wrap">
           {" "}
           <div>
             {" "}
-            <div className="text-13 font-medium text-ink-primary">
+            <div className="text-14 font-medium text-ink-primary">
               Push notifications on this device
             </div>{" "}
-            <div className="text-12 text-ink-tertiary mt-1">
+            <div className="text-14 text-ink-secondary mt-1">
               {pushOn
                 ? "Active. You'll receive native OS notifications when this tab is closed."
                 : "Not enabled. Click to allow notifications in your browser."}
@@ -374,14 +381,14 @@ export default function PushSettingsV2() {
             <div className="flex-1 text-14 text-alert-fg leading-relaxed">
               {pushError}
             </div>{" "}
-            <button
-              type="button"
+            <Button
+              variant="ghost"
               onClick={() => setPushError("")}
-              className="text-alert-fg hover:text-ink-primary text-16 leading-none"
-              title="Dismiss"
+              className="w-12 shrink-0 text-18"
+              aria-label="Dismiss"
             >
               ×
-            </button>{" "}
+            </Button>{" "}
           </div>
         )}
 
@@ -394,7 +401,7 @@ export default function PushSettingsV2() {
         )}
 
         {/* Column headers */}
-        <div className="grid grid-cols-[1fr_48px_48px_48px] md:grid-cols-[1fr_60px_60px_60px] gap-2 md:gap-3 px-3 py-2 text-11 uppercase tracking-label text-ink-tertiary">
+        <div className="hidden min-[440px]:grid grid-cols-[minmax(0,1fr)_48px_48px_48px] md:grid-cols-[1fr_60px_60px_60px] gap-2 md:gap-3 px-3 py-2 text-14 text-ink-secondary">
           {" "}
           <div>Event</div> <div className="text-center">Push</div>{" "}
           <div className="text-center">Bell</div>{" "}
@@ -403,20 +410,20 @@ export default function PushSettingsV2() {
         {Object.entries(groups).map(([group, list]) => (
           <div key={group} className="mb-3">
             {" "}
-            <div className="px-3 py-1.5 text-11 uppercase tracking-label text-ink-tertiary font-medium">
+            <div className="px-3 py-1.5 text-14 text-ink-secondary font-medium">
               {group}
             </div>{" "}
-            <div className="bg-white border-hairline rounded-md overflow-hidden">
+            <div className="bg-[var(--surface-primary)] border-hairline border-[color:var(--border-default)] rounded-md overflow-hidden">
               {list.map((p, i) => (
                 <div
                   key={p.key}
                   className={cn(
-                    "grid grid-cols-[1fr_48px_48px_48px] md:grid-cols-[1fr_60px_60px_60px] gap-2 md:gap-3 p-3 items-center min-h-[44px]",
-                    i > 0 && "border-t border-zinc-200",
+                    "grid grid-cols-3 min-[440px]:grid-cols-[minmax(0,1fr)_48px_48px_48px] md:grid-cols-[1fr_60px_60px_60px] gap-2 md:gap-3 p-3 items-center min-h-[44px]",
+                    i > 0 && "border-t border-[color:var(--border-default)]",
                   )}
                 >
                   {" "}
-                  <div className="flex items-center gap-2">
+                  <div className="col-span-3 min-[440px]:col-span-1 flex items-center gap-2">
                     {" "}
                     <span
                       className={cn(
@@ -424,29 +431,29 @@ export default function PushSettingsV2() {
                         PRIORITY_CLASS[p.priority] || "bg-zinc-400",
                       )}
                     />{" "}
-                    <span className="text-13 text-ink-secondary">
+                    <span className="text-14 text-ink-primary [overflow-wrap:anywhere]">
                       {p.label}
                     </span>{" "}
                   </div>{" "}
-                  <div className="flex justify-center">
-                    {" "}
-                    <Switch
+                  <div className="flex flex-col items-center gap-3 pb-1 min-[440px]:pb-0">
+                    <span className="text-14 text-ink-secondary min-[440px]:hidden">Push</span>
+                    <PreferenceSwitch name={`Push for ${p.label}`}
                       checked={!!p.push_enabled}
                       disabled={controlsDisabled}
                       onChange={(v) => updatePref(p.key, "push_enabled", v)}
                     />{" "}
                   </div>{" "}
-                  <div className="flex justify-center">
-                    {" "}
-                    <Switch
+                  <div className="flex flex-col items-center gap-3 pb-1 min-[440px]:pb-0">
+                    <span className="text-14 text-ink-secondary min-[440px]:hidden">Bell</span>
+                    <PreferenceSwitch name={`Bell for ${p.label}`}
                       checked={!!p.bell_enabled}
                       disabled={controlsDisabled}
                       onChange={(v) => updatePref(p.key, "bell_enabled", v)}
                     />{" "}
                   </div>{" "}
-                  <div className="flex justify-center">
-                    {" "}
-                    <Switch
+                  <div className="flex flex-col items-center gap-3 pb-1 min-[440px]:pb-0">
+                    <span className="text-14 text-ink-secondary min-[440px]:hidden">Sound</span>
+                    <PreferenceSwitch name={`Sound for ${p.label}`}
                       checked={!!p.sound_enabled}
                       disabled={controlsDisabled}
                       onChange={(v) => updatePref(p.key, "sound_enabled", v)}
@@ -462,10 +469,10 @@ export default function PushSettingsV2() {
         {catPrefs.length > 0 && (
           <div className="mb-3">
             {" "}
-            <div className="px-3 py-1.5 text-11 uppercase tracking-label text-ink-tertiary font-medium">
+            <div className="px-3 py-1.5 text-14 text-ink-secondary font-medium">
               Bell + push categories
             </div>{" "}
-            <div className="px-3 pb-2 text-12 text-ink-tertiary">
+            <div className="px-3 pb-2 text-14 text-ink-secondary">
               These category overrides apply while the admin bell policy is
               active. Customer communication (texts, emails, calls, voicemails,
               new leads) and specific exceptions (such as failed payments and
@@ -478,20 +485,20 @@ export default function PushSettingsV2() {
               controls that category&apos;s bell (and phone banner, for
               categories that send push notifications).
             </div>{" "}
-            <div className="bg-white border-hairline rounded-md overflow-hidden">
+            <div className="bg-[var(--surface-primary)] border-hairline border-[color:var(--border-default)] rounded-md overflow-hidden">
               {catPrefs.map((c, i) => (
                 <div
                   key={c.key}
                   className={cn(
                     "flex items-center justify-between gap-3 p-3 min-h-[44px]",
-                    i > 0 && "border-t border-zinc-200",
+                    i > 0 && "border-t border-[color:var(--border-default)]",
                   )}
                 >
                   {" "}
-                  <span className="text-13 text-ink-secondary">
+                  <span className="text-14 text-ink-primary [overflow-wrap:anywhere]">
                     {bellCategoryLabel(c.category)}
                   </span>{" "}
-                  <Switch
+                  <PreferenceSwitch name={`Bell for ${bellCategoryLabel(c.category)}`}
                     checked={!!c.bell_enabled}
                     disabled={controlsDisabled}
                     onChange={(v) => {
@@ -510,11 +517,11 @@ export default function PushSettingsV2() {
         )}
 
         {toast && (
-          <div className="fixed bottom-6 right-6 px-4 py-2.5 bg-zinc-900 text-white rounded-md text-13 font-medium shadow-lg z-[300]">
+          <div role="status" className="fixed bottom-[var(--admin-float-bottom,140px)] right-4 max-w-[calc(100vw-2rem)] px-4 py-2.5 bg-[var(--text-primary)] text-[color:var(--surface-primary)] rounded-md text-14 font-medium shadow-lg z-[300]">
             {toast}
           </div>
         )}
       </CardBody>{" "}
-    </Card>
+    </UiSurface>
   );
 }

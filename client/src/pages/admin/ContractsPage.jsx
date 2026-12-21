@@ -6,11 +6,12 @@
  * chrome (AdminLayoutV2's app bar already titles the screen "Contracts").
  * Legacy /admin/documents and /admin/document-requests routes redirect here.
  */
-import React, { Suspense } from "react";
+import React, { Suspense, useState } from "react";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
 import { FileClock, FileText } from "lucide-react";
 import { UiSurface, cn } from "../../components/ui";
+import { AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 
 const DocumentTemplatesPage = lazyPanel(() => import("./DocumentTemplatesPage"));
@@ -30,6 +31,8 @@ export default function ContractsPage() {
   // ?tab= resolves to Templates without rewriting the URL (Codex #2961 r17).
   useRenderedTabBeacon("/admin/contracts", tab, [searchParams]);
 
+  const [mobileActionSlot, setMobileActionSlot] = useState(null);
+
   const setTab = (key) => {
     if (key === tab) return;
     const next = new URLSearchParams(searchParams);
@@ -40,6 +43,8 @@ export default function ContractsPage() {
   return (
     <UiSurface density="comfortable" className="mx-auto min-w-0 max-w-[1500px] text-ui-body">
       <h1 className="sr-only">Contracts</h1>
+
+      <AdminMobileActionSlot slotRef={setMobileActionSlot} />
 
       <nav
         aria-label="Contracts section"
@@ -73,7 +78,7 @@ export default function ContractsPage() {
         {tab === "requests" ? (
           <DocumentRequestsPage embedded />
         ) : (
-          <DocumentTemplatesPage embedded />
+          <DocumentTemplatesPage embedded mobileActionTarget={mobileActionSlot} />
         )}
       </Suspense>
     </UiSurface>

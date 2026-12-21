@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { Component, useEffect, useRef, useState } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useNavigate, useOutletContext, useParams } from 'react-router-dom';
 import { reportError } from './lib/reportError';
@@ -5,7 +6,10 @@ import {
   CHUNK_RELOAD_FLAG, isChunkError, isStaleChunkReloadPending, markStaleChunkReloadPending, missingCodeIsNewVersion,
   noteChunkLoaded, reloadForMissingCode, reloadFromNetwork, staffTab, takeChunkReload, trackStaffImport, usedOnPageInView,
 } from './lib/staleChunkReload';
-import { PortalUpdateBar, PortalUpdateGate, useBrowserOffline, useHoldAwareReload, useNewerBuild, usePageUse } from './components/PortalUpdate';
+import {
+  PORTAL_RELOAD_CARD_CLASS, PortalReloadButton, PortalUpdateBar, PortalUpdateGate,
+  useBrowserOffline, useHoldAwareReload, useNewerBuild, usePageUse,
+} from './components/PortalUpdate';
 import { AuthProvider, useAuth } from './hooks/useAuth';
 import { COLORS, FONTS } from './theme-brand';
 import { CUSTOMER_SURFACE } from './theme-customer';
@@ -122,13 +126,25 @@ export class PageErrorBoundary extends Component {
     if (this.state.error && isStaleChunkReloadPending()) return <RouteFallback />;
     if (this.state.error && this.state.missingStaffCode) return <MissingPageCode />;
     if (this.state.error) {
+      const reload = () => { this.setState({ error: null }); window.location.reload(); };
       if (this.props.customerGlass) {
         return (
           <CustomerFailureScreen
             title="Something went wrong"
             message="This page could not be displayed. Please try again."
-            onRetry={() => { this.setState({ error: null }); window.location.reload(); }}
+            onRetry={reload}
           />
+        );
+      }
+      if (staffTab()) {
+        return (
+          <div className="flex min-h-[100dvh] items-center justify-center bg-[var(--surface-page,#f3f7fa)] p-6">
+            <div role="alert" className={`${PORTAL_RELOAD_CARD_CLASS} w-full max-w-[420px] p-6 text-center shadow-sm`}>
+              <div className="mb-2 text-lg font-bold">Something went wrong</div>
+              <div className="mb-5 max-h-[40vh] overflow-y-auto break-words">{this.state.error.message}</div>
+              <PortalReloadButton onClick={reload}>Reload Page</PortalReloadButton>
+            </div>
+          </div>
         );
       }
       return (
@@ -168,7 +184,7 @@ export class PageErrorBoundary extends Component {
             <div style={{ fontSize: 13, color: '#64748B', marginBottom: 20, lineHeight: 1.5 }}>
             {this.state.error.message}
             </div>
-            <button onClick={() => { this.setState({ error: null }); window.location.reload(); }} style={{
+            <button onClick={reload} style={{
               minHeight: 42,
               padding: '0 18px',
               background: COLORS.glassNavy,
@@ -353,30 +369,19 @@ function ChunkLoadFallback({ newVersion = false, staff = false }) {
     ? { text: 'The portal has a new version.', button: 'Reload' }
     : { text: 'Check your connection and try again.', button: 'Retry' };
   return (
-    <div style={{
-      minHeight: '100vh', background: '#FAF8F3', display: 'flex', alignItems: 'center',
-      justifyContent: 'center', padding: 24, fontFamily: FONTS.body, boxSizing: 'border-box',
-    }}>
-      <div data-portal-reload-prompt="" style={{
-        width: 'min(420px, 100%)', background: '#fff', border: '1px solid #E7E2D7',
-        borderRadius: 8, padding: 24, textAlign: 'center', boxShadow: '0 1px 2px rgba(15,23,42,0.04)',
-      }}>
-        <div style={{ fontSize: 18, fontWeight: 700, color: COLORS.glassNavy, marginBottom: 8, fontFamily: FONTS.heading }}>
+    <div className="box-border flex min-h-[100dvh] items-center justify-center bg-[var(--surface-page,#f3f7fa)]
+      pt-[calc(1.5rem_+_env(safe-area-inset-top,0px))] pb-[calc(1.5rem_+_env(safe-area-inset-bottom,0px))]
+      pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))]">
+      <div data-portal-reload-prompt="page" className={`${PORTAL_RELOAD_CARD_CLASS} w-full max-w-[420px] p-6 text-center shadow-sm`}>
+        <div className="mb-2 text-lg font-bold">
           Couldn&rsquo;t load this page
         </div>
-        <div style={{ fontSize: 14, color: '#64748B', marginBottom: 20, lineHeight: 1.5 }}>
+        <div role="status" className="mb-5 max-h-[40vh] overflow-y-auto break-words leading-relaxed text-[color:var(--text-secondary,#475569)]">
           {named ? heldText : idle.text}
         </div>
-        <button
-          onClick={() => tryReload(usedOnPageInView())}
-          style={{
-            minHeight: 42, padding: '0 18px', background: COLORS.glassNavy, color: '#fff',
-            border: 'none', borderRadius: 8, fontSize: 14, fontWeight: 700,
-            fontFamily: FONTS.heading, cursor: 'pointer',
-          }}
-        >
+        <PortalReloadButton onClick={() => tryReload(usedOnPageInView())}>
           {named ? 'Reload anyway' : idle.button}
-        </button>
+        </PortalReloadButton>
       </div>
     </div>
   );
@@ -478,6 +483,7 @@ export function lazyWithRetry(factory) {
 const LoginPage = lazyWithRetry(() => import('./pages/LoginPage'));
 const AdminLayout = lazyWithRetry(() => import('./components/AdminLayoutV2'));
 const AdminMorePage = lazyWithRetry(() => import('./pages/admin/MorePage'));
+const AdminMicTestPage = lazyWithRetry(() => import('./pages/admin/AdminMicTestPage'));
 const AdminLoginPage = lazyWithRetry(() => import('./pages/AdminLoginPage'));
 const AdminChangePasswordPage = lazyWithRetry(() => import('./pages/AdminChangePasswordPage'));
 const AdminForgotPasswordPage = lazyWithRetry(() => import('./pages/AdminForgotPasswordPage'));
@@ -511,6 +517,7 @@ const AdminRecruitingPage = lazyWithRetry(() => import('./pages/admin/Recruiting
 const TechLawnDiagnosticPage = lazyWithRetry(() => import('./pages/tech/TechLawnDiagnosticPage'));
 const TechSocialPostPage = lazyWithRetry(() => import('./pages/tech/TechSocialPostPage'));
 const TechTruckCheckPage = lazyWithRetry(() => import('./pages/tech/TechTruckCheckPage'));
+const TechWalkupEstimatePage = lazyWithRetry(() => import('./pages/tech/TechWalkupEstimatePage'));
 const AdminAdsPage = lazyWithRetry(() => import('./pages/admin/AdsPage'));
 const AdminSEOPage = lazyWithRetry(() => import('./pages/admin/SEOPage'));
 const AdminBlogPage = lazyWithRetry(() => import('./pages/admin/BlogPage'));
@@ -530,7 +537,6 @@ const AdminAccountingPage = lazyWithRetry(() => import('./pages/admin/Accounting
 const AdminToolHealthPage = lazyWithRetry(() => import('./pages/admin/ToolHealthPage'));
 const AdminPriceMatchPage = lazyWithRetry(() => import('./pages/admin/PriceMatchPage'));
 const AdminDuplicateCustomersPage = lazyWithRetry(() => import('./pages/admin/DuplicateCustomersPage'));
-const AdminNeighborhoodGateCodesPage = lazyWithRetry(() => import('./pages/admin/NeighborhoodGateCodesPage'));
 const AdminBidsPage = lazyWithRetry(() => import('./pages/admin/BidsPage'));
 const AdminEquipmentPage = lazyWithRetry(() => import('./pages/admin/EquipmentPage'));
 const AdminInvoicesPage = lazyWithRetry(() => import('./pages/admin/AdminInvoicesPage'));
@@ -835,7 +841,7 @@ export default function App() {
             <Route path="customers" element={<Suspense fallback={<RouteFallback label="Loading customers..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/new" element={<Suspense fallback={<RouteFallback label="Loading customer form..." />}><AdminCustomersPage /></Suspense>} />
             <Route path="customers/duplicates" element={<Suspense fallback={<RouteFallback label="Loading duplicates..." />}><AdminDuplicateCustomersPage /></Suspense>} />
-            <Route path="customers/gate-codes" element={<Suspense fallback={<RouteFallback label="Loading gate codes..." />}><AdminNeighborhoodGateCodesPage /></Suspense>} />
+            <Route path="customers/gate-codes" element={<AdminTabRedirect to="/admin/dispatch" tab="gate-codes" /* a Schedule tab now; keeps ?view= / ?neighborhood= */ />} />
             <Route path="customers/:id" element={<AdminDetailRedirect to="/admin/customers" queryKey="customerId" />} />
             <Route path="pipeline" element={<Suspense fallback={<RouteFallback label="Loading pipeline..." />}><AdminPipelinePage /></Suspense>} />
             {/* Legacy Pipeline entry routes preserve notifications/bookmarks but
@@ -947,16 +953,16 @@ export default function App() {
             {/* The rate-review ops email links ?area=rate-review&batch=<key>; the alias keeps the batch param. */}
             <Route path="rate-review" element={<AdminTabRedirect to="/admin/pricing-logic" queryKey="area" tab="rate-review" />} />
             <Route path="more" element={<Suspense fallback={<RouteFallback label="Loading menu..." />}><AdminMorePage /></Suspense>} />
+            <Route path="mic-test" element={<Suspense fallback={<RouteFallback label="Loading mic test..." />}><AdminMicTestPage /></Suspense>} />
             <Route path="_design-system" element={<Suspense fallback={<RouteFallback label="Loading design system..." />}><DesignSystemPage /></Suspense>} />
             <Route path="_design-system/flags" element={<Suspense fallback={<RouteFallback label="Loading flags..." />}><DesignSystemFlagsPage /></Suspense>} />
             {/* Unknown staff URLs stay in the admin shell instead of falling through to the customer login. */}
             <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
+            <Route path="walkup-estimate/:intakeId" element={<Suspense fallback={<RouteFallback label="Loading estimate…" />}><TechWalkupEstimatePage /></Suspense>} />
             <Route path="today" element={<Suspense fallback={<RouteFallback label="Loading today…" />}><AdminTodayShell /></Suspense>}>
               <Route index element={<Suspense fallback={<RouteFallback label="Loading..." />}><TechHomePage /></Suspense>} />
               <Route path="tools" element={<Suspense fallback={<RouteFallback label="Loading tools…" />}><TechHomePage section="tools" /></Suspense>} />
               <Route path="more" element={<Suspense fallback={<RouteFallback label="Loading…" />}><TechHomePage section="more" /></Suspense>} />
-              {/* Field estimates use the canonical server-priced builder for admins;
-                  technicians stay in /admin/today instead of bouncing off admin-only /admin/pipeline. */}
               <Route path="estimate" element={<TodayEstimateRedirect />} />
               <Route path="protocols" element={<Suspense fallback={<RouteFallback label="Loading protocols..." />}><TechProtocolsPage /></Suspense>} />
               <Route path="reference" element={<Suspense fallback={<RouteFallback label="Loading field reference…" />}><TechFieldReferencePage /></Suspense>} />

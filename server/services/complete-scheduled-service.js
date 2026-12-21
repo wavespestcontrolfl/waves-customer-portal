@@ -3858,16 +3858,13 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const {
       idempotencyKey: bodyIdempotencyKey,
       pricingReview = null,
-      technicianNotes,
-      // Voice fill's office note (GATE_FAST_COMPLETE_VOICE_FILL): staff-only,
-      // appended to scheduled_services.internal_notes below; never the report.
-      officeNote,
+      technicianNotes: rawTechnicianNotes,
+      // Staff-only office note (appended to internal_notes; never on customer report).
+      officeNote: rawOfficeNote, extractedOfficeNote: rawExtractedOfficeNote,
       // The "Needs adjustment?" box under the next scheduled visit, with the id of
       // the visit the card showed: stored on THAT visit's staff note (see
       // services/next-visit-note.js), inside the completion transaction.
-      nextVisitAdjustmentNote,
-      nextVisitId,
-      fieldSpotFlag,
+      nextVisitAdjustmentNote, nextVisitId, fieldSpotFlag,
       customerConcernText,
       customerRecap,
       visitOutcome = 'completed',
@@ -3911,12 +3908,12 @@ async function completeScheduledService(completionInput, packetContext = null) {
       tankCleanout,
       protocolActionsCompleted,
       protocolActionScopesCompleted,
-      observations,
+      observations: rawObservations,
       structuredObservations,
-      recommendations,
+      recommendations: rawRecommendations,
       // technician-internal next steps (parked [Next] lines) — merged below,
       // never into the form-provenance list
-      internalRecommendations,
+      internalRecommendations: rawInternalRecommendations,
       formResponses,
       formStartedAt,
       invoiceAlreadySent = false,
@@ -3991,11 +3988,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
       // the check. Re-checked under the visit row lock, which a description
       // change takes too (service-photos.js lockStagedPhotoForChange).
       photoCaptionsSeen,
-      // The station ids the Fast Complete station sheet checked (GATE_STATION_FAST_COMPLETE) —
-      // OPTIONAL. Undefined (the full form, every other caller) skips the check.
-      // Re-checked under the visit row lock against the registry's active stations.
+      // Optional station roster seen on Fast Complete station sheet (re-checked under visit lock).
       stationRosterSeen,
     } = completionInput.body;
+    const { technicianNotes, officeNote, observations, recommendations, internalRecommendations, hasSplitOfficeNote } = require('../utils/closeout-voice-split').splitCompletionNotes(rawTechnicianNotes, rawOfficeNote, rawExtractedOfficeNote, rawObservations, rawRecommendations, rawInternalRecommendations);
     const skipPlan = validateCloseoutSkipInput({ rawSkipCardCharge: skipCardChargeRequested, isAdmin: completionInput.actor?.techRole === 'admin', visitOutcome, includePayLinkPosted });
     if (!skipPlan.ok) return skipPlan.response;
     const { gateOn: closeoutSkipGateOn, reason: skipCardChargeReason, includePayLink } = skipPlan;
@@ -4837,10 +4833,10 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // job_complete notification — the same two suppressions the
     // issued-invoice closeout gets. In-process callers only; strictly `true`.
     const systemQuietCloseout = completionInput.systemQuietCloseout === true;
-    // "This mode never mints" for both invoice deciders below: the
-    // issued-invoice closeout (its invoice IS the visit's) and a system quiet
-    // closeout (nobody's bill).
-    const neverMints = !!issuedInvoiceCloseout || systemQuietCloseout;
+    // "This mode never mints" for both invoice deciders below: a formless
+    // closeout (the issued-invoice closeout, whose invoice IS the visit's, or a
+    // no-treatment closeout) and a system quiet closeout (nobody's bill).
+    const { findingsWaived, formlessCloseout, neverMints } = require('./closeout-waivers').closeoutWaivers({ body: completionInput.body, visitOutcome, issuedInvoiceCloseout, systemQuietCloseout });
     const quietCloseoutActivity = !!issuedInvoiceCloseout || systemQuietCloseout;
     const typedFindingsType = issuedInvoiceCloseout ? null : (completionProfile?.findingsType || null);
     const typedIndicator = typedFindingsType
@@ -4964,7 +4960,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
           },
         };
       }
-      if (typedFindingsType && !isIncompleteVisit && structuredFindings == null) {
+      if (typedFindingsType && !findingsWaived && structuredFindings == null) {
         return {
           status: 422,
           body: {
@@ -5149,7 +5145,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     const runCompanionValidation = () => {
       // An invoice-issued closeout carries no form at all — companion
       // sections included (pre-push P1); the panel's guards are untouched.
-      if (isIncompleteVisit || issuedInvoiceCloseout) return null;
+      if (findingsWaived || issuedInvoiceCloseout) return null;
       const declaredCompanions = Array.isArray(completionProfile?.companions)
         ? completionProfile.companions
         : [];
@@ -5288,7 +5284,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // capture their structured findings instead of the Tree/Shrub closeout —
     // the client hides that UI in typed mode, so requiring the payload here
     // would make those jobs impossible to complete (Codex P1).
-    const treeShrubCloseoutRequired = !isIncompleteVisit
+    const treeShrubCloseoutRequired = !findingsWaived
       && !typedFindingsType
       && !issuedInvoiceCloseout
       && ['tree_shrub', 'palm'].includes(reportServiceLine);
@@ -5305,7 +5301,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // lawn + tree/shrub visit could never close on its invoice (GitHub r7
     // P1 #4127) — the legacy Tree/Shrub form gate above already does.
     const treeShrubPhotoGateRequired = treeShrubCloseoutRequired
-      || ((typedFindingsType === 'tree_shrub' || hasTreeShrubCompanion) && !isIncompleteVisit && !issuedInvoiceCloseout);
+      || ((typedFindingsType === 'tree_shrub' || hasTreeShrubCompanion) && !findingsWaived && !issuedInvoiceCloseout);
     // GATE_AWAY_WATCH (owner 2026-10-31): a performed visit whose own scheduled day is inside the member's away
     // window needs AWAY_WATCH_MIN_PHOTOS uploaded photos. Not performed (inspection_only, customer_declined,
     // incomplete) and the invoice-issued closeout (no photos submitted) are exempt. Gate off: no read, no rule.
@@ -6041,7 +6037,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
       }
       // The lawn assessment confirmation is a FORM gate; an invoice-issued
       // closeout has no form behind it and renders no report (pre-push P1).
-      if (canLinkLawnAssessmentRecord && !issuedInvoiceCloseout) {
+      if (canLinkLawnAssessmentRecord && !formlessCloseout) {
         const lawnAssessmentCompletionBlock = await preflightLawnAssessmentCompletion({
           knex: db,
           serviceId: svc.id,
@@ -9920,7 +9916,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
         // later note never reads as this visit's. Never part of
         // technicianNotes, so the report writer and the code guard on
         // customer-visible text never see it.
-        const officeNoteText = officeNoteForCompletion(officeNote);
+        const officeNoteText = require('../utils/closeout-voice-split').resolveCompletionOfficeNote(officeNote, hasSplitOfficeNote, officeNoteForCompletion);
         if (officeNoteText) {
           await trx('scheduled_services').where({ id: svc.id }).update({
             internal_notes: trx.raw("concat_ws(E'\\n', nullif(internal_notes, ''), ?::text)", [`[Office note ${etDateString(completionEndedAt ? new Date(completionEndedAt) : new Date())}] ${officeNoteText}`]),
@@ -15124,7 +15120,7 @@ async function completeScheduledService(completionInput, packetContext = null) {
     // An unpaid invoice does not hold the ask (owner 2026-11-01); it goes after the report text
     // (enrollPostService below). The link still never rides inside the pay-link text:
     // shouldBundleReview keeps refusing an unpaid invoice.
-    const clientSuppressionBlocksReview = reviewSuppression && reviewSuppression !== 'invoice_created';
+    const clientSuppressionBlocksReview = require('./post-visit-followup').completionReviewSuppressed(reviewSuppression, visitComposerPlan);
     const standardRequestReview = !packetEffects && !!requestReview && !clientSuppressionBlocksReview
       && !suppressTypedCustomerComms
       // The fixed re-service text is the ONE text: no review ask rides it or

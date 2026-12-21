@@ -125,14 +125,12 @@ describe('appointmentManagedProjectTypes', () => {
     expect(profile.completionMode).toBe('service_report');
   });
 
-  // Owner ruling 2026-07-13: WDO + pre-treat certs are never done without a
-  // scheduled visit — creation is linked-only (POST guard + picker flag).
-  // Pinned here beside the V1 exclusion because both sets protect the same
-  // compliance types, in different directions: linked-only closes ad-hoc
-  // CREATION; the V1 exclusion protects COMPLETION routing.
-  test('linked-only creation covers exactly the two compliance project types', () => {
+  // Owner ruling 2026-07-13 + 2026-12-20: WDO, pre-treat certs, and legacy
+  // one_time_pest_treatment never create standalone — creation is linked-only
+  // (POST guard + picker flag).
+  test('linked-only creation covers the two compliance types plus retired standalone one-time pest', () => {
     expect(PROJECT_CREATION_LINKED_ONLY_TYPES).toEqual(
-      new Set(['wdo_inspection', 'pre_treatment_termite_certificate']),
+      new Set(['wdo_inspection', 'pre_treatment_termite_certificate', 'one_time_pest_treatment']),
     );
   });
 

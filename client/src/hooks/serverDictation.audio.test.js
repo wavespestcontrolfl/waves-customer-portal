@@ -3,6 +3,8 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import {
   DICTATION_AUDIO_BPS,
   DICTATION_AUDIO_CONSTRAINTS,
+  captureTelemetryHeaders,
+  classifyAudioRoute,
   createAudioRecorder,
   requestMicStream,
 } from './serverDictation';
@@ -50,5 +52,41 @@ describe('serverDictation compressed mono audio helpers', () => {
       { mimeType: 'audio/webm;codecs=opus', audioBitsPerSecond: DICTATION_AUDIO_BPS },
       { mimeType: 'audio/webm;codecs=opus' },
     ]);
+  });
+
+  test('classifyAudioRoute maps device labels to privacy-safe enums without leaking names', () => {
+    expect(classifyAudioRoute("Adam's AirPods Pro")).toBe('bluetooth');
+    expect(classifyAudioRoute('Hands-Free Bluetooth Headset')).toBe('bluetooth');
+    expect(classifyAudioRoute('iPhone Built-in Microphone')).toBe('builtin');
+    expect(classifyAudioRoute('MacBook Pro Microphone')).toBe('builtin');
+    expect(classifyAudioRoute('USB Condenser')).toBe('other');
+    expect(classifyAudioRoute('')).toBeNull();
+  });
+
+  test('captureTelemetryHeaders emits bounded ns/agc/route/peak/firstAudioMs headers and omits nulls', () => {
+    expect(captureTelemetryHeaders({
+      tapToStartMs: 120.4,
+      sampleRate: 48000,
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: false,
+      audioRoute: 'builtin',
+      peakLevel: 68.7,
+      firstAudioMs: 245,
+    })).toEqual({
+      'X-Dictation-Tap-Start-Ms': '120',
+      'X-Dictation-Sample-Rate': '48000',
+      'X-Dictation-Audio-Ec': '1',
+      'X-Dictation-Audio-Ns': '1',
+      'X-Dictation-Audio-Agc': '0',
+      'X-Dictation-Audio-Route': 'builtin',
+      'X-Dictation-Peak-Level': '69',
+      'X-Dictation-First-Audio-Ms': '245',
+    });
+    expect(captureTelemetryHeaders({
+      audioRoute: "Adam's AirPods",
+      peakLevel: null,
+      firstAudioMs: null,
+    })).toEqual({});
   });
 });

@@ -3659,3 +3659,56 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 **Supersedes** The "ONE primary action per screen" limit in the 2026-12-15 and 2026-12-19 entries above and in the redesign spec, and the "deferred until after Jan 25" hold for each screen an audit touches.
 **Retained** Waves blues for navigation and selection, the 14px floor, light and dark parity, red for alerts only, `.tech-field` readability, zero prices for technicians, Customers status colors, Autopilot green, customer Liquid Glass, and 1:1 data, endpoints and behavior on visual changes.
 **Revisit if** staff cannot tell the main action from the others on a busy screen, or a quiet text action gets missed.
+
+## 2026-12-20 — Visit details: "No treatment needed" added, header Reschedule removed
+
+**Decision** The owner arrived at a flea follow-up where the fleas were gone and the customer declined the respray; the Fast Complete sheet had no way to close that visit. The phone visit details sheet (`MobileAppointmentDetailSheet`) now offers **No treatment needed** in its bottom action group (`NoTreatmentOption.jsx`): a confirm step, then the ordinary completion endpoint with `visitOutcome: 'inspection_only'` and `noTreatmentNeeded: true`. The server waives the service-specific findings form for that closeout and mints no invoice for it, whatever the visit's price or invoice-on-completion flag; no automatic completion text or review ask goes out. The confirm step is one box, **Text to customer**, with the talk-to-text mic and no default wording (owner, same day: the tech writes it), plus an **Add review link** checkbox. The tech's words are saved as the visit note and sent through the staff composer's send (`POST /admin/communications/sms`); the review link is the composer's own (`POST /admin/communications/customer-link`, kind `review_request`), which opens the Google profile of the office that serves the customer's address and passes the same review-ask limits. The button is not offered on a visit that already carries an invoice or a prepayment, because the closeout mints no charge. The owner also removed the **Reschedule** button from the sheet's header; Quick Move and the other reschedule entry points are unchanged.
+**Retained** The Fast Complete sheet and the full form are unchanged. An "Inspection only" outcome picked on the full form still owes its findings form and still follows the existing invoice rules.
+**Revisit if** techs need this on a visit that already has an invoice or prepayment, or the three stacked actions at the bottom of the sheet should become a slider under the phone-first standard.
+
+## 2026-12-20 — Section rows: no icons, size does the work
+
+**Decision** The owner picked "no icon, size does the work" from four mock-ups. `AdminCommandHeader` no longer draws an icon in any section row. On phones the main row is 16px words with the 3px underline (the Schedule row, larger). The second row (`secondarySections`) is plain 14px words with a thin underline and no box, at every width. The desktop main row keeps its tray at 14px.
+**Known cost** Schedule's five admin sections are about 49px wider than a 390px phone at 16px, so that row scrolls sideways; the selected section is kept in view.
+**Also in this change** The unused `Icon:` entries were removed from the section lists. Social media, Newsletter and Reviews use the shared second row instead of their own yellow icon buttons. The money pages (Recovery, Banking, Taxes) follow the same rule. A short main row spreads across the full width; a second row is centred when it fits.
+**Revisit if** staff miss sections that start off screen on Schedule.
+
+## 2026-12-20 — One current staff admin layout reference
+
+The [admin UI contract](admin-ui-consistency-contract.md) governs new work and refreshes. The older monochrome styling and December 1 typography restrictions remain historical. The [slider rules](admin-ui-consistency-contract.md#sliders) incorporate #9969 and #9974. Section navigation and action rows serve different purposes.
+
+The contract also records the single mobile title (#9787), create placement (#9967, #9973), search and retained filters (#9920, #9971) and shared dictation mic (#9968). Keep the existing workflow when applying these rules. A list that already handles every filter through search or sections needs no extra Filters button.
+
+## 2026-12-20 — Agents: Models back in the section row, "Change model" on each lane card
+
+**Decision** The owner asked for a place to change the model a lane runs on. The Models section already does this (search, provider check, env lines to paste into Railway), but had been direct-link-only since 2026-12-01. It is now the third section in the Agents row (Overview, Runs, Models). Each Overview lane card carries a **Change model** link to `/admin/agents?tab=models&lane=<id>`; the Models section scrolls to that lane, opens its picker once and drops `?lane=`. A locked or fixed-in-code lane opens no picker; its card says why.
+**Supersedes** The 2026-12-01 ruling only where it hid Models from the row. Drafts, Shadow and Dispatch stay direct-link-only.
+**Retained** The Models section never writes: a switch is still a Railway variable change plus restart. Data, endpoints and the picker's provider rules are unchanged.
+**Revisit if** switching from the screen without Railway (a saved setting read at call time) is approved; that is scoped separately.
+
+## 2026-12-21 — Agents Overview: compact lane cards, details in a sheet
+
+**Decision** The owner found the Overview lane cards too wordy on a phone. Each lane is now a compact card (name, status, attention reason, three numbers: Calls, Speed, Errors, and the model name) under the phone-first standard. Tapping a card opens `LaneDetailSheet` with the description, the full metrics, the trend, the model and backup, and two yellow actions: Runs and Change model. Status chips and the time window are 44px Waves-blue selections; the window is three buttons instead of a phone dropdown.
+**Removed** The "Corrections" and "Verified" cells (always a dash, "arrives with verification"), the Cost cell while cost tracking is off, the "N lanes · window" summary line, and the separate "Needs attention" list on the attention filter (each card already shows its reason).
+**Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on chips, dash-with-reason for a metric that has nothing behind it (now in the sheet), and red only for attention.
+**Revisit if** the owner wants cost or verification on the card once those phases send data.
+
+## 2026-12-21 — Agents Runs and Models brought to the phone-first standard
+
+**Decision** Runs: the Window, Status and Agent dropdowns are replaced by a blank search (matches title, agent, subtitle and status word), a swipe row of status chips with the server's counts, and three window buttons. Rows read title, badge and one meta line; Review, Open and Done are yellow buttons that fill the row on a phone. Models: 14px text floor, 44px controls, the lane filter uses the same chip row, and the description line under the header is gone. Both share `StatusStrip` and `WindowPresets` with Overview.
+**Retained** Endpoints, the `?focus=` deep link, Done's version check, the picker's provider rules, and the fact that Models never writes.
+**Revisit if** staff miss filtering Runs by one agent with a single tap.
+
+## 2026-12-21 — Agents Overview opens on an areas board
+
+**Decision** With every area and every status in view, Overview opens on one table: a row per product area with Calls, Errors and Cost for the window (Lanes and Change join at desktop width), read from the existing `/admin/agents/control/areas`. A row opens that area's lane cards. Lanes that need attention are listed above the table. A blank search finds a lane by name, purpose, area or model. Inside an area, lanes that need attention come first, then active, then idle.
+**Why** The default view was a card for every lane (180 of them, most idle), which the owner called messy with all the text.
+**Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on the chips, the lane card and its sheet, and red only for attention. An area, a status chip or a search word still shows lane cards.
+**Revisit if** the owner wants fleet totals above the table, or idle lanes folded away inside an area.
+
+## 2026-12-21 — Agents Models lists lanes as rows
+
+**Decision** Each product area on Models is one card of rows: the lane name, `Runs on` and `Backup`, the Change button and a details button. What the lane does, why it is locked, the other legs and the continuity note open under the row. A row badges `Verified` or `Judged`; an unchecked lane carries no badge. A blank search finds a lane by name, purpose, area or any model it runs on, and sits above the chips. The area sentence, the icons in the buttons and the see-through pending bar are gone.
+**Why** The tab was a card per lane with a sentence on each (about 53 phone screens for 180 lanes), which the owner called messy with all the text.
+**Retained** The `/admin/agents/models` read, the chips, the picker, the migration set, the pending bar and the review dialog with its warnings. The Unchecked chip, the pending bar count and the review dialog still name every unchecked lane before a change.
+**Revisit if** the owner wants the unchecked state shown on every row, or areas folded shut by default.

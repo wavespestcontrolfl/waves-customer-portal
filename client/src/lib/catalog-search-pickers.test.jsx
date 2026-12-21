@@ -1,13 +1,12 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { rankDiscounts } from './catalog-search';
 import { rankProducts } from './fast-complete-products';
 import MobileServicePickerSheet from '../components/schedule/MobileServicePickerSheet';
 import MobileItemDiscountPickerSheet from '../components/schedule/MobileItemDiscountPickerSheet';
-import MobileServiceLibrary from '../components/admin/MobileServiceLibrary';
 import { ServicePickerSubtitle, TermiteInspectionHint } from '../components/schedule/ServiceSearchResults';
 
 vi.mock('../hooks/useStaffRole', () => ({
@@ -267,35 +266,6 @@ describe('MobileItemDiscountPickerSheet multi-word search', () => {
     expect(screen.getByText('Loyalty')).toBeInTheDocument();
     expect(screen.getByText('12.5%')).toBeInTheDocument();
     expect(screen.queryByText('13%')).not.toBeInTheDocument();
-  });
-});
-
-describe('MobileServiceLibrary multi-word search across views', () => {
-  it('matches multi-word queries and aliases in All Services and Categories', async () => {
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async () => ({ ok: true, json: async () => ({ services: SAMPLE_SERVICES }) })),
-    );
-    render(<MobileServiceLibrary initialView="services" />);
-    await screen.findByText('WDO Inspection');
-
-    const input = screen.getByRole('searchbox', { name: 'Search All Services' });
-    fireEvent.change(input, { target: { value: 'termite letter' } });
-    expect(screen.getByText('WDO Inspection')).toBeInTheDocument();
-
-    fireEvent.change(input, { target: { value: 'pest bimonthly' } });
-    expect(screen.getByText('Bi-Monthly Pest Control')).toBeInTheDocument();
-    expect(screen.queryByText('Bi-Monthly Lawn Care')).not.toBeInTheDocument();
-
-    cleanup();
-    render(<MobileServiceLibrary initialView="categories" />);
-    await screen.findByRole('heading', { name: 'Categories' });
-    await waitFor(() => expect(screen.getByText(/Recurring Turf|Lawn Care/i)).toBeInTheDocument());
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search Categories' }), {
-      target: { value: 'recurring turf' },
-    });
-    expect(screen.getByText(/Lawn Care/i)).toBeInTheDocument();
-    expect(screen.queryByText(/Pest Control/i)).not.toBeInTheDocument();
   });
 });
 

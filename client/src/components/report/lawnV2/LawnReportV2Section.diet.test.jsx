@@ -206,20 +206,20 @@ describe('water card without a lead (legacy)', () => {
 });
 
 describe('photo notes and Turf Health sub-line in lead mode', () => {
-  it('puts the photo summary in a "Technician notes" expander, exactly once', () => {
+  it('shows the photo summary openly under Lawn photos without a collapsed expander, exactly once', () => {
     const photos = [{ url: 'https://example.com/front.jpg', label: 'Front yard' }];
     const { container } = render(<LawnPhotoStrip photos={photos} summary="A few thin tan patches." lead />);
     expect(screen.getAllByText('A few thin tan patches.')).toHaveLength(1);
-    const notes = detailsOf(screen.getByText('A few thin tan patches.'));
-    expect(within(notes).getByText('Technician notes')).toBeInTheDocument();
-    expect(notes.open).toBe(false);
-    expect(container.querySelectorAll('details')).toHaveLength(1);
+    expect(screen.queryByText('Technician notes')).toBeNull();
+    expect(detailsOf(screen.getByText('A few thin tan patches.'))).toBeNull();
+    expect(container.querySelector('details')).toBeNull();
   });
 
-  it('opens the notes in print, and keeps the bare paragraph without a lead', () => {
+  it('keeps the summary open in print and without a lead', () => {
     const photos = [{ url: 'https://example.com/front.jpg' }];
     const printed = render(<PrintContext.Provider value><LawnPhotoStrip photos={photos} summary="A few thin tan patches." lead /></PrintContext.Provider>);
-    expect(printed.container.querySelector('details').open).toBe(true);
+    expect(printed.container.querySelector('details')).toBeNull();
+    expect(screen.getAllByText('A few thin tan patches.')).toHaveLength(1);
     cleanup();
     const legacy = render(<LawnPhotoStrip photos={photos} summary="A few thin tan patches." />);
     expect(legacy.container.querySelector('details')).toBeNull();
@@ -248,7 +248,7 @@ describe('photo notes and Turf Health sub-line in lead mode', () => {
     render(<LawnReportV2Section data={data} />);
     expect(screen.getByText('The score is mainly pulled down by coverage.')).toBeInTheDocument();
     expect(screen.getAllByText('One summary line.')).toHaveLength(1);
-    expect(detailsOf(screen.getByText('One summary line.'))).not.toBeNull();
+    expect(detailsOf(screen.getByText('One summary line.'))).toBeNull();
   });
 });
 
@@ -256,7 +256,7 @@ describe('photo notes and Turf Health sub-line in lead mode', () => {
 // PrintContext false, so the expanders open on beforeprint too: a closed
 // <details> prints without its contents (codex P1 #5517 r1).
 describe('lead-mode expanders open for the browser print pass', () => {
-  it('findings, water and technician-notes details open once printing begins', () => {
+  it('findings and water details open once printing begins while the photo summary stays openly visible', () => {
     const { container } = render(
       <>
         <LawnInsightCards insights={[URGENT, WATCH]} lead={LEAD} />
@@ -265,8 +265,9 @@ describe('lead-mode expanders open for the browser print pass', () => {
       </>,
     );
     const details = () => [...container.querySelectorAll('details')];
-    expect(details().length).toBeGreaterThanOrEqual(3);
+    expect(details().length).toBeGreaterThanOrEqual(2);
     expect(details().every((d) => !d.open)).toBe(true);
+    expect(detailsOf(screen.getByText('A few thin tan patches along the driveway edge.'))).toBeNull();
     const prevActEnv = globalThis.IS_REACT_ACT_ENVIRONMENT;
     globalThis.IS_REACT_ACT_ENVIRONMENT = false;
     try {

@@ -51,6 +51,26 @@
 const { isEnabled } = require('../../../config/feature-gates');
 const { resolveTrustLevel } = require('./identity');
 const { isWithinSendWindowET, nextSendWindowOpenET } = require('../send-window');
+const { phoneIdentityKey } = require('../../../utils/phone');
+
+// Narrow any-hour exemption for tech walk-up estimates (owner 2026-12-20):
+// applies ONLY to the FIRST estimate send, within 2 hours of on-device customer
+// consent, to the exact normalized consented phone, never when typed by tech,
+// and never for follow-ups or other entry points. Opt-out / STOP checks still run.
+const WALKUP_CONSENT_EXEMPTION_WINDOW_MS = 2 * 60 * 60 * 1000;
+
+function hasValidWalkupConsentExemption(input, now) {
+  if (input.channel !== 'sms' || input.entryPoint !== 'tech_walkup_estimate_send') return false;
+  const ex = input.walkupConsentExemption;
+  if (!ex || typeof ex !== 'object' || ex.firstSendOnly !== true || ex.typedByTech === true) return false;
+  const consentMs = Date.parse(ex.consentAt);
+  const nowMs = now instanceof Date ? now.getTime() : Date.now();
+  if (!Number.isFinite(consentMs) || !Number.isFinite(nowMs)) return false;
+  if (nowMs < consentMs || nowMs - consentMs > WALKUP_CONSENT_EXEMPTION_WINDOW_MS) return false;
+  const toKey = phoneIdentityKey(input.to);
+  const consentedKey = phoneIdentityKey(ex.consentedPhone);
+  return Boolean(toKey && consentedKey && toKey === consentedKey);
+}
 
 // Operator-clicked send surfaces (admin-authenticated routes where a human
 // chose to send THIS message NOW). Most admin flows pass customer-level
@@ -176,6 +196,16 @@ const ET_LABEL = new Intl.DateTimeFormat('en-US', {
   month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
 });
 
+function isExemptSendOrigin(input, contactState, now) {
+  if (input.conversationalContext === true || input.operatorInitiated === true || input.customerInitiated === true) {
+    return true;
+  }
+  if (hasValidWalkupConsentExemption(input, now)) return true;
+  const ep = String(input.entryPoint || '');
+  if (OPERATOR_ENTRY_POINTS.has(ep) || CUSTOMER_ACTION_ENTRY_POINTS.has(ep)) return true;
+  return resolveTrustLevel(input, contactState) === 'admin_operator';
+}
+
 function checkSendWindow(input, policy, contactState, now = new Date()) {
   if (!isEnabled('smsSendWindow')) return { ok: true };
   if (!['sms', 'push'].includes(input.channel)) return { ok: true };
@@ -193,28 +223,7 @@ function checkSendWindow(input, policy, contactState, now = new Date()) {
       };
     }
   }
-  // Explicit inbound-reply provenance (see header) — purpose
-  // 'conversational' alone is NOT exempt. Same trust model as
-  // operatorInitiated: only the handler answering a customer's
-  // just-received message may set it.
-  if (input.conversationalContext === true) return { ok: true };
-  // Explicit operator-origin marker for SHARED services (invoice sends,
-  // card requests) whose entry point serves both operator clicks and
-  // automation. Only authenticated admin/IB routes may set it — an
-  // automated caller passing operatorInitiated:true defeats the window
-  // and is a review-blocking bug.
-  if (input.operatorInitiated === true) return { ok: true };
-  // Explicit customer-provenance marker for SHARED entry points that serve
-  // both customer-initiated and machine-initiated sends (the Stripe
-  // webhook: the customer's own payment vs an autopay/no-show off-session
-  // charge). Same trust model as operatorInitiated: only a handler that
-  // verified the upstream action was the customer's may set it — an
-  // automation passing customerInitiated:true defeats the window and is a
-  // review-blocking bug.
-  if (input.customerInitiated === true) return { ok: true };
-  if (OPERATOR_ENTRY_POINTS.has(String(input.entryPoint || ''))) return { ok: true };
-  if (CUSTOMER_ACTION_ENTRY_POINTS.has(String(input.entryPoint || ''))) return { ok: true };
-  if (resolveTrustLevel(input, contactState) === 'admin_operator') return { ok: true };
+  if (isExemptSendOrigin(input, contactState, now)) return { ok: true };
   if (isWithinSendWindowET(now)) return { ok: true };
 
   const nextAllowedAt = nextSendWindowOpenET(now);
@@ -228,4 +237,4 @@ function checkSendWindow(input, policy, contactState, now = new Date()) {
   };
 }
 
-module.exports = { checkSendWindow };
+module.exports = { checkSendWindow, hasValidWalkupConsentExemption, WALKUP_CONSENT_EXEMPTION_WINDOW_MS };

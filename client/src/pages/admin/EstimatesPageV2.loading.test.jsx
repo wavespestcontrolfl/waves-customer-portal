@@ -60,8 +60,7 @@ function mount(width) {
   return render(<MemoryRouter initialEntries={["/admin/pipeline?tab=estimates"]}><EstimatesPageV2 /></MemoryRouter>);
 }
 function filterMobile(name) {
-  fireEvent.click(screen.getByRole("button", { name: /^Filter:/ }));
-  fireEvent.click(within(screen.getByRole("dialog", { name: "Filter estimates" })).getByRole("button", { name }));
+  fireEvent.click(within(screen.getByRole("group", { name: "Estimate list" })).getByRole("button", { name }));
 }
 
 beforeEach(() => {
@@ -133,7 +132,8 @@ describe("estimate filter request recovery", () => {
     if (width === 390) fireEvent.click(screen.getByRole("button", { name: "Actions for Synthetic Archived" }));
     fireEvent.click(screen.getByText("Unarchive", { exact: true }));
     expect(mutate).toHaveBeenCalledTimes(1);
-    if (width === 390) filterMobile(/^All /);
+    // While archived rows show, All carries no count.
+    if (width === 390) filterMobile(/^All( \(|$)/);
     else fireEvent.click(screen.getByRole("button", { name: "Archived", exact: true }));
     await screen.findByText("Synthetic Active");
     loadActive.mockClear();
@@ -164,7 +164,7 @@ describe("estimate filter request recovery", () => {
     await act(async () => { old.resolve(response({ estimates: [archived] })); });
     expect(screen.queryByText("Synthetic Archived")).not.toBeInTheDocument();
     expect(container.querySelector('[data-estimate-id="qa-active"]')).toHaveTextContent("Synthetic Active");
-    expect(screen.getByRole("button", { name: /^Filter:/ })).toHaveTextContent("All (1)");
+    expect(within(screen.getByRole("group", { name: "Estimate list" })).getByRole("button", { pressed: true })).toHaveTextContent("All (1)");
   });
 
   it("ignores an older failure and its loading completion while the current request is pending", async () => {

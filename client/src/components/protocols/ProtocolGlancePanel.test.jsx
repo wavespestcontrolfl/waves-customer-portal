@@ -566,7 +566,7 @@ describe("ProtocolGlancePanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "This month" }));
     expect(screen.getByText("Example monthly step")).toBeVisible();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "safety" } });
-    fireEvent.click(screen.getByText("Ask"));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(screen.getByText("Example warning")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Label" }));
     expect(screen.getByRole("link", { name: "EPA label (PPLS)" })).toHaveAttribute("href", expect.stringContaining("123-456"));
@@ -591,7 +591,7 @@ describe("ProtocolGlancePanel", () => {
     const field = await screen.findByRole("searchbox");
     await screen.findByRole("heading", { name: "Monthly Mosquito" });
     fireEvent.change(field, { target: { value: "Seasonal Mosquito" } });
-    fireEvent.click(screen.getByText("Ask"));
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(screen.getByRole("heading", { name: "Seasonal Mosquito" })).toBeVisible();
     expect(screen.queryByText("Example monthly step")).toBeNull();
   });

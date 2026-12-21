@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
@@ -9,7 +11,7 @@ import React, {
   useMemo,
 } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown, BarChart3, ChevronDown, Clock, FilePlus2, Network, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, FilePlus2, Trash2 } from "lucide-react";
 import { callViaBridge } from "../../components/admin/CallBridgeLink";
 import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
@@ -25,6 +27,7 @@ import {
   Card,
   Dialog,
   DialogBody,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
   Field,
@@ -41,6 +44,7 @@ import {
   Textarea,
   UiSurface,
   cn,
+  useConfirmDialog,
 } from "../../components/ui";
 import { leadAddressUnverifiedNotice } from "../../lib/leadAddressUnverified";
 import { quizAnswerLine } from "../../lib/leadQuizAnswers";
@@ -50,7 +54,8 @@ import ConsultationStatsPanel from "./ConsultationStatsPanel";
 import LeadFollowUpPanel from "../../components/admin/LeadFollowUpPanel";
 import ActionSlider from "../../components/admin/ActionSlider";
 import SectionChips from "../../components/admin/SectionChips";
-import { appointmentStartTimes, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
+import { appointmentStartTimes, bookLeadAppointment, leadAppointmentDraft, withAppointmentService } from "../../lib/leadAppointmentDraft";
+import { formatPhone } from "../../lib/formatPhone";
 import { leadServiceAddress } from "../../utils/format-address";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -123,7 +128,6 @@ function LeadDraftActionStrip({ lead, openEstimateSend, navigate, onSent }) {
         <Button
           type="button"
           size="sm"
-          variant="secondary"
           onClick={() => navigate(`/admin/pipeline?tab=new&editEstimateId=${encodeURIComponent(lead.estimate_id)}`)}
         >
           Review
@@ -318,17 +322,7 @@ function LeadOwedPromises({ leadId }) {
     <div data-testid="lead-owed" className="mt-[12px]">
       <h4 className="m-0 mb-[8px] text-zinc-900 text-ui-body">Owed on this lead</h4>
       {error && (
-        <div role="alert" className="text-alert-fg text-ui-body mb-[8px]">
-          {error}{" "}
-          <Button
-            type="button"
-            onClick={load}
-            variant="secondary"
-            className="min-h-[32px]"
-          >
-            Retry
-          </Button>
-        </div>
+        <ActionFeedback error onRetry={load} className="mb-2">{error}</ActionFeedback>
       )}
       {rows.slice(0, LEAD_OWED_LIMIT).map((row) => (
         <Card
@@ -353,26 +347,10 @@ function LeadOwedPromises({ leadId }) {
             {et(row.call_started_at)} ET
           </div>
           {enabled && (
-            <>
-              <Button
-                type="button"
-                disabled={busyId === row.id}
-                onClick={() => act(row, "fulfill")}
-                variant="secondary"
-                className="mr-[8px] min-h-[32px]"
-              >
-                Mark done
-              </Button>
-              <Button
-                type="button"
-                disabled={busyId === row.id}
-                onClick={() => act(row, "dismiss")}
-                variant="secondary"
-                className="min-h-[32px]"
-              >
-                Dismiss
-              </Button>
-            </>
+            <div className="grid grid-cols-2 gap-2 md:flex">
+              <Button disabled={busyId === row.id} onClick={() => act(row, "fulfill")}>Mark done</Button>
+              <Button variant="ghost" disabled={busyId === row.id} onClick={() => act(row, "dismiss")}>Dismiss</Button>
+            </div>
           )}
         </Card>
       ))}
@@ -437,6 +415,8 @@ const stageLabel = (status) => {
   const words = status.replace(/_/g, " ");
   return words[0].toUpperCase() + words.slice(1);
 };
+// Timeline badges show plain words, not the stored code ("ai_triage" reads "AI triage").
+const activityLabel = (type) => stageLabel(String(type || "activity")).replace(/\b(ai|sms|qa)\b/gi, (word) => word.toUpperCase());
 const LEAD_STAGE_OPTIONS = [
   { value: "open", label: "Open" },
   { value: "all", label: "All" },
@@ -523,8 +503,8 @@ function LeadIdentity({ lead, expanded, onExpand, onStart, stage, mode, children
     <Button
       onClick={(event) => { event.stopPropagation(); onExpand(lead); }}
       aria-expanded={expanded}
-      variant={phone ? "ghost" : "secondary"}
-      className="min-h-11 text-left"
+      variant="ghost"
+      className="lead-name min-h-11 text-left"
     >
       {[lead.first_name, lead.last_name].filter(Boolean).join(" ") || "Unknown"}
     </Button>
@@ -696,9 +676,9 @@ const STATUS_DOT_CLASS = {
   estimate_sent: "bg-zinc-700",
   estimate_viewed: "bg-zinc-600",
   won: "bg-zinc-900",
-  lost: "bg-alert-fg",
+  lost: "bg-[var(--waves-ring-alert)]",
   unresponsive: "bg-zinc-400",
-  disqualified: "bg-alert-fg",
+  disqualified: "bg-[var(--waves-ring-alert)]",
   duplicate: "bg-zinc-400",
   handled: "bg-zinc-400",
 };
@@ -805,7 +785,7 @@ function AgingBadge({ lead }) {
 function MetricCard({ label, value, sub, alert = false, valueClassName }) {
   return (
     <Card
-      className={`flex-[1_1_180px] min-w-[160px] p-5 ${alert ? "border-alert-fg" : ""}`}
+      className={`min-w-0 p-4 md:min-w-[160px] md:flex-[1_1_180px] md:p-5 ${alert ? "border-alert-fg" : ""}`}
     >
       {" "}
       <div className="text-ui-body text-ink-secondary mb-[4px]">
@@ -840,85 +820,11 @@ function PipelineStatusCard({ label, value }) {
     </Card>
   );
 }
-const leadTools = [
-  { key: "sources", label: "Sources", icon: Network },
-  { key: "analytics", label: "Analytics", icon: BarChart3 },
+const SOURCE_COLUMNS = [
+  "Source", "Type", "Channel", "Monthly cost", "Leads this month", "Conversions", "Conversion rate", "Cost per lead",
+  "Cost per customer", "ROI",
 ];
-
-function PhoneLeadTools({ active, onChange }) {
-  const [open, setOpen] = useState(false);
-  const root = useRef(null);
-  const trigger = useRef(null);
-  const selected = leadTools.find((item) => item.key === active);
-  function close() {
-    setOpen(false);
-    trigger.current?.focus({ preventScroll: true });
-  }
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event) => {
-      if (!root.current?.contains(event.target)) setOpen(false);
-    };
-    const escape = (event) => {
-      if (event.key === "Escape") close();
-    };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  return (
-    <div className="relative min-w-0" ref={root}>
-      <Button
-        ref={trigger}
-        variant="secondary"
-        aria-current={selected ? "page" : undefined}
-        aria-expanded={open}
-        aria-label={selected ? `Tools, ${selected.label}` : "Tools"}
-        onClick={() => setOpen(!open)}
-      >
-        {selected?.label || "Tools"} <ChevronDown size={16} aria-hidden />
-      </Button>
-      {open && (
-        <div className="absolute right-0 top-full z-20 mt-1 grid w-44 rounded-xl border border-[var(--border-default)] bg-[var(--surface-primary)] p-1 shadow-lg">
-          {leadTools.map(({ key, label, icon: Icon }) => (
-            <Button key={key} variant="secondary" aria-current={active === key ? "page" : undefined} className="min-h-11 justify-start gap-2 border-0"
-              onClick={() => { close(); onChange(key); }}>
-              <Icon size={18} aria-hidden /> {label}
-            </Button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function LeadsWorkspaceNav({ active, onChange, phone }) {
-  const sections = [
-    { key: "pipeline", label: "Work queue" },
-    { key: "followup", label: "Follow-Up" },
-  ];
-  if (!phone) sections.push(...leadTools);
-  return (
-    <nav aria-label="Lead tools" className="flex [justify-content:safe_center] gap-[16px] mb-[12px] overflow-x-auto [&>button]:shrink-0">
-      {sections.map(({ key, label }) => (
-        <Button
-          key={key}
-          onClick={() => onChange(key)}
-          aria-current={active === key ? "page" : undefined}
-          variant="secondary"
-        >
-          {label}
-        </Button>
-      ))}
-      {phone && <PhoneLeadTools active={active} onChange={onChange} />}
-    </nav>
-  );
-}
+const PHONE_ROI_COLUMNS = ["Number", "Source", "Cost", "Leads", "Conversions", "Revenue", "ROI"];
 const SOURCE_READ_COPY = {
   roi: {
     loading: "Loading source ROI…",
@@ -977,7 +883,7 @@ function LeadField({
       className={className}
       required={required}
     >
-      <option value="">-- Select --</option>
+      <option value="">{required ? "Choose" : "None"}</option>
       {options.map((option) => (
         <option key={option.value || option} value={option.value || option}>
           {option.label || option}
@@ -1002,12 +908,12 @@ function LeadField({
     control
   );
 }
-function LeadDialog({ title, onClose, size, error, children }) {
+function LeadDialog({ title, onClose, size, error, action, children }) {
   return (
     <Dialog open onClose={onClose} size={size}>
       <DialogHeader className="flex items-center justify-between gap-3">
         <DialogTitle className="m-0">{title}</DialogTitle>
-        <Button variant="ghost" onClick={onClose} aria-label="Close">
+        <Button variant="ghost" onClick={onClose} aria-label="Close" className="min-w-11">
           ×
         </Button>
       </DialogHeader>
@@ -1015,6 +921,12 @@ function LeadDialog({ title, onClose, size, error, children }) {
         {children}
         {error && <p role="alert" className="m-0 mt-3 text-ui-body text-alert-fg">{error}</p>}
       </DialogBody>
+      {action && (
+        <DialogFooter>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button loading={action.loading} disabled={action.disabled} onClick={action.onClick}>{action.label}</Button>
+        </DialogFooter>
+      )}
     </Dialog>
   );
 }
@@ -1088,28 +1000,6 @@ function LeadCustomerPicker({ lead, selectedId, onPick }) {
       </div>
       {note && <p role="status" className="m-0 text-ui-body text-ink-secondary">{CUSTOMER_MATCH_NOTE[note]}</p>}
     </div>
-  );
-}
-function DeleteLeadDialog({ lead, onClose, onDelete }) {
-  const [busy, setBusy] = useState(false);
-  if (!lead) return null;
-  return (
-    <LeadDialog title="Delete lead" size="sm" onClose={onClose}>
-      <p className="m-0 mb-4 text-ui-body text-zinc-900">
-        This removes {leadName(lead) || lead.phone || lead.email || "this lead"} from the pipeline (an admin can
-        recover it). The activity timeline is kept, and existing estimates stay in Estimates.
-      </p>
-      <div className="grid grid-cols-2 gap-2">
-        <Button className="w-full" disabled={busy} onClick={async () => {
-          setBusy(true);
-          await onDelete(lead);
-          setBusy(false);
-        }}>
-          Delete lead
-        </Button>
-        <Button variant="ghost" className="w-full" onClick={onClose}>Cancel</Button>
-      </div>
-    </LeadDialog>
   );
 }
 function fmtMoney(v) {
@@ -1318,6 +1208,14 @@ const LEAD_TABLE_COLUMNS = [
 ];
 const ALL_LEAD_TABLE_COLUMNS = LEAD_TABLE_COLUMNS.map((column) => column.id);
 
+// Follow-Up, Sources and Analytics sit beside Leads in the page's one tab row. The address holds the choice, so Back,
+// refresh and a link all land on it.
+export const LEADS_PARTS = ["followup", "sources", "analytics"];
+export function leadsPartFromParams(params) {
+  if (params.get("followup") === "1") return "followup";
+  return LEADS_PARTS.find((part) => part === params.get("leadsTab")) || "";
+}
+
 // A link to one lead, a search or a source report looks at every stage unless it names one; the plain list shows open leads.
 function leadStatusFromParams(params, drill) {
   const status = params.get("leadStatus");
@@ -1371,6 +1269,14 @@ function LeadFilterSummary({ filters, sourcePeriodLabel, phone, onShowAllLeads, 
   );
 }
 
+function useLeadCalls(leads, isCurrent) {
+  const { ask, dialog } = useRowDialogs(leads,
+    (lead) => JSON.stringify([lead.id, lead.phone, leadName(lead), lead.customer_id]), isCurrent);
+  const callLead = (lead) => callViaBridge(lead.phone, leadName(lead), undefined, lead.customer_id, undefined,
+    (message, options) => ask(lead, message, options));
+  return { callLead, callDialog: dialog };
+}
+
 export function LeadsSection({ newLeadRequest = 0 }) {
   const navigate = useNavigate();
   // Only this lead can seed the builder. Back restores the previous queue filters.
@@ -1383,18 +1289,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const compactQueue = useIsMobile(1280);
   const phone = useIsMobile();
   const queueLayout = phone ? "phone" : compactQueue ? "compact" : "full";
-  const followupRequested = searchParams.get("leadsTab") === "followup" || searchParams.get("followup") === "1";
-  const [tab, setTab] = useState(followupRequested ? "followup" : "pipeline");
-  useEffect(() => {
-    if (!followupRequested) return;
-    setTab("followup");
-    const next = new URLSearchParams(searchParams);
-    next.delete("leadsTab");
-    next.delete("followup");
-    next.delete("lead");
-    next.delete("leadId");
-    setSearchParams(next, { replace: true });
-  }, [followupRequested, searchParams, setSearchParams]);
+  const tab = leadsPartFromParams(searchParams) || "pipeline";
   const openMessages = useCustomerSms();
   const openEstimateSend = useEstimateSend();
   // appendDraft: unlike initialDraft (only seeds an EMPTY draft — an
@@ -1427,6 +1322,8 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   const [apptSaving, setApptSaving] = useState(false);
   const [services, setServices] = useState([]);
   const [leads, setLeads] = useState([]);
+  const { callLead, callDialog } = useLeadCalls(leads, (lead) =>
+    tab === "pipeline" && pipelineLoadState === "success" && expandedLead === lead.id);
   const [leadsTotal, setLeadsTotal] = useState(0);
   const [sources, setSources] = useState([]);
   const [overview, setOverview] = useState(null);
@@ -1564,7 +1461,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     [setSearchParams],
   );
   const [draggingLeadId, setDraggingLeadId] = useState(null);
-  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const [loading, setLoading] = useState(false);
   const [pipelineLoadState, setPipelineLoadState] = useState("loading");
   useTabReady("pipeline", tab === "pipeline", pipelineLoadState === "success");
@@ -1876,7 +1773,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     );
   }, [legacyLinkedLeadId, setSearchParams]);
   useEffect(() => {
-    if (!linkedLeadId || followupRequested) {
+    if (!linkedLeadId || tab !== "pipeline") {
       if (!linkedLeadId) openedLinkedLeadRef.current = null;
       return;
     }
@@ -1885,7 +1782,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     // snap the operator back to List or refetch the same activity timeline.
     if (openedLinkedLeadRef.current === linkedLeadId) return;
     openedLinkedLeadRef.current = linkedLeadId;
-    setTab("pipeline");
     if (!legacyLinkedLeadId) {
       setPipelineView("table");
     }
@@ -1896,7 +1792,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   }, [
     linkedLeadId,
     legacyLinkedLeadId,
-    followupRequested,
+    tab,
     setActiveLead,
     loadLeadActivities,
     setPipelineView,
@@ -1921,7 +1817,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     sourceDeepLinkDone.current = true;
     const sp = new URLSearchParams(window.location.search);
     if (!sp.get("source_name")) return;
-    setTab("pipeline");
     setPipelineView("table");
     // Keep the scoped filters in the URL so Back and refresh preserve the
     // exact reporting cohort. Ordinary filter changes normalize legacy keys.
@@ -1959,7 +1854,49 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       setNotice({ error: true, text: `Stage not changed: ${e.message}` });
     }
   };
+  const saveAppointment = async () => {
+    // The lead as it was when this popup opened, not as the list shows it now.
+    const { lead } = apptForm;
+    setApptSaving(true);
+    setFormError("");
+    try {
+      const booked = await bookLeadAppointment((extra) => adminFetch(`/admin/leads/${lead.id}/schedule-appointment`, {
+        method: "POST",
+        body: {
+          ...extra,
+          // A request that the customer's own booking closed since is refused.
+          seen_status: lead.status,
+          seen_updated_at: lead.updated_at,
+          date: apptForm.date,
+          time: apptForm.time,
+          serviceType: apptForm.serviceType,
+          serviceId: apptForm.serviceId || null,
+          technicianId: apptForm.technicianId || null,
+          notes: apptForm.notes,
+          // The card already shows a CONVERTED lead, so this is a repeat booking. converted_at ALONE: the public quote
+          // flow links customer_id without converting, and that lead's first submit must not send this.
+          rebook: Boolean(lead.converted_at),
+        },
+      }), confirm);
+      if (booked) {
+        // A won lead leaves the open list, so say it is booked, with the schedule overlap notes (conflicts never block staff saves).
+        setNotice({ text: [`Appointment booked for ${leadName(lead) || "this lead"}.`, ...(booked.warnings || [])].join("\n") });
+        setApptForm(null);
+        refreshOpenLead(lead.id);
+      } else {
+        setFormError("Nothing was booked. The lead is unchanged.");
+      }
+    } catch (e) {
+      setFormError(e.message);
+    }
+    setApptSaving(false);
+  };
   const deleteLead = async (lead) => {
+    const who = leadName(lead) || lead.phone || lead.email || "this lead";
+    if (!(await confirm(
+      `This removes ${who} from the pipeline (an admin can recover it). The activity timeline is kept, and existing estimates stay in Estimates.`,
+      { title: "Delete lead", confirmLabel: "Delete lead" },
+    ))) return;
     try {
       await adminFetch(`/admin/leads/${lead.id}`, { method: "DELETE" });
       setLeads((rows) => rows.filter((row) => row.id !== lead.id));
@@ -1968,11 +1905,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         setActiveLead(null);
         setLeadActivities([]);
       }
-      setDeleteTarget(null);
       loadAnalytics();
       loadSources();
     } catch (e) {
-      setDeleteTarget(null);
       setNotice({ error: true, text: `Lead not deleted: ${e.message}` });
     }
   };
@@ -2286,7 +2221,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                 <Button
                                   onClick={() => expandLead(lead)}
                                   aria-expanded={isExpanded}
-                                  variant="secondary"
                                   className="whitespace-nowrap"
                                 >
                                   Open
@@ -2312,11 +2246,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                   className="mb-3"
                                   actions={[
                                     lead.phone && { key: "message", label: "Message", onClick: () => messageLead(lead) },
-                                    lead.phone && {
-                                      key: "call",
-                                      label: "Call",
-                                      onClick: () => callViaBridge(lead.phone, leadName(lead), undefined, lead.customer_id),
-                                    },
+                                    lead.phone && { key: "call", label: "Call", onClick: () => callLead(lead) },
                                     { key: "estimate", label: "Create estimate", onClick: () => startEstimate(lead) },
                                     consultationLink && {
                                       key: "consultation",
@@ -2365,7 +2295,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                       label: "Mark lost",
                                       onClick: () => openLostModal(lead.id, lead.status, lead.updated_at),
                                     },
-                                    { key: "delete", label: "Delete lead", quiet: true, onClick: () => setDeleteTarget(lead) },
+                                    { key: "delete", label: "Delete lead", quiet: true, onClick: () => deleteLead(lead) },
                                   ]}
                                 />
                                 {/* Why the link is off: a phone has no hover text. */}
@@ -2436,7 +2366,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                               : ""}
                                           </span>
                                           <Button
-                                            variant="secondary"
                                             onClick={() => {
                                               // Ordinary row expansion is local state. Keep
                                               // its exact record in history before leaving.
@@ -2528,7 +2457,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         </span>
                                       </div>{" "}
                                       <div>
-                                        First Contact:{" "}
+                                        First contact:{" "}
                                         <span className="text-zinc-900">
                                           {lead.first_contact_at
                                             ? `${formatETDateTime(lead.first_contact_at)} ET`
@@ -2536,7 +2465,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         </span>
                                       </div>
                                       <div>
-                                        Builder Warranty:{" "}
+                                        Builder warranty:{" "}
                                         <span className="text-zinc-900">
                                           {lead.builder_warranty_provider ||
                                           lead.builder_warranty_expires_on
@@ -2556,7 +2485,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                             : "--"}
                                         </span>{" "}
                                         <Button
-                                          variant="secondary"
                                           onClick={() => {
                                             setFormData({
                                               leadId: lead.id,
@@ -2580,7 +2508,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                       </div>
                                       {lead.monthly_value && (
                                         <div>
-                                          Monthly Value:{" "}
+                                          Monthly value:{" "}
                                           <span className="text-zinc-700">
                                             {fmtMoneyExact(lead.monthly_value)}
                                           </span>
@@ -2779,7 +2707,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                         >
                                           {" "}
                                           <LeadBadge
-                                            label={a.activity_type}
+                                            label={activityLabel(a.activity_type)}
                                             tone={"strong"}
                                             className="mr-[8px]"
                                           />{" "}
@@ -2900,340 +2828,73 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                 {callbackForm &&
                                   callbackForm.leadId === lead.id && (
                                     <LeadDialog title="Schedule callback" onClose={() => setCallbackForm(null)}
-                                      error={callbackHasPassed(callbackForm) ? "That time has passed." : formError}>
-                                      <div className="flex gap-[8px] mb-[8px]">
-                                        {" "}
-                                        <Input
-                                          type="date"
-                                          min={etDateString()}
-                                          value={callbackForm.date}
-                                          onChange={(e) =>
-                                            setCallbackForm((prev) => ({
-                                              ...prev,
-                                              date: e.target.value,
-                                            }))
-                                          }
-                                          className="flex-[1]"
-                                        />{" "}
-                                        <Input
-                                          type="time"
-                                          value={callbackForm.time}
-                                          onChange={(e) =>
-                                            setCallbackForm((prev) => ({
-                                              ...prev,
-                                              time: e.target.value,
-                                            }))
-                                          }
-                                          className="flex-[1]"
-                                        />{" "}
-                                      </div>{" "}
-                                      <Textarea
-                                        value={callbackForm.notes || ""}
-                                        onChange={(e) =>
-                                          setCallbackForm((prev) => ({
-                                            ...prev,
-                                            notes: e.target.value,
-                                          }))
-                                        }
-                                        placeholder="Notes..."
-                                        className="w-full min-h-[40px] resize-y box-border mb-[8px]"
-                                      />{" "}
-                                      <div className="grid grid-cols-2 gap-2">
-                                        {" "}
-                                        <Button
-                                          variant="primary"
-                                          className="w-full"
-                                          disabled={leadFormBlocked("callback", callbackForm, loading)}
-                                          onClick={() => saveCallback(lead)}
-                                        >
-                                          Save
-                                        </Button>{" "}
-                                        <Button
-                                          variant="ghost"
-                                          className="w-full"
-                                          onClick={() => setCallbackForm(null)}
-                                        >
-                                          Cancel
-                                        </Button>{" "}
-                                      </div>{" "}
+                                      error={callbackHasPassed(callbackForm) ? "That time has passed." : formError}
+                                      action={{ label: "Save", disabled: leadFormBlocked("callback", callbackForm, loading), onClick: () => saveCallback(lead) }}>
+                                      <div className="grid grid-cols-2 gap-x-2 gap-y-3">
+                                        <Field label="Date">
+                                          <Input type="date" min={etDateString()} value={callbackForm.date}
+                                            onChange={(e) => setCallbackForm((prev) => ({ ...prev, date: e.target.value }))} />
+                                        </Field>
+                                        <Field label="Time">
+                                          <Input type="time" value={callbackForm.time}
+                                            onChange={(e) => setCallbackForm((prev) => ({ ...prev, time: e.target.value }))} />
+                                        </Field>
+                                        <Field label="Notes" className="col-span-2">
+                                          <Textarea value={callbackForm.notes || ""} className="w-full resize-y"
+                                            onChange={(e) => setCallbackForm((prev) => ({ ...prev, notes: e.target.value }))} />
+                                        </Field>
+                                      </div>
                                     </LeadDialog>
                                   )}
                                 {apptForm && apptForm.leadId === lead.id && (
-                                  <LeadDialog title="Add appointment" error={formError} onClose={() => setApptForm(null)}>
-                                    <div className="flex gap-[8px] mb-[8px]">
-                                      <Input
-                                        type="date"
-                                        // The server refuses a day that has passed (ET).
-                                        min={etDateString()}
-                                        value={apptForm.date}
-                                        onChange={(e) =>
-                                          setApptForm((prev) => ({
-                                            ...prev,
-                                            date: e.target.value,
-                                          }))
-                                        }
-                                        className="flex-[1]"
-                                      />
-                                      {/* Windows start on the hour (owner rule) — an
-                                          hourly select, not a free time input; the
-                                          server rejects non-HH:00 anyway. */}
-                                      <Select
-                                        value={apptForm.time}
-                                        onChange={(e) =>
-                                          setApptForm((prev) => ({
-                                            ...prev,
-                                            time: e.target.value,
-                                          }))
-                                        }
-                                        className="flex-[1]"
-                                      >
-                                        <option value="">Time…</option>
-                                        {appointmentStartTimes(apptForm.serviceId, services).map((time) => (
-                                          <option key={time.value} value={time.value}>{time.label}</option>
-                                        ))}
-                                      </Select>
+                                  <LeadDialog title="Add appointment" error={formError} onClose={() => setApptForm(null)}
+                                    action={{
+                                      label: "Save",
+                                      loading: apptSaving,
+                                      disabled: !apptForm.date || !apptForm.time || !(apptForm.serviceType || "").trim(),
+                                      onClick: saveAppointment,
+                                    }}>
+                                    <div className="grid grid-cols-2 gap-x-2 gap-y-3">
+                                      <Field label="Date">
+                                        {/* The server refuses a day that has passed (ET). */}
+                                        <Input type="date" min={etDateString()} value={apptForm.date}
+                                          onChange={(e) => setApptForm((prev) => ({ ...prev, date: e.target.value }))} />
+                                      </Field>
+                                      {/* Windows start on the hour (owner rule); the server rejects non-HH:00 anyway. */}
+                                      <Field label="Time">
+                                        <Select value={apptForm.time}
+                                          onChange={(e) => setApptForm((prev) => ({ ...prev, time: e.target.value }))}>
+                                          <option value="">Choose</option>
+                                          {appointmentStartTimes(apptForm.serviceId, services).map((time) => (
+                                            <option key={time.value} value={time.value}>{time.label}</option>
+                                          ))}
+                                        </Select>
+                                      </Field>
+                                      <Field label="Service" className="col-span-2">
+                                        <Select value={apptForm.serviceId}
+                                          onChange={(e) => setApptForm((prev) => withAppointmentService(prev, e.target.value, services, lead))}>
+                                          <option value="">{lead.service_interest ? `${lead.service_interest} (from lead)` : "Choose"}</option>
+                                          {services.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                                        </Select>
+                                      </Field>
+                                      <Field label="Technician" className="col-span-2">
+                                        <Select value={apptForm.technicianId}
+                                          onChange={(e) => setApptForm((prev) => ({ ...prev, technicianId: e.target.value }))}>
+                                          <option value="">Unassigned</option>
+                                          {techs.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+                                        </Select>
+                                      </Field>
+                                      <Field label="Notes" className="col-span-2">
+                                        <Textarea value={apptForm.notes || ""} className="w-full resize-y"
+                                          onChange={(e) => setApptForm((prev) => ({ ...prev, notes: e.target.value }))} />
+                                      </Field>
                                     </div>
-                                    <div className="flex gap-[8px] mb-[8px]">
-                                      <Select
-                                        value={apptForm.serviceId}
-                                        onChange={(e) => setApptForm((prev) =>
-                                          withAppointmentService(prev, e.target.value, services, lead))}
-                                        className="flex-[2]"
-                                      >
-                                        <option value="">
-                                          {lead.service_interest
-                                            ? `${lead.service_interest} (from lead)`
-                                            : "— Select a service —"}
-                                        </option>
-                                        {services.map((s) => (
-                                          <option key={s.id} value={s.id}>
-                                            {s.name}
-                                          </option>
-                                        ))}
-                                      </Select>
-                                      <Select
-                                        value={apptForm.technicianId}
-                                        onChange={(e) =>
-                                          setApptForm((prev) => ({
-                                            ...prev,
-                                            technicianId: e.target.value,
-                                          }))
-                                        }
-                                        className="flex-[1]"
-                                      >
-                                        <option value="">— Unassigned —</option>
-                                        {techs.map((t) => (
-                                          <option key={t.id} value={t.id}>
-                                            {t.name}
-                                          </option>
-                                        ))}
-                                      </Select>
-                                    </div>
-                                    <Textarea
-                                      value={apptForm.notes || ""}
-                                      onChange={(e) =>
-                                        setApptForm((prev) => ({
-                                          ...prev,
-                                          notes: e.target.value,
-                                        }))
-                                      }
-                                      placeholder="Notes for this appointment..."
-                                      className="w-full min-h-[40px] resize-y box-border mb-[8px]"
-                                    />
-                                    <div className="text-ui-body text-ink-secondary mb-[8px]">
-                                      {/* The server books a Waves Assessment without
-                                          winning the lead (owner ruling 2026-09-08). */}
-                                      {isConsultationVisit({
-                                        serviceType: apptForm.serviceType,
-                                      })
+                                    {/* The server books a Waves Assessment without winning the lead (owner ruling 2026-09-08). */}
+                                    <p className="m-0 mt-3 text-ui-body text-ink-secondary">
+                                      {isConsultationVisit({ serviceType: apptForm.serviceType })
                                         ? "Saving creates a customer from this lead (if not already linked) and books the assessment. It does not mark the lead won; the lead converts when a quote is accepted or a paid service books."
                                         : "Saving creates a customer from this lead (if not already linked) and marks the lead won."}
-                                    </div>
-                                    <div className="grid grid-cols-2 gap-2">
-                                      <Button
-                                        variant="primary"
-                                        className="w-full"
-                                        disabled={
-                                          apptSaving ||
-                                          !apptForm.date ||
-                                          !apptForm.time ||
-                                          !(apptForm.serviceType || "").trim()
-                                        }
-                                        onClick={async () => {
-                                          // As it was when this popup opened, not as the list shows it now.
-                                          const { lead } = apptForm;
-                                          setApptSaving(true);
-                                          setFormError("");
-                                          try {
-                                            const submitAppt = (extra) =>
-                                              adminFetch(
-                                                `/admin/leads/${lead.id}/schedule-appointment`,
-                                                {
-                                                  method: "POST",
-                                                  body: {
-                                                    ...extra,
-                                                  // the lead as this popup showed it: a request the
-                                                  // customer's booking closed since is refused
-                                                  seen_status: lead.status,
-                                                  seen_updated_at: lead.updated_at,
-                                                  date: apptForm.date,
-                                                  time: apptForm.time,
-                                                  serviceType:
-                                                    apptForm.serviceType,
-                                                  serviceId:
-                                                    apptForm.serviceId || null,
-                                                  technicianId:
-                                                    apptForm.technicianId ||
-                                                    null,
-                                                  notes: apptForm.notes,
-                                                  // Card already shows a CONVERTED
-                                                  // lead → explicit repeat booking.
-                                                  // converted_at ALONE: the public
-                                                  // quote flow links customer_id
-                                                  // without converting, and that
-                                                  // lead's first submit must not
-                                                  // send this (server 409s retries
-                                                  // on converted leads).
-                                                  rebook: Boolean(lead.converted_at),
-                                                  },
-                                                },
-                                              );
-                                            // Response of whichever submit
-                                            // succeeded — carries advisory
-                                            // schedule-overlap warnings.
-                                            let booked = null;
-                                            try {
-                                              booked = await submitAppt({});
-                                            } catch (e) {
-                                              // Email matches an existing customer:
-                                              // attaching is an explicit admin
-                                              // choice, never implicit (email is
-                                              // not proof of account ownership).
-                                              if (
-                                                e?.code ===
-                                                "EMAIL_MATCH_ADMIN_REQUIRED"
-                                              ) {
-                                                // Technician: show and stop —
-                                                // no attach/create choice.
-                                                alert(e.message);
-                                                setApptSaving(false);
-                                                return;
-                                              }
-                                              if (
-                                                e?.code !==
-                                                  "EMAIL_MATCH_CONFIRM" &&
-                                                e?.code !==
-                                                  "EMAIL_MATCH_AMBIGUOUS"
-                                              )
-                                                throw e;
-                                              const ambiguous =
-                                                e.code ===
-                                                "EMAIL_MATCH_AMBIGUOUS";
-                                              if (ambiguous) {
-                                                // Several accounts share this
-                                                // email: list them; attaching
-                                                // is done from the customer's
-                                                // own record, not here.
-                                                const list = (
-                                                  e.candidates || []
-                                                )
-                                                  .map(
-                                                    (c) =>
-                                                      `${c.name || "(unnamed)"} (${c.emailMasked || "email hidden"})`,
-                                                  )
-                                                  .join("\n");
-                                                alert(
-                                                  `This lead's email matches customers in several accounts:\n${list}`,
-                                                );
-                                              }
-                                              const m = e.match || {};
-                                              const attach =
-                                                !ambiguous &&
-                                                window.confirm(
-                                                  `This lead's email matches existing customer ${m.name || "(unnamed)"} (${m.emailMasked || "email hidden"}). Attach this booking as an additional property on their account?`,
-                                                );
-                                              if (attach) {
-                                                booked = await submitAppt({
-                                                  attachToAccountId:
-                                                    m.accountId,
-                                                });
-                                              } else if (
-                                                // Cancel/Escape on the first prompt
-                                                // must NOT create anything — a
-                                                // separate customer is its own
-                                                // explicit OK.
-                                                window.confirm(
-                                                  ambiguous
-                                                    ? "Create a SEPARATE new customer instead? (Cancel = nothing booked; to attach to one of them, book from that customer's record)"
-                                                    : "Create a SEPARATE new customer for this lead instead? (Cancel = do nothing, lead stays unbooked)",
-                                                )
-                                              ) {
-                                                try {
-                                                  booked = await submitAppt({
-                                                    attachToAccountId: null,
-                                                    createSeparateAccount: true,
-                                                  });
-                                                } catch (e2) {
-                                                  if (
-                                                    e2?.code !==
-                                                    "PHONE_MATCH_CONFIRM"
-                                                  )
-                                                    throw e2;
-                                                  const pm = e2.match || {};
-                                                  // Third confirm: a live phone
-                                                  // match exists — separate
-                                                  // customer anyway?
-                                                  if (
-                                                    window.confirm(
-                                                      `A customer with this phone already exists (${pm.name || "(unnamed)"}, ${pm.phoneMasked || "phone hidden"}) — create a separate customer anyway? (Cancel = do nothing, lead stays unbooked)`,
-                                                    )
-                                                  ) {
-                                                    booked = await submitAppt({
-                                                      attachToAccountId: null,
-                                                      createSeparateAccount: true,
-                                                      ignorePhoneMatch: true,
-                                                    });
-                                                  } else {
-                                                    alert(
-                                                      "Nothing was booked — the lead is unchanged.",
-                                                    );
-                                                    setApptSaving(false);
-                                                    return;
-                                                  }
-                                                }
-                                              } else {
-                                                alert(
-                                                  "Nothing was booked — the lead is unchanged.",
-                                                );
-                                                setApptSaving(false);
-                                                return;
-                                              }
-                                            }
-                                            // A won lead leaves the open list, so say
-                                            // it is booked, with the schedule overlap
-                                            // notes (conflicts never block staff saves).
-                                            setNotice({ text: [
-                                              `Appointment booked for ${leadName(lead) || "this lead"}.`,
-                                              ...(booked?.warnings || []),
-                                            ].join("\n") });
-                                            setApptForm(null);
-                                            refreshOpenLead(lead.id);
-                                          } catch (e) {
-                                            setFormError(e.message);
-                                          }
-                                          setApptSaving(false);
-                                        }}
-                                      >
-                                        {apptSaving ? "Saving..." : "Save"}
-                                      </Button>
-                                      <Button
-                                        variant="ghost"
-                                        className="w-full"
-                                        onClick={() => setApptForm(null)}
-                                      >
-                                        Cancel
-                                      </Button>
-                                    </div>
+                                    </p>
                                   </LeadDialog>
                                 )}
                               </div>{" "}
@@ -3283,9 +2944,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       : "flex-[0_0_260px] min-w-[240px] bg-zinc-50 border-hairline border-zinc-200 rounded-md p-[10px]"
                   }
                 >
-                  {" "}
                   <div className="flex items-center gap-[8px] mb-[10px]">
-                    {" "}
                     {/* lost/disqualified are a genuine alert (real red)
                         in main's STATUS_COLORS, not a zinc weight —
                         statusDotClass keeps that distinct from the other
@@ -3294,7 +2953,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       className={`w-2.5 h-2.5 rounded-full inline-block ${statusDotClass(stage)}`}
                     />{" "}
                     <span className="text-zinc-900 text-ui-body font-medium flex-[1]">
-                      {stage.replace(/_/g, " ")}
+                      {stageLabel(stage)}
                     </span>{" "}
                     <span className="text-ink-secondary text-ui-body">
                       {stageLeads.length}
@@ -3308,6 +2967,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                         role="button"
                         tabIndex={0}
                         onKeyDown={(event) => {
+                          if (event.target !== event.currentTarget) return;
                           if (event.key === "Enter" || event.key === " ") {
                             event.preventDefault();
                             setPipelineView("table");
@@ -3374,7 +3034,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                           title="Delete lead"
                           onClick={(e) => {
                             e.stopPropagation();
-                            setDeleteTarget(lead);
+                            deleteLead(lead);
                           }}
                           variant="ghost"
                           className="inline-flex items-center gap-[5px] mt-[10px]"
@@ -3480,25 +3140,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     return (
       <>
         {" "}
-        <div className="flex justify-between items-center mb-[16px]">
-          {" "}
-          <h2 className="m-0 text-zinc-900 text-ui-body font-medium">
-            Lead Sources ({sources.length})
-          </h2>{" "}
-          <div className="flex gap-[8px]">
-            <MobileCreateAction
-              onClick={() => {
-                setFormData({
-                  source_type: "phone_tracking",
-                  cost_type: "per_month",
-                });
-                setShowModal("newSource");
-              }}
-            >
-              + Add Source
-            </MobileCreateAction>{" "}
-          </div>{" "}
-        </div>{" "}
+        <div className="mb-4 grid gap-3 md:flex md:items-center md:justify-between">
+          <h2 className="m-0 text-16 font-medium text-zinc-900">Lead sources ({sources.length})</h2>
+          <MobileCreateAction onClick={() => {
+            setFormData({ source_type: "phone_tracking", cost_type: "per_month" });
+            setShowModal("newSource");
+          }}>
+            Add source
+          </MobileCreateAction>
+        </div>
         <SourceReadFeedback
           enabled={feedbackEnabled}
           read={sourceRoiRead}
@@ -3516,21 +3166,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         />
         <Card className="p-[0px] overflow-auto">
           {" "}
-          <Table className="w-full min-w-[900px]">
+          <Table className="lead-stack-table w-full md:min-w-[900px]">
             <THead>
               <TR>
-                {[
-                  "Source",
-                  "Type",
-                  "Channel",
-                  "Monthly Cost",
-                  "Leads (Mo)",
-                  "Conversions",
-                  "Conv %",
-                  "Cost/Lead",
-                  "Cost/Acq",
-                  "ROI %",
-                ].map((h) => (
+                {SOURCE_COLUMNS.map((h) => (
                   <TH
                     key={h}
                     className="text-left text-ink-secondary whitespace-nowrap"
@@ -3579,27 +3218,27 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       className={`cursor-pointer ${isExp ? "bg-zinc-50" : ""} ${src.is_active ? "" : "opacity-50"}`}
                     >
                       <TD>
-                        {" "}
-                        <div className="text-zinc-900 text-ui-body font-medium">
+                        <Button
+                          variant="ghost"
+                          aria-expanded={isExp}
+                          className="min-h-11 !justify-start !px-0 text-left"
+                          onClick={(event) => { event.stopPropagation(); expandSource(src); }}
+                        >
                           {src.name}
-                        </div>
+                        </Button>
                         {src.domain && (
                           <div className="text-ink-secondary text-ui-body">
                             {src.domain}
                           </div>
                         )}
                       </TD>
-                      <TD>
-                        <LeadBadge
-                          label={src.source_type?.replace(/_/g, " ")}
-                          tone={"strong"}
-                        />
-                      </TD>
-                      <TD className="text-zinc-900">{src.channel || "--"}</TD>
-                      <TD className="text-zinc-900">{fmtMoney(mc)}</TD>
-                      <TD className="text-zinc-900">{monthLeads}</TD>
-                      <TD className="text-zinc-700">{monthConv}</TD>
+                      <TD data-label="Type" className="text-zinc-900">{src.source_type ? stageLabel(src.source_type) : "--"}</TD>
+                      <TD data-label="Channel" className="text-zinc-900">{src.channel || "--"}</TD>
+                      <TD data-label="Monthly cost" className="text-zinc-900">{fmtMoney(mc)}</TD>
+                      <TD data-label="Leads this month" className="text-zinc-900">{monthLeads}</TD>
+                      <TD data-label="Conversions" className="text-zinc-700">{monthConv}</TD>
                       <TD
+                        data-label="Conversion rate"
                         className={
                           convRate > 20
                             ? "text-zinc-700"
@@ -3610,13 +3249,13 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       >
                         {fmtPct(convRate)}
                       </TD>
-                      <TD className="text-zinc-900">
+                      <TD data-label="Cost per lead" className="text-zinc-900">
                         {cpl > 0 ? fmtMoney(cpl) : "--"}
                       </TD>
-                      <TD className="text-zinc-900">
+                      <TD data-label="Cost per customer" className="text-zinc-900">
                         {cpa > 0 ? fmtMoney(cpa) : "--"}
                       </TD>
-                      <TD className={`font-medium ${hasRoiSignal ? roiColorClass(roi) : "text-ink-secondary"}`}>
+                      <TD data-label="ROI" className={`font-medium ${hasRoiSignal ? roiColorClass(roi) : "text-ink-secondary"}`}>
                         {hasRoiSignal ? fmtPct(roi) : "--"}
                       </TD>
                     </TR>
@@ -3678,7 +3317,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                               </div>{" "}
                             </div>{" "}
                             <Button
-                              variant="secondary"
+                              className="w-full md:w-auto"
                               onClick={() => {
                                 setFormData({
                                   sourceId: src.id,
@@ -3687,7 +3326,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                                 setShowModal("logCost");
                               }}
                             >
-                              Log Cost
+                              Log cost
                             </Button>{" "}
                           </div>{" "}
                         </TD>
@@ -3717,7 +3356,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     const pipelineOrder = [
       {
         stage: "new",
-        label: "New Leads",
+        label: "New leads",
         count: countStages(["new"]),
       },
       {
@@ -3727,7 +3366,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
       },
       {
         stage: "estimate_sent",
-        label: "Estimate Sent",
+        label: "Estimate sent",
         count: countStages(["estimate_sent", "estimate_viewed", "negotiating"]),
       },
       {
@@ -3785,15 +3424,15 @@ export function LeadsSection({ newLeadRequest = 0 }) {
     return (
       <>
         {/* Metric Cards */}
-        <div className="flex gap-[16px] flex-wrap mb-[24px]">
+        <div className="mb-6 grid grid-cols-2 gap-2 md:flex md:flex-wrap md:gap-4">
           {" "}
-          <MetricCard label="New Leads (Month)" value={ov.total || 0} />{" "}
+          <MetricCard label="New leads (month)" value={ov.total || 0} />{" "}
           <MetricCard
-            label="Conversion Rate"
+            label="Conversion rate"
             value={fmtPct(ov.conversionRate)}
           />{" "}
           <MetricCard
-            label="Median Response Time"
+            label="Median response time"
             value={fmtTime(ov.medianResponseTime)}
             sub={
               ov.recentMedianResponseTime != null
@@ -3815,9 +3454,9 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               />{" "}
             </>
           )}
-          <MetricCard label="Cost per Acquisition" value={fmtMoney(ov.cpa)} />{" "}
+          <MetricCard label="Cost per customer" value={fmtMoney(ov.cpa)} />{" "}
           <MetricCard
-            label="Avg Speed to Lead"
+            label="Average speed to lead"
             value={
               ov.avgSpeedToLead != null ? fmtTime(ov.avgSpeedToLead) : "--"
             }
@@ -3828,7 +3467,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               if (ov.avgSpeedToLead == null) return `None waiting${since}`;
               const quality =
                 ov.avgSpeedToLead < 5
-                  ? "Great!"
+                  ? "Fast"
                   : ov.avgSpeedToLead < 15
                     ? "Good"
                     : "Needs work";
@@ -3848,14 +3487,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           />{" "}
         </div>
         {/* Pipeline status */}
-        <div className="mb-[10px]">
-          <h2 className="m-0 mb-[6px] text-zinc-900 text-ui-body font-medium">
-            Pipeline status
-          </h2>
-          <div className="m-0 text-ink-secondary text-ui-body">
-            Current lead counts by status for the selected month.
-          </div>
-        </div>
+        <h2 className="m-0 mb-2 text-16 font-medium text-zinc-900">Leads this month by stage</h2>
         <div className="flex items-center gap-[8px] mb-[16px] flex-wrap">
           {funnelData.map((f) => (
             <PipelineStatusCard
@@ -4007,7 +3639,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 fontSize="14"
                 textAnchor="middle"
               >
-                Revenue --&gt;
+                Revenue →
               </text>{" "}
               <text
                 x="12"
@@ -4018,7 +3650,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 textAnchor="middle"
                 transform="rotate(-90 12 145)"
               >
-                Cost --&gt;
+                Cost →
               </text>
               {/* Dots */}
               {scatterSources.map((s, i) => {
@@ -4199,18 +3831,10 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               Phone number ROI
             </h2>{" "}
           </div>{" "}
-          <Table className="w-full min-w-[700px]">
+          <Table className="lead-stack-table w-full md:min-w-[700px]">
             <THead>
               <TR>
-                {[
-                  "Number",
-                  "Source",
-                  "Cost",
-                  "Leads",
-                  "Conversions",
-                  "Revenue",
-                  "ROI %",
-                ].map((h) => (
+                {PHONE_ROI_COLUMNS.map((h) => (
                   <TH key={h} className="text-left text-ink-secondary">
                     {h}
                   </TH>
@@ -4220,22 +3844,18 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             <TBody>
               {phoneROI.map((s, i) => (
                 <TR key={i}>
-                  <TD className="text-zinc-900">
-                    {s.source?.twilio_phone_number}
-                  </TD>
-                  <TD className="text-zinc-900">
-                    {s.source?.name?.slice(0, 30)}
-                  </TD>
-                  <TD className="text-zinc-900">{fmtMoney(s.totalCost)}</TD>
-                  <TD className="text-zinc-900">{s.totalLeads}</TD>
-                  <TD className="text-zinc-700">{s.conversions}</TD>
-                  <TD className="text-zinc-700">{fmtMoney(s.totalRevenue)}</TD>
+                  <TD className="text-zinc-900">{formatPhone(s.source?.twilio_phone_number)}</TD>
+                  <TD data-label="Source" className="text-zinc-900">{s.source?.name?.slice(0, 30)}</TD>
+                  <TD data-label="Cost" className="text-zinc-900">{fmtMoney(s.totalCost)}</TD>
+                  <TD data-label="Leads" className="text-zinc-900">{s.totalLeads}</TD>
+                  <TD data-label="Conversions" className="text-zinc-700">{s.conversions}</TD>
+                  <TD data-label="Revenue" className="text-zinc-700">{fmtMoney(s.totalRevenue)}</TD>
                   {/* Main applied roiColor(s.roi) unconditionally (so a
                       negative ROI showed red) but only displayed the
                       percentage text when roi > 0 (otherwise "--") — the
                       color and the value-guard are independent, not gated
                       on the same condition. */}
-                  <TD className={`font-medium ${roiColorClass(s.roi)}`}>
+                  <TD data-label="ROI" className={`font-medium ${roiColorClass(s.roi)}`}>
                     {s.roi > 0 ? fmtPct(s.roi) : "--"}
                   </TD>
                 </TR>
@@ -4265,13 +3885,14 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // MODALS
   // ═════════════════════════════════════════════════════════════════════════
   const saveOff = leadFormBlocked(showModal, formData, loading);
+  const save = (label, disabled = saveOff) => ({ label, disabled, loading, onClick: submitForm });
   // The Follow-Up panel loads and reports for itself.
   const tabLoadError = { pipeline: pipelineLoadError, sources: loadError, analytics: loadError }[tab];
   const renderModal = () => {
     if (!showModal) return null;
     if (showModal === "newLead")
       return (
-        <LeadDialog title="New lead" error={formError} onClose={() => setShowModal(null)}>
+        <LeadDialog title="New lead" error={formError} onClose={() => setShowModal(null)} action={save("Create lead")}>
           {" "}
           <div className="flex gap-[12px] flex-wrap">
             {" "}
@@ -4361,7 +3982,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 service_interest: v,
               }))
             }
-            placeholder="e.g. General Pest, Lawn Care, Termite"
           />{" "}
           <LeadField
             label="Lead Source"
@@ -4454,7 +4074,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                       builder_warranty_provider: v,
                     }))
                   }
-                  placeholder="who covers the home today"
                 />
               </div>{" "}
               <div className="flex-[1_1_35%]">
@@ -4472,9 +4091,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               </div>{" "}
             </div>{" "}
           </details>
-          <Button onClick={submitForm} disabled={saveOff}>
-            {loading ? "Saving..." : "Create Lead"}
-          </Button>{" "}
         </LeadDialog>
       );
     if (showModal === "builderWarranty")
@@ -4482,7 +4098,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         <LeadDialog
           title="Builder termite warranty"
           error={formError}
-          onClose={() => setShowModal(null)}
+          onClose={() => setShowModal(null)} action={save("Save")}
         >
           {" "}
           <LeadField
@@ -4494,7 +4110,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 builder_warranty_provider: v,
               }))
             }
-            placeholder="who covers the home today"
           />{" "}
           <LeadField
             label="Expires"
@@ -4510,9 +4125,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           <div className="text-ui-body text-ink-secondary mb-[12px]">
             Clearing both fields removes the warranty from this lead.
           </div>{" "}
-          <Button onClick={submitForm} disabled={saveOff}>
-            {loading ? "Saving..." : "Save"}
-          </Button>{" "}
         </LeadDialog>
       );
     if (showModal === "convert")
@@ -4520,7 +4132,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         <LeadDialog
           title="Convert to customer"
           error={formError}
-          onClose={() => setShowModal(null)}
+          onClose={() => setShowModal(null)} action={save("Convert")}
         >
           {" "}
           <LeadCustomerPicker
@@ -4561,18 +4173,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             }
             options={["Platinum", "Gold", "Silver", "Bronze", "One-Time"]}
           />{" "}
-          <Button
-            onClick={submitForm}
-            disabled={saveOff}
-            variant="primary"
-          >
-            {loading ? "Converting..." : "Convert"}
-          </Button>{" "}
         </LeadDialog>
       );
     if (showModal === "lost")
       return (
-        <LeadDialog title="Mark lead lost" error={formError} onClose={() => setShowModal(null)}>
+        <LeadDialog title="Mark lead lost" error={formError} onClose={() => setShowModal(null)} action={save("Mark lost")}>
           {" "}
           <LeadField
             label="Reason"
@@ -4596,7 +4201,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                   competitor: v,
                 }))
               }
-              placeholder="e.g. Terminix, Orkin, HomeTeam"
             />
           )}
           <Field label="Notes" className="mb-[12px]">
@@ -4608,21 +4212,14 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                   notes: e.target.value,
                 }))
               }
-              placeholder="Additional context about why this lead was lost..."
               className="w-full min-h-[80px] resize-y box-border"
             />
           </Field>{" "}
-          <Button
-            onClick={submitForm}
-            disabled={saveOff}
-          >
-            Mark lost
-          </Button>{" "}
         </LeadDialog>
       );
     if (showModal === "assign")
       return (
-        <LeadDialog title="Assign lead" error={formError} onClose={() => setShowModal(null)}>
+        <LeadDialog title="Assign lead" error={formError} onClose={() => setShowModal(null)} action={save("Assign", false)}>
           {" "}
           <LeadField
             label="Technician"
@@ -4638,14 +4235,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               label: t.name,
             }))}
           />{" "}
-          <Button onClick={submitForm} disabled={loading} variant={"primary"}>
-            {loading ? "Assigning..." : "Assign"}
-          </Button>{" "}
         </LeadDialog>
       );
     if (showModal === "newSource")
       return (
-        <LeadDialog title="Add lead source" error={formError} onClose={() => setShowModal(null)}>
+        <LeadDialog title="Add lead source" error={formError} onClose={() => setShowModal(null)} action={save("Add source")}>
           {" "}
           <LeadField
             label="Name"
@@ -4693,7 +4287,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
                 channel: v,
               }))
             }
-            placeholder="e.g. google, facebook, referral"
           />{" "}
           <LeadField
             label="Twilio Phone Number"
@@ -4739,14 +4332,11 @@ export function LeadsSection({ newLeadRequest = 0 }) {
             }
             type="number"
           />{" "}
-          <Button onClick={submitForm} disabled={saveOff}>
-            {loading ? "Creating..." : "Create Source"}
-          </Button>{" "}
         </LeadDialog>
       );
     if (showModal === "logCost")
       return (
-        <LeadDialog title="Log source cost" error={formError} onClose={() => setShowModal(null)}>
+        <LeadDialog title="Log source cost" error={formError} onClose={() => setShowModal(null)} action={save("Log cost")}>
           {" "}
           <LeadField
             label="Month"
@@ -4800,13 +4390,6 @@ export function LeadsSection({ newLeadRequest = 0 }) {
               }))
             }
           />{" "}
-          <Button
-            onClick={submitForm}
-            disabled={saveOff}
-            variant="primary"
-          >
-            {loading ? "Logging..." : "Log Cost"}
-          </Button>{" "}
         </LeadDialog>
       );
     return null;
@@ -4817,6 +4400,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
   // ═════════════════════════════════════════════════════════════════════════
   return (
     <UiSurface className="min-w-0 max-w-[1400px] mx-auto text-zinc-900">
+      {callDialog}
       <style>{`
         .lead-queue-table td { overflow-wrap: anywhere; }
         .lead-queue-table :is(td, th) { padding-inline: 8px !important; }
@@ -4830,24 +4414,19 @@ export function LeadsSection({ newLeadRequest = 0 }) {
           .lead-queue-record select { width: 100%; }
           .lead-queue-table > tbody > tr:not(.lead-queue-record) > td > div { padding: 16px !important; }
         }
+        @media (max-width: 767px) {
+          .lead-stack-table > thead { display: none; }
+          .lead-stack-table, .lead-stack-table > tbody, .lead-stack-table > tbody > tr > td { display: block; }
+          .lead-stack-table > tbody > tr { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 16px; padding: 12px 16px; border-bottom: 1px solid var(--border-default); }
+          .lead-stack-table > tbody > tr > td { padding: 0 !important; border: 0 !important; }
+          .lead-stack-table > tbody > tr > td:first-child { grid-column: 1 / -1; }
+          .lead-stack-table > tbody > tr > td[data-label]::before { content: attr(data-label); display: block; color: var(--text-secondary); }
+        }
       `}</style>
-      <LeadsWorkspaceNav
-        active={tab}
-        onChange={setTab}
-        phone={phone}
-      />
       {tabLoadError && (
-        <ActionFeedback error className="mb-4">
-          Pipeline data failed to load:{" "}
+        <ActionFeedback error onRetry={retryCurrentTab} className="mb-4">
+          Quotes data failed to load:{" "}
           {tabLoadError.message || String(tabLoadError)}
-          <Button
-            type="button"
-            onClick={retryCurrentTab}
-            variant="secondary"
-            className="ml-2"
-          >
-            Retry
-          </Button>{" "}
         </ActionFeedback>
       )}
       {notice && (
@@ -4860,26 +4439,23 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         <LeadFollowUpPanel
           onMessageLead={messageLead}
           openEstimateSend={openEstimateSend}
-          navigate={navigate}
+          navigate={navigate} pointedLeadId={linkedLeadId}
           onOpenLead={(leadId) => {
             openedLinkedLeadRef.current = null;
-            setTab("pipeline");
-            setPipelineView("table");
+            // A new step in the history: Back returns to Follow-Up.
             setSearchParams((prev) => {
               const next = new URLSearchParams(prev);
-              next.delete("leadsTab");
-              next.delete("followup");
-              next.delete("leadId");
+              ["leadsTab", "followup", "leadId", "leadView"].forEach((key) => next.delete(key));
               next.set("lead", leadId);
               return next;
-            }, { replace: true });
+            });
           }}
         />
       )}
       {tab === "sources" && renderSources()}
       {tab === "analytics" && renderAnalytics()}
       {renderModal()}
-      <DeleteLeadDialog lead={deleteTarget} onClose={() => setDeleteTarget(null)} onDelete={deleteLead} />
+      {confirmDialog}
     </UiSurface>
   );
 }

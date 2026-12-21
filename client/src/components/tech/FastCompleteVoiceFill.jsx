@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/components/tech/FastCompleteVoiceFill.jsx
 //
 // Fast Complete voice fill (GATE_FAST_COMPLETE_VOICE_FILL), the sheet half: the
@@ -13,7 +14,8 @@ import { captureTelemetryOption } from '../../hooks/serverDictation';
 import useVoiceFill from '../../hooks/useVoiceFill';
 import { lawnRowWatch, planLawnVoiceFill, planVoiceFill, unresolvedChecks } from '../../lib/fast-complete-voice-plan';
 import { Button, Textarea } from '../ui';
-import { RecordingStatusPill, StartingStatusPill } from './DictationButton';
+import { MicGlyph } from './DictationButton';
+import DictationTalkBar, { talkBarPhase } from './DictationTalkBar';
 import NoteDictationAssist, { joinNoteText } from './NoteDictationAssist';
 import { dropMoneyChange, mergeMoneyWarnings, mergeSuggestions, replaceSuggestionWord } from '../admin/SmsDictationAssist';
 import '../../styles/tech-workflow.css';
@@ -140,44 +142,57 @@ function buildNoteUndo(prevNote, setNote, text, rawText) {
   };
 }
 
+function applyTrackedNoteReplace(refs, nextText, kind = 'machine') {
+  if (typeof refs.current.setNote !== 'function') return;
+  const before = String(refs.current.note || '');
+  if (nextText === before) return;
+  refs.current.outcome?.onMachineWrite(before, nextText, kind);
+  refs.current.setNote(nextText);
+}
+
 // The note's mic on our own transcriber (owner ruling 2026-10-03), heard with the
 // sheet's product names: `onClip` for VisitNote (undefined with voice fill off), plus
 // in-memory manual resend on dropped clips, guarded Undo/Raw, money warnings, and chips.
-export function useNoteClip({ enabled, request, serviceId, onText, note, setNote, onPendingChange }) {
+export function useNoteClip({ enabled, request, serviceId, onText, note, setNote, onPendingChange, outcome }) {
   const [state, setState] = useState({ error: '', unavailable: false, retrying: false });
   const [pendingClip, setPendingClip] = useState(null);
   const [assist, setAssist] = useState({ undo: null, money: null, suggestions: [] });
-  const refs = useRef({ note, setNote, onPendingChange, mounted: true, manualRetry: false });
-  Object.assign(refs.current, { note, setNote, onPendingChange });
+  const refs = useRef({ note, setNote, onPendingChange, outcome, mounted: true, manualRetry: false });
+  Object.assign(refs.current, { note, setNote, onPendingChange, outcome });
+  if (typeof note === 'string') outcome?.setLatestText?.(note);
   const finishRetry = useCallback(() => {
     if (!refs.current.manualRetry) return;
     refs.current.manualRetry = false;
     refs.current.onPendingChange?.(false);
   }, []);
   useEffect(() => { refs.current.mounted = true; return () => { refs.current.mounted = false; finishRetry(); }; }, [finishRetry]);
-  useEffect(() => {
-    setPendingClip(null);
-    setAssist({ undo: null, money: null, suggestions: [] });
-    setState({ error: '', unavailable: false, retrying: false });
-  }, [serviceId]);
+  useEffect(() => { setPendingClip(null); setAssist({ undo: null, money: null, suggestions: [] }); setState({ error: '', unavailable: false, retrying: false }); }, [serviceId]);
   useEffect(() => {
     if (typeof note !== 'string') return;
     if (!note.trim()) setAssist({ undo: null, money: null, suggestions: [] });
     else if (assist.undo && note !== assist.undo.afterNote) setAssist((p) => ({ ...p, undo: null }));
   }, [note, assist.undo]);
 
+  const onDictated = useCallback((text) => {
+    const said = String(text || '').trim();
+    if (!said) return;
+    const prevNote = typeof refs.current.note === 'string' ? refs.current.note : '';
+    refs.current.outcome?.onDictationInsert(prevNote, joinNoteText(prevNote, said), said.length);
+    onText(said);
+  }, [onText]);
+
   const applyResponse = useCallback((data) => {
     const text = String(data?.text || '').trim();
     if (!text) return setState((p) => ({ ...p, error: "Didn't catch anything. Tap the mic and try again.", retrying: false }));
     const nextUndo = buildNoteUndo(refs.current.note, refs.current.setNote, text, data?.rawText);
-    onText(text);
+    onDictated(text);
     setAssist((p) => ({
       undo: nextUndo || p.undo,
       money: data?.money ? mergeMoneyWarnings(p.money, data.money) : p.money,
       suggestions: data?.suggestions?.length ? mergeSuggestions(p.suggestions, data.suggestions) : p.suggestions,
     }));
     return setState((p) => ({ ...p, error: '', retrying: false }));
-  }, [onText]);
+  }, [onDictated]);
 
   const onClip = useCallback(async (blob, durationSeconds, captureMeta) => {
     if (!blob || !blob.size) return;
@@ -197,31 +212,27 @@ export function useNoteClip({ enabled, request, serviceId, onText, note, setNote
     }
   }, [request, serviceId, applyResponse]);
 
-  const restore = (nextText) => {
-    if (nextText != null && typeof refs.current.setNote === 'function' && refs.current.note === assist.undo?.afterNote) refs.current.setNote(nextText);
+  const restore = (nextText, kind) => {
+    if (nextText != null && refs.current.note === assist.undo?.afterNote) applyTrackedNoteReplace(refs, nextText, kind);
     setAssist((p) => ({ ...p, undo: null }));
   };
   return {
     onClip: enabled && !state.unavailable ? onClip : undefined,
+    onDictated,
     error: state.error, retrying: state.retrying, hasPendingRetry: Boolean(pendingClip),
     retryPending: () => {
       if (!pendingClip || state.retrying) return;
+      refs.current.outcome?.onRetry();
       refs.current.manualRetry = true;
       refs.current.onPendingChange?.(true);
       void onClip(pendingClip.blob, pendingClip.durationSeconds, pendingClip.captureMeta).finally(finishRetry);
     },
     discardPending: () => { setPendingClip(null); setState((p) => ({ ...p, error: '', retrying: false })); },
-    undo: assist.undo, useRaw: () => restore(assist.undo?.rawNote), undoLast: () => restore(assist.undo?.prevNote),
+    undo: assist.undo, useRaw: () => restore(assist.undo?.rawNote, 'raw'), undoLast: () => restore(assist.undo?.prevNote, 'undo'),
     money: assist.money, dismissMoney: () => setAssist((p) => ({ ...p, money: null })),
-    applyMoneyChange: (item) => {
-      if (typeof refs.current.setNote === 'function') refs.current.setNote(String(refs.current.note || '').replace(item.from, item.to));
-      setAssist((p) => ({ ...p, money: dropMoneyChange(p.money, item) }));
-    },
+    applyMoneyChange: (item) => { applyTrackedNoteReplace(refs, String(refs.current.note || '').replace(item.from, item.to)); setAssist((p) => ({ ...p, money: dropMoneyChange(p.money, item) })); },
     suggestions: assist.suggestions,
-    applySuggestion: (item, opt) => {
-      if (typeof refs.current.setNote === 'function') refs.current.setNote(replaceSuggestionWord(String(refs.current.note || ''), item.found, opt));
-      setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== item.found) }));
-    },
+    applySuggestion: (item, opt) => { applyTrackedNoteReplace(refs, replaceSuggestionWord(String(refs.current.note || ''), item.found, opt)); setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== item.found) })); },
     dismissSuggestion: (found) => setAssist((p) => ({ ...p, suggestions: p.suggestions.filter((s) => s.found !== found) })),
   };
 }
@@ -403,55 +414,52 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
     return () => { mounted.current = false; };
   }, []);
 
-  const fill = useCallback(async (note) => {
+  const read = useCallback(async (note) => {
     setStatus((prev) => ({ ...prev, filling: true, error: '' }));
     let answer = null;
     let gone = false;
     try {
       answer = await request(`/admin/dispatch/${encodeURIComponent(serviceId)}/fast-complete/voice-fill/products`, { method: 'POST', body: JSON.stringify({ note }) });
-    } catch (err) {
-      gone = err?.status === 404;
-    }
-    if (!mounted.current) return;
+    } catch (err) { gone = err?.status === 404; }
+    if (!mounted.current) return null;
     if (answer?.status !== 'read') {
       setStatus({ filling: false, error: gone ? '' : LAWN_FILL_ERROR, unavailable: gone });
-      return;
+      return gone ? { status: 'unavailable' } : (answer && typeof answer === 'object' ? answer : null);
     }
+    setStatus({ filling: false, error: '', unavailable: false });
+    return answer;
+  }, [request, serviceId]);
+
+  const settle = useCallback((answer, _method, note) => {
+    if (answer?.status !== 'read') return;
     const { products: sheetProducts, ctx: sheetCtx } = latest.current;
     const rows = sheetProducts.rows;
     const plan = planLawnVoiceFill({
       fill: { ...answer, products: (answer.products || []).filter(notDeclined(declined.current, note)) },
-      rows,
-      catalog: sheetCtx.products,
-      methods: sheetCtx.methods.map((choice) => choice.value),
-      makeRow: sheetProducts.makeRow,
+      rows, catalog: sheetCtx.products || sheetCtx.catalog || [], methods: (sheetCtx.methods || []).map((c) => c.value), makeRow: sheetProducts.makeRow,
     });
     sheetProducts.applyVoiceFill(plan.added, plan.patches);
-    const filled = new Map([
-      ...rows.map((row) => [String(row.productId), plan.patches[String(row.productId)] ? { ...row, ...plan.patches[String(row.productId)] } : row]),
-      ...plan.added.map((row) => [String(row.productId), row]),
-    ]);
+    const filled = new Map([...rows.map((r) => [String(r.productId), plan.patches[String(r.productId)] ? { ...r, ...plan.patches[String(r.productId)] } : r]), ...plan.added.map((r) => [String(r.productId), r])]);
     const held = (item) => (item.watch ? { ...item, baseline: lawnRowWatch(filled.get(item.watch)) } : item);
     for (const item of plan.confirms) setByFill.current.set(item.watch, noteKey(note));
-    setConfirms((prev) => [
-      ...prev.filter((old) => !plan.confirms.some((next) => next.watch === old.watch)),
-      ...plan.confirms.map((item) => ({ ...held(item), id: ++nextId.current })),
-    ]);
+    setConfirms((prev) => [...prev.filter((o) => !plan.confirms.some((n) => n.watch === o.watch)), ...plan.confirms.map((i) => ({ ...held(i), id: ++nextId.current }))]);
     setHeard((prev) => ({ ...prev, products: { ...prev.products, ...plan.heard } }));
     setChecks((prev) => {
-      const open = new Set(prev.map((check) => check.text));
-      const fresh = plan.checks.filter((check) => !open.has(check.text) && !answered.current.has(check.text));
-      return fresh.length ? [...prev, ...fresh.map((check) => ({ ...held(check), id: ++nextId.current }))] : prev;
+      const open = new Set(prev.map((c) => c.text));
+      const fresh = plan.checks.filter((c) => !open.has(c.text) && !answered.current.has(c.text));
+      return fresh.length ? [...prev, ...fresh.map((c) => ({ ...held(c), id: ++nextId.current }))] : prev;
     });
-    setStatus({ filling: false, error: '', unavailable: false });
-  }, [request, serviceId]);
+  }, []);
+
+  const fill = useCallback(async (note) => { const answer = await read(note); if (answer?.status === 'read') settle(answer, '', note); }, [read, settle]);
 
   // Changing the row a confirm or a Check points at answers it.
   const { rows } = products;
   useEffect(() => {
     const byKey = new Map(rows.map((row) => [String(row.productId), row]));
     for (const [id, readFrom] of setByFill.current) {
-      if (byKey.get(id)?.active) continue;
+      const row = byKey.get(id);
+      if (row && row.active !== false) continue;
       setByFill.current.delete(id);
       declined.current.set(id, readFrom);
     }
@@ -475,7 +483,7 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
   const confirm = useCallback((id) => {
     const item = confirmsRef.current.find((entry) => entry.id === id);
     const row = latest.current.products.rows.find((r) => String(r.productId) === item?.watch);
-    if (row?.fromLast) latest.current.products.updateRow(row.productId, { fromLast: false });
+    if (row) latest.current.products.updateRow(row.productId, { fromLast: false });
     setConfirms((prev) => prev.filter((entry) => entry.id !== id));
   }, []);
 
@@ -486,6 +494,8 @@ export function useLawnVoiceFill({ enabled, request, serviceId, products, ctx })
     filling: status.filling,
     error: status.error,
     fill,
+    read,
+    settle,
     checks,
     confirms,
     confirm,
@@ -501,7 +511,7 @@ export function NoteProductsFill({ voice, note, locked, busy }) {
     <section className="tech-visit-choice-section">
       <Button
         type="button"
-        variant="secondary"
+        variant="primary"
         className="tech-visit-action tech-visit-wide"
         loading={voice.filling}
         disabled={locked || busy || voice.filling || !note.trim()}
@@ -514,26 +524,11 @@ export function NoteProductsFill({ voice, note, locked, busy }) {
   );
 }
 
-function MicIcon() {
-  return (
-    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="9" y="2" width="6" height="12" rx="3" />
-      <path d="M5 10v1a7 7 0 0 0 14 0v-1" />
-      <line x1="12" y1="19" x2="12" y2="22" />
-    </svg>
-  );
-}
-
-function micLabel({ starting, listening, uploading, filling }) {
-  if (filling || uploading) return 'Filling from your words…';
-  if (starting && !listening) return 'Starting microphone…';
-  return listening ? 'Tap when you are done' : 'Tell me what you did';
-}
-
 // The mic always records and sends the clip to our own transcriber (owner ruling
 // 2026-10-03): never the browser's speech recognition. Nothing is kept here.
 function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
-  const { listening, recording, supported, toggle, cancel, abandon, starting, uploading, audioLevel, elapsedSeconds } = useSpeechDictation(null, { clipHandler: onClip });
+  const finishRef = useRef(null);
+  const { listening, recording, supported, toggle, cancel, abandon, starting, uploading, audioLevel, elapsedSeconds } = useSpeechDictation(null, { clipHandler: onClip, micRef: finishRef });
   // A clip still being recorded or sent would miss the save.
   const pending = starting || listening || uploading;
   useEffect(() => {
@@ -541,8 +536,8 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
     return () => onPendingChange?.(false);
   }, [pending, onPendingChange]);
 
-  const canCancel = Boolean(recording && typeof abandon === 'function');
   const isStarting = Boolean(starting && !recording);
+  const canCancel = Boolean((recording || listening) && typeof abandon === 'function');
   useEffect(() => {
     if (!canCancel && !isStarting) return undefined;
     const onKeyDown = (event) => {
@@ -556,35 +551,32 @@ function VoiceFillMic({ locked, filling, error, onClip, onPendingChange }) {
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [canCancel, isStarting, cancel, abandon]);
 
-  const label = micLabel({ starting: isStarting, listening, uploading, filling });
+  const phase = talkBarPhase({ starting: isStarting, recording: listening, uploading, busy: filling });
   return (
     <section className="tech-visit-choice-section">
-      {supported && (
+      {supported && phase ? (
+        <DictationTalkBar
+          phase={phase}
+          size="default"
+          elapsedSeconds={elapsedSeconds}
+          audioLevel={audioLevel}
+          onCancel={isStarting ? cancel : abandon}
+          onFinish={toggle}
+          finishRef={finishRef}
+        />
+      ) : supported ? (
         <Button
           type="button"
-          variant="secondary"
+          variant="primary"
           className="tech-visit-action tech-visit-wide tech-voice-mic"
           onClick={toggle}
-          disabled={locked || filling || uploading}
-          aria-pressed={listening}
-          aria-busy={isStarting || filling || uploading || undefined}
+          disabled={locked}
+          aria-pressed={false}
         >
-          <MicIcon />
-          {label}
+          <MicGlyph size={24} />
+          Tell me what you did
         </Button>
-      )}
-      {isStarting && (
-        <div className="mt-2 flex items-center gap-2">
-          <StartingStatusPill onCancel={cancel} migrated />
-          <span className="tech-visit-muted">Starting microphone… tap × or Esc to cancel</span>
-        </div>
-      )}
-      {canCancel && (
-        <div className="mt-2 flex items-center gap-2">
-          <RecordingStatusPill elapsedSeconds={elapsedSeconds} audioLevel={audioLevel} onCancel={abandon} migrated />
-          <span className="tech-visit-muted">Recording… tap button when done or × to cancel</span>
-        </div>
-      )}
+      ) : null}
       {error && <p className="tech-visit-muted tech-visit-status--warn" role="status">{error}</p>}
     </section>
   );
@@ -604,7 +596,7 @@ function ChecksSection({ checks, locked, onDismiss }) {
         {checks.map((check) => (
           <li key={check.id} className="tech-visit-check">
             <span className="tech-visit-check-text">{check.text}</span>
-            <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} onClick={() => onDismiss(check.id)}>
+            <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => onDismiss(check.id)}>
               {'✓ Got it'}
             </Button>
           </li>
@@ -630,7 +622,7 @@ function ConfirmSection({ confirms, locked, onConfirm }) {
               {item.text}
               {item.heard && <span className="tech-visit-heard">{`Heard: \u201C${item.heard}\u201D`}</span>}
             </span>
-            <Button type="button" variant="secondary" className="tech-visit-action" disabled={locked} aria-label={`Confirm ${item.text}`} onClick={() => onConfirm(item.id)}>
+            <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} aria-label={`Confirm ${item.text}`} onClick={() => onConfirm(item.id)}>
               {'✓ Right'}
             </Button>
           </li>

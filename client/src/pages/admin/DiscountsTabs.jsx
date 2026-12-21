@@ -24,6 +24,7 @@ import {
   UiSurface,
 } from "../../components/ui";
 import { changedFields } from "../../lib/formChanges";
+import DiscountList from "./service-library/DiscountList";
 import SaveActions from "./service-library/SaveActions";
 import useRecords from "./service-library/useRecords";
 
@@ -44,14 +45,6 @@ function af(path, opts = {}) {
     });
   });
 }
-
-const TYPE_LABELS = {
-  percentage: "Percentage (%)",
-  fixed_amount: "Amount ($)",
-  variable_amount: "Variable ($)",
-  variable_percentage: "Variable (%)",
-  free_service: "Free Service",
-};
 
 const EMPTY = {
   discount_key: "",
@@ -83,10 +76,7 @@ const EMPTY = {
   is_auto_apply: false,
   show_in_estimates: true,
   show_in_invoices: true,
-  show_in_scheduling: false,
   sort_order: "",
-  color: "#18181B",
-  icon: "",
 };
 
 function toETDateTimeLocal(value) {
@@ -110,7 +100,6 @@ function toETDateTimeLocal(value) {
 // What the record holds, blanks included: a default shown for a blank could not be saved.
 function discountFormValues(discount) {
   const values = Object.fromEntries(Object.keys(EMPTY).map((key) => [key, discount[key] ?? ""]));
-  values.color ||= EMPTY.color; // a colour box cannot be blank
   if (values.show_in_estimates === "") values.show_in_estimates = true; // how the estimator reads a blank
   values.promo_code_expiry = toETDateTimeLocal(values.promo_code_expiry);
   return values;
@@ -144,10 +133,14 @@ function useFeedback() {
     clearTimeout(timer.current);
     setMessage({ text: `Error: ${error.message}`, error: true });
   };
+  const clear = () => {
+    clearTimeout(timer.current);
+    setMessage(null);
+  };
   const feedback = message && (
     <ActionFeedback error={message.error}>{message.text}</ActionFeedback>
   );
-  return { feedback, show, showError };
+  return { feedback, show, showError, clear };
 }
 
 function SectionLabel({ children }) {
@@ -176,31 +169,25 @@ const fetchDiscounts = () =>
 
 function DiscountsSection() {
   const { records: discounts, loading, error: loadError, reload: load } = useRecords(fetchDiscounts);
-  const [tab, setTab] = useState("catalog");
+  const [tab, setTab] = useState("list");
+  const [query, setQuery] = useState("");
   // The discount as it was read when the form opened; null for a new one.
   const [editing, setEditing] = useState(null);
   const [saved, setSaved] = useState({});
   const [form, setForm] = useState({ ...EMPTY });
   const [outdated, setOutdated] = useState(false);
-  // "form" while it saves, "latest" while the newer copy loads, or the id of the discount being switched.
+  // "form" while it saves, or "latest" while the newer copy loads.
   const [pending, setPending] = useState(null);
-  const { feedback, show, showError } = useFeedback();
-  const [previewCid, setPreviewCid] = useState("");
-  const [previewSub, setPreviewSub] = useState("");
-  const [previewResult, setPreviewResult] = useState(null);
+  const { feedback, show, showError, clear } = useFeedback();
   const [stats, setStats] = useState(null);
   const [statsLoading, setStatsLoading] = useState(false);
   const [statsError, setStatsError] = useState(false);
   const [statsAttempt, setStatsAttempt] = useState(0);
-  const [customers, setCustomers] = useState([]);
-  const [custSearch, setCustSearch] = useState("");
 
   const save = async () => {
     setPending("form");
     try {
-      const payload = withBlanksCleared(
-        editing ? changedFields(saved, form) : form,
-      );
+      const payload = withBlanksCleared(editing ? changedFields(saved, form) : form);
       if (editing) {
         await af(`/admin/discounts/${editing.id}`, {
           method: "PUT",
@@ -215,7 +202,7 @@ function DiscountsSection() {
         show("Discount created");
       }
       await load();
-      setTab("catalog");
+      setTab("list");
     } catch (error) {
       showError(error);
       setOutdated(error.code === "record_changed");
@@ -238,23 +225,8 @@ function DiscountsSection() {
     show("Latest values loaded");
   };
 
-  const toggleActive = async (d) => {
-    setPending(d.id);
-    try {
-      await af(`/admin/discounts/${d.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_active: !d.is_active, expected_updated_at: d.updated_at }),
-      });
-      show(`${d.name} is ${d.is_active ? "off" : "on"}`);
-      await load();
-    } catch (error) {
-      showError(error);
-      // Show the new terms before it can be switched again.
-      if (error.code === "record_changed") await load();
-    } finally {
-      setPending(null);
-    }
-  };
+  // A message is about what is on screen, so it goes when that is left.
+  const goTo = (next) => { clear(); setTab(next); };
 
   const openForm = (discount) => {
     const values = discountFormValues(discount || EMPTY);
@@ -262,38 +234,7 @@ function DiscountsSection() {
     setSaved(discount ? values : {});
     setForm(values);
     setOutdated(false);
-    setTab("form");
-  };
-
-  const runPreview = async () => {
-    try {
-      const result = await af("/admin/discounts/calculate", {
-        method: "POST",
-        body: JSON.stringify({
-          customerId: previewCid || null,
-          subtotal: Number(previewSub) || 0,
-        }),
-      });
-      setPreviewResult(result);
-    } catch (error) {
-      showError(error);
-    }
-  };
-
-  const searchCustomers = async (q) => {
-    setCustSearch(q);
-    if (q.length < 2) {
-      setCustomers([]);
-      return;
-    }
-    try {
-      const result = await af(
-        `/admin/customers?search=${encodeURIComponent(q)}&limit=5`,
-      );
-      setCustomers(result.customers || result || []);
-    } catch {
-      setCustomers([]);
-    }
+    goTo("form");
   };
 
   useEffect(() => {
@@ -326,15 +267,11 @@ function DiscountsSection() {
       onChange={(event) => update(key, event.target.checked)}
     />
   );
-  const sortedDiscounts = [...discounts].sort((a, b) =>
-    (a.name || "").localeCompare(b.name || ""),
-  );
   const visibleTabs = [
-    { key: "catalog", label: "Catalog" },
+    { key: "list", label: "List" },
     ...(tab === "form"
       ? [{ key: "form", label: editing ? "Edit" : "Create" }]
       : []),
-    { key: "preview", label: "Preview" },
     { key: "stats", label: "Stats" },
   ];
 
@@ -346,150 +283,26 @@ function DiscountsSection() {
         </Button>
       </div>
       {tab !== "form" && feedback}
-      <Tabs variant="section" value={tab} onValueChange={setTab}>
+      <Tabs variant="section" value={tab} onValueChange={goTo}>
         <TabList scrollable aria-label="Discount tools">
           {visibleTabs.map((item) => (
-            <Tab key={item.key} value={item.key}>
+            <Tab key={item.key} value={item.key} disabled={pending === "form"}>
               {item.label}
             </Tab>
           ))}
         </TabList>
 
-        <TabPanel value="catalog">
-          {loadError ? (
-            <Card>
-              <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <ActionFeedback error className="flex-1">
-                  {loadError}
-                </ActionFeedback>
-                <Button variant="secondary" loading={loading} onClick={load}>
-                  Retry
-                </Button>
-              </CardBody>
-            </Card>
-          ) : sortedDiscounts.length === 0 ? (
-            <Card>
-              <CardBody className="py-10 text-center text-ink-secondary">
-                {loading ? "Loading discounts…" : (
-                  <>No discounts yet. Click <strong>+ New Discount</strong> to add your first one.</>
-                )}
-              </CardBody>
-            </Card>
-          ) : (
-            <Card className="overflow-hidden">
-              <Table layout="records" aria-label="Discount catalog">
-                <THead>
-                  <TR>
-                    <TH aria-label="Icon" />
-                    <TH>Name</TH>
-                    <TH>Type</TH>
-                    <TH align="right">Amount</TH>
-                    <TH>Eligibility</TH>
-                    <TH>Stack</TH>
-                    <TH>Auto</TH>
-                    <TH align="right">Used</TH>
-                    <TH align="right">Total given</TH>
-                    <TH align="center">Active</TH>
-                    <TH aria-label="Actions" />
-                  </TR>
-                </THead>
-                <TBody>
-                  {sortedDiscounts.map((discount) => {
-                    const rules = [
-                      discount.requires_military && "Military",
-                      discount.requires_senior && "Senior",
-                      discount.requires_multi_home && "Multi-home",
-                      discount.requires_new_customer && "New",
-                      discount.requires_prepayment && "Prepay",
-                      discount.requires_referral && "Referral",
-                      discount.requires_waveguard_tier &&
-                        discount.requires_waveguard_tier,
-                    ].filter(Boolean);
-                    const amount = discount.discount_type.includes("percentage")
-                      ? `${discount.amount}%`
-                      : discount.discount_type.includes("amount") ||
-                          discount.discount_type === "fixed_amount"
-                        ? `$${Number(discount.amount).toFixed(2)}`
-                        : "Free";
-                    return (
-                      <TR
-                        key={discount.id}
-                        className={
-                          discount.is_active ? undefined : "opacity-50"
-                        }
-                      >
-                        <TD data-label="Icon">{discount.icon || ""}</TD>
-                        <TD
-                          data-label="Name"
-                          className="font-medium text-zinc-950"
-                        >
-                          {discount.name}
-                        </TD>
-                        <TD data-label="Type">
-                          <Badge>
-                            {TYPE_LABELS[discount.discount_type] ||
-                              discount.discount_type}
-                          </Badge>
-                        </TD>
-                        <TD
-                          data-label="Amount"
-                          align="right"
-                          nums
-                          className="font-medium"
-                        >
-                          {amount}
-                        </TD>
-                        <TD data-label="Eligibility">
-                          {rules.length ? (
-                            rules.join(", ")
-                          ) : (
-                            <span className="text-ink-secondary">None</span>
-                          )}
-                        </TD>
-                        <TD data-label="Stack">
-                          {discount.stack_group || (
-                            <span className="text-ink-secondary">—</span>
-                          )}
-                        </TD>
-                        <TD data-label="Auto">
-                          {discount.is_auto_apply ? (
-                            <Badge tone="strong">Auto</Badge>
-                          ) : (
-                            <span className="text-ink-secondary">Manual</span>
-                          )}
-                        </TD>
-                        <TD data-label="Used" align="right" nums>
-                          {discount.times_applied || 0}
-                        </TD>
-                        <TD data-label="Total given" align="right" nums>
-                          $
-                          {Number(discount.total_discount_given || 0).toFixed(
-                            2,
-                          )}
-                        </TD>
-                        <TD data-label="Active" align="center">
-                          <Button
-                            variant="secondary" disabled={pending !== null}
-                            onClick={() => toggleActive(discount)}
-                          >
-                            {discount.is_active ? "On" : "Off"}
-                          </Button>
-                        </TD>
-                        <TD data-label="Actions" align="right">
-                          <Button
-                            variant="ghost" disabled={pending !== null}
-                            onClick={() => openForm(discount)}
-                          >
-                            Edit
-                          </Button>
-                        </TD>
-                      </TR>
-                    );
-                  })}
-                </TBody>
-              </Table>
-            </Card>
-          )}
+        <TabPanel value="list">
+          <DiscountList
+            discounts={discounts}
+            loading={loading}
+            error={loadError}
+            onRetry={load}
+            query={query}
+            onQuery={setQuery}
+            onOpen={(id) => openForm(discounts.find((discount) => String(discount.id) === id))}
+            returnTo={editing?.id}
+          />
         </TabPanel>
 
         <TabPanel value="form" keepMounted={tab === "form"}>
@@ -639,7 +452,6 @@ function DiscountsSection() {
                 <div className="col-span-full flex flex-wrap items-center gap-x-5 gap-y-3">
                   {choice("show_in_estimates", "Show in Estimates")}
                   {choice("show_in_invoices", "Show in Invoices")}
-                  {choice("show_in_scheduling", "Show in Scheduling")}
                 </div>
                 <SectionLabel>Promo code</SectionLabel>
                 <Field label="Code">
@@ -669,20 +481,6 @@ function DiscountsSection() {
                     }
                   />
                 </Field>
-                <Field label="Color">
-                  <Input
-                    type="color"
-                    className="px-1"
-                    value={form.color}
-                    onChange={(event) => update("color", event.target.value)}
-                  />
-                </Field>
-                <Field label="Icon (emoji)">
-                  <Input
-                    value={form.icon}
-                    onChange={(event) => update("icon", event.target.value)}
-                  />
-                </Field>
                 <Field label="Sort Order">
                   <Input
                     type="number"
@@ -704,111 +502,9 @@ function DiscountsSection() {
                 onSave={save}
                 saving={pending !== null}
                 disabled={!Object.keys(changedFields(saved, form)).length}
-                onCancel={() => setTab("catalog")}
+                onCancel={() => goTo("list")}
               />
             </fieldset>
-          </Card>
-        </TabPanel>
-
-        <TabPanel value="preview">
-          <Card>
-            <CardHeader>
-              <CardTitle>Discount Preview</CardTitle>
-            </CardHeader>
-            <CardBody className="space-y-5">
-              <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[minmax(0,1fr)_160px_auto]">
-                <div className="relative">
-                  <Field label="Customer Search">
-                    <Input
-                      value={custSearch}
-                      onChange={(event) => searchCustomers(event.target.value)}
-                      placeholder="Name, email, or phone"
-                    />
-                  </Field>
-                  {customers.length > 0 && (
-                    <div className="absolute z-10 mt-1 max-h-40 w-full overflow-auto rounded-md border-hairline border-zinc-200 bg-white">
-                      {customers.map((customer) => (
-                        <button
-                          key={customer.id}
-                          type="button"
-                          className="block min-h-11 w-full border-b border-hairline border-zinc-100 px-3 py-2 text-left text-ui-body hover:bg-zinc-50 u-focus-ring"
-                          onClick={() => {
-                            setPreviewCid(customer.id);
-                            setCustSearch(
-                              `${customer.first_name} ${customer.last_name}`,
-                            );
-                            setCustomers([]);
-                          }}
-                        >
-                          {customer.first_name} {customer.last_name} —{" "}
-                          {customer.waveguard_tier || "No tier"}{" "}
-                          {customer.is_military ? "(Military)" : ""}{" "}
-                          {customer.is_senior ? "(Senior)" : ""}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <Field label="Subtotal ($)">
-                  <Input
-                    type="number"
-                    value={previewSub}
-                    onChange={(event) => setPreviewSub(event.target.value)}
-                    placeholder="250.00"
-                  />
-                </Field>
-                <Button onClick={runPreview}>Calculate</Button>
-              </div>
-              {previewResult && (
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <MetricCard
-                      label="Subtotal"
-                      value={`$${previewResult.subtotal.toFixed(2)}`}
-                    />
-                    <MetricCard
-                      label="Discount"
-                      value={`-$${previewResult.totalDiscount.toFixed(2)}`}
-                    />
-                    <MetricCard
-                      label="After Discount"
-                      value={`$${previewResult.afterDiscount.toFixed(2)}`}
-                    />
-                  </div>
-                  {previewResult.discounts.length === 0 && (
-                    <div className="py-5 text-center text-ink-secondary">
-                      No applicable discounts
-                    </div>
-                  )}
-                  {previewResult.discounts.map((discount, index) => (
-                    <div
-                      key={index}
-                      className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline border-zinc-200 py-2"
-                    >
-                      <div className="flex flex-wrap items-center gap-2">
-                        {discount.icon && (
-                          <span aria-hidden>{discount.icon}</span>
-                        )}
-                        <span className="font-medium text-zinc-950">
-                          {discount.name}
-                        </span>
-                        <Badge>
-                          {discount.discount_type.includes("percentage")
-                            ? `${discount.amount}%`
-                            : discount.discount_type.includes("amount") ||
-                                discount.discount_type === "fixed_amount"
-                              ? `$${discount.amount}`
-                              : "Free"}
-                        </Badge>
-                      </div>
-                      <div className="u-nums font-medium text-zinc-950">
-                        -${discount.discount_dollars.toFixed(2)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </CardBody>
           </Card>
         </TabPanel>
 

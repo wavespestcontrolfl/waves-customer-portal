@@ -176,6 +176,17 @@ router.post('/preview', async (req, res) => {
 
 const OVERRIDE_REASON_MAX = 500;
 
+function parseScoreInput(value) {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value >= 0 && value <= 5 ? value : null;
+  }
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!/^\d(?:\.\d+)?$/.test(trimmed)) return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) && n >= 0 && n <= 5 ? n : null;
+}
+
 /**
  * PUT /api/admin/pest-pressure/scores/:serviceRecordId/override
  * Body: { displayedScore, reason }
@@ -189,6 +200,10 @@ router.put('/scores/:serviceRecordId/override', async (req, res) => {
       return res.status(403).json({ error: 'overrides_disabled' });
     }
     const { displayedScore, reason } = req.body || {};
+    const parsedScore = parseScoreInput(displayedScore);
+    if (parsedScore === null) {
+      return res.status(400).json({ error: 'invalid_score', message: 'displayedScore must be a number between 0 and 5' });
+    }
     const trimmedReason = typeof reason === 'string' ? reason.trim() : '';
     if (!trimmedReason) {
       return res.status(400).json({ error: 'reason_required' });
@@ -199,9 +214,10 @@ router.put('/scores/:serviceRecordId/override', async (req, res) => {
 
     const updated = await applyOverride(db, {
       serviceRecordId: req.params.serviceRecordId,
-      displayedScore,
+      displayedScore: parsedScore,
       reason: trimmedReason,
       overriddenBy: req.technicianId || null,
+      labels: config.labels,
     });
 
     await auditPestPressureScoreOverride({

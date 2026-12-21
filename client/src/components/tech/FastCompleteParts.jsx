@@ -23,6 +23,7 @@ import NoteDictationAssist from './NoteDictationAssist';
 import { useAutoGrowTextarea } from '../../hooks/useAutoGrowTextarea';
 import FastCompleteProductPicker, { WarningIcon } from './FastCompleteProductPicker';
 import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn } from '../ui';
+import { Search } from 'lucide-react';
 import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
 import '../../styles/tech-workflow.css';
@@ -33,8 +34,6 @@ import '../../styles/tech-workflow.css';
 const CUSTOM_TIP_MAX_CHARS = 240;
 // The mic on the light sheet: ink outline at rest, filled ink while it listens
 // (`red` is DictationButton's listening colour; the admin look keeps red for errors).
-const MIC_PALETTE = { accent: '#1c1917', muted: '#d6d3d1', red: '#1c1917', card: '#ffffff' };
-const MIC_PALETTE_DARK = { accent: '#f4f5f6', muted: '#3d4450', red: '#f4f5f6', card: '#181b1f' };
 
 export const unitLabel = (unit) => String(unit || '').replace(/_/g, ' ');
 export const methodLabel = (value) => {
@@ -1013,13 +1012,12 @@ function noteMaxHeight(el) {
 
 export function VisitNote({
   note, onChange, onDictated, onDictationPending, serviceId, locked, onClip, noteClip, children,
-  micInside = false, placeholder = 'What you treated, where, and what you saw', dark = false,
+  micInside = false, placeholder = 'What you treated, where, and what you saw',
 }) {
   const noteId = useId();
   const noteRef = useRef(null);
   const maxHeight = useCallback(() => noteMaxHeight(noteRef.current), []);
   useAutoGrowTextarea(noteRef, note, maxHeight);
-  const micPalette = dark ? MIC_PALETTE_DARK : MIC_PALETTE;
   const text = (
     <Textarea
       ref={noteRef}
@@ -1046,7 +1044,7 @@ export function VisitNote({
               <div className="tech-visit-note-field">
                 {text}
                 <span className="tech-visit-note-mic">
-                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
+                  <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} size={40} title="Talk about the visit" disabled={locked || Boolean(noteClip?.retrying)} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} />
                 </span>
               </div>
             );
@@ -1054,7 +1052,7 @@ export function VisitNote({
           })()
         ) : (
           <>
-            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} palette={micPalette} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
+            <DictationButton onAppend={onDictated} onPendingChange={onDictationPending} size={48} title="Talk about the visit" disabled={locked} uploadServiceId={serviceId} clipHandler={onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
             {children ? <div className="tech-visit-note-box">{text}{children}</div> : text}
           </>
         )}
@@ -1154,7 +1152,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
   }, []);
   const ownId = useId();
   const field = (
-    <Input id={ownId} className="tech-visit-control" value={customTip} maxLength={CUSTOM_TIP_MAX_CHARS} onChange={(e) => onCustom(e.target.value)} placeholder="Goes on the report as a note from you" />
+    <Input id={ownId} data-own-mic={mic ? "true" : undefined} className="tech-visit-control" value={customTip} maxLength={CUSTOM_TIP_MAX_CHARS} onChange={(e) => onCustom(e.target.value)} placeholder="Goes on the report as a note from you" />
   );
   return (
     <>
@@ -1163,7 +1161,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
         <div className="ui-field tech-visit-field">
           <label className="ui-label" htmlFor={ownId}>Your own tip (one sentence)</label>
           <div className="tech-visit-note-row tech-visit-tip-own-row">
-            <DictationButton onAppend={appendOwn} onPendingChange={mic.onPendingChange} palette={MIC_PALETTE} size={48} title="Say your own tip" disabled={locked} uploadServiceId={mic.serviceId} clipHandler={mic.onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
+            <DictationButton onAppend={appendOwn} onPendingChange={mic.onPendingChange} size={48} title="Say your own tip" disabled={locked} uploadServiceId={mic.serviceId} clipHandler={mic.onClip} resendWanted={ALWAYS_RESEND_WANTED} pillPosition="after" />
             {field}
           </div>
         </div>
@@ -1184,21 +1182,20 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
 // `onPendingChange`, `error`.
 // Search-only before typing (owner rulings 2026-10-12 & 2026-12-19): no pre-listed
 // tip chips above the search box; section heading is "Tips".
-function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick, placeholder = 'e.g. ants, porch light' }) {
+function TipBrowsePanel({ library, query, q, results, quiet, locked, onQuery, onPick }) {
   const input = (
     <Input
-      className="tech-visit-control"
+      className={quiet ? 'tech-visit-control !pl-10' : 'tech-visit-control'}
       type="search"
       aria-label={quiet ? 'Search tips' : undefined}
       value={query}
       disabled={locked}
       onChange={(e) => onQuery(e.target.value)}
-      placeholder={placeholder}
     />
   );
   return (
     <>
-      {quiet ? <div className="ui-field tech-visit-field">{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
+      {quiet ? <div className="ui-field tech-visit-field relative"><Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />{input}</div> : <Field label="Search tips" className="tech-visit-field">{input}</Field>}
       <div className="tech-visit-tip-list">
         {results.map((tip) => (
           <TipOption key={tip.id} tip={tip} library={library} pressed={false} locked={locked} onPick={onPick} />
@@ -1223,7 +1220,7 @@ function TipFooterControls({ picked, showWriteOwn, writingOwn, customTip, locked
   );
 }
 
-export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = false, placeholder }) {
+export function TipSection({ library, tipId, customTip, locked, onPick, onCustom, quiet = false, mic = null, allowCustom = false }) {
   const [query, setQuery] = useState('');
   const [writing, setWriting] = useState(false);
   const q = query.trim().toLowerCase();
@@ -1247,7 +1244,7 @@ export function TipSection({ library, tipId, customTip, locked, onPick, onCustom
           <TipOption tip={picked} library={library} pressed locked={locked} onPick={onPick} fullCopy />
         </div>
       ) : (
-        <TipBrowsePanel library={library} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} placeholder={placeholder} />
+        <TipBrowsePanel library={library} query={query} q={q} results={results} quiet={quiet} locked={locked} onQuery={setQuery} onPick={onPick} />
       )}
       <TipFooterControls
         picked={picked}

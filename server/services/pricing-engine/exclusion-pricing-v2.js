@@ -17,7 +17,14 @@ function resolveExclusionPricingV2(input) {
   if (input && input.legacyRodentAudit1202 === true) return false;
   return require('../../config/feature-gates').exclusionPricingV2Live() === true;
 }
-const exclusionWaivesEmbeddedInspection = (services, input) => Boolean(services?.exclusion?.waiveInspection || (resolveExclusionPricingV2(input) && services?.rodentInspection));
+const manualExclusionWaiveAllowed = (services, input) => (
+  input?.operatorAdjustmentsAllowed !== false
+  && services?.exclusion?.operatorAdjustmentsAllowed !== false
+  && Boolean(services?.exclusion?.waiveInspection)
+);
+const exclusionWaivesEmbeddedInspection = (services, input) => Boolean(
+  manualExclusionWaiveAllowed(services, input) || (resolveExclusionPricingV2(input) && services?.rodentInspection),
+);
 const resolveSameDayWholeHomeEligible = (input) => (resolveExclusionPricingV2(input) ? (typeof input?.sameDayWholeHomeEligible === 'boolean' ? input.sameDayWholeHomeEligible : true) : false);
 const resolvedSameDayDateEt = (input, now = new Date()) => (validDateOnly(input?.exclusionSameDayCreditDateEt) ? input.exclusionSameDayCreditDateEt : etDateKey(now));
 function wasWaivedSolelyBySameDayCredit(options, workSubtotal, ins) {

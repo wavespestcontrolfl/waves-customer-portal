@@ -110,3 +110,14 @@ describe('useConfirmDialog', () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
+
+it('distinguishes a second explicit choice from dismissal', async () => {
+  const { ask } = setup();
+  const options = { alternateLabel: 'Apply fee', confirmLabel: 'Waive fee' };
+  const answer = ask('Waive?', options);
+  fireEvent.click(screen.getByRole('button', { name: 'Apply fee' }));
+  await expect(answer).resolves.toBe('alternate');
+  const dismissed = ask('Waive?', options);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  await expect(dismissed).resolves.toBe(false);
+});

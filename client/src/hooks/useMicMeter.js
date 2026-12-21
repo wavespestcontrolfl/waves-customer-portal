@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** Formats elapsed recording seconds as M:SS (e.g. 0:05, 1:23). */
 export function formatElapsed(seconds) {
@@ -17,14 +17,18 @@ function rmsFromBytes(bytes) {
   return Math.min(1, Math.sqrt(sum / bytes.length) * 3.5);
 }
 
+const FIRST_AUDIO_THRESHOLD = 0.02;
+
 /**
- * Tracks elapsed recording seconds and a 0..1 microphone audio level while a
+ * Tracks elapsed recording seconds, a 0..1 microphone audio level, and privacy-safe
+ * numeric summary stats (`peakLevel`, `firstAudioMs`, `meterActive`) while a
  * MediaStream is actively recording. Zero network/API cost; fails silently to
- * level 0 when Web Audio is unavailable.
+ * level 0 (and null stats) when Web Audio is unavailable or suspended.
  */
 export default function useMicMeter(stream, active) {
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [audioLevel, setAudioLevel] = useState(0);
+  const summaryRef = useRef({ polled: false, peak: 0, firstAudioMs: null });
 
   useEffect(() => {
     if (!active) {
@@ -44,6 +48,8 @@ export default function useMicMeter(stream, active) {
       setAudioLevel(0);
       return undefined;
     }
+    summaryRef.current = { polled: false, peak: 0, firstAudioMs: null };
+    const startedAt = Date.now();
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return undefined;
     let ctx;
@@ -63,8 +69,15 @@ export default function useMicMeter(stream, active) {
     const buf = new Uint8Array(analyser.fftSize);
     const poll = setInterval(() => {
       try {
+        if (ctx.state === "suspended" || ctx.state === "closed") return;
         analyser.getByteTimeDomainData(buf);
-        setAudioLevel(rmsFromBytes(buf));
+        const level = rmsFromBytes(buf);
+        summaryRef.current.polled = true;
+        if (level > summaryRef.current.peak) summaryRef.current.peak = level;
+        if (summaryRef.current.firstAudioMs === null && level > FIRST_AUDIO_THRESHOLD) {
+          summaryRef.current.firstAudioMs = Math.max(0, Date.now() - startedAt);
+        }
+        setAudioLevel(level);
       } catch {
         /* ignore */
       }
@@ -77,5 +90,14 @@ export default function useMicMeter(stream, active) {
     };
   }, [stream, active]);
 
-  return { elapsedSeconds, audioLevel };
+  const readMeterSummary = useCallback(() => {
+    const m = summaryRef.current;
+    return {
+      meterActive: m.polled,
+      peakLevel: m.polled ? Math.min(100, Math.max(0, Math.round(m.peak * 100))) : null,
+      firstAudioMs: m.polled ? m.firstAudioMs : null,
+    };
+  }, []);
+
+  return { elapsedSeconds, audioLevel, readMeterSummary };
 }

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, fireEvent } from '@testing-library/react';
+import { cleanup, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import VisitAgreementBanner from './VisitAgreementBanner';
 
@@ -52,6 +52,32 @@ describe('VisitAgreementBanner', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: /resend signing link/i }));
     expect(onResend).toHaveBeenCalledWith(contract);
+  });
+
+  test('emails one signing link only after approval for the same visit and recipient', async () => {
+    const adminFetch = vi.fn().mockResolvedValue({});
+    const banner = (id, email) => <VisitAgreementBanner serviceId={id} adminFetch={adminFetch} adminActions
+      agreementInfo={{ status: 'unsigned', contracts: [{ id: 'ctr-1', title: 'Agreement', recipientEmailHint: email, canResend: true }] }} />;
+    const view = render(banner('one', 'a***@example.test'));
+    const ask = () => fireEvent.click(screen.getByRole('button', { name: 'Resend signing link' }));
+    ask();
+    expect(screen.getByText(/to a\*\*\*@example.test/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    ask();
+    view.rerender(banner('one', 'b***@example.test'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    ask();
+    view.rerender(banner('two', 'b***@example.test'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(adminFetch).not.toHaveBeenCalled();
+    ask();
+    const send = screen.getByRole('button', { name: 'Email link' });
+    fireEvent.click(send);
+    fireEvent.click(send);
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
+    expect(adminFetch).toHaveBeenCalledWith('/admin/dispatch/two/agreement-resend', {
+      method: 'POST', body: JSON.stringify({ contractId: 'ctr-1' }),
+    });
   });
 
   test('renders missing agreement warning without resend button', () => {

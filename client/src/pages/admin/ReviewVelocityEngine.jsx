@@ -1,3 +1,4 @@
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { Phone, MessageSquare, X } from "lucide-react";
 import {
@@ -219,12 +220,6 @@ const TEMPLATES = [
     body: "Hi {first}! Quick nudge from Waves - mind sharing your take when you get a sec?\n\n{review_url}",
   },
   {
-    id: "final_nudge",
-    name: "Final Nudge (email)",
-    sentiment: "happy",
-    body: "Hey {first} - last one from us, promise! Mind sharing how we did?\n\n{review_url}",
-  },
-  {
     id: "post_service_hot",
     name: "Post-Service Hot (2hr)",
     sentiment: "happy",
@@ -437,12 +432,7 @@ export function decisionLine(seq, sequencesEnabled) {
   // server computes (nextSendTickAt) — codex #4140 r4.
   const when =
     seq.nextSendTickAt || seq.nextRunAt || d.plannedAt || d.nextEvalAt;
-  // An ask step that swaps channel at send time lands on the other channel's
-  // tick — say both when they differ (codex #4140 r14, r16 P2).
-  const fallback = seq.fallbackTickAt
-    ? ` by ${seq.plannedChannel}, or ${fmtETWhen(seq.fallbackTickAt)} if it falls back to ${seq.fallbackChannel}`
-    : "";
-  const whenText = when ? `${fmtETWhen(when)}${fallback}` : null;
+  const whenText = when ? fmtETWhen(when) : null;
   const owner =
     d.ownerAction && d.ownerAction !== "none"
       ? `Owner action: ${d.ownerAction}`
@@ -582,8 +572,8 @@ function apiToCustomer(row) {
     seqTotal: seq ? seq.totalSteps : 3,
     seqId: seq ? seq.id : null,
     sequence: seq,
-    // Real send-eligibility from the server (audit O8). `sendable` gates the
-    // SMS-only manual Send; `cadenceable` gates Start-Cadence (can use email).
+    // Real send-eligibility from the server (audit O8). Both manual Send and
+    // Start-Cadence send review requests by SMS only (owner ruling 2026-12-21).
     sendable: row.sendable !== false,
     cadenceable: row.cadenceable !== false,
     eligibilityReasons: row.eligibilityReasons || [],
@@ -597,11 +587,14 @@ function apiToCustomer(row) {
 
 // Human-readable label for an eligibility blocker.
 const ELIGIBILITY_LABELS = {
-  no_contact: "No phone or email on file",
-  no_phone: "No SMS phone (email only — use a cadence)",
-  sms_opted_out: "Opted out of review texts (email cadence still OK)",
-  sms_suppressed: "Phone on do-not-contact (email cadence still OK)",
-  email_preferred: "Customer prefers email — use a cadence",
+  no_contact: "No phone number on file",
+  no_phone: "No phone number on file",
+  sms_opted_out: "Opted out of review texts",
+  sms_suppressed: "Phone on do-not-contact",
+  email_preferred: "Customer prefers email (email review requests are turned off)",
+  no_review_channel: "No SMS review channel available",
+  email_disabled: "Email review requests are turned off",
+  email_review_requests_disabled: "Email review requests are turned off",
   opted_out: "Opted out of review texts",
   suppressed: "On the do-not-contact list",
   at_cap: "Already asked 3 times in the last 6 months",
@@ -1510,7 +1503,7 @@ function Dashboard({
                   rel="noopener noreferrer"
                   onClick={(e) => e.stopPropagation()}
                   title={loc.reviewUrl}
-                  className="mt-[10px] inline-block border-b border-dotted border-zinc-200 text-ui-body text-zinc-900 no-underline"
+                  className="mt-[10px] inline-flex min-h-11 items-center border-b border-dotted border-zinc-200 text-ui-body text-zinc-900 no-underline"
                 >
                   Open review link
                 </a>{" "}
@@ -1653,6 +1646,7 @@ function Pipeline({
   setDrawerCust,
   setBatchModal,
 }) {
+  const { ask, dialog, inform } = useAdminDialogs(customers);
   const [confirmSendId, setConfirmSendId] = useState(null);
   const openMessages = useCustomerSms();
   const confirmSendCust = confirmSendId
@@ -1717,6 +1711,7 @@ function Pipeline({
   };
   return (
     <div>
+      {dialog}
       {" "}
       <div className="text-ui-body font-medium mb-[0px]">Review Pipeline</div>
       {/* Filter bar */}
@@ -1873,12 +1868,10 @@ function Pipeline({
                           type="button"
                           onClick={async (e) => {
                             e.stopPropagation();
-                            if (
-                              !window.confirm(
-                                `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
-                              )
-                            )
-                              return;
+                            if (!(await ask(
+                              `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                              { confirmLabel: "Call via Waves" },
+                            ))) return;
                             try {
                               // Let the server resolve the From line from its
                               // own TWILIO_NUMBERS source of truth — a stale
@@ -1891,12 +1884,12 @@ function Pipeline({
                                 },
                               );
                               if (!r?.success)
-                                alert(
+                                inform(
                                   "Call failed: " +
                                     (r?.error || "unknown error"),
                                 );
                             } catch (err) {
-                              alert("Call failed: " + err.message);
+                              inform("Call failed: " + err.message);
                             }
                           }}
                           aria-label="Call via Waves"
@@ -2067,6 +2060,7 @@ function CustomerDrawer({
   startSequence: startSequenceFn,
   sequencesEnabled,
 }) {
+  const { ask, dialog } = useAdminDialogs(customer.id);
   const [msg, setMsg] = useState("");
   const [selectedTpl, setSelectedTpl] = useState("");
   const [sending, setSending] = useState(false);
@@ -2164,6 +2158,7 @@ function CustomerDrawer({
       width="md"
       ariaLabel={`Review outreach for ${c.name}`}
     >
+      {dialog}
       {/* Header */}
       <SheetHeader className="items-start">
         {" "}
@@ -2358,12 +2353,10 @@ function CustomerDrawer({
                 variant="primary"
                 disabled={!c.phone}
                 onClick={async () => {
-                  if (
-                    !window.confirm(
-                      `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
-                    )
-                  )
-                    return;
+                  if (!(await ask(
+                    `Call ${c.name} at ${c.phoneF || c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                    { confirmLabel: "Call via Waves" },
+                  ))) return;
                   try {
                     // Server resolves the From line (TWILIO_NUMBERS) — a stale
                     // client-side GBP number would 400.
