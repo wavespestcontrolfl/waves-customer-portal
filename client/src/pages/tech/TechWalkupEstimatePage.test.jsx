@@ -15,6 +15,12 @@ vi.mock('../admin/EstimateToolViewV2', () => ({
       <button type="button" onClick={() => walkupScope?.onOpenWalkupSend?.()}>
         Open Walkup Send
       </button>
+      <button
+        type="button"
+        onClick={() => walkupScope?.onOpenWalkupSend?.({ warning: 'Property data is provisional. Pricing may change.' })}
+      >
+        Open Walkup Send With Warning
+      </button>
       <button type="button" onClick={() => onBack?.()}>
         Back
       </button>
@@ -170,5 +176,37 @@ describe('TechWalkupEstimatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Switch intake' }));
     await waitFor(() => expect(screen.getByText('scope:intake-b')).toBeInTheDocument());
     expect(screen.getByText('edit:none')).toBeInTheDocument();
+  });
+
+  it('requires acknowledging pricing warning before enabling send buttons', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        intakeId: 'intake-warn',
+        customerName: 'Warned Customer',
+        phone: '(941) 555-0103',
+        email: 'warn@example.com',
+        address: '300 Warning Ln, Bradenton, FL 34209',
+        typedByTech: false,
+        smsAllowed: true,
+        emailAllowed: true,
+        sendCount: 0,
+        maxSends: 3,
+      }),
+    }));
+
+    renderAt('intake-warn');
+    await waitFor(() => expect(screen.getByTestId('mock-estimator')).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Walkup Send With Warning' }));
+    expect(screen.getByText(/Property data is provisional/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Send text and email' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send by text' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send by email' })).toBeDisabled();
+
+    fireEvent.click(screen.getByLabelText(/I reviewed this pricing warning/i));
+    expect(screen.getByRole('button', { name: 'Send text and email' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send by text' })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Send by email' })).not.toBeDisabled();
   });
 });

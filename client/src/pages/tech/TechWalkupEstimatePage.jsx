@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import EstimateToolViewV2 from '../admin/EstimateToolViewV2';
-import { ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui';
+import { ActionFeedback, Button, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle } from '../../components/ui';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
@@ -33,7 +33,7 @@ function buildSendChoices(intake) {
   return choices;
 }
 
-function WalkupSendButtons({ intake, sending, onSend }) {
+function WalkupSendButtons({ intake, sending, disabled = false, onSend }) {
   const choices = buildSendChoices(intake);
   return (
     <div className="grid grid-cols-1 gap-2">
@@ -43,7 +43,7 @@ function WalkupSendButtons({ intake, sending, onSend }) {
           type="button"
           variant={idx === 0 ? 'primary' : 'ghost'}
           loading={sending}
-          disabled={sending}
+          disabled={sending || disabled}
           className={idx === 0
             ? 'w-full min-h-[48px] text-16 font-semibold'
             : 'w-full min-h-[48px] text-16 font-semibold !border !border-[var(--border-default)]'}
@@ -56,21 +56,45 @@ function WalkupSendButtons({ intake, sending, onSend }) {
   );
 }
 
-function WalkupSendDialog({ open, intake, onClose, onSent }) {
+function WalkupSendWarningAck({ warning, acknowledged, disabled, onChange }) {
+  if (!warning) return null;
+  return (
+    <div className="space-y-2">
+      <ActionFeedback error>{warning}</ActionFeedback>
+      <label className="flex items-start gap-3 rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3 cursor-pointer min-h-[48px]">
+        <Checkbox
+          id="walkup-send-warning-ack"
+          checked={acknowledged}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.checked)}
+          className="mt-0.5 shrink-0"
+        />
+        <span className="text-14 text-[var(--text-primary)] leading-snug">
+          I reviewed this pricing warning and still want to send.
+        </span>
+      </label>
+    </div>
+  );
+}
+
+function WalkupSendDialog({ open, intake, warning = '', onClose, onSent }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [result, setResult] = useState(null);
+  const [warningAck, setWarningAck] = useState(false);
 
   useEffect(() => {
     if (!open) return;
     setError('');
     setResult(null);
-  }, [open]);
+    setWarningAck(false);
+  }, [open, warning]);
 
   if (!open || !intake) return null;
 
+  const warningBlocksSend = Boolean(warning) && !warningAck;
   const sendVia = async (channel) => {
-    if (sending) return;
+    if (sending || warningBlocksSend) return;
     setSending(true);
     setError('');
     try {
@@ -102,6 +126,14 @@ function WalkupSendDialog({ open, intake, onClose, onSent }) {
             Entered by technician — email delivery only (no on-device SMS consent).
           </ActionFeedback>
         )}
+        {!result && (
+          <WalkupSendWarningAck
+            warning={warning}
+            acknowledged={warningAck}
+            disabled={sending}
+            onChange={setWarningAck}
+          />
+        )}
         {error && <ActionFeedback error>{error}</ActionFeedback>}
         {result ? (
           <ActionFeedback>
@@ -110,7 +142,7 @@ function WalkupSendDialog({ open, intake, onClose, onSent }) {
               : 'Estimate sent.'}
           </ActionFeedback>
         ) : (
-          <WalkupSendButtons intake={intake} sending={sending} onSend={sendVia} />
+          <WalkupSendButtons intake={intake} sending={sending} disabled={warningBlocksSend} onSend={sendVia} />
         )}
       </DialogBody>
       <DialogFooter>
@@ -167,6 +199,7 @@ export default function TechWalkupEstimatePage() {
   const { intakeId } = useParams();
   const navigate = useNavigate();
   const [sendOpen, setSendOpen] = useState(false);
+  const [sendWarning, setSendWarning] = useState('');
   const { intake, setIntake, initialEditEstimateId, loading, error, loadIntake } = useWalkupIntakeLoader(intakeId);
 
   if (loading) {
@@ -193,7 +226,14 @@ export default function TechWalkupEstimatePage() {
         initialCustomerPhone={intake.phone}
         initialCustomerEmail={intake.email}
         editEstimateId={initialEditEstimateId}
-        walkupScope={{ intakeId: intake.intakeId, intake, onOpenWalkupSend: () => setSendOpen(true) }}
+        walkupScope={{
+          intakeId: intake.intakeId,
+          intake,
+          onOpenWalkupSend: (meta) => {
+            setSendWarning(typeof meta?.warning === 'string' ? meta.warning.trim() : '');
+            setSendOpen(true);
+          },
+        }}
         onDraftSaved={(savedEstimateId) => {
           if (savedEstimateId && !intake.estimateId) {
             setIntake((prev) => (prev ? { ...prev, estimateId: savedEstimateId } : prev));
@@ -204,7 +244,8 @@ export default function TechWalkupEstimatePage() {
       <WalkupSendDialog
         open={sendOpen}
         intake={intake}
-        onClose={() => setSendOpen(false)}
+        warning={sendWarning}
+        onClose={() => { setSendOpen(false); setSendWarning(''); }}
         onSent={(data) => {
           setIntake((prev) => (prev ? { ...prev, sendCount: data?.sendCount ?? prev.sendCount + 1 } : prev));
         }}
