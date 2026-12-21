@@ -765,3 +765,38 @@ it('keeps technicians in the schedule sidebar without office visit buttons', asy
   fireEvent.click(screen.getByRole('button', { name: 'Open customer' }));
   expect(await screen.findByText('Technician sidebar for tech-customer')).toBeInTheDocument();
 });
+
+it.each([
+  ['admin', 'customer/one', true],
+  ['admin', null, false],
+  ['technician', 'customer/one', false],
+])('List separates Customer 360 and appointment actions for %s with customer %s', async (role, customerId, linked) => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'sample', role }));
+  const visit = { ...enabledStandalone, customerId, customerName: 'List fixture', scheduledDate: '2026-09-12', status: 'confirmed' };
+  vi.mocked(adminFetch).mockResolvedValue(schedulePayload(visit.scheduledDate));
+  vi.mocked(fetch).mockImplementation(async (url) => ({
+    ok: true, json: async () => String(url).includes('/schedule/list?') ? { services: [visit], total: 1 } : { alerts: [] },
+  }));
+  function CurrentPath() {
+    const location = useLocation();
+    return <output>{location.pathname}{location.search}</output>;
+  }
+  render(<MemoryRouter initialEntries={['/admin/dispatch?date=2026-09-12']}>
+    <CurrentPath /><DispatchPageV2 activeTab="board" />
+  </MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'List' }));
+  const name = await screen.findByText('List fixture');
+  const appointment = screen.getByRole('button', { name: /^Open appointment: List fixture/ });
+  if (!linked) {
+    expect(screen.queryByRole('button', { name: /Customer 360/ })).toBeNull();
+    expect(appointment).toContainElement(name);
+    return;
+  }
+  const profile = screen.getByRole('button', { name: 'Open Customer 360 for List fixture' });
+  expect(profile).toContainElement(name);
+  fireEvent.click(profile);
+  expect(screen.getByText('/admin/customers?customerId=customer%2Fone')).toBeInTheDocument();
+  expect(screen.queryByText('Editing service service-standalone')).toBeNull();
+  fireEvent.click(appointment);
+  expect(await screen.findByText('Editing service service-standalone')).toBeInTheDocument();
+});
