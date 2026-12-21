@@ -194,7 +194,7 @@ function DiscountsView({ onBack, onSecondaryNav }) {
         centerTitle
         onBack={onBack}
         showAdd={!onSecondaryNav}
-        addVariant={creating || expandedId !== null ? "secondary" : "primary"}
+        addVariant="primary"
         onAdd={openCreateForm}
       />{" "}
       <SearchBar
@@ -222,7 +222,7 @@ function DiscountsView({ onBack, onSecondaryNav }) {
           className="p-6 text-center text-ui-body text-alert-fg"
         >
           <div>{loadError}</div>
-          <Button variant="secondary" onClick={load} className="mt-3">
+          <Button variant="primary" onClick={load} className="mt-3">
             Retry
           </Button>
         </div>
@@ -567,7 +567,7 @@ function AllServicesView({ onSecondaryNav }) {
     // While a save runs, nothing else here can be tapped, so its answer always finds the same list and form.
     <fieldset disabled={saving} className="m-0 mx-auto min-w-0 max-w-[640px] border-0 p-0 pb-10">
       {!onSecondaryNav && (
-        <Button variant={creating || expandedId !== null ? "secondary" : "primary"} onClick={openCreateForm} className="mb-3 w-full">
+        <Button variant="primary" onClick={openCreateForm} className="mb-3 w-full">
           Add Service
         </Button>
       )}
@@ -605,7 +605,7 @@ function AllServicesView({ onSecondaryNav }) {
           className="p-6 text-center text-ui-body text-alert-fg"
         >
           <div>{loadError}</div>
-          <Button variant="secondary" onClick={load} className="mt-3">
+          <Button variant="primary" onClick={load} className="mt-3">
             Retry
           </Button>
         </div>

@@ -253,7 +253,7 @@ function closeoutRequirementLabels(service) {
 function FormSection({ title, children }) {
   return (
     <section className="space-y-3 border-t border-hairline border-zinc-200 pt-4 first:border-0 first:pt-0">
-      <h3 className="text-ui-body font-medium text-zinc-900">{title}</h3>
+      <h3 className="text-ui-body font-medium text-ink-primary">{title}</h3>
       {children}
     </section>
   );
@@ -640,11 +640,8 @@ function ServiceListRow({ svc, selected, onSelect }) {
   ]
     .filter(Boolean)
     .join(" · ");
-  const opacity = svc.is_archived
-    ? "opacity-50"
-    : svc.is_active
-      ? ""
-      : "opacity-60";
+  // The open row is drawn at full strength: its badge and the pane still say it is off or archived.
+  const opacity = selected || (svc.is_active && !svc.is_archived) ? "" : svc.is_archived ? "opacity-50" : "opacity-60";
   return (
     <button
       type="button"
@@ -652,19 +649,15 @@ function ServiceListRow({ svc, selected, onSelect }) {
       aria-pressed={selected}
       className={
         "flex min-h-[64px] w-full items-center gap-3 border-b border-hairline border-zinc-200 px-4 py-3 text-left u-focus-ring " +
-        (selected ? "bg-zinc-900 text-white " : "hover:bg-zinc-50 ") +
+        (selected ? "bg-[var(--waves-ice)] text-[color:var(--waves-ocean)] " : "text-ink-primary hover:bg-[var(--surface-hover)] ") +
         opacity
       }
     >
       <span
         className={
           "h-2 w-2 shrink-0 rounded-full border " +
-          (selected ? "border-white " : "border-zinc-500 ") +
-          (svc.is_waveguard
-            ? selected
-              ? "bg-white"
-              : "bg-zinc-900"
-            : "bg-transparent")
+          (selected ? "border-[color:var(--waves-ocean)] " : "border-[color:var(--text-secondary)] ") +
+          (svc.is_waveguard ? "bg-[var(--waves-ocean)]" : "bg-transparent")
         }
         aria-hidden
       />
@@ -672,18 +665,18 @@ function ServiceListRow({ svc, selected, onSelect }) {
         <div className="flex items-center gap-2 font-medium">
           <span className="truncate">{cleanName(svc)}</span>
           {svc.is_archived && (
-            <Badge className={selected ? "bg-zinc-700 text-white" : undefined}>
+            <Badge>
               Archived
             </Badge>
           )}
           {svc.is_waveguard && (
-            <Badge tone={selected ? "neutral" : "strong"}>WG</Badge>
+            <Badge tone="accent">WG</Badge>
           )}
         </div>
         <div
           className={
             "mt-1 truncate text-ui-caption " +
-            (selected ? "text-zinc-200" : "text-ink-secondary")
+            "text-ink-secondary"
           }
         >
           {summary || "—"}
@@ -868,7 +861,7 @@ function DetailPane({
       visible: Boolean(svc.description),
       content: (
         <section key="description">
-          <h3 className="mb-1 text-ui-body font-medium text-zinc-900">
+          <h3 className="mb-1 text-ui-body font-medium text-ink-primary">
             Description
           </h3>
           <p className="m-0 text-ui-body text-zinc-800">{svc.description}</p>
@@ -880,7 +873,7 @@ function DetailPane({
       visible: products.length > 0,
       content: (
         <section key="products">
-          <h3 className="mb-2 text-ui-body font-medium text-zinc-900">
+          <h3 className="mb-2 text-ui-body font-medium text-ink-primary">
             Default Products
           </h3>
           <div className="flex flex-wrap gap-2">
@@ -896,7 +889,7 @@ function DetailPane({
       visible: closeoutRequirements.length > 0,
       content: (
         <section key="closeout">
-          <h3 className="mb-2 text-ui-body font-medium text-zinc-900">
+          <h3 className="mb-2 text-ui-body font-medium text-ink-primary">
             Closeout Requirements
           </h3>
           <div className="flex flex-wrap gap-2">
@@ -973,6 +966,7 @@ function DetailPane({
           ) : (
             <Button
               variant="secondary"
+              aria-pressed={!!svc.is_active}
               onClick={handleToggleActive}
               title="Toggle active status"
             >
@@ -980,7 +974,7 @@ function DetailPane({
             </Button>
           )}
         </div>
-        <div className="u-nums mt-3 text-ui-body font-medium text-zinc-900">
+        <div className="u-nums mt-3 text-ui-body font-medium text-ink-primary">
           {headlineFacts}
         </div>
         {failure?.place === "status" && <ActionFeedback error className="mt-2">{failure.text}</ActionFeedback>}
@@ -1004,13 +998,9 @@ function DetailPane({
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
           {failure?.place === "record" && <ActionFeedback error className="mb-3">{failure.text}</ActionFeedback>}
           {svc.is_archived ? (
-            <Button variant="secondary" onClick={handleRestore}>
-              Restore service
-            </Button>
+            <Button onClick={handleRestore}>Restore service</Button>
           ) : (
-            <Button variant="danger" onClick={handleDelete}>
-              Archive service
-            </Button>
+            <Button variant="ghost" onClick={handleDelete}>Archive service</Button>
           )}
         </div>
       </div>
@@ -1234,7 +1224,7 @@ export default function ServiceLibraryPage() {
             <ActionFeedback error className="flex-1">
               Service catalog unavailable: {loadError}
             </ActionFeedback>
-            <Button variant="secondary" loading={loading} onClick={loadServices}>
+            <Button variant="primary" loading={loading} onClick={loadServices}>
               Retry
             </Button>
           </CardBody>
