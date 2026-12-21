@@ -21,17 +21,21 @@ export default function MobileListFilters({
   return (
     <div className={cn("space-y-2 min-w-0", className)}>
       <div className="flex items-center gap-2 min-w-0">
-        <label className="min-w-0 flex-1">
-          <span className="sr-only">{searchLabel}</span>
-          <SearchInput
-            id={searchId}
-            name={searchName}
-            aria-label={searchLabel}
-            value={search}
-            disabled={disabled}
-            onChange={(event) => onSearchChange(event.target.value)}
-          />
-        </label>
+        {/* A list with no text search passes no onSearchChange: the Filters button
+            stands alone, and searchLabel still names the filter region. */}
+        {onSearchChange && (
+          <label className="min-w-0 flex-1">
+            <span className="sr-only">{searchLabel}</span>
+            <SearchInput
+              id={searchId}
+              name={searchName}
+              aria-label={searchLabel}
+              value={search}
+              disabled={disabled}
+              onChange={(event) => onSearchChange(event.target.value)}
+            />
+          </label>
+        )}
         <Button
           type="button"
           density="comfortable"
