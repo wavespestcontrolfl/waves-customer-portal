@@ -749,6 +749,15 @@ function pestFloorMetadataStamps(meta) {
   };
 }
 
+function provisionalTotalsForEstimate(estimate) {
+  const s = (estimate && estimate.summary) || {};
+  return {
+    monthly: Number(s.recurringMonthlyAfterDiscount || 0),
+    annual: Number(s.recurringAnnualAfterDiscount || 0),
+    oneTimeTotal: Number(s.oneTimeTotal || 0) + Number(s.specialtyTotal || 0),
+  };
+}
+
 function soloPestLadderField(args) {
   const engineInputs = soloResidentialPestLadderInputs(args);
   return engineInputs ? { engineInputs } : {};
@@ -902,14 +911,7 @@ async function buildAutomatedLeadDraftEstimate({ intake = {}, customer = {}, bod
     // wants the engine's calculated figures — stamp them as explicitly
     // provisional so a parked lawn draft doesn't lose its $/mo to the
     // review queue (codex P2).
-    if (parked) {
-      automation.provisionalTotals = {
-        monthly: Number(estimate?.summary?.recurringMonthlyAfterDiscount || 0),
-        annual: Number(estimate?.summary?.recurringAnnualAfterDiscount || 0),
-        oneTimeTotal: Number(estimate?.summary?.oneTimeTotal || 0)
-          + Number(estimate?.summary?.specialtyTotal || 0),
-      };
-    }
+    if (parked) automation.provisionalTotals = provisionalTotalsForEstimate(estimate);
     // The size bound and verified zero-turf hold name the hold first: a line's own review reason on that draft is the lesser fact.
     automation.quoteRequiredReason = resolveQuoteRequiredReason({
       homeSizeAboveLimit: engineInput.homeSizeAboveLimit,
