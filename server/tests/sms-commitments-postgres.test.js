@@ -5151,6 +5151,80 @@ postgres('SMS commitments on PostgreSQL', () => {
       expect(outCleared.dismissed).toBe(1);
       expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('dismissed');
     });
+
+    test('preserves requests when a past-dated visit is held or a manual no_show lacks a resolved reschedule_log entry', async () => {
+      const churnedAt = etDateString(new Date(message.created_at.getTime() + 3 * 86400000));
+      const now = new Date(message.created_at.getTime() + 5 * 86400000);
+      await mockPg('customers').where({ id: message.customer_id }).update({ active: false, churned_at: churnedAt });
+
+      const commitmentId = randomUUID();
+      await mockPg('call_commitments').insert({
+        id: commitmentId,
+        sms_log_id: message.id,
+        party: 'waves',
+        kind: 'schedule_visit',
+        status: 'open',
+        commitment_key: `obsolete-held-noshow-${commitmentId}`,
+        description: 'Reschedule my visit',
+        evidence: JSON.stringify([{ quote: 'Reschedule my visit', sms_log_id: message.id }]),
+        sms_context: JSON.stringify({ basis: 'request', customer_id: message.customer_id, source_at: message.created_at.toISOString() }),
+        due_at: new Date(message.created_at.getTime() + 3600000),
+      });
+
+      // Case 1: past-dated held visit still needs rescheduling to release the hold.
+      const heldVisitId = randomUUID();
+      await mockPg('scheduled_services').insert({
+        id: heldVisitId,
+        customer_id: message.customer_id,
+        property_id: context.properties[0].id,
+        service_type: 'General Pest',
+        scheduled_date: etDateString(new Date(message.created_at.getTime() - 3 * 86400000)),
+        window_start: '09:00:00',
+        status: 'confirmed',
+        held_at: new Date(message.created_at.getTime() - 2 * 86400000),
+      });
+      const verifyOpen = jest.fn(async () => ({ verdict: 'open', reason: 'still open', evidence_hash: 'h-hold', retry_after: null }));
+      const outHeld = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyOpen });
+      expect(outHeld.dismissed || 0).toBe(0);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('open');
+
+      // Case 2: once the held visit is cancelled, a manual no_show with no reschedule_log entry yet still blocks dismissal.
+      await mockPg('scheduled_services').where({ id: heldVisitId }).update({ status: 'cancelled', held_at: null });
+      const noShowVisitId = randomUUID();
+      await mockPg('scheduled_services').insert({
+        id: noShowVisitId,
+        customer_id: message.customer_id,
+        property_id: context.properties[0].id,
+        service_type: 'General Pest',
+        scheduled_date: etDateString(new Date(message.created_at.getTime() - 1 * 86400000)),
+        window_start: '09:00:00',
+        status: 'no_show',
+      });
+      await mockPg('job_status_history').insert({
+        id: randomUUID(),
+        job_id: noShowVisitId,
+        from_status: 'confirmed',
+        to_status: 'no_show',
+        transitioned_by: randomUUID(),
+        transitioned_at: new Date(message.created_at.getTime() + 3600000),
+      });
+      const outManualNoShow = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyOpen });
+      expect(outManualNoShow.dismissed || 0).toBe(0);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('open');
+
+      // Once a matching customer_noshow entry is resolved after the mark, dismissal succeeds.
+      await mockPg('reschedule_log').insert({
+        id: randomUUID(),
+        scheduled_service_id: noShowVisitId,
+        customer_id: message.customer_id,
+        reason_code: 'customer_noshow',
+        resolved_at: now,
+        resolution: 'handled',
+      });
+      const outResolved = await refreshSmsCommitments({ conn: mockPg, now, verify: verifyOpen });
+      expect(outResolved.dismissed).toBe(1);
+      expect((await mockPg('call_commitments').where({ id: commitmentId }).first()).status).toBe('dismissed');
+    });
   });
 
 });

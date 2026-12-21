@@ -34,7 +34,7 @@ async function hasUpcomingOrRescheduledVisits(conn, customerId, today) {
   const row = await conn('scheduled_services')
     .where({ customer_id: customerId })
     .where((q) => q
-      .where((u) => u.where('scheduled_date', '>=', today)
+      .where((u) => u.where((d) => d.where('scheduled_date', '>=', today).orWhereNotNull('held_at'))
         .where((sq) => sq.whereNull('status').orWhereNotIn('status', TERMINAL_VISIT_STATUSES)))
       .orWhere({ status: 'rescheduled' }))
     .first('id');
@@ -64,10 +64,31 @@ async function hasUnresolvedConfirmedMiss(conn, customerId) {
   return Boolean(row);
 }
 
+// Dispatch commits status='no_show' + job_status_history before writing or
+// confirming reschedule_log; keep the scheduling request open while a manual
+// no_show mark has no later resolved customer_noshow entry.
+async function hasUnresolvedManualNoShow(conn, customerId) {
+  const row = await conn('scheduled_services as ss')
+    .join('job_status_history as jsh', 'jsh.job_id', 'ss.id')
+    .where({ 'ss.customer_id': customerId, 'ss.status': 'no_show', 'jsh.to_status': 'no_show' })
+    .whereNotNull('jsh.transitioned_by')
+    .whereNotExists(function resolvedAfterMark() {
+      this.select(1)
+        .from('reschedule_log as rl')
+        .whereRaw('rl.scheduled_service_id = ss.id')
+        .where({ 'rl.reason_code': 'customer_noshow' })
+        .whereNotNull('rl.resolved_at')
+        .whereRaw('rl.resolved_at >= jsh.transitioned_at');
+    })
+    .first('ss.id');
+  return Boolean(row);
+}
+
 async function hasActiveSchedulingWork(conn, customerId, today) {
   if (await hasUpcomingOrRescheduledVisits(conn, customerId, today)) return true;
   if (await hasOpenScheduleChangeRequest(conn, customerId)) return true;
-  return hasUnresolvedConfirmedMiss(conn, customerId);
+  if (await hasUnresolvedConfirmedMiss(conn, customerId)) return true;
+  return hasUnresolvedManualNoShow(conn, customerId);
 }
 
 function hasPostCommitmentChurn(customer, sourceDate) {

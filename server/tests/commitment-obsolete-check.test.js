@@ -19,12 +19,14 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
     upcomingVisits = false,
     openScheduleRequest = false,
     unresolvedConfirmedMiss = false,
+    unresolvedManualNoShow = false,
     customer = { id: 'c-1', active: false, churned_at: '2026-11-17' },
   } = {}) => {
     const calls = [];
     const chain = (table) => {
-      const state = { table, orWhereArgs: [] };
+      const state = { table, orWhereArgs: [], orWhereNotNullCols: [] };
       const q = {
+        join: jest.fn(() => q),
         leftJoin: jest.fn(() => q),
         where: jest.fn((arg) => {
           if (typeof arg === 'function') arg.call(q, q);
@@ -37,12 +39,18 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
         }),
         whereNull: jest.fn(() => q),
         whereNotNull: jest.fn(() => q),
+        orWhereNotNull: jest.fn((col) => {
+          state.orWhereNotNullCols.push(col);
+          return q;
+        }),
+        whereNotExists: jest.fn(() => q),
         whereNotIn: jest.fn(() => q),
         orWhereNotIn: jest.fn(() => q),
         first: jest.fn(async () => {
           calls.push(state);
           if (table === 'customers') return customer;
           if (table === 'scheduled_services') return upcomingVisits ? { id: 'ss-1' } : null;
+          if (table === 'scheduled_services as ss') return unresolvedManualNoShow ? { id: 'ss-ns' } : null;
           if (table === 'service_requests') return openScheduleRequest ? { id: 'sr-1' } : null;
           if (table.startsWith('reschedule_log')) return unresolvedConfirmedMiss ? { id: 'rl-1' } : null;
           return null;
@@ -73,8 +81,10 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
       direction: 'inbound',
     });
     expect(res).toMatchObject({ kind: 'obsolete_inactive_customer' });
-    // Upcoming-visit guard includes past-dated rescheduled rows regardless of scheduled_date.
-    expect(conn.calls.some((c) => c.table === 'scheduled_services' && c.orWhereArgs.some((a) => a.status === 'rescheduled'))).toBe(true);
+    // Upcoming-visit guard includes past-dated rescheduled and held rows regardless of scheduled_date.
+    expect(conn.calls.some((c) => c.table === 'scheduled_services'
+      && c.orWhereArgs.some((a) => a.status === 'rescheduled')
+      && c.orWhereNotNullCols.includes('held_at'))).toBe(true);
 
     const proof = buildObsoleteFulfillment(res, new Date('2026-12-20T15:00:00Z'));
     expect(proof).toEqual({
@@ -109,6 +119,13 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
 
     // Unresolved confirmed miss in reschedule_log blocks dismissal because it still awaits rebooking.
     expect(await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false, unresolvedConfirmedMiss: true }), {
+      row: { status: 'open', party: 'waves', human_state: null, kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
+      customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
+      direction: 'inbound',
+    })).toBeNull();
+
+    // Manually marked no_show without a later resolved reschedule_log entry blocks dismissal during the write gap.
+    expect(await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false, unresolvedManualNoShow: true }), {
       row: { status: 'open', party: 'waves', human_state: null, kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
       customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
       direction: 'inbound',
