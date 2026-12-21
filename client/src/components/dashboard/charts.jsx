@@ -6,11 +6,8 @@ import {
   Area,
   AreaChart,
   CartesianGrid,
-  Cell,
   Line,
   LineChart,
-  Pie,
-  PieChart,
   RadialBar,
   RadialBarChart,
   ResponsiveContainer,
@@ -294,59 +291,17 @@ export function ReviewTrendChart({ trend = [], height = 240 }) {
   );
 }
 
-// ─── Service mix donut ────────────────────────────────────────────
+// ─── Service mix ──────────────────────────────────────────────────
 
-// `mix` is an array of { category, service_count, pct_of_total, revenue }.
-export function ServiceMixDonut({ mix = [], height = 220 }) {
-  const data = mix.map((m, i) => ({
-    name: m.category,
-    value: m.service_count,
-    pct: m.pct_of_total,
-    revenue: m.revenue,
-    fill: CHART_SERIES[i % CHART_SERIES.length],
-  }));
-  if (data.length === 0) {
-    return <EmptyState>No completed services this period</EmptyState>;
-  }
+// `mix` is an array of { category, service_count, pct_of_total }.
+export function ServiceMixBars({ mix = [] }) {
+  if (!mix.length) return <EmptyState>No completed services this period</EmptyState>;
   return (
-    <div className="grid grid-cols-2 gap-4 items-center" style={{ minHeight: height }}>
-      <div style={{ height }}>
-        <ResponsiveContainer
-          width="100%"
-          height="100%"
-          minWidth={0}
-          initialDimension={RESPONSIVE_INITIAL_DIMENSION}
-        >
-          <PieChart>
-            <Pie
-              data={data}
-              dataKey="value"
-              nameKey="name"
-              innerRadius="58%"
-              outerRadius="92%"
-              stroke="#FFFFFF"
-              strokeWidth={1}
-              isAnimationActive={false}
-            >
-              {data.map((d, i) => (<Cell key={i} fill={d.fill} />))}
-            </Pie>
-            <Tooltip
-              contentStyle={CHART_TOOLTIP_STYLE}
-              formatter={(v, name, p) => [`${v} (${p?.payload?.pct}%)`, name]}
-            />
-          </PieChart>
-        </ResponsiveContainer>
-      </div>
-      <ul className="space-y-2 text-ui-caption">
-        {data.map((d) => (
-          <li key={d.name} className="flex items-center gap-2 min-w-0">
-            <span className="w-2 h-2 rounded-full flex-shrink-0" style={{ background: d.fill }} />
-            <span className="truncate">{d.name}</span>
-            <span className="ml-auto u-nums text-ink-secondary">{d.pct}%</span>
-          </li>
-        ))}
-      </ul>
-    </div>
+    <ul className="m-0 list-none space-y-3 p-0">
+      {mix.map((m) => (
+        <BarRow as="li" key={m.category} label={m.category} value={`${fmtInt(m.service_count)} · ${m.pct_of_total}%`} share={m.pct_of_total} />
+      ))}
+    </ul>
   );
 }
 
@@ -878,48 +833,30 @@ export function RetentionCohortGrid({ cohorts = [], maxOffset = 0 }) {
   );
 }
 
-// ─── Tech leaderboard bars ────────────────────────────────────────
+// ─── Tech leaderboard ─────────────────────────────────────────────
 
-// Horizontal-bar variant of the existing leaderboard table — same data,
-// tuned for a glance instead of a scan.
+// The unassigned row is work nobody is credited for (visits saved without a technician), so it is red.
 export function TechLeaderboardBars({ leaderboard = [] }) {
   if (!leaderboard.length) return <EmptyState>No technician activity this period</EmptyState>;
-  const max = Math.max(...leaderboard.map(t => t.revenue || 0), 1);
+  const top = Math.max(...leaderboard.map((t) => t.revenue || 0), 1);
   return (
-    <ul className="space-y-3">
-      {leaderboard.map((t, i) => {
-        // Unassigned bucket = service_records without technician_id.
-        // Render in alert-fg if any unassigned jobs exist — that's
-        // a true alert (work nobody is being credited for, callback
-        // rates undercounted, leaderboard inflated).
-        const unassigned = !!t.unassigned;
-        return (
-          <li key={t.techId || `unassigned-${i}`}>
-            <div className="mb-1 flex items-baseline justify-between text-ui-caption">
-              <span className={cn('text-zinc-900', unassigned && 'text-alert-fg')}>
-                <span className="text-ink-tertiary u-nums mr-2">{i + 1}.</span>
-                <span className="font-medium">{t.name}</span>
-                <span className="text-ink-tertiary ml-2 u-nums">· {t.jobs} jobs</span>
-              </span>
-              <span className={cn('u-nums font-medium', unassigned && 'text-alert-fg')}>{fmtMoney(t.revenue)}</span>
-            </div>
-            <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-              <div
-                className="h-full"
-                style={{
-                  width: `${(t.revenue / max) * 100}%`,
-                  background: unassigned ? CHART_ALERT : CHART_SUCCESS,
-                }}
-              />
-            </div>
-            <div className="mt-1 flex justify-between text-ui-caption text-ink-secondary u-nums">
-              <span>RPMH {fmtMoney(t.rpmh)}</span>
-              <span className={cn(t.margin < 40 && 'text-alert-fg font-medium')}>{t.margin}% margin</span>
-              <span className={cn(t.callbackRate >= 6 && 'text-alert-fg font-medium')}>{t.callbackRate}% callbacks</span>
-            </div>
-          </li>
-        );
-      })}
+    <ul className="m-0 list-none space-y-4 p-0">
+      {leaderboard.map((t, i) => (
+        <BarRow
+          as="li"
+          key={t.techId || `unassigned-${i}`}
+          label={<span className={cn(t.unassigned && 'text-alert-fg')}>{i + 1}. {t.name} · {t.jobs} jobs</span>}
+          value={fmtMoney(t.revenue)}
+          share={(t.revenue / top) * 100}
+          color={t.unassigned ? CHART_ALERT : CHART_SUCCESS}
+        >
+          <div className="mt-1 flex flex-wrap justify-between gap-x-3 text-14 text-ink-secondary u-nums">
+            <span>{fmtMoney(t.rpmh)} per man-hour</span>
+            <span className={cn(t.margin < 40 && 'font-medium text-alert-fg')}>{t.margin}% margin</span>
+            <span className={cn(t.callbackRate >= 6 && 'font-medium text-alert-fg')}>{t.callbackRate}% callbacks</span>
+          </div>
+        </BarRow>
+      ))}
     </ul>
   );
 }

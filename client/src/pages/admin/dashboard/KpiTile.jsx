@@ -24,10 +24,10 @@ export function signed(n, fmt) {
 }
 
 // On mobile an odd tile count leaves a dead half-row cell — stretch the last
-// odd tile across both columns instead (owner whitespace feedback). Four
-// columns wait for lg: from md the fixed admin sidebar leaves the pane about
+// odd tile across both columns instead (owner whitespace feedback). One full
+// row waits for lg: from md the fixed admin sidebar leaves the pane about
 // 500px wide, which squeezed four gauge tiles until their captions spilled.
-export function KpiGrid({ children, className = "grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-3 max-lg:[&>:last-child:nth-child(odd)]:col-span-2" }) {
+export function KpiGrid({ children, className = "grid grid-cols-2 lg:grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-2 sm:gap-3 max-lg:[&>:last-child:nth-child(odd)]:col-span-2" }) {
   return <div className={className}>{children}</div>;
 }
 

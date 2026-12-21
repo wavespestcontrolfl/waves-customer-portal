@@ -48,12 +48,7 @@ describe("KpiTile target-store integration", () => {
   });
 
   it("matches MarginByLineBars at 45%, 48%, and 55% with default gross_margin thresholds", () => {
-    for (const [pct, color, barColor] of [
-      [45, CHART_WARN, "rgb(245, 158, 11)"],
-      [48, CHART_WARN, "rgb(245, 158, 11)"],
-      [55, CHART_SUCCESS, "rgb(16, 185, 129)"],
-      [44.9, CHART_ALERT, "rgb(200, 49, 47)"],
-    ]) {
+    for (const [pct, color] of [[45, CHART_WARN], [48, CHART_WARN], [55, CHART_SUCCESS], [44.9, CHART_ALERT]]) {
       const tile = render(
         <KpiTile
           label="Gross Margin"
@@ -72,9 +67,15 @@ describe("KpiTile target-store integration", () => {
           targetPct={55}
         />,
       );
-      expect(bars.container.innerHTML).toContain(barColor);
+      expect(bars.container.innerHTML).toContain(color);
       bars.unmount();
     }
+  });
+
+  it("writes a service line's loss in red: its bar is empty, so the number carries the warning", () => {
+    render(<MarginByLineBars byServiceLine={[{ serviceLine: "Pest", margin: -10, revenue: 1000, services: 10 }, { serviceLine: "Lawn", margin: 60, revenue: 1000, services: 10 }]} targetPct={55} />);
+    expect(screen.getByText("-10%")).toHaveClass("text-alert-fg");
+    expect(screen.getByText("60%")).not.toHaveClass("text-alert-fg");
   });
 
   it("renders a sparkline from the metric's history series", () => {
@@ -178,8 +179,8 @@ describe("KpiTile layout on narrow panes", () => {
     const { container } = render(<KpiGrid><div /><div /><div /></KpiGrid>);
     const grid = container.firstChild;
     // From md the fixed sidebar leaves ~500px: four columns waited for lg.
-    expect(grid).toHaveClass("grid-cols-2", "lg:grid-cols-4", "max-lg:[&>:last-child:nth-child(odd)]:col-span-2");
-    expect(grid).not.toHaveClass("md:grid-cols-4");
+    expect(grid).toHaveClass("grid-cols-2", "lg:grid-cols-[repeat(auto-fit,minmax(200px,1fr))]", "max-lg:[&>:last-child:nth-child(odd)]:col-span-2");
+    expect(grid.className).not.toContain("md:grid-cols");
   });
 
   it("wraps a gauge caption under the ring instead of squeezing it beside", () => {
