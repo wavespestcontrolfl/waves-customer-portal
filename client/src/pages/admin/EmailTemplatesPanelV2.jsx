@@ -1657,7 +1657,6 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
       setBusy(false);
     }
   };
-
   const deleteTemplate = async (template) => {
     if (!template?.template_key) return;
     const message = `Delete the email template “${template.name || template.template_key}”? This can't be undone.`;
@@ -1674,11 +1673,9 @@ export default function EmailTemplatesPanelV2({ mobileActionTarget, routeHash })
       await loadTemplates();
       setToast("Email template deleted");
     } catch (e) {
-      if (e.status === 409 && e.body?.automations?.length) {
-        setToast(`In use by automation(s): ${e.body.automations.join(", ")}. Delete those first.`);
-      } else {
-        setToast(`Template delete failed: ${e.message}`);
-      }
+      setToast(e.status === 409 && e.body?.automations?.length
+        ? `In use by automation(s): ${e.body.automations.join(", ")}. Delete those first.`
+        : `Template delete failed: ${e.message}`);
     } finally {
       setBusy(false);
     }

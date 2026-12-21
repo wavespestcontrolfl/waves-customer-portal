@@ -227,3 +227,25 @@ describe('SmsInlinePendingDrafts', () => {
     expect(screen.getByText('Separate pending draft.')).toBeInTheDocument();
   });
 });
+
+it('keeps the same pending draft on refresh and drops the question on edits or tab changes', async () => {
+  const draft = { id: 'sample', recipientPhone: '+15555550101', draftResponse: 'Sample text' };
+  const panel = (row, hidden = false) => (
+    <div hidden={hidden}><SmsInlinePendingDrafts drafts={[row]} /></div>
+  );
+  const view = render(panel(draft));
+  const open = () => fireEvent.click(screen.getByRole('button', { name: 'Approve & send' }));
+  open();
+  view.rerender(panel({ ...draft, draftResponse: 'Changed text' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  view.rerender(panel(draft));
+  open();
+  view.rerender(panel({ ...draft }, true));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(adminFetch).not.toHaveBeenCalled();
+  view.rerender(panel(draft));
+  open();
+  view.rerender(panel({ ...draft }));
+  fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
+});

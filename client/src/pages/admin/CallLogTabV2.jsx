@@ -21,7 +21,7 @@
 //   silent truncation that hides recent calls.
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
-import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import {
   describeMatchedRecipient,
@@ -619,14 +619,18 @@ function useRetainedCallsRefresh(active, loadCalls) {
 }
 
 function useCallDialogs(active, calls) {
-  const { ask, dialog } = useAdminDialogs(active !== false && calls);
-  const confirmCall = (call, to) => ask(
+  const { ask, dialog } = useRowDialogs(active === false ? [] : calls, (call, action) => {
+    if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
+    const to = getCallBackTarget(call);
+    return JSON.stringify([call.id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
+  });
+  const confirmCall = (call, to) => ask(call,
     `Call ${getCallDisplayName(call)} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
     { confirmLabel: "Call" },
   );
-  const askFeedback = () => ask(
+  const askFeedback = (call) => ask(call,
     "What was wrong with the call routing decision?",
-    { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" },
+    { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" }, "feedback",
   );
   return { confirmCall, askFeedback, dialog };
 }
@@ -635,7 +639,6 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
   const [calls, setCalls] = useState([]);
-  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, calls);
   const [currentMonth, setCurrentMonth] = useState(null);
   const [historySort, setHistorySort] = useState(receivedNewest);
   const [loadedSearch, setLoadedSearch] = useState("");
@@ -999,7 +1002,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     let note = "";
     const wrongFields = [];
     if (verdict === "deny") {
-      const response = await askFeedback();
+      const response = await askFeedback(call);
       if (response === null) return;
       note = response.trim();
       wrongFields.push("routing");
@@ -1050,12 +1053,6 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     }
   };
 
-  if (loading)
-    return (
-      <div className="p-10 text-center text-ink-tertiary text-13">
-        Loading calls…
-      </div>
-    );
 
   // A call is only "missed" if Twilio didn't classify it AND nothing was
   // captured — no duration, no recording, no transcript. Otherwise a real
@@ -1116,7 +1113,13 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     if (callFilter === "missed") return isReallyMissed(c);
     return true;
   });
-
+  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, filteredCalls.concat(recentVoicemails));
+  if (loading)
+    return (
+      <div className="p-10 text-center text-ink-tertiary text-13">
+        Loading calls…
+      </div>
+    );
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-x-hidden">
       {dialog}

@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
-import { useAdminDialogs } from '../../hooks/useAdminDialogs';
-import { useEffect, useMemo, useState } from 'react';
+import { useRowDialogs } from '../../hooks/useRowDialogs';
+import { useEffect, useState } from 'react';
 import { adminFetch } from '../../utils/admin-fetch';
 import useVisiblePageRefresh from '../../hooks/useVisiblePageRefresh';
 import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
@@ -229,11 +229,10 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
 }
 
 function useDraftDialogs(drafts, fromNumber, recipientKey, composerDraftId, setError) {
-  const subject = useMemo(
-    () => ({ drafts, fromNumber, recipientKey, composerDraftId }),
-    [drafts, fromNumber, recipientKey, composerDraftId],
-  );
-  const { ask, dialog } = useAdminDialogs(subject);
+  const { ask, dialog } = useRowDialogs(Array.isArray(drafts) ? drafts : [], (draft) => JSON.stringify([
+    fromNumber, recipientKey, composerDraftId, draft.id, draft.recipientPhone, draft.intent,
+    draft.draftResponse, draft.flags, draft.updatedAt,
+  ]));
   const blockOffline = () => {
     if (!isBrowserOffline()) return false;
     setError(offlineBlockMessage('sms'));
@@ -285,7 +284,7 @@ export function SmsInlinePendingDrafts({
     const prompt = draft.intent === 'estimate_clarify'
       ? `Send this clarify ask to ${to}? If the customer already answered part of it, only the still-missing questions are sent.`
       : `Send this draft to ${to} as-is?`;
-    if (!(await ask(prompt, { confirmLabel: 'Send' })) || blockOffline()) return;
+    if (!(await ask(draft, prompt, { confirmLabel: 'Send' })) || blockOffline()) return;
     const payload = fromNumber ? { fromNumber } : {};
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/approve`, {
       method: 'PUT',
@@ -296,7 +295,7 @@ export function SmsInlinePendingDrafts({
   const handleRevise = async (draft, revisedResponse) => {
     if (blockOffline()) return;
     const to = draft.recipientPhone || 'the customer';
-    if (!(await ask(`Send the revised text to ${to}?`, { confirmLabel: 'Send' })) || blockOffline()) return;
+    if (!(await ask(draft, `Send the revised text to ${to}?`, { confirmLabel: 'Send' })) || blockOffline()) return;
     const payload = fromNumber ? { revisedResponse, fromNumber } : { revisedResponse };
     void runAction(draft, 'sent', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/revise`, {
       method: 'PUT',
@@ -305,7 +304,7 @@ export function SmsInlinePendingDrafts({
   };
 
   const handleDismiss = async (draft) => {
-    if (!(await ask('Dismiss this draft? Nothing is sent.', { confirmLabel: 'Dismiss draft' }))) return;
+    if (!(await ask(draft, 'Dismiss this draft? Nothing is sent.', { confirmLabel: 'Dismiss draft' }))) return;
     void runAction(draft, 'rejected', () => adminFetch(`/admin/drafts/${encodeURIComponent(draft.id)}/reject`, {
       method: 'PUT',
     }));

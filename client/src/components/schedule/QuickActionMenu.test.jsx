@@ -271,22 +271,23 @@ describe('QuickActionMenu never acts by itself', () => {
   });
 
   it('office Call closes the menu, and only the Waves-line confirm places the call', async () => {
-    const confirm = vi.fn(() => false);
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ success: true }) }));
-    vi.stubGlobal('confirm', confirm);
     vi.stubGlobal('fetch', fetchMock);
     const h = renderMenu();
 
     fireEvent.click(screen.getByRole('button', { name: 'Call' }));
     expect(h.onClose).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
-    expect(confirm.mock.calls[0][0]).toContain('Call Avery Sample at +19415550101?');
+    const question = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(question.textContent).toContain('Call Avery Sample at +19415550101?');
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question.isConnected).toBe(false));
     expect(fetchMock).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
     cleanup();
     renderMenu();
     fireEvent.click(screen.getByRole('button', { name: 'Call' }));
+    const approved = await screen.findByRole('dialog', { name: 'Confirmation' });
+    fireEvent.click(within(approved).getByRole('button', { name: 'Call' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/admin/communications/call');

@@ -1,4 +1,4 @@
-import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import React, { useEffect, useState } from "react";
 import { Button } from "../ui";
 
@@ -110,7 +110,8 @@ export default function HouseholdLinkStrip({ thread, isAdmin, hasInbound, adminF
   const hc = thread?.householdContact || null;
   const shouldSuggest = canSuggestForThread(thread, isAdmin, hasInbound);
   const inboundKey = threadInboundKey(thread);
-  const { ask, dialog } = useAdminDialogs(isAdmin && thread);
+  const { ask, dialog } = useRowDialogs(isAdmin && hc ? [hc] : [], (link) =>
+    JSON.stringify([contactPhone, link.customerId, link.customerName, link.slotKind, link.slotId]));
 
   useEffect(() => {
     setActionError(null);
@@ -126,7 +127,7 @@ export default function HouseholdLinkStrip({ thread, isAdmin, hasInbound, adminF
   if (!isAdmin || hc?.slotKind === "secondary_phone" || (!hc && !suggestion && !actionError)) return null;
 
   const runAction = async (payload, confirmPrompt = null) => {
-    if (confirmPrompt && !(await ask(confirmPrompt, { confirmLabel: "Unlink" }))) return;
+    if (confirmPrompt && !(await ask(hc, confirmPrompt, { confirmLabel: "Unlink" }))) return;
     setBusy(true);
     setActionError(null);
     try {
