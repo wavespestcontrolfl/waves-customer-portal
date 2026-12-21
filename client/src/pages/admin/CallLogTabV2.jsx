@@ -21,6 +21,7 @@
 //   silent truncation that hides recent calls.
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
+import { callFailureMessage } from "../../components/admin/CallBridgeLink";
 import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import {
@@ -64,7 +65,9 @@ function CallCallerLabel({ customerId, displayName, className, onOpenCustomer })
 }
 
 function assertCallInitiated(res, fallback) {
-  if (res?.success === false) throw new Error(res.error || fallback);
+  if (res?.success !== true) {
+    throw Object.assign(new Error(res?.error || fallback), { rejected: res?.success === false });
+  }
 }
 
 function CallLogCustomerDrawer({ active = true, customerId, onClose }) {
@@ -909,7 +912,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
       setCallToCustomerIdHint(null);
       setTimeout(loadCalls, 3000);
     } catch (e) {
-      setCallResult({ ok: false, text: `Failed: ${e.message}` });
+      setCallResult({ ok: false, text: callFailureMessage(e) });
     } finally {
       setCalling(false);
     }
@@ -936,7 +939,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
       setCallbackResult({ ok: true, callId: call.id, text: "Callback initiated. Your phone will ring shortly." });
       setTimeout(loadCalls, 3000);
     } catch (e) {
-      setCallbackResult({ ok: false, callId: call.id, text: `Callback failed: ${e.message}` });
+      setCallbackResult({ ok: false, callId: call.id, text: callFailureMessage(e) });
     } finally {
       setCallbackCallingId(null);
     }

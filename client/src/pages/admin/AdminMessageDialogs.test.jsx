@@ -97,6 +97,19 @@ it.each([["voicemail", 0], ["history", 1], ["filtered voicemail", 0]])("dismisse
   }
 });
 
+it("warns that a callback may already be ringing after a server timeout", async () => {
+  const call = { id: "fixture", direction: "inbound", from_phone: "+15555550101", answered_by: "human", created_at: new Date().toISOString() };
+  fetch.mockImplementation(async (url) => {
+    if (String(url).endsWith("/communications/call")) return { ...reply({ error: "Timeout" }), ok: false, status: 500 };
+    return reply(String(url).includes("/ai/admin/calls?") ? { calls: [call] } : {});
+  });
+  render(<MemoryRouter><CallLogTabV2 active /></MemoryRouter>);
+  fireEvent.click(await screen.findByRole("button", { name: "Call back" }));
+  await act(async () => fireEvent.click(question().getByRole("button", { name: "Call" })));
+  expect(writes()).toHaveLength(1);
+  expect(screen.getByText(/Check your phone before trying again/)).toBeVisible();
+});
+
 it("leaves the household contact linked on cancel", async () => {
   const adminFetch = vi.fn();
   const thread = { contactPhone: "+15555550101", householdContact: { customerId: "sample", customerName: "Fixture" } };

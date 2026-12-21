@@ -26,6 +26,14 @@ function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId
   });
 }
 
+// A timeout or a provider error can arrive after the phone starts ringing.
+export function callFailureMessage({ status, message, rejected } = {}) {
+  if (rejected || (status >= 400 && status < 500 && status !== 408 && status !== 429)) {
+    return "Call failed: " + (message || `HTTP ${status}`);
+  }
+  return "We could not confirm the call. Check your phone before trying again.";
+}
+
 let calling = false;
 export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog) {
   if (!phone || calling) return;
@@ -50,9 +58,11 @@ export async function callViaBridge(phone, customerName, fromNumber, customerIdH
       body: buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId),
     }).then(async (response) => {
       const data = await response.json();
-      if (response.ok && data.success) return null;
-      return "Call failed: " + (data.error || `HTTP ${response.status}`);
-    }).catch(() => "We could not confirm the call. Check your phone before trying again.");
+      if (response.ok && data?.success === true) return null;
+      return callFailureMessage({
+        status: response.status, message: data?.error, rejected: response.ok && data?.success === false,
+      });
+    }).catch(() => callFailureMessage());
     if (failure && current()) await showAdminDialog(failure, { confirmLabel: "OK", cancelLabel: null });
   } finally {
     clearTimeout(timer);

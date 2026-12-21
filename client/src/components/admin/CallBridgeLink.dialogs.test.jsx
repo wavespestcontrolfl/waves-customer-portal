@@ -35,7 +35,7 @@ it("requires the current contact's approval and cancels when the button leaves",
 });
 
 it("asks once even from a closed menu, preserves the approved payload and shows failure", async () => {
-  fetch.mockResolvedValue({ ok: false, json: async () => ({ error: "Unavailable" }) });
+  fetch.mockResolvedValue({ ok: false, status: 400, json: async () => ({ error: "Unavailable" }) });
   const start = () => callViaBridge(phone, "Fixture", "+15555550142", "fixture-id", "visit");
   let result;
   act(() => { result = start(); void start(); });
@@ -119,6 +119,18 @@ it("uses the renewed session for the same staff member after explicit approval",
   await result;
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0][1].headers.Authorization).toBe("Bearer " + token("renewed"));
+});
+
+it.each([500, 503, 429, 408])("does not treat a JSON %s response as proof the phone is not ringing", async (status) => {
+  fetch.mockResolvedValue({ ok: false, status, json: async () => ({ error: "Unavailable" }) });
+  let result;
+  act(() => { result = callViaBridge(phone, "Fixture"); });
+  fireEvent.click(await screen.findByRole("button", { name: "Call" }));
+  await screen.findByRole("button", { name: "OK" });
+  const warning = screen.getByRole("dialog").textContent;
+  await act(async () => { fireEvent.click(button("OK")); await result; });
+  expect(warning).toMatch(/Check your phone before trying again/);
+  expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 it("bounds a stalled call, warns before retry and releases other call buttons", async () => {
