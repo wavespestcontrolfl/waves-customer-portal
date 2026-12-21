@@ -3712,3 +3712,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** The tab was a card per lane with a sentence on each (about 53 phone screens for 180 lanes), which the owner called messy with all the text.
 **Retained** The `/admin/agents/models` read, the chips, the picker, the migration set, the pending bar and the review dialog with its warnings. The Unchecked chip, the pending bar count and the review dialog still name every unchecked lane before a change.
 **Revisit if** the owner wants the unchecked state shown on every row, or areas folded shut by default.
+
+## 2026-12-21 — Agents: the old Overview page and two retired panels are removed
+
+**Decision** Overview is the Control center for every login. It shows Loading until the hub's first read answers and Retry when that read fails. `AgentOpsPage`, `AgentQueueTab` and `DataHygienePage` are deleted with their tests. On Runs, a run with one step shows no step count.
+**Why** The old Overview drew for an instant on every load and sent a wasted read. Its switch was retired on 2026-12-01 (#9024), so no login could stay on it. The Queue and Hygiene panels were retired to the Mac terminal on 2026-12-01 and had no importer. This supersedes the 2026-09-05 note that a dark gate keeps `AgentOpsPage`.
+**Retained** The hub read, the area strip, every tab's URL, the retired-tab fallback to Overview, and the server routes behind the removed pages.
+**Revisit if** the owner wants the old task list for leads and reviews back on a screen.
