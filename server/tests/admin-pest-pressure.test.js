@@ -314,15 +314,31 @@ describe('admin pest-pressure: PUT /scores/:id/override', () => {
     });
   });
 
-  test('out-of-range displayedScore returns 400', async () => {
-    applyOverride.mockRejectedValueOnce(new RangeError('out of range'));
+  test.each([
+    ['blank string', ''],
+    ['whitespace', '   '],
+    ['null', null],
+    ['missing', undefined],
+    ['boolean false', false],
+    ['boolean true', true],
+    ['hex string', '0x3'],
+    ['scientific notation', '1e0'],
+    ['array', [2]],
+    ['non-number string', 'high'],
+    ['above 5', 7],
+    ['negative', -0.5],
+  ])('refuses %s displayedScore with 400 before calling applyOverride', async (_label, displayedScore) => {
     await withServer(async (baseUrl) => {
+      const payload = displayedScore === undefined ? { reason: 'test' } : { displayedScore, reason: 'test' };
       const res = await fetch(`${baseUrl}/admin/pest-pressure/scores/svc-1/override`, {
         method: 'PUT',
         headers: { Authorization: 'Bearer admin', 'Content-Type': 'application/json' },
-        body: JSON.stringify({ displayedScore: 7, reason: 'test' }),
+        body: JSON.stringify(payload),
       });
       expect(res.status).toBe(400);
+      const body = await res.json();
+      expect(body.error).toBe('invalid_score');
+      expect(applyOverride).not.toHaveBeenCalled();
     });
   });
 

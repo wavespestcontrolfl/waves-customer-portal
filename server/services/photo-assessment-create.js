@@ -193,7 +193,7 @@ const TYPES = {
     scope: (qb) => scopeProspectMode(qb),
     listFields: (row) => ({ headline: overallStatusLabel(row.overall_score) }),
     techView: (row, contract) => ({ contract }),
-    customerPreview: (row) => buildPublicLawnReport(row),
+    customerPreview: (row, opts) => buildPublicLawnReport(row, opts),
     analyze: (photos, prospectNote, source) => runLawnAnalysis(photos, prospectNote, source),
   },
   pest: {

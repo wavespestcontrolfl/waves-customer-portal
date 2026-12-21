@@ -294,7 +294,7 @@ function buildOfferEmail(stage, first, vars) {
   const paragraphs = [
     opener(first, vars),
     'Your offer has your start date and pay. Please read it and the Technician Terms, then sign on your phone or computer.',
-    `It stays open until ${vars.expires_on}. Please don't give notice at your current job until you have signed it.`,
+    `It stays open until ${vars.expires_on}. Please don't give notice at your current job until you have signed it with a start date and received written clearance from the owner.`,
   ];
   const buttonLabel = 'Read your offer';
   const signoff = `${vars.sender_name}, owner`;

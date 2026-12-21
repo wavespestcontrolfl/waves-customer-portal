@@ -37,7 +37,7 @@ beforeEach(() => {
     configurable: true,
     value: { getUserMedia: vi.fn(async () => ({ getTracks: () => [{ stop: vi.fn() }] })) },
   });
-  vi.stubGlobal("alert", vi.fn());
+  vi.stubGlobal("scrollTo", vi.fn());
 });
 
 afterEach(() => {
@@ -76,8 +76,6 @@ describe("DictationButton with server dictation on", () => {
   });
 
   it("a send with no answer asks to resend only for a field that says it takes the words (resendWanted, the IB bar)", async () => {
-    const confirm = vi.fn(() => true);
-    vi.stubGlobal("confirm", confirm);
     let posts = 0;
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       if (String(url).endsWith("/availability")) return { ok: true, json: async () => ({ available: true }) };
@@ -92,16 +90,16 @@ describe("DictationButton with server dictation on", () => {
     await act(async () => { fireEvent.click(mic); });
     await waitFor(() => expect(screen.getByRole("button", { name: "Finish dictation" })).toBeInTheDocument());
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Finish dictation" })); });
+    const resend = await screen.findByRole("button", { name: "Send again" });
+    expect(posts).toBe(1);
+    expect(onAppend).not.toHaveBeenCalled();
+    fireEvent.click(resend);
     await waitFor(() => expect(onAppend).toHaveBeenCalledWith("Gate is on the left."));
-    expect(confirm).toHaveBeenCalledTimes(1);
     expect(posts).toBe(2);
     expect(browserMic).not.toHaveBeenCalled();
   });
 
   it("without resendWanted a send with no answer shows the error and asks nothing", async () => {
-    // "no" if asked, so a mic that wrongly asks fails here instead of resending forever
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
     vi.stubGlobal("fetch", vi.fn(async (url) => {
       if (String(url).endsWith("/availability")) return { ok: true, json: async () => ({ available: true }) };
       throw new TypeError("Load failed");
@@ -113,8 +111,10 @@ describe("DictationButton with server dictation on", () => {
     await act(async () => { fireEvent.click(mic); });
     await waitFor(() => expect(screen.getByRole("button", { name: "Finish dictation" })).toBeInTheDocument());
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Finish dictation" })); });
-    await waitFor(() => expect(alert).toHaveBeenCalledWith("Dictation error: The words did not come back."));
-    expect(confirm).not.toHaveBeenCalled();
+    await screen.findByText("Dictation error: The words did not come back.");
+    expect(screen.queryByRole("button", { name: "Send again" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(onAppend).not.toHaveBeenCalled();
     expect(browserMic).not.toHaveBeenCalled();
   });

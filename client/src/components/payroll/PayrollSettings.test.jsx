@@ -36,6 +36,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 const rowFor = name => screen.getByText(name).closest('tr');
+// The pay settings of an employee sit in one dialog, opened from the employee card.
+const openSettings = async name => {
+  fireEvent.click(await screen.findByRole('button', { name: `Pay settings for ${name}` }));
+  return screen.findByRole('dialog', { name: `Pay settings for ${name}` });
+};
 
 describe('Payroll tab table', () => {
   it('shows pay rate, pay method and the current W-4, or "No W-4 on file"', async () => {
@@ -314,9 +319,8 @@ describe('Family employee setting (GATE_PAYROLL_FAMILY_EMPLOYEE)', () => {
   it('saves a setting with the relationship, entity and start date', async () => {
     serve(true);
     render(<PayrollSettings />);
-    await screen.findByText('Sample Beta');
-    fireEvent.click(within(rowFor('Sample Beta')).getByRole('button', { name: 'Edit' }));
-    const row = within(rowFor('Sample Beta'));
+    const row = within(await openSettings('Sample Beta'));
+    fireEvent.click(row.getByRole('button', { name: 'Edit' }));
     expect(row.getByText(/Waves pays no federal or Florida unemployment tax on this person's pay; income tax, Social Security and Medicare stay\./)).toBeInTheDocument();
     expect(row.getByText(/Clear it if Waves elects S corporation status or takes a partner\./)).toBeInTheDocument();
     const save = row.getByRole('button', { name: 'Save' });
@@ -338,9 +342,8 @@ describe('Family employee setting (GATE_PAYROLL_FAMILY_EMPLOYEE)', () => {
   it('clears a setting', async () => {
     serve(true);
     render(<PayrollSettings />);
-    await screen.findByText('Sample Alpha');
-    fireEvent.click(within(rowFor('Sample Alpha')).getByRole('button', { name: 'Edit' }));
-    const row = within(rowFor('Sample Alpha'));
+    const row = within(await openSettings('Sample Alpha'));
+    fireEvent.click(row.getByRole('button', { name: 'Edit' }));
     expect(row.getByLabelText('Family employee start date for Sample Alpha')).toHaveValue('2027-01-04');
     fireEvent.click(row.getByRole('button', { name: 'Clear' }));
     await waitFor(() => expect(writes).toHaveLength(1));
@@ -355,9 +358,8 @@ describe('Family employee setting (GATE_PAYROLL_FAMILY_EMPLOYEE)', () => {
       ? reply({ error: 'The family employee setting is for W-2 employees.' }, false, 409)
       : base(path, options)));
     render(<PayrollSettings />);
-    await screen.findByText('Sample Beta');
-    fireEvent.click(within(rowFor('Sample Beta')).getByRole('button', { name: 'Edit' }));
-    const row = within(rowFor('Sample Beta'));
+    const row = within(await openSettings('Sample Beta'));
+    fireEvent.click(row.getByRole('button', { name: 'Edit' }));
     fireEvent.change(row.getByLabelText('Family employee start date for Sample Beta'), { target: { value: '2027-01-04' } });
     fireEvent.click(row.getByRole('button', { name: 'Save' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('The family employee setting is for W-2 employees.');
@@ -387,8 +389,10 @@ describe('Mercury recipient id (GATE_PAYROLL_MERCURY_STATUS)', () => {
     render(<PayrollSettings />);
     await screen.findByText('Sample Alpha');
     expect(screen.getByRole('columnheader', { name: 'Mercury recipient id' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Mercury recipient id for Sample Beta')).toHaveValue('22222222-2222-4222-8222-222222222222');
-    const input = screen.getByLabelText('Mercury recipient id for Sample Alpha');
+    // The card shows the value; the box to change it is in the Settings dialog of the employee.
+    expect(within(rowFor('Sample Beta')).getByText('22222222-2222-4222-8222-222222222222')).toBeInTheDocument();
+    expect(within(rowFor('Sample Alpha')).queryByRole('textbox')).toBeNull();
+    const input = within(await openSettings('Sample Alpha')).getByLabelText('Mercury recipient id for Sample Alpha');
     const save = within(input.closest('form')).getByRole('button', { name: 'Save' });
     expect(save).toBeDisabled();
     fireEvent.change(input, { target: { value: ' 33333333-3333-4333-8333-333333333333 ' } });
@@ -398,11 +402,22 @@ describe('Mercury recipient id (GATE_PAYROLL_MERCURY_STATUS)', () => {
     await screen.findByText('Mercury recipient saved for Sample Alpha. Mercury shows the name Sample Alpha.');
   });
 
-  it('shows the server answer when Mercury has no such recipient', async () => {
+  // Owner 2026-12-20: buttons never drop to a second row. Settings joins the row of the other actions, first.
+  it('puts Settings first on the swipe row of the other actions', async () => {
     withMercury();
     render(<PayrollSettings />);
     await screen.findByText('Sample Alpha');
-    const input = screen.getByLabelText('Mercury recipient id for Sample Alpha');
+    const actions = within(rowFor('Sample Alpha')).getByRole('button', { name: 'Enter W-4' }).parentElement;
+    expect(actions).toHaveClass('u-scroll-strip', 'flex');
+    expect(actions).not.toHaveClass('flex-wrap');
+    expect(within(actions).getAllByRole('button').map(button => button.textContent))
+      .toEqual(['Settings', 'Enter W-4', 'History', 'SIMPLE IRA', 'Pay rate change', 'Pay method']);
+  });
+
+  it('shows the server answer when Mercury has no such recipient', async () => {
+    withMercury();
+    render(<PayrollSettings />);
+    const input = within(await openSettings('Sample Alpha')).getByLabelText('Mercury recipient id for Sample Alpha');
     fireEvent.change(input, { target: { value: 'bad' } });
     fireEvent.click(within(input.closest('form')).getByRole('button', { name: 'Save' }));
     await screen.findByText('Mercury has no recipient with that id.');

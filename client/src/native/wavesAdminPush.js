@@ -74,21 +74,34 @@ function retryDelay(attempt) {
 }
 
 // Returns a cleanup for sign-out and account switches.
-export function registerInAppPush() {
+// The shell passes the renewal helpers because adminAuth itself imports
+// releaseInAppPush for sign-out.
+export function registerInAppPush({ subscribeAdminTokenRefresh, isSameStaffSessionRenewal }) {
   if (!isWavesAdminApp()) return () => {};
+  let session = localStorage.getItem('waves_admin_token');
+  if (!session) return () => {};
   const mine = ++epoch;
   // One id for this sign-in. Every end of a session removes the stored
   // sign-up, so a stored id is this sign-in's: a reload or a second token
   // event reuses it, and a release names whichever sign-up reached the server.
   const reg = readSignUp()?.reg || newSignUpId();
+  const current = (auth) => mine === epoch && auth === localStorage.getItem('waves_admin_token');
+  const stopRefresh = subscribeAdminTokenRefresh((next) => {
+    if (next === session || !current(next) || !isSameStaffSessionRenewal(session, next)) return;
+    session = next;
+    // Ask iOS again, even on older sign-ups. Only the main view can answer,
+    // and the app holds registration while a customer has the phone.
+    postToApp({ type: 'registerPush' });
+  });
   const onToken = (event) => {
     const { token, environment } = event?.detail || {};
-    if (mine !== epoch || !token) return;
+    const auth = session;
+    if (!token || !current(auth)) return;
     try { localStorage.setItem(SIGN_UP_KEY, JSON.stringify({ token, reg })); } catch { /* storage unavailable */ }
     // Retried while this sign-in lasts: an offline launch registers once the
     // connection is back. A refusal (expired sign-in, bad input) stops.
     const signUp = async () => {
-      for (let attempt = 1; mine === epoch; attempt += 1) {
+      for (let attempt = 1; current(auth); attempt += 1) {
         const response = await adminFetch('/admin/push/native-subscribe', { method: 'POST', body: { token, environment, reg } }).catch(() => null);
         if (response && (response.ok || (response.status < 500 && response.status !== 429))) return;
         await retryDelay(attempt);
@@ -99,6 +112,7 @@ export function registerInAppPush() {
   window.addEventListener(TOKEN_EVENT, onToken);
   postToApp({ type: 'registerPush' });
   return () => {
+    stopRefresh();
     window.removeEventListener(TOKEN_EVENT, onToken);
     // Ends this mount's sign-up retries; a newer mount keeps its own.
     if (mine === epoch) epoch += 1;

@@ -148,13 +148,16 @@ function ownerProfitMetric({ window }, rates = {}) {
   const sde = sumColumn(window, 'sde');
   const officeMonths = window.filter((r) => num(r.owner_allowance) > 0).length;
   const fieldMonths = window.filter((r) => num(r.owner_field_allowance) > 0).length;
+  // Counted months whose profit lacks the owner's office or field pay: there the margin is overstated.
+  const missingMonths = window.filter((r) => r.owner_paid_profit != null
+    && !(num(r.owner_allowance) > 0 && num(r.owner_field_allowance) > 0)).length;
   return {
     marginPct: pctOf(profit.total, revenue.total),
     ownerPaidProfit: round2(profit.total),
     sde: round2(sde.total),
     monthsCounted: profit.months,
     sdeMonthsCounted: sde.months,
-    ownerPay: { officeMonths, fieldMonths, months: window.length },
+    ownerPay: { officeMonths, fieldMonths, months: window.length, missingMonths },
     basis: 'EBITDA (P&L net income with depreciation and interest added back) less the owner\'s own time: office hours x office rate '
       + 'and field hours x field wage. The books hold no pay for the owner. SDE is the same EBITDA before any owner pay. '
       + `${timeCounted('office time', window, 'owner_allowance')} ${timeCounted('field time', window, 'owner_field_allowance')} `
@@ -176,6 +179,21 @@ function officeCostMetric({ window }, rates = {}) {
       + '(sum over sum, not an average of months), and over cash revenue. '
       + `${timeCounted('office time', window, 'owner_allowance')} ${currentRateNote('owner office rate', rates, 'officeHourly')}`,
   };
+}
+
+/**
+ * One row per stored month of the window, oldest first, for the scorecard trend lines. Each figure is that single month's
+ * own, on the same columns and formula as the 12-month metric above it; a month that did not store a column is null there.
+ */
+function monthlySeries({ window }) {
+  return window.map((r) => ({
+    month: r.month,
+    revenue: r.cash_revenue == null ? null : round2(num(r.cash_revenue)),
+    recurringSharePct: r.recurring_revenue == null || r.eligible_job_revenue == null
+      ? null : pctOf(num(r.recurring_revenue), num(r.eligible_job_revenue)),
+    grossMarginPct: r.book_gross_profit == null ? null : pctOf(num(r.book_gross_profit), num(r.cash_revenue)),
+    ownerProfitPct: r.owner_paid_profit == null ? null : pctOf(num(r.owner_paid_profit), num(r.cash_revenue)),
+  }));
 }
 
 /** Plan-revenue-kept windows from today: the 12 closed months, and the 12 before them, as { start, end } calendar dates. */
@@ -275,6 +293,7 @@ async function getBuyerView({ db = require('../models/db'), now = new Date(), lo
     grossMargin: grossMarginMetric(windows, rates),
     ownerProfit: ownerProfitMetric(windows, rates),
     officeCost: officeCostMetric(windows, rates),
+    series: monthlySeries(windows),
     ownerRates: rates,
     ownerFieldHoursPerWeek: hours,
     prepaidOwed: latest && latest.prepaid_owed != null
@@ -300,6 +319,7 @@ module.exports = {
   grossMarginMetric,
   ownerProfitMetric,
   officeCostMetric,
+  monthlySeries,
   timeCounted,
   currentRateNote,
   keptWindows,

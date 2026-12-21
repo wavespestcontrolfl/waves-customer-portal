@@ -44,7 +44,7 @@ function formatRelative(iso) {
 
 function statusTone(status) {
   if (status === "connected") return "strong";
-  if (status === "expired" || status === "error") return "alert";
+  if (status === "expired" || status === "expiring_soon" || status === "expiring-soon" || status === "error") return "alert";
   return "neutral";
 }
 

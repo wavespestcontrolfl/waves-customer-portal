@@ -266,4 +266,40 @@ describe('pending-actions service', () => {
     expect(await cancelPendingAction('pa-1', 'tech-9')).toEqual({ cancelled: false });
     expect(chain.where).toHaveBeenCalledWith({ id: 'pa-1', status: 'pending', requested_by: 'tech-9' });
   });
+
+  test('claimForConfirm enforces excludeContexts (NULL-safe) and requiredContext without consuming mismatched rows', async () => {
+    const params = { gate_name: 'GATE_X', value: 'true' };
+    const hash = paramsHash('set_railway_gate', params);
+    const future = new Date(Date.now() + 60000);
+
+    // 1. NULL context card succeeds through IB excludeContexts=['settings_gate_flip']
+    const nullCtx = claimBuilder({
+      claimedRow: { id: 'pa-null', tool_name: 'set_railway_gate', params, params_hash: hash, requested_by: 'admin-1', context: null, status: 'confirmed' },
+    });
+    const okNull = await claimForConfirm('pa-null', 'admin-1', { excludeContexts: ['settings_gate_flip'] });
+    expect(okNull.error).toBeUndefined();
+    // Verify the atomic WHERE callback uses whereNull('context').orWhereNotIn('context', ...)
+    const whereFns = nullCtx.updateChain.where.mock.calls.map(([arg]) => arg).filter((a) => typeof a === 'function');
+    const qb = { whereNull: jest.fn(() => qb), orWhereNotIn: jest.fn(() => qb), orWhere: jest.fn(() => qb) };
+    whereFns[whereFns.length - 1](qb);
+    expect(qb.whereNull).toHaveBeenCalledWith('context');
+    expect(qb.orWhereNotIn).toHaveBeenCalledWith('context', ['settings_gate_flip']);
+
+    // 2. settings_gate_flip card refused by IB excludeContexts without modifying status
+    const rejectedIb = claimBuilder({
+      claimedRow: null,
+      lookupRow: { id: 'pa-set', requested_by: 'admin-1', context: 'settings_gate_flip', status: 'pending', expires_at: future },
+    });
+    expect(await claimForConfirm('pa-set', 'admin-1', { excludeContexts: ['settings_gate_flip'] })).toEqual({ error: 'context_mismatch' });
+    expect(rejectedIb.lookupChain.update).not.toHaveBeenCalled();
+
+    // 3. IB card (context: null or 'dashboard') refused by Settings requiredContext='settings_gate_flip'
+    const rejectedSettings = claimBuilder({
+      claimedRow: null,
+      lookupRow: { id: 'pa-ib', requested_by: 'admin-1', context: null, status: 'pending', expires_at: future },
+    });
+    expect(await claimForConfirm('pa-ib', 'admin-1', { requiredContext: 'settings_gate_flip' })).toEqual({ error: 'context_mismatch' });
+    expect(rejectedSettings.updateChain.where).toHaveBeenCalledWith('context', 'settings_gate_flip');
+    expect(rejectedSettings.lookupChain.update).not.toHaveBeenCalled();
+  });
 });

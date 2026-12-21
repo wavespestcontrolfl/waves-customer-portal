@@ -97,7 +97,8 @@ describe("MobileServiceLibrary", () => {
       expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
       fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
       fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-      expect(screen.queryByRole("button", { name: /Elsewhere/ })).not.toBeInTheDocument();
+      // Switched off elsewhere, it stays on the list, marked off.
+      expect(screen.getByRole("button", { name: /Elsewhere/ })).toHaveTextContent("Off");
     });
 
     it("closes without a request when nothing was changed", async () => {
@@ -106,6 +107,36 @@ describe("MobileServiceLibrary", () => {
       expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
       expect(fetch.mock.calls.filter(([, options]) => options?.method)).toEqual([]);
     });
+  });
+
+  // A discount that is off was missing from the phone's list and search, so it could not be switched back on.
+  it("lists a discount that is off after those that are on, finds it, and switches it back on", async () => {
+    const off = { id: "off", name: "Fixture Off Discount", discount_type: "percentage", amount: "5.00", is_active: false, updated_at: "2026-12-19T15:00:00.000Z" };
+    const on = { id: "on", name: "Fixture On Discount", discount_type: "percentage", amount: "10.00", is_active: true, updated_at: "2026-12-19T15:00:00.000Z" };
+    const saves = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, options) => {
+        if (!options?.method) return { ok: true, json: async () => [off, on] };
+        saves.push([String(url), JSON.parse(options.body)]);
+        return { ok: true, json: async () => ({ ...off, is_active: true }) };
+      }),
+    );
+    render(<MobileServiceLibrary />);
+    const row = await screen.findByRole("button", { name: /Fixture Off Discount/ });
+    expect(row).toHaveTextContent("Off");
+    expect(screen.getAllByRole("button", { name: /Fixture/ }).map((button) => button.textContent)).toEqual([
+      expect.stringContaining("Fixture On Discount"),
+      expect.stringContaining("Fixture Off Discount"),
+    ]);
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "Fixture Off Discount" } });
+    expect(screen.getAllByRole("button", { name: /Fixture/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /Fixture Off Discount/ }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Active" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(saves).toEqual([["/api/admin/discounts/off", { is_active: true, expected_updated_at: off.updated_at }]]),
+    );
   });
 
   it("does not turn a cleared discount amount into zero", async () => {

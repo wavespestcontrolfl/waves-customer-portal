@@ -3,12 +3,12 @@
 jest.mock('../models/db', () => jest.fn());
 
 const {
-  PILOT_END_DATE,
   STARTER_FLOOR_BPS,
   dynamicLadderLive,
   computeEffectivePlanCount,
   resolveCommissionRateBps,
   resolveEffectiveCommissionRateForSale,
+  computeRecurringMilestoneSchedule,
   computeAnnualPrepaySchedule,
   readTechnicianLadderSnapshot,
   recordRouteCancelAudit,
@@ -31,76 +31,70 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
     expect(dynamicLadderLive()).toBe(true);
   });
 
-  test('GUARD 2 (First-dollar 10/13/16/20 ladder & zero cliff): pays from Plan #1 and applies service caps + 80+ quality floor', () => {
-    expect(PILOT_END_DATE).toBe('2027-04-30');
-    // Zero cliff: Plan #1 pays 10%, 5 pays 13%, 12 pays 16%, 24 pays 20% on Pest & Mosquito (with 80+ quality score & explicit isRecurring: true)
-    expect(resolveCommissionRateBps({ effectivePlans90d: 0, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1000, tier: 'starter' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 5, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1300, tier: 'builder' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 12, serviceCategory: 'mosquito', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1600, tier: 'closer' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 92, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 2000, tier: 'top_producer' });
+  test('GUARD 2 (Offer v11 5/7.5/10/12.5/15 ladder & 5% quality floor): pays 5-tier ladder on Pest/Mosquito/Termite/Rodent and flat 5% on Lawn/T&S/Commercial/1x', () => {
+    expect(STARTER_FLOOR_BPS).toBe(500);
+    // 1-2: 5%, 3-5: 7.5%, 6-11: 10%, 12-23: 12.5%, 24+: 15% on Pest, Mosquito, Termite, Rodent
+    expect(resolveCommissionRateBps({ effectivePlans90d: 1, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 500, tier: 'starter' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 3, serviceCategory: 'termite', isRecurring: true, priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 750, tier: 'builder' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 6, serviceCategory: 'rodent', isRecurring: true, priorMonthQualityScore: 85, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1000, tier: 'pro' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 12, serviceCategory: 'mosquito', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' })).toMatchObject({ rateBps: 1250, tier: 'closer' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 92, asOfDate: '2027-06-01' })).toMatchObject({ rateBps: 1500, tier: 'top_producer' });
 
-    // Capital lock: Lawn capped at 13% even at Top Producer (24+ plans)
-    expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'lawn', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: 1300, cappedBy: 'lawn_cap' });
-
-    // Capital lock: Commercial, one-time, omitted, or string isRecurring stay flat 10%
-    expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'commercial', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: 1000, cappedBy: 'service_flat_10' });
+    // Flat 5% cap on Lawn, Tree & Shrub, Commercial, One-Time even at 24+ plans
+    for (const category of ['lawn', 'tree_shrub', 'commercial', 'one_time']) {
+      expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: category, isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
+        .toMatchObject({ rateBps: 500, cappedBy: 'service_flat_5' });
+    }
     expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'pest', isRecurring: false, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: 1000, cappedBy: 'service_flat_10' });
+      .toMatchObject({ rateBps: 500, cappedBy: 'service_flat_5' });
     expect(resolveCommissionRateBps({ effectivePlans90d: 30, serviceCategory: 'pest', isRecurring: 'false', priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: 1000, cappedBy: 'service_flat_10' });
+      .toMatchObject({ rateBps: 500, cappedBy: 'service_flat_5' });
 
-    // Zero $0 cliff: sub-80, missing, or malformed quality scores drop to 10% Starter floor (only explicit isNewHireGrace bypasses missing score)
+    // Zero $0 cliff: sub-80, missing, or malformed quality scores drop to 5% Starter floor (never 10%!)
     expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 79, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: STARTER_FLOOR_BPS, qualityFloorApplied: true, cappedBy: 'quality_floor_10' });
+      .toMatchObject({ rateBps: 500, qualityFloorApplied: true, cappedBy: 'quality_floor_5' });
     expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: null, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: STARTER_FLOOR_BPS, qualityFloorApplied: true, cappedBy: 'quality_floor_10' });
+      .toMatchObject({ rateBps: 500, qualityFloorApplied: true, cappedBy: 'quality_floor_5' });
     expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 'bad', asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: STARTER_FLOOR_BPS, qualityFloorApplied: true, cappedBy: 'quality_floor_10' });
+      .toMatchObject({ rateBps: 500, qualityFloorApplied: true, cappedBy: 'quality_floor_5' });
     expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: null, isNewHireGrace: true, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: 2000, qualityFloorApplied: false });
+      .toMatchObject({ rateBps: 1500, qualityFloorApplied: false });
     expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 80, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: 2000, qualityFloorApplied: false });
+      .toMatchObject({ rateBps: 1500, qualityFloorApplied: false });
 
-    // Pilot cutoff: after April 30, 2027 reverts to 10% unless explicitly extended === true; impossible calendar dates (e.g. Feb 30) fail closed
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-05-01' }))
-      .toMatchObject({ rateBps: 1000, cappedBy: 'pilot_ended' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-05-01', pilotExtended: 'yes' }))
-      .toMatchObject({ rateBps: 1000, cappedBy: 'pilot_ended' });
+    // Impossible calendar dates fail closed to 5% floor; May+ 2027 stays active (no Apr 30 pilot drop)
     expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-30' }))
-      .toMatchObject({ rateBps: 1000, cappedBy: 'invalid_date' });
-    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-05-01', pilotExtended: true }))
-      .toMatchObject({ rateBps: 2000, cappedBy: null });
+      .toMatchObject({ rateBps: 500, cappedBy: 'invalid_date' });
+    expect(resolveCommissionRateBps({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-05-01' }))
+      .toMatchObject({ rateBps: 1500, cappedBy: null });
 
-    // Gate enforcement: while GATE_DYNAMIC_SALES_LADDER is dark, sale rate stays flat 10%
+    // Gate enforcement: while GATE_DYNAMIC_SALES_LADDER is dark, sale rate stays flat 5% (never 10%!)
     delete process.env.GATE_DYNAMIC_SALES_LADDER;
     expect(resolveEffectiveCommissionRateForSale({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: 1000, cappedBy: 'gate_dark' });
+      .toMatchObject({ rateBps: 500, cappedBy: 'gate_dark' });
     process.env.GATE_DYNAMIC_SALES_LADDER = 'true';
     expect(resolveEffectiveCommissionRateForSale({ effectivePlans90d: 24, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: 90, asOfDate: '2027-02-01' }))
-      .toMatchObject({ rateBps: 2000, cappedBy: null });
+      .toMatchObject({ rateBps: 1500, cappedBy: null });
   });
 
-  test('GUARD 3 (Visit #2 early-cancel count guard): non-exempt cancel before Visit #2 drops & subtracts 1; moves/home sales/deaths do not subtract', () => {
+  test('GUARD 3 (Single early-cancel exclusion): cancel before Visit #2 drops out of active count ONCE (no double subtraction)', () => {
     const asOf = '2027-03-15';
     const plans = [
       // 6 active verified recurring plans in rolling 90d
       ...Array.from({ length: 6 }, () => ({ is_recurring: true, accepted_on: '2027-02-01', visit_2_paid_on: null, cancelled_on: null })),
       // 1 plan cancelled AFTER Visit #2 -> still counts as an active 90d plan (+1 => 7 active)
       { is_recurring: true, accepted_on: '2027-01-10', visit_2_paid_on: '2027-02-20', cancelled_on: '2027-03-01', cancel_reason_code: 'price' },
-      // 1 non-exempt cancel BEFORE Visit #2 -> leaves count AND subtracts 1 for 90 days (7 - 1 = 6)
+      // 1 non-exempt cancel BEFORE Visit #2 -> drops out of active count ONCE (stays 7, NOT 6!)
       { is_recurring: true, accepted_on: '2027-01-15', visit_2_paid_on: null, cancelled_on: '2027-02-25', cancel_reason_code: 'results_pest' },
-      // 1 exempt cancel (customer moved) BEFORE Visit #2 -> leaves count WITHOUT subtracting 1
+      // 2 exempt cancels BEFORE Visit #2 -> drop out without extra penalty
       { is_recurring: true, accepted_on: '2027-01-20', visit_2_paid_on: null, cancelled_on: '2027-03-05', cancel_reason_code: 'moving_or_property_change' },
-      // 1 exempt cancel (home sold / deceased) BEFORE Visit #2 -> leaves count WITHOUT subtracting 1
       { is_recurring: true, accepted_on: '2027-01-22', visit_2_paid_on: null, cancelled_on: '2027-03-06', cancel_reason_code: 'customer_deceased' },
-      // 1 one-time sale (even if is_recurring accidentally true) + 1 commercial sale -> ignored by residential recurring ladder count
+      // 1 one-time + 1 commercial -> ignored by residential recurring ladder count
       { is_recurring: false, service_category: 'one_time', accepted_on: '2027-02-10', visit_2_paid_on: null, cancelled_on: null },
       { is_recurring: true, service_category: 'one_time', accepted_on: '2027-02-11', visit_2_paid_on: null, cancelled_on: null },
       { is_recurring: true, service_category: 'commercial', accepted_on: '2027-02-12', visit_2_paid_on: null, cancelled_on: null },
       { service_category: 'pest', accepted_on: '2027-02-13', visit_2_paid_on: null, cancelled_on: null },
-      // 1 plan older than 90 days -> falls outside rolling window
+      // 1 plan older than 90 days -> outside rolling window
       { is_recurring: true, accepted_on: '2026-10-01', visit_2_paid_on: null, cancelled_on: null },
     ];
     const res = computeEffectivePlanCount(plans, asOf);
@@ -108,12 +102,77 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
       activePlans90d: 7,
       earlyCancels90d: 1,
       exemptCancels90d: 2,
-      effectivePlans90d: 6,
-      tier: 'builder',
-      tierRateBps: 1300,
+      effectivePlans90d: 7,
+      tier: 'pro',
+      tierRateBps: 1000,
       nextTier: 'closer',
-      plansToNextTier: 6,
+      plansToNextTier: 5,
     });
+  });
+
+  test('GUARD 3B (Offer v11 2-half recurring milestone payout): 50% after Visit #2 paid + 50% after Day 180 active, proportional refund offset, employment check', () => {
+    // $558 recurring plan at 15% = $83.70 total ($41.85 Half 1 after Visit #2, $41.85 Half 2 after Day 180)
+    const beforeV2 = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: null, asOfDate: '2027-02-20',
+    });
+    expect(beforeV2).toMatchObject({ half1EarnedCents: 0, half2EarnedCents: 0, half1Date: null, half2Date: null });
+
+    const afterV2 = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15', asOfDate: '2027-02-21',
+    });
+    expect(afterV2).toMatchObject({
+      half1EarnedCents: 4185, half2EarnedCents: 0, half1Date: '2027-02-15', half2Date: null, awaitingHalf2Cents: 4185, wageClawbackCents: 0,
+    });
+
+    // Past Day 180 WITHOUT explicit active verification -> Half 2 MUST NOT auto-pay!
+    const unverifiedDay180 = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15', asOfDate: '2027-07-11',
+    });
+    expect(unverifiedDay180).toMatchObject({
+      half1EarnedCents: 4185, half2EarnedCents: 0, half1Date: '2027-02-15', half2Date: null, awaitingHalf2Cents: 4185,
+    });
+
+    // Verified active on Day 180 (2027-01-10 + 180d = 2027-07-09) -> releases second half ($41.85)
+    const afterDay180 = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15',
+      day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11',
+    });
+    expect(afterDay180).toMatchObject({
+      half1EarnedCents: 4185, half2EarnedCents: 4185, half1Date: '2027-02-15', half2Date: '2027-07-09', awaitingHalf2Cents: 0,
+    });
+
+    // Cancelled between Visit #2 and Day 180 (no refund) -> Half 1 kept, Half 2 closes at $0
+    const cancelMidTerm = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15', cancelledOn: '2027-05-01', asOfDate: '2027-07-11',
+    });
+    expect(cancelMidTerm).toMatchObject({ half1EarnedCents: 4185, half2EarnedCents: 0, awaitingHalf2Cents: 0, wageClawbackCents: 0 });
+
+    // Early cancel before Visit #2 -> $0 both halves
+    const cancelEarly = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: null, cancelledOn: '2027-02-01', asOfDate: '2027-07-11',
+    });
+    expect(cancelEarly).toMatchObject({ half1EarnedCents: 0, half2EarnedCents: 0 });
+
+    // $400 refund after Visit #2 ($158 kept -> $23.70 earned vs $41.85 paid Half 1) -> reduces Half 1 earned to 2370 ($0 wage clawback)
+    const refunded = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, refundedCashCents: 40000, rateBps: 1500,
+      acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15', cancelledOn: '2027-04-01', asOfDate: '2027-07-11',
+    });
+    expect(refunded).toMatchObject({ keptCashCents: 15800, fullCommissionOnKeptCents: 2370, half1EarnedCents: 2370, half2EarnedCents: 0, wageClawbackCents: 0 });
+
+    // Tech left before Day 180 even with active verification -> Half 1 stays 4185, Half 2 pays 0
+    const departed = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15',
+      day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11', employedOnVisit2: true, employedOnDay180: false,
+    });
+    expect(departed).toMatchObject({ half1EarnedCents: 4185, half2EarnedCents: 0 });
+
+    // Rehired tech (not employed on Visit #2, rehired by Day 180) on a half-refunded plan -> refund ate Half 2 first -> $0 both halves!
+    const rehiredHalfRefunded = computeRecurringMilestoneSchedule({
+      firstYearValueCents: 55800, refundedCashCents: 27900, rateBps: 1500, acceptedOn: '2027-01-10', visit2PaidOn: '2027-02-15',
+      day180ActiveVerifiedOn: '2027-07-09', asOfDate: '2027-07-11', employedOnVisit2: false, employedOnDay180: true,
+    });
+    expect(rehiredHalfRefunded).toMatchObject({ half1EarnedCents: 0, half2EarnedCents: 0 });
   });
 
   test('GUARD 4 (Annual prepay 50/50 split & proportional refund offset): paid stays paid on Visit #1, unpaid half closes on early cancel, refunds offset future commissions only', () => {
@@ -194,11 +253,11 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
     });
     mockConn.raw = jest.fn((s) => s);
     const snap = await readTechnicianLadderSnapshot('11111111-1111-4111-8111-111111111111', { asOfDate: '2027-03-01', todayDate: '2027-03-01' }, mockConn);
-    // Plan a: unlocked $120 vs flat10 $60 = +$60 (+6000); Plan b: unlocked $39 vs flat10 $60 = -$21 (-2100); net = +$39 (+3900); $0 false offset!
+    // Plan a: unlocked $120 vs flat 5% ($30) = +$90 (+9000); Plan b: unlocked $39 vs flat 5% ($30) = +$9 (+900); net = +$99 (+9900); $0 false offset!
     expect(snap).toMatchObject({
       pendingRefundOffsetCents: 0,
       prepayAwaitingVisit2Cents: 3900,
-      shadowDeltaVsFlat10Cents: 3900,
+      shadowDeltaVsFlat10Cents: 9900,
       prepaySummaryLiveOnly: false,
     });
 
@@ -244,10 +303,10 @@ describe('Dynamic Sales Commission Ladder & 4-Layer Cancellation Guards (PR 2)',
   });
 });
 
-it('caps recurring tree and shrub plans at the lawn rate', () => {
+it('caps recurring tree and shrub plans at 5% flat (Offer v11)', () => {
   const { resolveCommissionRateBps } = require('../services/dynamic-sales-ladder');
   expect(resolveCommissionRateBps({
     effectivePlans90d: 24, serviceCategory: 'tree_shrub', isRecurring: true,
     priorMonthQualityScore: 90, asOfDate: '2027-02-01',
-  }).rateBps).toBe(1300);
+  }).rateBps).toBe(500);
 });

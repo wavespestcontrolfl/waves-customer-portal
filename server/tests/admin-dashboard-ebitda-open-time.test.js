@@ -145,4 +145,47 @@ describe('ebitda-bridge route and open time', () => {
     expect(body.rows.map((r) => r.key)).toEqual(TODAY_KEYS);
     expect(body).not.toHaveProperty('openTime');
   });
+
+  // Fail-first guard test (Settings audit #2): partial overhead must NEVER
+  // flip the dashboard to 'entered' and treat blank categories as $0.
+  test('partial overhead (1 of 6 or 5 of 6) keeps pricing_defaults until all 6 ovh_* are non-null', async () => {
+    const saved = { ...ROWS.company_financials };
+    try {
+      ROWS.company_financials = {
+        overhead_entered_at: '2026-10-01',
+        ovh_office_payroll: '1000',
+        ovh_rent: null,
+        ovh_insurance: null,
+        ovh_software: null,
+        ovh_vehicle_fixed: null,
+        ovh_other_ga: null,
+        vehicle_cost_per_month: '850',
+        insurance_cost_per_month: '400',
+        software_cost_per_month: '350',
+        admin_cost_per_customer_year: '120',
+      };
+      const oneOfSix = await bridge();
+      expect(oneOfSix.status).toBe(200);
+      expect(oneOfSix.body.overheadBasis).toBe('pricing_defaults');
+
+      ROWS.company_financials = {
+        ...ROWS.company_financials,
+        ovh_rent: '500',
+        ovh_insurance: '300',
+        ovh_software: '200',
+        ovh_vehicle_fixed: '900',
+        ovh_other_ga: null,
+      };
+      const fiveOfSix = await bridge();
+      expect(fiveOfSix.status).toBe(200);
+      expect(fiveOfSix.body.overheadBasis).toBe('pricing_defaults');
+
+      ROWS.company_financials = { ...ROWS.company_financials, ovh_other_ga: '0.00' };
+      const allSix = await bridge();
+      expect(allSix.status).toBe(200);
+      expect(allSix.body.overheadBasis).toBe('entered');
+    } finally {
+      ROWS.company_financials = saved;
+    }
+  });
 });

@@ -185,7 +185,7 @@ describe('the letter', () => {
     expect(text).toContain('- **Start:** Mon, Jan 4, 2027');
     expect(text).toContain('- **Pay:** $23.00 an hour, $25.00 from Apr 5');
     expect(text).toContain('- **Pay day:** Paid weekly. Fridays.');
-    expect(text).toContain("Please don't give notice at your current job until you have signed this offer.");
+    expect(text).toContain("Please don't give notice at your current job until you have signed this offer with a start date and received written clearance from the owner.");
     expect(text).toContain('## Technician Terms\n\n## Duties');
     expect(text).toContain('Open until Fri, Nov 27');
   });

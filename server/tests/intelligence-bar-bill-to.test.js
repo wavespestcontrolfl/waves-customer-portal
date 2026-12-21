@@ -322,7 +322,7 @@ describe('a new payer (IB gap #19)', () => {
     const text = card.effects.map((e) => e.text).join('\n');
     expect(text).toMatch(/Adds a new payer: Jordan Sample \(Sample Holdings\)\. Invoice email: ap@sample-holdings\.test\. Phone: 941-555-0101\./);
     expect(text).toMatch(/New invoices for Robin Sample bill to Jordan Sample \(Sample Holdings\) \(terms: due on receipt\)/);
-    expect(text).toMatch(/The new payer stays in Finance → Payers/);
+    expect(text).toMatch(/The new payer stays in Money → Payers/);
     expect(text).toMatch(/Nothing is sent/);
     expect(text).not.toMatch(/no invoice email/);
     expect(card._version).toMatchObject({ payer_after: 'new', payer_terms: 'due_on_receipt', payer_tax_exempt: false,
@@ -438,7 +438,7 @@ describe('a new payer (IB gap #19)', () => {
     Customers.setCustomerBillToFromBar.mockRejectedValueOnce(Object.assign(new Error('changed'), { code: 'preview_changed' }));
     const failed = await confirm(card, NEW);
     expect(failed).toMatchObject({ failed: true, code: 'preview_changed', payer_created: true, payer_id: String(ADDED_ID) });
-    expect(failed.error).toMatch(/The payer Jordan Sample \(Sample Holdings\) was added \(payer_id 42\) and stays in Finance → Payers/);
+    expect(failed.error).toMatch(/The payer Jordan Sample \(Sample Holdings\) was added \(payer_id 42\) and stays in Money → Payers/);
     // A stored row that is not the payer the card showed: the Bill-To is not set.
     mockInsertPayer.mockReturnValueOnce({ ...ADDED, tax_exempt: true });
     expect(await confirm(card, NEW)).toMatchObject({ failed: true, code: 'preview_changed', payer_created: true });

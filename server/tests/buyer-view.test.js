@@ -142,7 +142,8 @@ describe('the other tiles', () => {
     const rows = run(1, 12, (n) => (n === 1 ? { owner_paid_profit: null, owner_field_allowance: null } : { owner_field_allowance: 50, owner_allowance: n > 9 ? 40 : 0 }));
     const metric = view.ownerProfitMetric(view.splitWindows(rows));
     expect(metric).toMatchObject({ marginPct: 20, ownerPaidProfit: 2200, sde: 3600, monthsCounted: 11, sdeMonthsCounted: 12 });
-    expect(metric.ownerPay).toEqual({ officeMonths: 3, fieldMonths: 11, months: 12 });
+    // Months 2-9 carry a profit figure without office pay: 8 counted months overstate it.
+    expect(metric.ownerPay).toEqual({ officeMonths: 3, fieldMonths: 11, months: 12, missingMonths: 8 });
   });
 
   test('office cost per stop is sum over sum, not an average of monthly ratios; a year with no stops has none', () => {
@@ -150,6 +151,22 @@ describe('the other tiles', () => {
     // sum/sum: 2100 / 1101 = 1.91 ; the mean of the monthly ratios would be (1000 + 11 x 1) / 12 = 84.25
     expect(view.officeCostMetric(view.splitWindows(rows))).toMatchObject({ perStop: 1.91, pctOfRevenue: 17.5, paidStops: 1101 });
     expect(view.officeCostMetric(view.splitWindows(run(1, 12, { paid_stops: 0 }))).perStop).toBeNull();
+  });
+});
+
+describe('monthly series for the scorecard trend lines', () => {
+  test('one row per stored month, oldest first, each on that month\'s own columns', () => {
+    const rows = run(1, 12, (n) => (n === 12 ? { cash_revenue: 2000, book_gross_profit: 500, owner_paid_profit: 100, recurring_revenue: 900 } : {}));
+    const series = view.monthlySeries(view.splitWindows(rows));
+    expect(series).toHaveLength(12);
+    expect(series[0]).toEqual({ month: '2025-01-01', revenue: 1000, recurringSharePct: 50, grossMarginPct: 40, ownerProfitPct: 20 });
+    expect(series[11]).toEqual({ month: '2025-12-01', revenue: 2000, recurringSharePct: 75, grossMarginPct: 25, ownerProfitPct: 5 });
+  });
+
+  test('a month that did not store a column is blank there, never a zero', () => {
+    const rows = run(1, 12, (n) => (n === 1 ? { book_gross_profit: null, owner_paid_profit: null, eligible_job_revenue: null, cash_revenue: null } : {}));
+    expect(view.monthlySeries(view.splitWindows(rows))[0])
+      .toEqual({ month: '2025-01-01', revenue: null, recurringSharePct: null, grossMarginPct: null, ownerProfitPct: null });
   });
 });
 

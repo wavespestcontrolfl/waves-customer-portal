@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import { X, Trash2 } from "lucide-react";
-import { Button, Card, Input, Select, UiSurface } from "../ui";
+import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface } from "../ui";
 import { getAdminAuthToken } from "../../lib/adminAuth";
 
 const REMINDER_OPTIONS = [
@@ -21,9 +21,53 @@ function formatTime12(raw) {
   return `${h12}:${m[2]} ${suffix}`;
 }
 
+function UpcomingBlocksSection({ loading, blocks, deletingId, onDelete }) {
+  return (
+    <div className="border-t border-[var(--border-default)] pt-4">
+      <h3 className="text-16 font-semibold text-ink-primary mb-2">Upcoming Blocks</h3>
+      {loading ? (
+        <p className="text-14 text-ink-secondary">Loading blocks...</p>
+      ) : blocks.length === 0 ? (
+        <p className="text-14 text-ink-secondary">No upcoming schedule blocks.</p>
+      ) : (
+        <ul className="list-none m-0 p-0 divide-y divide-[var(--border-default)] rounded-[14px] bg-surface-page">
+          {blocks.map((b) => (
+            <li key={b.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">{b.title}</p>
+                <p className="text-14 text-ink-secondary">
+                  {b.date} · {formatTime12(b.start_time)}–{formatTime12(b.end_time)} ET · {b.technician_name}
+                </p>
+                <p className="text-14 text-ink-secondary">
+                  {b.reminder_minutes_before == null
+                    ? "No alert"
+                    : b.reminder_sent_at
+                      ? "Alert sent"
+                      : `Alert ${b.reminder_minutes_before}m before`}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => onDelete(b.id)}
+                disabled={deletingId === b.id}
+                aria-label={`Remove ${b.title}`}
+                className="ui-icon-action shrink-0"
+              >
+                <Trash2 className="w-4 h-4" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 export default function ScheduleBlockModal({
   open,
   onClose,
+  onChanged,
   defaultDate,
   technicians = [],
   apiUrl = "/api",
@@ -107,6 +151,7 @@ export default function ScheduleBlockModal({
       );
       setTitle("");
       setNotes("");
+      onChanged?.();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -126,6 +171,7 @@ export default function ScheduleBlockModal({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || "Could not remove schedule block.");
       setBlocks((prev) => prev.filter((b) => b.id !== id));
+      onChanged?.();
     } catch (err) {
       setError(err.message);
     } finally {
@@ -134,27 +180,29 @@ export default function ScheduleBlockModal({
   }
 
   return (
-    <UiSurface density="touch"
-      className="ui-dialog fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/40"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="schedule-block-modal-title"
-    >
-      <Card className="w-full max-w-xl max-h-[90dvh] overflow-y-auto shadow-lg [overflow-wrap:anywhere]">
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 px-4 py-2 border-b border-[var(--border-default)] bg-surface-card">
-          <h2 id="schedule-block-modal-title" className="text-18 font-semibold text-ink-primary">
+    <UiSurface density="touch" className="contents">
+      <Dialog
+        open={open}
+        onClose={onClose}
+        size="md"
+        className="shadow-lg"
+      >
+        <DialogHeader className="flex items-center justify-between gap-2 px-4 py-3 border-[var(--border-default)]">
+          <DialogTitle id="schedule-block-modal-title" className="font-semibold">
             Schedule Block &amp; Reminder
-          </h2>
-          <Button variant="ghost"
+          </DialogTitle>
+          <Button
+            type="button"
+            variant="ghost"
             onClick={onClose}
             aria-label="Close"
-            className="ui-icon-action"
+            className="ui-icon-action shrink-0"
           >
             <X className="w-4 h-4" />
           </Button>
-        </div>
+        </DialogHeader>
 
-        <div className="p-4 space-y-5">
+        <DialogBody className="p-4 space-y-5 [overflow-wrap:anywhere]">
           <p className="text-14 text-ink-secondary">
             Blocks auto-dispatch, day-replan, and capacity-mode scheduling during this window and sends a phone push banner and portal bell before it starts.
           </p>
@@ -212,7 +260,7 @@ export default function ScheduleBlockModal({
                   onChange={(e) => setDate(e.target.value)}
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label htmlFor="block-start" className="block text-14 font-medium text-ink-primary mb-1">
                   Start (ET)
                 </label>
@@ -224,7 +272,7 @@ export default function ScheduleBlockModal({
                   onChange={(e) => setStartTime(e.target.value)}
                 />
               </div>
-              <div>
+              <div className="min-w-0">
                 <label htmlFor="block-end" className="block text-14 font-medium text-ink-primary mb-1">
                   End (ET)
                 </label>
@@ -279,44 +327,14 @@ export default function ScheduleBlockModal({
             </div>
           </form>
 
-          <div className="border-t border-[var(--border-default)] pt-4">
-            <h3 className="text-16 font-semibold text-ink-primary mb-2">Upcoming Blocks</h3>
-            {loading ? (
-              <p className="text-14 text-ink-secondary">Loading blocks...</p>
-            ) : blocks.length === 0 ? (
-              <p className="text-14 text-ink-secondary">No upcoming schedule blocks.</p>
-            ) : (
-              <ul className="divide-y divide-[var(--border-default)] rounded-[14px] bg-surface-page">
-                {blocks.map((b) => (
-                  <li key={b.id} className="flex items-start justify-between gap-3 px-3 py-2.5">
-                    <div className="min-w-0">
-                      <p className="text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">{b.title}</p>
-                      <p className="text-14 text-ink-secondary">
-                        {b.date} · {formatTime12(b.start_time)}–{formatTime12(b.end_time)} ET · {b.technician_name}
-                      </p>
-                      <p className="text-14 text-ink-secondary">
-                        {b.reminder_minutes_before == null
-                          ? "No alert"
-                          : b.reminder_sent_at
-                            ? "Alert sent"
-                            : `Alert ${b.reminder_minutes_before}m before`}
-                      </p>
-                    </div>
-                    <Button variant="ghost"
-                      onClick={() => handleDelete(b.id)}
-                      disabled={deletingId === b.id}
-                      aria-label={`Remove ${b.title}`}
-                      className="ui-icon-action"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      </Card>
+          <UpcomingBlocksSection
+            loading={loading}
+            blocks={blocks}
+            deletingId={deletingId}
+            onDelete={handleDelete}
+          />
+        </DialogBody>
+      </Dialog>
     </UiSurface>
   );
 }
