@@ -58,7 +58,7 @@ const log = require('../services/logger');
       create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
       create temp table scheduled_services(id uuid default gen_random_uuid(), scheduled_date date, customer_pick_by date, window_start time, arrived_at timestamptz, source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
       create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean);
-      create temp table tech_notifications(id uuid default gen_random_uuid(), technician_id uuid, type text, payload jsonb, message text, dedupe_key varchar(160) unique, created_at timestamptz default '2027-01-11T16:00:00Z', dismissed_at timestamptz);
+      create temp table tech_notifications(id uuid default gen_random_uuid(), read boolean default false, technician_id uuid, type text, payload jsonb, message text, dedupe_key varchar(160) unique, created_at timestamptz default '2027-01-11T16:00:00Z', dismissed_at timestamptz);
       create temp table estimates(id uuid, source text, customer_id uuid, sold_by_technician_id uuid, sold_by_set_at timestamptz, status text, accepted_at timestamptz, archived_at timestamptz);
       create temp table commission_plan_events(accepted_on date, estimate_id uuid, technician_id uuid, customer_id uuid, quality_floor_applied boolean, is_recurring boolean, cancelled_on date, service_category text, locked_rate_bps int, ladder_tier text, created_at timestamptz);
       create temp table system_settings(key text, value jsonb);
@@ -270,6 +270,27 @@ const log = require('../services/logger');
     expect(await cards()).toHaveLength(1);
     await conn('scheduled_services').update({ status: 'no_show' });
     expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff()).toBe(true);
+  });
+
+  test('expired watering notes and previously read texts leave room for the milestone', async () => {
+    await addSale();
+    const note = { technician_id: id, type: 'lawn_watering_tech_note', created_at: yesterday };
+    const read = { technician_id: id, type: 'tech_line_sms', read: true };
+    await conn('tech_notifications').insert([note, note, read, read]);
+    await sweep();
+    expect(banners).toHaveLength(1);
+  });
+
+  test('two persistent texts stay ahead of milestones regardless of age', async () => {
+    await addSale();
+    const text = { technician_id: id, type: 'tech_line_sms', created_at: old };
+    await conn('tech_notifications').insert([text, text]);
+    await sweep();
+    expect(banners).toHaveLength(0);
+    const first = await conn('tech_notifications').where({ type: 'tech_line_sms' }).first();
+    await conn('tech_notifications').where({ id: first.id }).update({ dismissed_at: now });
+    await sweep();
+    expect(banners).toHaveLength(1);
   });
 
   test('a live schedule change delays the banner until the card can be seen on Today', async () => {

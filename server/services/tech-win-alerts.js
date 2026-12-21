@@ -10,7 +10,8 @@ const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const { readTechPushState, MAX_SCOREBOARD_PUSHES_PER_DAY } = require('./tech-scoreboard-v3-notifications');
 const { readWinSources } = require('./tech-win-sources');
 const pushService = require('./push-notifications');
-const { namedDevices, forDevice, VISIT_CARD_TYPES, hiddenVisitCardSql } = require('./tech-visit-notifications');
+const { namedDevices, forDevice, VISIT_CARD_TYPES } = require('./tech-visit-notifications');
+const { scopeRouteNotices } = require('./tech-notice-scope');
 
 const WIN_TYPES = new Set(['scoreboard_win', 'tech_win']);
 const COPY = {
@@ -39,14 +40,15 @@ async function ready(conn, id, now, delivering = null) {
     .whereNotExists(stop)
     .modify((q) => {
       if (!delivering || delivering.payload.pushOnly) return;
-      const open = () => conn('tech_notifications as n').where('n.technician_id', id).whereNull('n.dismissed_at');
-      const hidden = hiddenVisitCardSql('n', etDateString(now));
-      // Today hides milestones for inline schedule changes and caps kept cards at two.
-      q.whereExists(open().where('n.id', delivering.id))
-        .whereNotExists(open().whereIn('n.type', VISIT_CARD_TYPES).whereRaw('NOT ' + hidden.sql, hidden.bindings))
-        .whereNotExists(open().whereIn('n.type', ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking',
+      const open = () => conn('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at');
+      const kept = scopeRouteNotices(open(), conn, etDateString(now))
+        .whereIn('type', [...VISIT_CARD_TYPES, 'tech_line_sms', 'customer_visit_photos', 'follow_through_tracking',
           'tech_open_visit_nudge', 'tech_clock_out_reminder', 'tech_auto_clock_out', 'series_handover',
-          'schedule_block_reminder', 'lawn_watering_tech_note']).where('n.created_at', '>=', new Date(now.getTime() - 96 * 3600000)).offset(1));
+          'schedule_block_reminder', 'lawn_watering_tech_note']);
+      // Today hides milestones for inline schedule changes and caps kept cards at two.
+      q.whereExists(open().where({ id: delivering.id, read: false }))
+        .whereNotExists(kept.select('technician_id').groupBy('technician_id')
+          .havingRaw('COUNT(*) > 1 OR BOOL_OR(type = ANY(?::text[]))', [VISIT_CARD_TYPES]));
     })
     // GPS can detect a trip before the next visit starts. Match GPS arrival freshness.
     .whereNotExists(conn('tech_status').where('tech_id', id).whereIn('status', ['driving', 'en_route'])
