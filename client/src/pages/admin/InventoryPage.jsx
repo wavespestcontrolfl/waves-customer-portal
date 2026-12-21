@@ -1028,14 +1028,8 @@ function PriceSyncTab({ showToast }) {
   const [csvName, setCsvName] = useState("");
   const [mappingImportCsv, setMappingImportCsv] = useState("");
   const [importResult, setImportResult] = useState(null);
-  const [loginDiscoveryLimit, setLoginDiscoveryLimit] = useState(50);
-  const [loginDiscoveryQueueing, setLoginDiscoveryQueueing] = useState(false);
-  const [loginDiscoveryResult, setLoginDiscoveryResult] = useState(null);
   const [autoMapIds, setAutoMapIds] = useState(() => new Set());
-  const showToastRef = useRef(showToast);
-  useEffect(() => {
-    showToastRef.current = showToast;
-  }, [showToast]);
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -1047,8 +1041,9 @@ function PriceSyncTab({ showToast }) {
       setVendors(vendorData.vendors || []);
       setNeedsMapping(mappingData.products || []);
       setReviewQueue(reviewData.approvals || []);
+      setLoadError(null);
     } catch (e) {
-      showToastRef.current?.(`Price Sync failed: ${e.message}`);
+      setLoadError(e.message);
     } finally {
       setLoading(false);
     }
@@ -1058,10 +1053,7 @@ function PriceSyncTab({ showToast }) {
   }, [load]);
   const loadCsv = async (type) => {
     try {
-      const path =
-        type === "manual_seed"
-          ? "/admin/inventory/price-sync/manual-seed-template"
-          : `/admin/inventory/price-sync/mappings/export?mode=${type}`;
+      const path = `/admin/inventory/price-sync/mappings/export?mode=${type}`;
       const data = await adminFetch(path);
       setCsvPreview(data.csv || "");
       setCsvName(data.filename || "price-sync.csv");
@@ -1072,8 +1064,12 @@ function PriceSyncTab({ showToast }) {
   };
   const copyCsv = async () => {
     if (!csvPreview) return;
-    await navigator.clipboard.writeText(csvPreview);
-    showToast?.(`${csvName} copied`);
+    try {
+      await navigator.clipboard.writeText(csvPreview);
+      showToast?.(`${csvName} copied`);
+    } catch {
+      showToast?.("Copy failed. Select the text and copy it by hand.");
+    }
   };
   const importMappings = async () => {
     if (!mappingImportCsv.trim()) {
@@ -1117,28 +1113,10 @@ function PriceSyncTab({ showToast }) {
       });
     }
   };
-  const queueLoginDiscovery = async () => {
-    setLoginDiscoveryQueueing(true);
-    try {
-      const result = await adminFetch("/admin/inventory/price-sync/hermes-login-discovery", {
-        method: "POST",
-        body: JSON.stringify({
-          limit: loginDiscoveryLimit,
-          includePublic: false,
-        }),
-      });
-      setLoginDiscoveryResult(result);
-      showToast?.(result.message || "Hermes login discovery queued");
-      await load();
-    } catch (e) {
-      showToast?.(`Login discovery failed: ${e.message}`);
-    } finally {
-      setLoginDiscoveryQueueing(false);
-    }
-  };
   if (loading) {
     return <ActionFeedback>Loading price sync...</ActionFeedback>;
   }
+  if (loadError) return <LoadRetry what="prices" error={loadError} onRetry={load} />;
   const totalConnections = vendors.reduce(
     (sum, vendor) => sum + (vendor.connections?.length || 0),
     0,
@@ -1150,9 +1128,6 @@ function PriceSyncTab({ showToast }) {
   const currentPrices = vendors.reduce(
     (sum, vendor) => sum + (vendor.currentPrices || 0),
     0,
-  );
-  const loginDiscoveryVendors = vendors.filter(
-    (vendor) => vendor.loginDiscoveryNeeded || vendor.loginDiscoveryStatus,
   );
   return (
     <div>
@@ -1177,10 +1152,6 @@ function PriceSyncTab({ showToast }) {
           {
             label: "Current Prices",
             value: currentPrices,
-          },
-          {
-            label: "Needs Login",
-            value: loginDiscoveryVendors.length,
           },
           {
             label: "Pending Review",
@@ -1208,10 +1179,6 @@ function PriceSyncTab({ showToast }) {
           {
             key: "mapping",
             label: "Mapping",
-          },
-          {
-            key: "login",
-            label: "Logins",
           },
           {
             key: "csv",
@@ -1343,126 +1310,6 @@ function PriceSyncTab({ showToast }) {
         </div>
       )}
 
-      {view === "login" && (
-        <Card className="p-5 mb-3">
-          <div className="flex justify-between gap-[12px] flex-wrap items-end mb-[14px]">
-            <div>
-              <h3 className="m-0 mb-1 text-zinc-900 text-18">
-                Hermes vendor login discovery
-              </h3>
-              <div className="text-ink-secondary text-ui-body">
-                Queue active vendors missing login setup so Hermes can find
-                portal, registration, and rep-contact paths.
-              </div>
-            </div>
-            <div className="flex gap-[8px] flex-wrap items-end">
-              <Field label="Vendor cap">
-                <Input
-                  type="number"
-                  min="1"
-                  max="200"
-                  value={loginDiscoveryLimit}
-                  onChange={(e) => setLoginDiscoveryLimit(e.target.value)}
-                  className="w-[110px]"
-                />
-              </Field>
-              <Button
-                type="button"
-                onClick={queueLoginDiscovery}
-                disabled={loginDiscoveryQueueing}
-                variant="secondary"
-              >
-                {loginDiscoveryQueueing ? "Queueing..." : "Queue Hermes"}
-              </Button>
-            </div>
-          </div>
-
-          {loginDiscoveryResult && (
-            <ActionFeedback className="mb-[12px]">
-              Queued {loginDiscoveryResult.queued || 0}; skipped open jobs{" "}
-              {loginDiscoveryResult.duplicates || 0}; candidates{" "}
-              {loginDiscoveryResult.candidateCount || 0}.
-            </ActionFeedback>
-          )}
-
-          <div className="overflow-x-auto">
-            <Table className="w-full">
-              <THead>
-                <TR>
-                  {[
-                    "Vendor",
-                    "Website",
-                    "Login URL",
-                    "Credentials",
-                    "Status",
-                    "Hermes",
-                  ].map((h) => (
-                    <TH key={h}>{h}</TH>
-                  ))}
-                </TR>
-              </THead>
-              <TBody>
-                {loginDiscoveryVendors.map((vendor) => {
-                  const websiteHref = safeExternalHref(vendor.website);
-                  const loginHref = safeExternalHref(vendor.loginUrl);
-                  return (
-                    <TR key={vendor.id}>
-                      <TD className="font-medium text-zinc-900">
-                        {vendor.name}
-                      </TD>
-                      <TD>
-                        {websiteHref ? (
-                          <a
-                            href={websiteHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-zinc-900 underline underline-offset-2"
-                          >
-                            {vendor.website}
-                          </a>
-                        ) : (
-                          vendor.website || "—"
-                        )}
-                      </TD>
-                      <TD>
-                        {loginHref ? (
-                          <a
-                            href={loginHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-zinc-900 underline underline-offset-2"
-                          >
-                            {vendor.loginUrl}
-                          </a>
-                        ) : (
-                          vendor.loginUrl || "—"
-                        )}
-                      </TD>
-                      <TD>
-                        {vendor.hasCredentials
-                          ? "Saved login metadata"
-                          : "Missing"}
-                      </TD>
-                      <TD>
-                        <Badge tone={vendor.loginDiscoveryNeeded ? "warn" : "neutral"}>
-                          {vendor.credentialStatus || "needs_login"}
-                        </Badge>
-                      </TD>
-                      <TD>{vendor.loginDiscoveryStatus || "not queued"}</TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-            {loginDiscoveryVendors.length === 0 && (
-              <div className="text-ink-secondary text-center p-[18px]">
-                No vendors currently need login discovery.
-              </div>
-            )}
-          </div>
-        </Card>
-      )}
-
       {view === "csv" && (
         <Card className="p-5 mb-3">
           <div className="flex gap-[8px] flex-wrap mb-[12px]">
@@ -1472,9 +1319,6 @@ function PriceSyncTab({ showToast }) {
             <Button onClick={() => loadCsv("existing")} variant="primary">
               Existing Mappings Export
             </Button>
-            <Button onClick={() => loadCsv("manual_seed")} variant="primary">
-              Manual Seed Template
-            </Button>
             <Button
               onClick={copyCsv}
               disabled={!csvPreview}
@@ -1482,11 +1326,6 @@ function PriceSyncTab({ showToast }) {
             >
               Copy CSV
             </Button>
-          </div>
-          <div className="text-ui-body text-ink-secondary mb-[8px]">
-            Mapping import writes verified product mappings only. Manual seed
-            price import remains disabled until the pricing approval worker is
-            built.
           </div>
           <Textarea
             readOnly

@@ -1133,11 +1133,11 @@ jest.setTimeout(30000);
   // isn't, so a migration adding a new one fails this until it's classified.
   test('every foreign key to products_catalog is classified for the unit and undo guards', async () => {
     const { rows } = await mockConn.raw(`
-      SELECT kcu.table_name || '.' || kcu.column_name AS ref
-      FROM information_schema.referential_constraints rc
-      JOIN information_schema.key_column_usage kcu ON kcu.constraint_name = rc.constraint_name AND kcu.constraint_schema = rc.constraint_schema
-      JOIN information_schema.constraint_column_usage ccu ON ccu.constraint_name = rc.unique_constraint_name AND ccu.constraint_schema = rc.unique_constraint_schema
-      WHERE ccu.table_name = 'products_catalog' AND ccu.table_schema = 'public' AND kcu.table_schema = 'public'`);
+      SELECT rel.relname || '.' || att.attname AS ref
+      FROM pg_constraint con
+      JOIN pg_class rel ON rel.oid = con.conrelid
+      JOIN pg_attribute att ON att.attrelid = con.conrelid AND att.attnum = ANY (con.conkey)
+      WHERE con.contype = 'f' AND con.confrelid = 'public.products_catalog'::regclass AND rel.relnamespace = 'public'::regnamespace`);
     const operational = DOWNSTREAM_ADOPTION_TABLES.flatMap((ref) => (ref.columns || ['product_id']).map((column) => `${ref.table}.${column}`));
     const notOperational = [
       // pricing: a price never depends on the stock unit or tracking
