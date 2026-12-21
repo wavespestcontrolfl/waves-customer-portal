@@ -173,6 +173,7 @@ import {
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import SmsDictationAssist, { SmsMicButton, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
@@ -3684,20 +3685,19 @@ export function SmsTab({
   // inbox, marked read with a Spam tag and no alerts, and calls still ring.
   // Only offered on threads with no customer behind them; the server refuses a
   // customer's or an open lead's number.
+  const { ask: askSpam, dialog: spamDialog, inform: informSpam } = useAdminDialogs();
   const handleTagSpam = async (thread) => {
     const number = thread?.contactPhone;
     if (!number) return;
-    if (!window.confirm(`Mark ${number} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`)) return;
+    if (!(await askSpam(`Mark ${number} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" }))) return;
     try {
       const result = await adminFetch(`/admin/communications/spam-senders`, {
         method: "POST",
         body: JSON.stringify({ number, reason: "Marked spam from the SMS inbox" }),
       });
-      if (result?.readFailed) {
-        alert(`${number} is tagged as spam, but marking its texts read failed. They may still show as unread.`);
-      }
+      if (result?.readFailed) await informSpam(`${number} is tagged as spam, but marking its texts read failed. They may still show as unread.`);
     } catch (e) {
-      alert(`Could not mark spam: ${e.message}`);
+      await informSpam(`Could not mark spam: ${e.message}`);
       return;
     }
     returnToThreads();
@@ -3709,11 +3709,11 @@ export function SmsTab({
   const handleNotSpam = async (thread) => {
     const number = thread?.contactPhone;
     if (!number) return;
-    if (!window.confirm(`Bring ${number}'s texts back as needing a reply?`)) return;
+    if (!(await askSpam(`Bring ${number}'s texts back as needing a reply?`, { confirmLabel: "Not spam" }))) return;
     try {
       await adminFetch(`/admin/communications/spam-senders/${encodeURIComponent(number)}`, { method: "DELETE" });
     } catch (e) {
-      alert(`Could not undo spam: ${e.message}`);
+      await informSpam(`Could not undo spam: ${e.message}`);
       return;
     }
     returnToThreads();
@@ -3918,6 +3918,7 @@ export function SmsTab({
 
   return (
     <div className={customer ? undefined : "staff-inbox-sms"}>
+      {spamDialog}
       {customer && feedbackEnabled && customerHistoryError && (
         <ActionFeedback error onRetry={onRetryCustomerHistory} className="mb-3">
           {customerHistoryError}
