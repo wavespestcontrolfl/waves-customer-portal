@@ -109,19 +109,26 @@ it("suppresses distorted CPL/CPA when an LSA campaign has performance_max_presen
   expect(screen.queryByText("$--")).not.toBeInTheDocument();
 });
 
-it("keeps 30-day city-level metrics collapsed by default and opens as stacked rows without a table", async () => {
+it("keeps 30-day service and city breakdowns collapsed by default with platform-neutral labels and no table", async () => {
   mount([
-    campaign({ id: 1, target_area: "Bradenton", last30d: { spend: 100, conversionValue: 400, conversions: 4 } }),
-    campaign({ id: 2, target_area: "Sarasota", performanceMaxPresent: true, last30d: { spend: 200, conversionValue: 300, conversions: 5 } }),
+    campaign({ id: 1, platform: "facebook", service_category: "Pest Control", target_area: "Bradenton", last30d: { spend: 100, conversionValue: 400, conversions: 4 } }),
+    campaign({ id: 2, service_category: "Lawn Care", target_area: "Sarasota", performanceMaxPresent: true, last30d: { spend: 200, conversionValue: 300, conversions: 5 } }),
   ]);
-  const toggle = await screen.findByRole("button", { name: "Show 2 cities" });
+  const toggle = await screen.findByRole("button", { name: "Show breakdown" });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
   expect(screen.queryByText("Bradenton")).not.toBeInTheDocument();
+  expect(screen.queryByText("Pest Control")).not.toBeInTheDocument();
 
   fireEvent.click(toggle);
+  expect(screen.getByText("By service (30d)")).toBeInTheDocument();
+  expect(screen.getByText("By city (30d)")).toBeInTheDocument();
+  expect(screen.getByText("Pest Control")).toBeInTheDocument();
+  expect(screen.getByText("Lawn Care")).toBeInTheDocument();
   expect(screen.getByText("Bradenton")).toBeInTheDocument();
   expect(screen.getByText("Sarasota")).toBeInTheDocument();
-  expect(screen.getByText("$25.00")).toBeInTheDocument();
+  expect(screen.getAllByText("$25.00")).toHaveLength(2);
   expect(screen.queryByText("$40.00")).not.toBeInTheDocument();
+  expect(screen.getAllByText("Reported value").length).toBeGreaterThanOrEqual(4);
+  expect(screen.queryByText("Google value")).not.toBeInTheDocument();
   expect(screen.queryByRole("table")).not.toBeInTheDocument();
 });

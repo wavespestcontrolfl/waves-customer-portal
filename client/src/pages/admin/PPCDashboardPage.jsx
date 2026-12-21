@@ -252,29 +252,29 @@ function PlatformSplit({ campaigns, lsaSummary }) {
   return <div className="ppc-platform-grid grid grid-cols-1 lg:grid-cols-2 gap-4">{cards}</div>;
 }
 
-function buildCityRows(campaigns) {
-  const byCity = new Map();
+function groupCampaigns30d(campaigns, keyFn) {
+  const byGroup = new Map();
   for (const c of campaigns) {
     if (!ranInPeriod(c, "last30d")) continue;
-    const city = c.target_area || "Other";
-    const row = byCity.get(city) || { city, count: 0, spend: 0, revenue: 0, conv: 0, cpaUnavailable: false };
+    const name = keyFn(c) || "Other";
+    const row = byGroup.get(name) || { name, count: 0, spend: 0, revenue: 0, conv: 0, cpaUnavailable: false };
     row.count += 1;
     row.spend += c.last30d?.spend || 0;
     row.revenue += c.last30d?.conversionValue || 0;
     row.conv += c.last30d?.conversions || 0;
     if (isCpaUnavailable(c)) row.cpaUnavailable = true;
-    byCity.set(city, row);
+    byGroup.set(name, row);
   }
-  return [...byCity.values()].sort((a, b) => b.revenue - a.revenue);
+  return [...byGroup.values()].sort((a, b) => b.revenue - a.revenue || b.spend - a.spend);
 }
 
-function CityRow({ row }) {
+function BreakdownRow({ row }) {
   const roas = row.spend > 0 ? row.revenue / row.spend : NaN;
   const cpa = !row.cpaUnavailable && row.conv > 0 ? row.spend / row.conv : null;
   return (
     <li className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-1.5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="text-ui-body font-medium text-ink-primary">{row.city}</span>
+        <span className="text-ui-body font-medium text-ink-primary">{row.name}</span>
         <span className="text-ui-body text-ink-secondary u-nums">
           {row.count} {row.count === 1 ? "campaign" : "campaigns"}
         </span>
@@ -289,11 +289,11 @@ function CityRow({ row }) {
           <div className="font-medium text-ink-primary">{fmt(row.conv)}</div>
         </div>
         <div>
-          <div className="text-ink-secondary">Google value</div>
+          <div className="text-ink-secondary">Reported value</div>
           <div data-metric="revenue" className="font-medium text-ink-primary">{fmtMoney(row.revenue)}</div>
         </div>
         <div>
-          <div className="text-ink-secondary">Google ROAS</div>
+          <div className="text-ink-secondary">Reported ROAS</div>
           <div data-metric="roas" className={`font-medium ${roasToneClass(roas)}`}>
             {Number.isFinite(roas) ? `${roas.toFixed(1)}x` : "--"}
           </div>
@@ -307,22 +307,38 @@ function CityRow({ row }) {
   );
 }
 
-function CityBreakdownCard({ campaigns }) {
+function Breakdowns30dCard({ campaigns }) {
   const [open, setOpen] = useState(false);
-  const rows = useMemo(() => buildCityRows(campaigns), [campaigns]);
-  if (rows.length === 0) return null;
+  const serviceRows = useMemo(() => groupCampaigns30d(campaigns, (c) => c.service_category), [campaigns]);
+  const cityRows = useMemo(() => groupCampaigns30d(campaigns, (c) => c.target_area), [campaigns]);
+  if (serviceRows.length === 0 && cityRows.length === 0) return null;
   return (
-    <UiCard className="p-4 flex flex-col gap-3" data-qa="city-breakdown-card">
+    <UiCard className="p-4 flex flex-col gap-3" data-qa="breakdowns-30d-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="m-0 text-18 font-medium text-ink-primary">City breakdown (30d)</h2>
+        <h2 className="m-0 text-18 font-medium text-ink-primary">30-day service &amp; city breakdown</h2>
         <Button variant="ghost" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-          {open ? "Hide cities" : `Show ${rows.length} ${rows.length === 1 ? "city" : "cities"}`}
+          {open ? "Hide breakdown" : "Show breakdown"}
         </Button>
       </div>
       {open && (
-        <ul className="list-none m-0 p-0">
-          {rows.map((row) => <CityRow key={row.city} row={row} />)}
-        </ul>
+        <div className="flex flex-col gap-5">
+          {serviceRows.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <div className="text-ui-body font-medium text-ink-primary">By service (30d)</div>
+              <ul className="list-none m-0 p-0">
+                {serviceRows.map((row) => <BreakdownRow key={row.name} row={row} />)}
+              </ul>
+            </div>
+          )}
+          {cityRows.length > 0 && (
+            <div className="flex flex-col gap-2 border-t border-zinc-200 pt-4">
+              <div className="text-ui-body font-medium text-ink-primary">By city (30d)</div>
+              <ul className="list-none m-0 p-0">
+                {cityRows.map((row) => <BreakdownRow key={row.name} row={row} />)}
+              </ul>
+            </div>
+          )}
+        </div>
       )}
     </UiCard>
   );
@@ -411,7 +427,7 @@ export default function WavesPPCDashboard({ onOpenCallBridge } = {}) {
       <CampaignsCard campaigns={campaigns} />
       <PlatformSplit campaigns={campaigns} lsaSummary={lsaSummary} />
       <AdsHealthCard />
-      <CityBreakdownCard campaigns={campaigns} />
+      <Breakdowns30dCard campaigns={campaigns} />
       <AdsFunnelAttributionCard />
       <CallMatchingRow onOpenCallBridge={onOpenCallBridge} />
     </UiSurface>
