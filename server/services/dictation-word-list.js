@@ -33,6 +33,12 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { STT_HINTS } = require('../config/transcription-vocabulary');
+const {
+  classifyVisitDomain,
+  shortSpokenProductNames,
+  pickContextTerms,
+  getDictationWordBankSnapshot,
+} = require('./dictation-word-bank');
 
 // Same ceiling as the voice-fill transcriber's prompt (benchmarked 2026-10-03).
 const PROMPT_MAX_CHARS = 1800;
@@ -113,16 +119,30 @@ function composePrompt(sections, caps = SECTION_CAPS) {
   return composeSections(sections, caps).prompt;
 }
 
-/** The pest and lawn words the codebase already keeps (voice fill's sheet words, the call hints). */
-function termList() {
+/** Base pest and lawn sheet words plus context-ordered terms from the daily Waves word bank. */
+function termList({ channel = 'general', visitDomain = null, wordBank = null } = {}) {
   const voiceFill = require('./fast-complete-voice-fill');
-  const words = [
+  const pestWords = [
     ...voiceFill.PEST_SHEET_PESTS.filter((pest) => pest !== 'Other'),
     ...String(voiceFill.TRANSCRIBE_SHEET_WORDS || '').split(','),
-    ...String(voiceFill.LAWN_TRANSCRIBE_WORDS || '').split(','),
-    // Last: the transcriber already gets these as keyword hints (call-recording-processor).
-    ...STT_HINTS,
-  ].map((word) => word.trim()).filter((word) => word && !SHEET_IDIOMS.has(word.toLowerCase()));
+  ];
+  const lawnWords = String(voiceFill.LAWN_TRANSCRIBE_WORDS || '').split(',');
+  const bankWords = pickContextTerms(wordBank, { channel, visitDomain });
+
+  let ordered;
+  if (channel === 'sms') {
+    ordered = [...bankWords, ...STT_HINTS, ...pestWords, ...lawnWords];
+  } else if (visitDomain === 'lawn' || visitDomain === 'tree_shrub') {
+    ordered = [...bankWords, ...lawnWords, ...pestWords, ...STT_HINTS];
+  } else if (visitDomain) {
+    ordered = [...bankWords, ...pestWords, ...lawnWords, ...STT_HINTS];
+  } else {
+    ordered = [...pestWords, ...lawnWords, ...STT_HINTS, ...bankWords];
+  }
+
+  const words = ordered
+    .map((word) => String(word || '').trim())
+    .filter((word) => word && !SHEET_IDIOMS.has(word.toLowerCase()));
   return uniqueNames(words);
 }
 
@@ -136,15 +156,39 @@ async function safely(label, read) {
   }
 }
 
-/** The named customer's row: from `customerId`, else the customer behind `serviceId`. */
-async function namedCustomerRow(knex, { customerId, serviceId }) {
+/** The named customer's row and optional visit service type: from `customerId`, else behind `serviceId`. */
+async function namedCustomerAndVisit(knex, { customerId, serviceId }) {
   let id = UUID_RE.test(String(customerId || '')) ? String(customerId) : null;
-  if (!id && UUID_RE.test(String(serviceId || ''))) {
-    const svc = await knex('scheduled_services').where({ id: String(serviceId) }).first('customer_id');
-    id = svc?.customer_id || null;
+  let serviceType = null;
+  if (UUID_RE.test(String(serviceId || ''))) {
+    const svc = await knex('scheduled_services').where({ id: String(serviceId) }).first('customer_id', 'service_type');
+    if (!id) id = svc?.customer_id || null;
+    serviceType = svc?.service_type || null;
   }
-  if (!id) return null;
-  return (await knex('customers').where({ id }).first('first_name', 'last_name', 'secondary_contact_name', 'company_name')) || null;
+  const customerRow = id
+    ? (await knex('customers').where({ id }).first('first_name', 'last_name', 'secondary_contact_name', 'company_name')) || null
+    : null;
+  return { customerRow, resolvedCustomerId: id, serviceType };
+}
+
+/** Products already recorded for the on-screen visit or customer's recent applications (short spoken names first). */
+async function onScreenProductNames(knex, { serviceId, customerId }) {
+  const hasSvc = UUID_RE.test(String(serviceId || ''));
+  const hasCust = UUID_RE.test(String(customerId || ''));
+  if (!hasSvc && !hasCust) return [];
+  const readBy = (col, val) => knex('product_inventory_movements as pim')
+    .join('products_catalog as pc', 'pc.id', 'pim.product_id')
+    .where('pim.movement_type', 'usage')
+    .where(col, String(val))
+    .orderBy('pim.created_at', 'desc')
+    .limit(12)
+    .select('pc.id', 'pc.name', 'pc.display_name', 'pc.category');
+  let rows = hasSvc ? await readBy('pim.scheduled_service_id', serviceId) : [];
+  if ((!rows || !rows.length) && hasCust) rows = await readBy('pim.customer_id', customerId);
+  const voiceFill = require('./fast-complete-voice-fill');
+  return uniqueNames((rows || [])
+    .filter((r) => r && r.name && !voiceFill.HIDDEN_CATEGORIES.has(voiceFill.categoryKey(r)))
+    .flatMap((r) => shortSpokenProductNames(r)));
 }
 
 async function technicianNames(knex) {
@@ -160,22 +204,38 @@ async function technicianNames(knex) {
   return uniqueNames([...names, ...firsts]);
 }
 
-async function productNames(knex) {
+async function productNames(knex, { productUsage = null, visitProducts = [] } = {}) {
   const voiceFill = require('./fast-complete-voice-fill');
   const { loadRecapCatalogProducts } = require('./pest-recap');
   const catalog = (await loadRecapCatalogProducts(knex))
     .filter((row) => row && row.id != null && String(row.name || '').trim()
       && !voiceFill.HIDDEN_CATEGORIES.has(voiceFill.categoryKey(row)));
   const aliases = await voiceFill.loadProductAliases(knex, catalog.map((row) => row.id));
-  return uniqueNames(catalog.flatMap((row) => [
-    row.display_name || row.name,
-    ...(aliases.get(String(row.id)) || []).slice(0, 8),
-  ]));
+  const usageOf = (row) => (productUsage instanceof Map ? (productUsage.get(String(row.id)) || 0) : 0);
+  const ranked = catalog
+    .map((row, idx) => ({ row, idx, uses: usageOf(row) }))
+    .sort((a, b) => (b.uses - a.uses) || (a.idx - b.idx))
+    .map((item) => item.row);
+  return uniqueNames([
+    ...visitProducts,
+    ...ranked.flatMap((row) => shortSpokenProductNames(row, aliases.get(String(row.id)) || [])),
+  ]);
 }
 
-async function serviceNames(knex) {
-  const rows = await knex('services').where({ is_active: true }).orderBy('name').select('name', 'short_name');
-  return uniqueNames(rows.flatMap((row) => [row.name, row.short_name]));
+async function serviceNames(knex, { serviceUsage = null } = {}) {
+  const rows = await knex('services').where({ is_active: true }).orderBy('name').select('id', 'name', 'short_name');
+  const usesFor = (row) => {
+    if (!serviceUsage) return 0;
+    const byId = row.id != null ? (serviceUsage.byId?.get(String(row.id)) || 0) : 0;
+    const byName = row.name ? (serviceUsage.byLabel?.get(String(row.name).trim().toLowerCase()) || 0) : 0;
+    const byShort = row.short_name ? (serviceUsage.byLabel?.get(String(row.short_name).trim().toLowerCase()) || 0) : 0;
+    return Math.max(byId, byName + byShort);
+  };
+  const ranked = (rows || [])
+    .map((row, idx) => ({ row, idx, uses: usesFor(row) }))
+    .sort((a, b) => (b.uses - a.uses) || (a.idx - b.idx))
+    .map((item) => item.row);
+  return uniqueNames(ranked.flatMap((row) => [row.name, row.short_name]));
 }
 
 // ── Customer names ──────────────────────────────────────────────────────────
@@ -282,52 +342,63 @@ async function customerPeople(knex, scope, now = new Date()) {
  * `scope` = { technicianId } for a technician login (absent = admin). The ids must already
  * be fenced by the route. Never throws on a failed source.
  */
+function extractCustomerNames(row) {
+  if (!row) return [];
+  return uniqueNames([
+    cleanName(`${row.first_name || ''} ${row.last_name || ''}`),
+    row.first_name,
+    row.last_name,
+    row.secondary_contact_name,
+    row.company_name,
+  ]);
+}
+
+function buildHintKeywords(ordered, keptCustomers, row) {
+  const keptFull = new Set((keptCustomers || []).map((name) => name.toLowerCase()));
+  const surnames = ordered
+    .filter((person) => keptFull.has(person.full.toLowerCase()) && person.last.length > 1)
+    .map((person) => person.last);
+  const onScreenFirst = cleanName(row?.first_name);
+  return uniqueNames([...(onScreenFirst.length > 1 ? [onScreenFirst] : []), ...surnames]).slice(0, KEYWORD_MAX);
+}
+
 async function buildDictationHints(context = {}, knex = db) {
   const ctx = context || {};
   const scope = loginScope(ctx.scope);
-  const [onScreenRow, technicians, products, services, people] = await Promise.all([
-    safely('customer', async () => [await namedCustomerRow(knex, ctx)]),
+  const channel = ctx.channel || 'general';
+  const wordBank = ctx.wordBank || getDictationWordBankSnapshot(knex);
+  const [visitInfoArr, technicians, services, people] = await Promise.all([
+    safely('customer', async () => [await namedCustomerAndVisit(knex, ctx)]),
     safely('technicians', () => technicianNames(knex)),
-    safely('products', () => productNames(knex)),
-    safely('services', () => serviceNames(knex)),
+    safely('services', () => serviceNames(knex, { serviceUsage: wordBank.serviceUsage })),
     safely('customer names', () => customerPeople(knex, scope)),
   ]);
-  const row = onScreenRow[0] || null;
-  const customer = row
-    ? uniqueNames([
-        cleanName(`${row.first_name || ''} ${row.last_name || ''}`),
-        row.first_name,
-        row.last_name,
-        row.secondary_contact_name,
-        row.company_name,
-      ])
-    : [];
-  const onScreen = personFrom(row);
-  const ordered = uniquePeople([onScreen, ...people]);
+  const visitInfo = visitInfoArr[0] || { customerRow: null, resolvedCustomerId: null, serviceType: null };
+  const visitProducts = await safely('visit products', () => onScreenProductNames(knex, {
+    serviceId: ctx.serviceId,
+    customerId: visitInfo.resolvedCustomerId || ctx.customerId,
+  }));
+  const products = await safely('products', () => productNames(knex, {
+    productUsage: wordBank.productUsage,
+    visitProducts,
+  }));
+  const row = visitInfo.customerRow || null;
+  const visitDomain = visitInfo.serviceType ? classifyVisitDomain(visitInfo.serviceType) : null;
+  const customer = extractCustomerNames(row);
+  const ordered = uniquePeople([personFrom(row), ...people]);
   const { prompt, kept } = composeSections([
     { key: 'customer', label: 'Customer on this screen: ', names: customer },
     { key: 'customers', label: 'Customers who may be named: ', names: ordered.map((person) => person.full) },
     { key: 'technicians', label: 'Staff who may be named: ', names: technicians },
     { key: 'products', label: 'Products that may be said: ', names: products },
     { key: 'services', label: 'Services that may be said: ', names: services },
-    { key: 'terms', label: 'Other words that may be said: ', names: termList() },
+    { key: 'terms', label: 'Other words that may be said: ', names: termList({ channel, visitDomain, wordBank }) },
   ], NAMES_SECTION_CAPS);
-  // Surnames of the names that made it into the prompt, in the same order (on-screen first). The
-  // on-screen customer's first name leads the list (owner 2026-11-06: a first name came back in
-  // its common spelling while only the surname was a keyword); other first names stay out of it.
-  const keptFull = new Set((kept.customers || []).map((name) => name.toLowerCase()));
-  const surnames = ordered
-    .filter((person) => keptFull.has(person.full.toLowerCase()) && person.last.length > 1)
-    .map((person) => person.last);
-  const onScreenFirst = cleanName(row?.first_name);
-  const keywords = uniqueNames([...(onScreenFirst.length > 1 ? [onScreenFirst] : []), ...surnames]).slice(0, KEYWORD_MAX);
-  // Feeds respellRecordName (utils/name-spelling.js) once the clip is heard.
+  const keywords = buildHintKeywords(ordered, kept.customers, row);
   const recordName = row ? { firstName: row.first_name || '', lastName: row.last_name || '' } : null;
-  const cleanupContext = {
-    customerNames: customer,
-    staffNames: technicians.slice(0, 12),
-  };
-  return { prompt, keywords, recordName, cleanupContext };
+  const cleanupContext = { customerNames: customer, staffNames: technicians.slice(0, 12) };
+  const meta = { bankSize: Number(wordBank?.size) || 0, productsSent: (kept.products || []).length };
+  return { prompt, keywords, recordName, cleanupContext, meta };
 }
 
 module.exports = {

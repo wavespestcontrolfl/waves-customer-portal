@@ -579,6 +579,28 @@ describe('server dictation endpoint', () => {
     });
   });
 
+  test('passes non-default channel to buildDictationHints and logs bankSize and productsSent counts only', async () => {
+    const logger = require('../services/logger');
+    mockHints.mockResolvedValue({
+      prompt: 'SERVER-BUILT WORD LIST',
+      keywords: ['Examplesmith'],
+      meta: { bankSize: 512, productsSent: 18 },
+    });
+    await withServer(async (baseUrl) => {
+      const res = await clip(baseUrl, { token: 'admin', query: { channel: 'sms', customer_id: CUSTOMER_ID } });
+      expect(res.status).toBe(200);
+      expect(mockHints).toHaveBeenCalledWith({
+        customerId: CUSTOMER_ID,
+        serviceId: null,
+        channel: 'sms',
+        scope: {},
+      });
+      const logLine = logger.info.mock.calls.map(([l]) => l).find((l) => l.startsWith('[server-dictation]'));
+      expect(logLine).toContain('bankSize=512 productsSent=18');
+      expect(logLine).not.toContain('SERVER-BUILT WORD LIST');
+    });
+  });
+
   test('paid endpoint is rate-limited per caller bucket', async () => {
     await withServer(async (baseUrl) => {
       let last;
