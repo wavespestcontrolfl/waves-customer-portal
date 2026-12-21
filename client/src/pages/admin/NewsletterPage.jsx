@@ -876,7 +876,7 @@ function EventInboxView() {
                   className="flex items-center gap-1.5 px-2 py-1 bg-zinc-50 border-hairline border-zinc-200 rounded text-ui-body"
                 >
                   <span
-                    className={`inline-block w-1.5 h-1.5 rounded-full ${s.lastPullStatus === "error" ? "bg-alert-fg" : zeroYieldDegraded ? "bg-warn-fg" : s.lastPullStatus === "success" ? "bg-green-500" : "bg-zinc-300"}`}
+                    className={`inline-block w-1.5 h-1.5 rounded-full bg-current ${s.lastPullStatus === "error" ? "text-alert-fg" : zeroYieldDegraded ? "text-warn-fg" : s.lastPullStatus === "success" ? "text-green-500" : "text-zinc-300"}`}
                   />
                   <span className="text-ink-primary font-medium truncate max-w-[140px]">
                     {s.name.split("—")[0].trim()}
