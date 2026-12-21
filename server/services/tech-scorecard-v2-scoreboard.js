@@ -493,7 +493,7 @@ async function readScoreboardV2Snapshot(conn, technicianId, targetMonth, today, 
     : null;
   const commission = await readCommission(conn, technicianId, today);
   const commissionRecordedThrough = await readCommissionRecordedThrough(conn, technicianId);
-  const leanV3 = await readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth, hireDate: technician.hireDate });
+  const leanV3 = await readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth, hireDate: technician.hireDate, now, includeAdminNotes });
 
   return {
     version: 2,
