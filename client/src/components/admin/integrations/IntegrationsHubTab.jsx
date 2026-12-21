@@ -79,6 +79,8 @@ function useIntegrationsData() {
   const [gbpError, setGbpError] = useState(null);
   const [linkedinStatus, setLinkedinStatus] = useState(null);
   const [linkedinError, setLinkedinError] = useState(null);
+  const [extraTokens, setExtraTokens] = useState([]);
+  const [tokensError, setTokensError] = useState(null);
 
   const loadHealth = useCallback(() => {
     setLoadError(null);
@@ -108,11 +110,22 @@ function useIntegrationsData() {
       });
   }, []);
 
+  const loadTokens = useCallback(() => {
+    setTokensError(null);
+    return fetchAdminJson("/admin/kb/tokens/status")
+      .then((data) => setExtraTokens(data?.tokens || []))
+      .catch((err) => {
+        setExtraTokens([]);
+        setTokensError(`Could not load additional token checks. ${err.message || "Request failed."}`);
+      });
+  }, []);
+
   useEffect(() => {
     loadHealth();
     loadGbp();
     loadLinkedin();
-  }, [loadHealth, loadGbp, loadLinkedin]);
+    loadTokens();
+  }, [loadHealth, loadGbp, loadLinkedin, loadTokens]);
 
   const retryHealth = () => {
     setLoading(true);
@@ -123,10 +136,11 @@ function useIntegrationsData() {
     integrations, loading, loadError, retryHealth, loadHealth,
     gbpLocations, gbpError, loadGbp,
     linkedinStatus, linkedinError, loadLinkedin,
+    extraTokens, tokensError, loadTokens,
   };
 }
 
-function useIntegrationActions({ loadHealth, loadGbp, loadLinkedin }) {
+function useIntegrationActions({ loadHealth, loadGbp, loadLinkedin, loadTokens }) {
   const [checking, setChecking] = useState(false);
   const [checkError, setCheckError] = useState(null);
   const checkingRef = useRef(false);
@@ -141,7 +155,7 @@ function useIntegrationActions({ loadHealth, loadGbp, loadLinkedin }) {
     setCheckError(null);
     try {
       await fetchAdminJson("/admin/token-health/check", { method: "POST" });
-      await Promise.all([loadHealth(), loadGbp(), loadLinkedin()]);
+      await Promise.all([loadHealth(), loadGbp(), loadLinkedin(), loadTokens()]);
     } catch (err) {
       setCheckError(err.message || "Request failed.");
     } finally {
@@ -318,7 +332,7 @@ export default function IntegrationsHubTab({
 
   const allItems = useMemo(
     () => buildHubItems(data),
-    [data.integrations, data.gbpLocations, data.gbpError, data.linkedinStatus, data.linkedinError],
+    [data.integrations, data.gbpLocations, data.gbpError, data.linkedinStatus, data.linkedinError, data.extraTokens],
   );
   const visibleItems = useMemo(
     () => filterHubItems(allItems, activeCategory, query),
@@ -342,6 +356,7 @@ export default function IntegrationsHubTab({
       {actions.checkError && <ActionFeedback error>Failed to refresh checks: {actions.checkError}</ActionFeedback>}
       {data.gbpError && <ActionFeedback error onRetry={data.loadGbp}>{data.gbpError}</ActionFeedback>}
       {data.linkedinError && <ActionFeedback error onRetry={data.loadLinkedin}>{data.linkedinError}</ActionFeedback>}
+      {data.tokensError && <ActionFeedback error onRetry={data.loadTokens}>{data.tokensError}</ActionFeedback>}
       {!hideInlineCategoryNav && (
         <InlineCategoryRow activeKey={activeCategory} onChange={handleCategoryChange} />
       )}

@@ -22,3 +22,4 @@ Fetched: 2026-12-21.
 | `dataforseo.png` | DataForSEO | `https://dataforseo.com/wp-content/uploads/2022/04/cropped-favicon_512.png` (linked from `https://dataforseo.com`) | Vendor site icon (no public press kit page) |
 | `bouncie.png` | Bouncie | `https://www.bouncie.com/favicon/android-chrome-512x512.png?v=2` (linked from `https://www.bouncie.com`) | Vendor site icon (no public press kit page) |
 | `typesafe.png` | TypeSafe | `https://framerusercontent.com/images/kcuF2BEp5XaVfkmFB634IPRKQH0.png` (linked from `https://typesafe.ai`) | Vendor site icon (no public press kit page) |
+| `github.svg` | GitHub | `https://github.githubassets.com/favicons/favicon.svg` (linked from `https://github.com`) | Official GitHub Octocat SVG mark |

@@ -310,6 +310,51 @@ describe("IntegrationsHubTab", () => {
     expect(await within(dialog).findByText("Failed to refresh checks: Probe timeout")).toBeInTheDocument();
   });
 
+  it("surfaces persisted non-registry tokens like GitHub and expiring-soon hints while hiding unconfigured Beehiiv", async () => {
+    overrides["/admin/kb/tokens/status"] = () => jsonResp({
+      tokens: [
+        {
+          id: 1,
+          platform: "github",
+          status: "expired",
+          env_var_name: "GITHUB_TOKEN",
+          last_error: "GitHub PAT expired (401).",
+          last_verified_at: "2026-12-21T01:00:00.000Z",
+          expires_at: "2026-12-20T05:00:00.000Z",
+        },
+        {
+          id: 2,
+          platform: "beehiiv",
+          status: "not_configured",
+          env_var_name: "BEEHIIV_API_KEY",
+          last_error: "Missing: BEEHIIV_API_KEY",
+        },
+        {
+          id: 3,
+          platform: "twilio",
+          status: "expiring-soon",
+          env_var_name: "TWILIO_AUTH_TOKEN",
+          expires_at: "2026-12-28T05:00:00.000Z",
+        },
+      ],
+    });
+
+    mountHub();
+    expect(await screen.findByText("GitHub")).toBeInTheDocument();
+    expect(screen.getByText("GitHub PAT expired (401).")).toBeInTheDocument();
+    expect(screen.queryByText(/beehiiv/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Expiring soon")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Needs attention" }));
+    expect(screen.getByText("GitHub")).toBeInTheDocument();
+    expect(screen.getByText("Twilio")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("GitHub"));
+    const dialog = screen.getByRole("dialog", { name: "GitHub details" });
+    expect(within(dialog).getByText(/Present · GITHUB_TOKEN/)).toBeInTheDocument();
+    expect(within(dialog).getByText("Current access token expires 12/20/2026.")).toBeInTheDocument();
+  });
+
   it("redirects to /admin/login preserving ?next= on 401", async () => {
     const removeItem = vi.fn();
     vi.stubGlobal("localStorage", { getItem: () => "expired-jwt", removeItem, length: 0, key: () => null });

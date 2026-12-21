@@ -41,6 +41,7 @@ const CURATED_ORDER = [
   "cloudflare_workers_ai",
   "google_apis",
   "dataforseo",
+  "github",
   "bouncie",
 ];
 
@@ -166,6 +167,14 @@ const STEP1_META = {
     description: "Rank tracking and backlinks.",
     tags: ["Rankings"],
     usedBy: ["SEO"],
+  },
+  github: {
+    name: "GitHub",
+    category: "data",
+    logo: "/integrations/github.svg",
+    description: "Publishes blog posts and website changes.",
+    tags: ["Website"],
+    usedBy: ["Blog", "SEO"],
   },
   bouncie: {
     name: "Bouncie",
@@ -554,30 +563,123 @@ function orderRank(id) {
   return idx === -1 ? CURATED_ORDER.length : idx;
 }
 
-export function buildHubItems({ integrations = [], gbpLocations = null, gbpError = null, linkedinStatus = null, linkedinError = null }) {
+function collectCoveredPlatforms(integrations) {
+  const covered = new Set();
+  for (const entry of integrations) {
+    covered.add(entry.id);
+    if (entry.health?.tokenPlatform) covered.add(entry.health.tokenPlatform);
+    for (const child of entry.health?.children || []) {
+      if (child?.id) covered.add(child.id);
+    }
+  }
+  if (covered.has("google_apis")) covered.add("google");
+  if (covered.has("google_business_profile")) {
+    ["gbp_lwr", "gbp_parrish", "gbp_sarasota", "gbp_venice"].forEach((k) => covered.add(k));
+  }
+  return covered;
+}
+
+function fallbackTokenMeta(platform, key) {
+  const curated = STEP1_META[key];
+  if (curated) {
+    return { name: curated.name, category: curated.category, logo: curated.logo, description: curated.description, tags: curated.tags, usedBy: curated.usedBy };
+  }
+  return { name: platform, category: "data", logo: null, description: "Monitored API credential.", tags: [], usedBy: [] };
+}
+
+function buildTokenFallbackItem(token) {
+  const platform = String(token.platform || "").trim();
+  const key = platform.toLowerCase();
+  const meta = fallbackTokenMeta(platform, key);
+  const norm = normalizeStatus(token.status);
+  const lastCheckedAt = token.last_verified_at || null;
+  const expiryLabel = token.expires_at ? formatETDate(token.expires_at) : "";
+  const fallbackReason = norm.state === "expiring" && expiryLabel ? `Token expires ${expiryLabel}.` : "";
+  const env = token.env_var_name
+    ? [{ key: token.env_var_name, required: true, present: token.status !== "not_configured" }]
+    : [];
+
+  return {
+    id: key,
+    ...meta,
+    categoryLabel: CATEGORY_LABELS[meta.category],
+    signin: null,
+    state: norm.state,
+    badgeTone: norm.tone,
+    badgeLabel: norm.label,
+    healthReason: token.last_error || "",
+    problemMessage: problemTextFor(norm.state, token.last_error || fallbackReason),
+    lastCheckedAt,
+    footerText: formatRelativeCheck(lastCheckedAt),
+    expiryLabel,
+    parts: [],
+    gates: [],
+    env,
+    loadError: null,
+  };
+}
+
+function applyTokenExpiryHint(item, tokenByPlatform) {
+  const token = tokenByPlatform.get(item.id) || (item.id === "google_apis" ? tokenByPlatform.get("google") : null);
+  if (!token) return item;
+  const expiryLabel = item.expiryLabel || (token.expires_at ? formatETDate(token.expires_at) : "");
+  if (token.status === "expiring-soon" && item.state === "connected") {
+    const msg = token.last_error || (expiryLabel ? `Token expires ${expiryLabel}.` : "Token is expiring soon.");
+    return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: msg, expiryLabel };
+  }
+  return expiryLabel && !item.expiryLabel ? { ...item, expiryLabel } : item;
+}
+
+function appendMissingOAuthItems(items, seen, overrides) {
+  const hasGbp = (Array.isArray(overrides.gbpLocations) && overrides.gbpLocations.length > 0) || overrides.gbpError;
+  if (!seen.has("google_business_profile") && hasGbp) {
+    items.push(buildSingleItem({ id: "google_business_profile", name: "Google Business Profile", health: { status: "connected" }, env: [], gates: [] }, overrides));
+  }
+  if (!seen.has("linkedin") && (overrides.linkedinStatus || overrides.linkedinError)) {
+    items.push(buildSingleItem({ id: "linkedin", name: "LinkedIn", health: { status: "connected" }, env: [], gates: [] }, overrides));
+  }
+}
+
+function appendUncoveredTokens(items, extraTokens, covered) {
+  for (const token of extraTokens) {
+    const key = String(token?.platform || "").trim().toLowerCase();
+    if (!key || covered.has(key)) continue;
+    if (key === "beehiiv" && token.status === "not_configured") continue;
+    items.push(buildTokenFallbackItem(token));
+    covered.add(key);
+  }
+}
+
+function compareHubItems(a, b) {
+  const stateDiff = (STATE_PRIORITY[a.state] ?? 9) - (STATE_PRIORITY[b.state] ?? 9);
+  if (stateDiff !== 0) return stateDiff;
+  const rankDiff = orderRank(a.id) - orderRank(b.id);
+  if (rankDiff !== 0) return rankDiff;
+  return a.name.localeCompare(b.name);
+}
+
+export function buildHubItems({
+  integrations = [],
+  gbpLocations = null,
+  gbpError = null,
+  linkedinStatus = null,
+  linkedinError = null,
+  extraTokens = [],
+}) {
   const metaEntries = integrations.filter((entry) => META_ADS_IDS.has(entry.id));
   const others = integrations.filter((entry) => !META_ADS_IDS.has(entry.id));
   const seen = new Set(others.map((entry) => entry.id));
+  const covered = collectCoveredPlatforms(integrations);
   const overrides = { gbpLocations, gbpError, linkedinStatus, linkedinError };
+  const tokenList = extraTokens || [];
+  const tokenByPlatform = new Map(tokenList.map((t) => [String(t.platform || "").toLowerCase(), t]));
 
-  const items = others.map((entry) => buildSingleItem(entry, overrides));
-  if (metaEntries.length > 0) {
-    items.push(buildMetaGroupItem(metaEntries));
-  }
-  if (!seen.has("google_business_profile") && ((Array.isArray(gbpLocations) && gbpLocations.length > 0) || gbpError)) {
-    items.push(buildSingleItem({ id: "google_business_profile", name: "Google Business Profile", health: { status: "connected" }, env: [], gates: [] }, overrides));
-  }
-  if (!seen.has("linkedin") && (linkedinStatus || linkedinError)) {
-    items.push(buildSingleItem({ id: "linkedin", name: "LinkedIn", health: { status: "connected" }, env: [], gates: [] }, overrides));
-  }
+  const items = others.map((entry) => applyTokenExpiryHint(buildSingleItem(entry, overrides), tokenByPlatform));
+  if (metaEntries.length > 0) items.push(buildMetaGroupItem(metaEntries));
+  appendMissingOAuthItems(items, seen, overrides);
+  appendUncoveredTokens(items, tokenList, covered);
 
-  return items.sort((a, b) => {
-    const stateDiff = (STATE_PRIORITY[a.state] ?? 9) - (STATE_PRIORITY[b.state] ?? 9);
-    if (stateDiff !== 0) return stateDiff;
-    const rankDiff = orderRank(a.id) - orderRank(b.id);
-    if (rankDiff !== 0) return rankDiff;
-    return a.name.localeCompare(b.name);
-  });
+  return items.sort(compareHubItems);
 }
 
 function matchesSearch(item, needle) {
