@@ -2427,14 +2427,6 @@ router.get('/recurring-plans-bridge', dashboardCache, async (req, res, next) => 
   } catch (err) { next(err); }
 });
 
-// GET /api/admin/dashboard/organic-traffic — GSC + GA4 trailing 30d vs prior 30d ($0 read-only)
-router.get('/organic-traffic', dashboardCache, async (_req, res, next) => {
-  try {
-    const { computeOrganicTraffic } = require('../services/dashboard-organic-traffic');
-    res.json(await computeOrganicTraffic());
-  } catch (err) { next(err); }
-});
-
 // GET /api/admin/dashboard/cash-runway — 10-min cached owner-only 13-week
 // cash runway summary so 60s dashboard refreshes never hammer Plaid/Stripe.
 router.get('/cash-runway', requireFullAccess, cacheRoute(600), async (_req, res, next) => {
