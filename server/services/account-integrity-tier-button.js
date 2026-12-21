@@ -230,15 +230,21 @@ function tierBellResolution(item, customer, serviceRows, today) {
   return null;
 }
 
+function applyOpenToCloser(query, by) {
+  const openToCloser = require('./notification-service')._private?.openToCloser;
+  return typeof openToCloser === 'function' ? openToCloser(query, by) : query.whereNull('done_at');
+}
+
 async function closeResolvedTierBadgeBells({ database = db, openRows = null, now = new Date(), dryRun = false } = {}) {
   const today = etDateString(now);
   const rows = Array.isArray(openRows)
     ? openRows
-    : await database('notifications')
-      .where({ recipient_type: 'admin' })
-      .whereNull('done_at')
-      .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`])
-      .select('id', 'metadata');
+    : await applyOpenToCloser(
+      database('notifications')
+        .where({ recipient_type: 'admin' })
+        .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`]),
+      'tier-badge-reconcile',
+    ).select('id', 'metadata', 'done_at');
   const entries = (rows || []).map(parseTierBellEntry).filter(Boolean);
   if (!entries.length) return { closed: 0, resolvedCustomerIds: new Set() };
 
@@ -246,16 +252,19 @@ async function closeResolvedTierBadgeBells({ database = db, openRows = null, now
   const { custById, svcByCust } = await loadCustomersAndServices(database, customerIds, today);
   const resolvedCustomerIds = new Set();
   let closed = 0;
-  const { doneColumns, openToCloser } = require('./notification-service')._private;
+  const doneColumns = require('./notification-service')._private?.doneColumns;
   for (const item of entries) {
     const resolution = tierBellResolution(item, custById.get(item.customerId), svcByCust.get(item.customerId) || [], today);
     if (!resolution) continue;
     resolvedCustomerIds.add(item.customerId);
     if (dryRun) { closed += 1; continue; }
-    const updated = await openToCloser(
+    const patch = typeof doneColumns === 'function'
+      ? doneColumns({ by: 'tier-badge-reconcile', resolution, at: now, keepExisting: true, conn: database })
+      : { done_at: now, read_at: now, done_by: 'tier-badge-reconcile', resolution };
+    const updated = await applyOpenToCloser(
       database('notifications').where({ id: item.id, recipient_type: 'admin' }),
       'tier-badge-reconcile',
-    ).update(doneColumns({ by: 'tier-badge-reconcile', resolution, at: now, keepExisting: true, conn: database }));
+    ).update(patch);
     if (updated) closed += Number(updated) || 1;
   }
   return { closed, resolvedCustomerIds };
@@ -272,18 +281,23 @@ async function loadTierBellState(database, now, { dryRun = false } = {}) {
   const emittedToday = Number(countRow?.count || 0);
   const remaining = Math.max(0, DAILY_BELL_CAP - emittedToday);
 
-  const openRows = await database('notifications')
-    .where({ recipient_type: 'admin' })
-    .whereNull('done_at')
-    .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`])
-    .select('id', 'metadata');
-  const { closed, resolvedCustomerIds } = openRows.length
-    ? await closeResolvedTierBadgeBells({ database, openRows, now, dryRun })
+  // Include reopenable rows (open, person-done, quiet-72h) for reconciliation so
+  // resolved tier alerts lose their stale Reopen button, while counting only
+  // genuinely open rows (done_at == null) in alreadyOpen deduplication.
+  const reconcileRows = await applyOpenToCloser(
+    database('notifications')
+      .where({ recipient_type: 'admin' })
+      .whereRaw("metadata->>'dedupeKey' LIKE ?", [`${DEDUPE_PREFIX}%`]),
+    'tier-badge-reconcile',
+  ).select('id', 'metadata', 'done_at');
+  const { closed, resolvedCustomerIds } = reconcileRows.length
+    ? await closeResolvedTierBadgeBells({ database, openRows: reconcileRows, now, dryRun })
     : { closed: 0, resolvedCustomerIds: new Set() };
   if (remaining <= 0) return { emittedToday, remaining: 0, alreadyOpen: new Set(), candidates: [], closed };
 
   const alreadyOpen = new Set(
-    (openRows || [])
+    (reconcileRows || [])
+      .filter((r) => r.done_at == null)
       .map((r) => parseMeta(r).customerId || r.customer_id)
       .filter((id) => id && !resolvedCustomerIds.has(String(id)))
       .map(String),

@@ -407,14 +407,21 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
   ]);
 
   let raised = 0;
+  const dispatchErrors = [];
   for (const [list, prefix, kind] of [[staleDrafts, STALE_DRAFT_PREFIX, 'stale_draft'], [unfollowedHot, HOT_UNFOLLOWED_PREFIX, 'viewed_no_followup']]) {
     for (const row of list) {
       try {
         raised += await dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn });
       } catch (err) {
         logger.warn(`[termite-quote-rescue] failed to dispatch ${kind} alert for estimate ${row?.id}: ${err.message}`);
+        dispatchErrors.push(`${row?.id}: ${err.message}`);
       }
     }
+  }
+  if (dispatchErrors.length) {
+    const err = new Error(`Termite quote rescue dispatch failed for ${dispatchErrors.length} estimate(s): ${dispatchErrors.join('; ')}`);
+    err.summary = { staleDrafts: staleDrafts.length, unfollowedHot: unfollowedHot.length, raised, failed: dispatchErrors.length };
+    throw err;
   }
   return { staleDrafts: staleDrafts.length, unfollowedHot: unfollowedHot.length, raised };
 }

@@ -21,6 +21,7 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('800 Calle Miramar, Sarasota, FL 34242')).toBe('[address], Sarasota, FL 34242');
       expect(redact('410 Via Roma, Sarasota, FL 34231')).toBe('[address], Sarasota, FL 34231');
       expect(redact('123 VIA ROMA, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
+      expect(redact('123 VIA ROMA APT 4B, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
       expect(redact('915 Pelican Pointe Apt 4B, Bradenton, FL 34212')).toBe('[address], Bradenton, FL 34212');
       expect(redact('620 Cypress Trace #12, Parrish, FL 34219')).toBe('[address], Parrish, FL 34219');
     });
@@ -43,6 +44,10 @@ describe('Wave 2 admin alert guards', () => {
     test('leaves ordinary prose, area measurements, clock times, lowercase via phrases, and post-street instructions untouched', () => {
       expect(redact('Lawn is 1000 sq ft and sent 2 via email')).toBe('Lawn is 1000 sq ft and sent 2 via email');
       expect(redact('Monday at 8:00 AM at 421 Spring Loop')).toBe('Monday at 8:00 AM at [address]');
+      expect(redact('421 Spring Ave fleas in yard')).toBe('[address] fleas in yard');
+      expect(redact('421 Spring Ave flooding near gate')).toBe('[address] flooding near gate');
+      expect(redact('421 Spring Ave, FL 34240')).toBe('[address], FL 34240');
+      expect(redact('123 Via Roma Do Not Spray')).toBe('[address] Do Not Spray');
       expect(redact('123 Calle Luna do not spray')).toBe('[address] do not spray');
       expect(redact('123 Calle Luna DO NOT SPRAY')).toBe('[address] DO NOT SPRAY');
       expect(redact('123 VIA ROMA DO NOT SPRAY')).toBe('[address] DO NOT SPRAY');
@@ -388,7 +393,7 @@ describe('Wave 2 admin alert guards', () => {
       expect(notify).not.toHaveBeenCalled();
     });
 
-    test('propagates supersede SQL error to roll back one candidate without aborting later candidates or counting raised', async () => {
+    test('propagates supersede SQL error to roll back one candidate, continues later candidates, and throws aggregate failure', async () => {
       const { runTermiteQuoteRescueSweep } = require('../services/termite-quote-rescue-alerts');
       const estFail = '22222222-2222-4222-8222-222222222221';
       const estOk = '22222222-2222-4222-8222-222222222222';
@@ -459,9 +464,14 @@ describe('Wave 2 admin alert guards', () => {
       });
       const notifyFn = jest.fn(async () => ({ id: 'rescue-row', deduped: false }));
 
-      const summary = await runTermiteQuoteRescueSweep({ conn: mockConn, now, notifyFn });
-      expect(summary.unfollowedHot).toBe(2);
-      expect(summary.raised).toBe(1);
+      let caught;
+      try {
+        await runTermiteQuoteRescueSweep({ conn: mockConn, now, notifyFn });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(Error);
+      expect(caught.summary).toEqual({ staleDrafts: 0, unfollowedHot: 2, raised: 1, failed: 1 });
       expect(mockConn.transaction).toHaveBeenCalledTimes(2);
     });
   });
