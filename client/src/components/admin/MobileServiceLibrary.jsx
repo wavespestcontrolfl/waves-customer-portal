@@ -462,12 +462,12 @@ function useMobileCatalogHeaderAction(onSecondaryNav, saving, setCreating, setEx
   return onAdd;
 }
 
-// What each status reads, and which rows fit it. The latest copy of an open service may not.
+// Each status button: what it reads, and which rows fit it. The latest copy of an open service may not.
 const STATUSES = {
-  active: { params: { is_active: "true" }, fits: (s) => s.is_active !== false && !s.is_archived },
-  inactive: { params: { is_active: "false" }, fits: (s) => s.is_active === false && !s.is_archived },
-  all: { fits: (s) => !s.is_archived },
-  archived: { params: { is_archived: "true" }, fits: (s) => s.is_archived },
+  active: { label: "Active", params: { is_active: "true" }, fits: (s) => s.is_active !== false && !s.is_archived },
+  inactive: { label: "Inactive", params: { is_active: "false" }, fits: (s) => s.is_active === false && !s.is_archived },
+  all: { label: "All", fits: (s) => !s.is_archived },
+  archived: { label: "Archived", params: { is_archived: "true" }, fits: (s) => s.is_archived },
 };
 
 function AllServicesView({ onSecondaryNav }) {
@@ -546,12 +546,7 @@ function AllServicesView({ onSecondaryNav }) {
       />
       <CategoryFilter services={shown} value={shownCategory} onChange={setCategory} />
       <div className="mb-3 grid grid-cols-4 gap-2" role="group" aria-label="Service status">
-        {[
-          ["active", "Active"],
-          ["inactive", "Inactive"],
-          ["all", "All"],
-          ["archived", "Archived"],
-        ].map(([key, label]) => (
+        {Object.entries(STATUSES).map(([key, { label }]) => (
           <Button
             key={key}
             variant="secondary"

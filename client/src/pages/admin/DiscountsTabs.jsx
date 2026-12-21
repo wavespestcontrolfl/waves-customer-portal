@@ -202,9 +202,7 @@ function DiscountsSection() {
   const save = async () => {
     setPending("form");
     try {
-      const payload = withBlanksCleared(
-        editing ? changedFields(saved, form) : form,
-      );
+      const payload = withBlanksCleared(editing ? changedFields(saved, form) : form);
       if (editing) {
         await af(`/admin/discounts/${editing.id}`, {
           method: "PUT",
@@ -261,10 +259,7 @@ function DiscountsSection() {
   };
 
   // A message is about what is on screen, so it goes when that is left.
-  const goTo = (next) => {
-    clear();
-    setTab(next);
-  };
+  const goTo = (next) => { clear(); setTab(next); };
 
   const openForm = (discount) => {
     const values = discountFormValues(discount || EMPTY);
