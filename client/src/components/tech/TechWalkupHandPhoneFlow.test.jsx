@@ -4,23 +4,41 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-vi.mock('../AddressAutocomplete', () => ({
-  default: ({ id, value, onChange, onSelect, placeholder, disabled, required }) => (
-    <input
-      id={id}
-      value={value}
-      placeholder={placeholder}
-      disabled={disabled}
-      required={required}
-      onChange={(e) => {
-        onChange(e.target.value);
-        if (e.target.value.includes('Bradenton')) {
-          onSelect?.({ formatted: e.target.value, city: 'Bradenton', state: 'FL', zip: '34209' });
-        }
-      }}
-    />
-  ),
-}));
+vi.mock('../AddressAutocomplete', async () => {
+  const actual = await vi.importActual('../AddressAutocomplete');
+  return {
+    ...actual,
+    default: ({ id, value, onChange, onSelect, placeholder, disabled, required }) => (
+      <input
+        id={id}
+        value={value}
+        placeholder={placeholder}
+        disabled={disabled}
+        required={required}
+        onChange={(e) => {
+          onChange(e.target.value);
+          if (e.target.value.includes('Bradenton')) {
+            onSelect?.({
+              formatted: e.target.value,
+              line1: e.target.value.split(',')[0].trim(),
+              city: 'Bradenton',
+              state: 'FL',
+              zip: '34209',
+            });
+          } else if (e.target.value.includes('Sarasota')) {
+            onSelect?.({
+              formatted: e.target.value,
+              line1: e.target.value.split(',')[0].trim(),
+              city: 'Sarasota',
+              state: 'FL',
+              zip: '34231',
+            });
+          }
+        }}
+      />
+    ),
+  };
+});
 
 import TechWalkupHandPhoneFlow, {
   WALKUP_DRAFT_TTL_MS,
@@ -134,5 +152,24 @@ describe('TechWalkupHandPhoneFlow', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(localStorage.getItem(draftKey)).toBeNull();
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears the previous unit when selecting a different property but keeps it for the same property', () => {
+    render(<TechWalkupHandPhoneFlow open staffId="staff-1" onClose={() => {}} onProceedToEstimate={() => {}} />);
+
+    const addressInput = screen.getByLabelText(/Home address/i);
+    const unitInput = screen.getByLabelText(/Unit \/ Apt/i);
+
+    fireEvent.change(addressInput, { target: { value: '123 Palm Ave, Bradenton, FL 34209' } });
+    fireEvent.change(unitInput, { target: { value: 'Apt 4B' } });
+    expect(unitInput).toHaveValue('Apt 4B');
+
+    // Re-selecting the same property preserves the manually entered unit.
+    fireEvent.change(addressInput, { target: { value: '123 Palm Ave, Bradenton, FL 34209' } });
+    expect(unitInput).toHaveValue('Apt 4B');
+
+    // Selecting a different property clears the stale unit.
+    fireEvent.change(addressInput, { target: { value: '999 Oak Blvd, Sarasota, FL 34231' } });
+    expect(unitInput).toHaveValue('');
   });
 });

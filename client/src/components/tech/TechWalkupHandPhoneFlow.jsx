@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import AddressAutocomplete from '../AddressAutocomplete';
+import AddressAutocomplete, { sameAutocompleteAddress } from '../AddressAutocomplete';
 import { ActionFeedback, Button, Checkbox, Field, Input } from '../ui';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { WALKUP_INTAKE_DRAFT_PREFIX, getAdminAuthToken } from '../../lib/adminAuth';
@@ -51,6 +51,7 @@ function emptyDraft() {
     email: '',
     address: '',
     unit: '',
+    unitAddress: null,
     city: '',
     state: 'FL',
     zip: '',
@@ -355,6 +356,37 @@ function WalkupIntakeFormBody({
   );
 }
 
+function previousAddressForUnit(prev) {
+  if (prev.unitAddress) return prev.unitAddress;
+  const line1 = prev.address.split(',')[0].trim();
+  return line1 ? { line1, city: prev.city, state: prev.state, zip: prev.zip } : null;
+}
+
+function pickOptionalField(nextValue, prevValue, keep) {
+  if (nextValue) return nextValue;
+  return keep ? prevValue : '';
+}
+
+function applyWalkupAddressSelection(prev, parts) {
+  const prevAddr = previousAddressForUnit(prev);
+  const keepUnit = !prevAddr || sameAutocompleteAddress(prevAddr, parts);
+  const address = parts.formatted || parts.line1 || prev.address;
+  return {
+    ...prev,
+    address,
+    unit: pickOptionalField(parts.line2, prev.unit, keepUnit),
+    unitAddress: {
+      line1: parts.line1 || address,
+      city: parts.city || '',
+      state: parts.state || '',
+      zip: parts.zip || '',
+    },
+    city: pickOptionalField(parts.city, prev.city, keepUnit),
+    state: pickOptionalField(parts.state, prev.state, keepUnit) || 'FL',
+    zip: pickOptionalField(parts.zip, prev.zip, keepUnit),
+  };
+}
+
 function useWalkupIntakeState(open, consentVersion, staffId) {
   const [draft, setDraft] = useState(() => loadWalkupDraft(Date.now(), staffId));
   const [step, setStep] = useState('form');
@@ -388,14 +420,7 @@ function useWalkupIntakeState(open, consentVersion, staffId) {
   const handleAddressSelect = (parts) => {
     setError('');
     setDraft((prev) => {
-      const next = {
-        ...prev,
-        address: parts.formatted || parts.line1 || prev.address,
-        unit: parts.line2 || prev.unit,
-        city: parts.city || prev.city,
-        state: parts.state || prev.state || 'FL',
-        zip: parts.zip || prev.zip,
-      };
+      const next = applyWalkupAddressSelection(prev, parts);
       saveWalkupDraft(next, staffId);
       return next;
     });
