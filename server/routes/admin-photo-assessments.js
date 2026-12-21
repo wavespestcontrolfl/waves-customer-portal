@@ -471,20 +471,38 @@ const REPORT_CHANNELS = {
   },
 };
 
-// The assessment's own value for one contact field ('email' or 'phone'):
-// snapshot → linked lead → linked customer. Each rung falls through when it
-// has NO value (public claims can create phone-only leads), not just when the
-// link is absent. recipientType/recipientId name the entity the value actually
-// belongs to — suppression, consent and bounce recovery act on that linkage,
-// so a lead-fallback send must not be recorded against the linked customer. A
-// snapshot value was captured by the claim that created/linked the lead, so
-// it attributes to the lead when one exists.
-async function ownRecipient(row, contact, field) {
+// True while a snapshot value is still the one on the linked customer's
+// record (compared as the channel normalizes it).
+async function customerStillHolds(channel, customerId, value) {
+  const customer = await db('customers').where({ id: customerId }).select(channel.field).first();
+  const current = channel.accept(customer?.[channel.field]);
+  return Boolean(current) && current === channel.accept(value);
+}
+
+// The assessment's own value for one channel's contact field ('email' or
+// 'phone'): snapshot → linked lead → linked customer. Each rung falls through
+// when it has NO value (public claims can create phone-only leads), not just
+// when the link is absent. recipientType/recipientId name the entity the
+// value actually belongs to — suppression, consent and bounce recovery act on
+// that linkage, so a lead-fallback send must not be recorded against the
+// linked customer. A snapshot value was captured by the claim that
+// created/linked the lead, so it attributes to the lead when one exists.
+//
+// A snapshot NUMBER is the linked customer's only while it is still the
+// number on that customer's record. One typed for someone else when the
+// assessment was created, or left behind when the customer changed numbers,
+// is sent without linkage: the customer's sms_enabled must not answer for a
+// number that is not theirs. The sender's own phone match then finds whoever
+// holds it, and that person's opt-out decides.
+async function ownRecipient(row, contact, channel) {
+  const { field } = channel;
   const firstName = contact.first_name || null;
   const links = [['lead', 'leads', row.lead_id], ['customer', 'customers', row.customer_id]].filter((link) => link[2]);
   if (contact[field]) {
     const [recipientType = null, , recipientId = null] = links[0] || [];
-    return { value: contact[field], firstName, recipientType, recipientId };
+    const unverified = recipientType === 'customer' && channel.linksOwnValue
+      && !(await customerStillHolds(channel, recipientId, contact[field]));
+    return { value: contact[field], firstName, recipientType: unverified ? null : recipientType, recipientId: unverified ? null : recipientId };
   }
   for (const [recipientType, table, recipientId] of links) {
     const linked = await db(table).where({ id: recipientId }).select(field, 'first_name').first();
@@ -501,15 +519,16 @@ async function ownRecipient(row, contact, field) {
 // number: that linkage decides whose conversation the text lands in and
 // whose sms_enabled answers for it, and staff confirming the number on
 // screen must not lose it. (A posted email is logged without linkage, as it
-// always has been.)
+// always has been.) enteredAtSend marks a value staff typed into the dialog:
+// it was given to them at the send, not captured with the assessment.
 async function resolveRecipient(row, contact, channel, posted) {
-  if (!posted) return ownRecipient(row, contact, channel.field);
+  if (!posted) return ownRecipient(row, contact, channel);
   if (channel.linksOwnValue) {
-    const own = await ownRecipient(row, contact, channel.field);
+    const own = await ownRecipient(row, contact, channel);
     const to = channel.accept(posted);
     if (to && to === channel.accept(own.value)) return own;
   }
-  return { value: posted, firstName: contact.first_name || null, recipientType: null, recipientId: null };
+  return { value: posted, firstName: contact.first_name || null, recipientType: null, recipientId: null, enteredAtSend: true };
 }
 
 // Every requested channel's recipient is resolved BEFORE anything is minted
@@ -520,7 +539,11 @@ async function resolveReportRecipients(row, body, legs) {
   const recipients = {};
   for (const leg of legs) {
     const channel = REPORT_CHANNELS[leg];
-    const recipient = await resolveRecipient(row, contact, channel, cleanString(body[channel.field], 254) || null);
+    // A posted value that is not text is refused, never read as "none given":
+    // the stored contact must not stand in for a malformed request.
+    const posted = body[channel.field];
+    if (posted != null && typeof posted !== 'string') return { error: channel.missing };
+    const recipient = await resolveRecipient(row, contact, channel, cleanString(posted, 254) || null);
     const to = channel.accept(recipient.value);
     if (!to) return { error: channel.missing };
     recipients[leg] = { ...recipient, to };
@@ -562,7 +585,8 @@ router.post('/:type/:id/send-report', async (req, res, next) => {
     if (refusal) return res.status(409).json({ error: refusal });
 
     const body = req.body || {};
-    const method = String(body.method || 'email');
+    // Email is the default only when no method is posted at all.
+    const method = body.method === undefined ? 'email' : String(body.method);
     const legs = ['email', 'sms'].filter((leg) => method === leg || method === 'both');
     if (!legs.length) return res.status(400).json({ error: 'Send method must be email, sms, or both' });
     if (legs.includes('sms') && !featureGates.assessmentEstimatePageLive()) {

@@ -41,6 +41,11 @@ function resetFixtures() {
   mockFixtures.prefs = { customer_id: CUSTOMER_ID, sms_enabled: true };
   mockFixtures.customer = { id: CUSTOMER_ID, first_name: 'Dana', phone: PHONE, email: 'dana@example.test' };
   mockFixtures.suppression = null;
+  // The one-minute send claim (sms_send_claims): held by another send, the
+  // keys this run asked for, and the keys it gave back.
+  mockFixtures.claimHeld = false;
+  mockFixtures.claimKeys = [];
+  mockFixtures.released = [];
 }
 
 function mockChain(resolveFirst) {
@@ -59,10 +64,17 @@ jest.mock('../models/db', () => {
     if (table === 'notification_prefs') return mockChain(() => mockRead(mockFixtures.prefs));
     if (table === 'customers') return mockChain(() => mockRead(mockFixtures.customer));
     if (table === 'messaging_suppression') return mockChain(() => mockRead(mockFixtures.suppression));
+    if (table === 'sms_send_claims') {
+      return { where: (cond) => ({ del: async () => { mockFixtures.released.push(cond.claim_key); return 1; } }) };
+    }
     return mockChain(() => undefined);
   });
   db.schema = { hasTable: jest.fn(async () => true), hasColumn: jest.fn(async () => true) };
-  db.raw = jest.fn(async () => ({ rows: [] }));
+  db.raw = jest.fn(async (sql, bindings) => {
+    if (!/INSERT INTO sms_send_claims/.test(String(sql))) return { rows: [] };
+    mockFixtures.claimKeys.push(bindings[0]);
+    return { rows: mockFixtures.claimHeld ? [] : [{ id: 1 }] };
+  });
   db.fn = { now: () => new Date('2026-12-20T17:00:00.000Z') };
   db.transaction = jest.fn(async (fn) => fn(db));
   return db;
@@ -125,6 +137,67 @@ describe('a clean recipient is texted once, through the shared sender', () => {
         consentBasis: { status: 'transactional_allowed', source: ENTRY_POINT, capturedAt: '2026-12-01T15:00:00.000Z' },
       }),
     }));
+  });
+});
+
+describe('what reaches the recipient, and on whose word', () => {
+  test.each([
+    ['Dana (gate 4412) http://x.test', 'Hi Dana,'],
+    ["O'Neil-Smith", "Hi O'Neil-Smith,"],
+    ['4412', 'Hi there,'],
+  ])('only a plain first name is greeted: %s', async (firstName, greeting) => {
+    await toCustomer({ firstName });
+    const body = TwilioService.sendSMS.mock.calls[0][1];
+    expect(body.startsWith(`${greeting} it's Waves.`)).toBe(true);
+    expect(body).not.toMatch(/4412|x\.test/);
+  });
+
+  test('a number staff typed at the send is texted on that entry, stamped at the send, not on the assessment\'s date', async () => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'setTimeout', 'nextTick', 'queueMicrotask'], now: new Date('2026-12-20T17:00:00.000Z') });
+    expect(await toProspect({ recipientType: null, recipientId: null, enteredAtSend: true })).toEqual({ ok: true });
+    expect(persistAudit).toHaveBeenCalledWith(expect.objectContaining({
+      input: expect.objectContaining({
+        audience: 'lead',
+        consentBasis: { status: 'transactional_allowed', source: `${ENTRY_POINT}_staff_entered`, capturedAt: '2026-12-20T17:00:00.000Z' },
+      }),
+    }));
+  });
+});
+
+describe('one assessment is texted to one number at most once a minute', () => {
+  const CLAIM_KEY = `assessment_report_text:lawn:${ASSESSMENT_ID}:${PHONE}`;
+
+  test('a send while another send holds the minute is refused before the provider, and leaves that claim alone', async () => {
+    mockFixtures.claimHeld = true;
+    expect(await toCustomer()).toEqual({
+      ok: false, blocked: true, code: 'JUST_SENT', error: 'This report was just texted to this number. Wait a minute before sending it again.',
+    });
+    expect(TwilioService.sendSMS).not.toHaveBeenCalled();
+    expect(mockFixtures.claimKeys).toEqual([CLAIM_KEY]);
+    expect(mockFixtures.released).toEqual([]);
+  });
+
+  test('a sent text keeps its claim, and so does one the provider may have taken', async () => {
+    expect(await toCustomer()).toEqual({ ok: true });
+    TwilioService.sendSMS.mockRejectedValue(new Error('socket hang up'));
+    expect(await toCustomer()).toMatchObject({ ok: false, uncertain: true });
+    expect(mockFixtures.claimKeys).toEqual([CLAIM_KEY, CLAIM_KEY]);
+    expect(mockFixtures.released).toEqual([]);
+  });
+
+  test('a text that did not go gives the claim back, so staff can fix the cause and send again at once', async () => {
+    mockFixtures.prefs = { customer_id: CUSTOMER_ID, sms_enabled: false };
+    expect(await toCustomer()).toMatchObject({ ok: false, code: 'SMS_OPTED_OUT' });
+    expect(mockFixtures.released).toEqual([CLAIM_KEY]);
+  });
+
+  test('the claim is per assessment and per number, and a paused template takes none', async () => {
+    await toCustomer({ type: 'pest', to: '+19415550199' });
+    expect(mockFixtures.claimKeys).toEqual([`assessment_report_text:pest:${ASSESSMENT_ID}:+19415550199`]);
+    mockFixtures.claimKeys = [];
+    mockFixtures.template = { ...mockFixtures.template, is_active: false };
+    await toCustomer();
+    expect(mockFixtures.claimKeys).toEqual([]);
   });
 });
 

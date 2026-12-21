@@ -609,6 +609,7 @@ describe('POST /:type/:id/send-report — text (GATE_ASSESSMENT_ESTIMATE_PAGE)',
   test('method sms texts the snapshot phone as +1 E.164, sends no email, and stamps the delivery', async () => {
     mockTextGate.mockReturnValue(true);
     mockRows.lawn_diagnostics = [withPhone({ customer_id: CUSTOMER })];
+    mockCustomerRow = { id: CUSTOMER, phone: '+19415550142', first_name: 'Casey' };
     mockUpdateReturning.lawn_diagnostics = [{ report_token: 'a'.repeat(32) }];
     await withServer(async (base) => {
       const res = await send(base, { method: 'sms' });
@@ -624,12 +625,45 @@ describe('POST /:type/:id/send-report — text (GATE_ASSESSMENT_ESTIMATE_PAGE)',
         to: '+19415550142',
         firstName: 'Dana',
         reportUrl: `https://portal.wavespestcontrol.com/lawn-report/${'a'.repeat(32)}`,
-        // A snapshot number on a customer-linked row is the customer's.
+        // A snapshot number that is still the number on the linked
+        // customer's record is the customer's.
         recipientType: 'customer',
         recipientId: CUSTOMER,
         capturedAt: '2026-07-07T12:00:00.000Z',
       }));
       expect(updates.lawn_diagnostics[1].last_sent_at).toBe('NOW');
+    });
+  });
+
+  // The customer's sms_enabled must not answer for a number that is not the
+  // customer's. A snapshot can hold a number typed for someone else when the
+  // assessment was created, or one the customer has since changed.
+  test.each([
+    ['another number on the customer record', { id: CUSTOMER, phone: '+19415550188', first_name: 'Casey' }],
+    ['no number on the customer record', { id: CUSTOMER, phone: null, first_name: 'Casey' }],
+    ['no customer record left', null],
+  ])('a snapshot number is not texted as the linked customer: %s', async (_label, customer) => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [withPhone({ customer_id: CUSTOMER })];
+    mockCustomerRow = customer;
+    await withServer(async (base) => {
+      const res = await send(base, { method: 'sms' });
+      expect(res.status).toBe(200);
+      expect(mockSendText).toHaveBeenCalledTimes(1);
+      const message = mockSendText.mock.calls[0][0];
+      expect(message).toMatchObject({ to: '+19415550142', recipientType: null, recipientId: null });
+      // Still the assessment's own number, captured with it: not a typed one.
+      expect(message.enteredAtSend).toBeUndefined();
+    });
+  });
+
+  test('a snapshot number on a lead-linked row stays the lead\'s: no preferences row answers for a lead', async () => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [withPhone({ lead_id: LEAD_ID, customer_id: CUSTOMER })];
+    mockCustomerRow = { id: CUSTOMER, phone: '+19415550188', first_name: 'Casey' };
+    await withServer(async (base) => {
+      await send(base, { method: 'sms' });
+      expect(mockSendText).toHaveBeenCalledWith(expect.objectContaining({ to: '+19415550142', recipientType: 'lead', recipientId: LEAD_ID }));
     });
   });
 
@@ -654,9 +688,12 @@ describe('POST /:type/:id/send-report — text (GATE_ASSESSMENT_ESTIMATE_PAGE)',
     mockCustomerRow = { id: CUSTOMER, phone: '+19415550188', first_name: 'Casey' };
     await withServer(async (base) => {
       await send(base, { method: 'sms', phone: '941-555-0199' });
-      expect(mockSendText).toHaveBeenLastCalledWith(expect.objectContaining({ to: '+19415550199', recipientType: null, recipientId: null }));
+      // enteredAtSend: the number came from staff at the send, so the text's
+      // consent basis must not claim the assessment's date for it.
+      expect(mockSendText).toHaveBeenLastCalledWith(expect.objectContaining({ to: '+19415550199', recipientType: null, recipientId: null, enteredAtSend: true }));
       await send(base, { method: 'sms' });
       expect(mockSendText).toHaveBeenLastCalledWith(expect.objectContaining({ to: '+19415550188', recipientType: 'customer', recipientId: CUSTOMER }));
+      expect(mockSendText.mock.lastCall[0].enteredAtSend).toBeUndefined();
     });
   });
 
@@ -664,7 +701,7 @@ describe('POST /:type/:id/send-report — text (GATE_ASSESSMENT_ESTIMATE_PAGE)',
   // must keep the text on that contact: whose conversation it lands in and
   // whose sms_enabled answers for it both follow the linkage.
   test.each([
-    ['the snapshot number', { phone: '(941) 555-0142' }, null, '941.555.0142', '+19415550142'],
+    ['the snapshot number, still the customer\'s own', { phone: '(941) 555-0142' }, { phone: '941-555-0142', first_name: 'Casey' }, '941.555.0142', '+19415550142'],
     ['the linked customer\'s number', {}, { phone: '+19415550188', first_name: 'Casey' }, '(941) 555-0188', '+19415550188'],
   ])('a posted phone that is %s keeps the customer linkage', async (_label, contact, customer, posted, to) => {
     mockTextGate.mockReturnValue(true);
@@ -699,6 +736,32 @@ describe('POST /:type/:id/send-report — text (GATE_ASSESSMENT_ESTIMATE_PAGE)',
       expect((await res.json()).error).toMatch(/No valid phone number to text/);
       expect(mockSendEmail).not.toHaveBeenCalled();
       expect(mockSendText).not.toHaveBeenCalled();
+      expect(updates.lawn_diagnostics).toBeUndefined();
+    });
+  });
+
+  test.each([
+    ['a number instead of text for the phone', { method: 'sms', phone: 9415550142 }, /No valid phone number to text/],
+    ['a list instead of text for the email', { method: 'both', email: ['dana@example.com'] }, /No valid recipient email/],
+  ])('%s is a 400: the stored contact never stands in for a malformed request', async (_label, body, error) => {
+    mockTextGate.mockReturnValue(true);
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, body);
+      expect(res.status).toBe(400);
+      expect((await res.json()).error).toMatch(error);
+      expect(mockSendEmail).not.toHaveBeenCalled();
+      expect(mockSendText).not.toHaveBeenCalled();
+      expect(updates.lawn_diagnostics).toBeUndefined();
+    });
+  });
+
+  test.each([[''], [null], [0]])('a posted method of %p is a 400, not the email default', async (method) => {
+    mockRows.lawn_diagnostics = [withPhone()];
+    await withServer(async (base) => {
+      const res = await send(base, { method });
+      expect(res.status).toBe(400);
+      expect(mockSendEmail).not.toHaveBeenCalled();
       expect(updates.lawn_diagnostics).toBeUndefined();
     });
   });
