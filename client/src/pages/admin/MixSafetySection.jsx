@@ -294,8 +294,8 @@ export default function MixSafetySection() {
       reason: form.reason,
       source: form.source,
       jarTestRequired: form.jarTestRequired,
-      // An edit carries the version it was loaded at; the server answers 409 "This rule changed. Reload it." when the
-      // rule changed since.
+      // An edit carries the version it was loaded at; the server answers 409 record_changed when the rule changed
+      // since.
       ...(form.id ? { version: form.version } : {}),
     };
     try {
