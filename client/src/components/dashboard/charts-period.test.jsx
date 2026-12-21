@@ -8,10 +8,10 @@ import { CompletionGauge, EstimateFunnel, RevenueByCity, ServiceMixBars } from "
 describe("Period-driven dashboard chart states", () => {
   afterEach(cleanup);
 
-  // The text of one funnel row, e.g. "Viewed28" + "86%" + "+4 older".
+  // The text of one funnel row, e.g. "Viewed28" + "86%" + "+4 other".
   const stage = (label) => screen.getByText(label).parentElement.textContent;
 
-  it("shows older quotes accepted this period when nothing was sent in it", () => {
+  it("shows other quotes accepted this period when nothing was sent in it", () => {
     render(
       <EstimateFunnel
         funnel={{ sent: 0, viewed: 0, accepted: 1, declined: 0, pending: 0 }}
@@ -19,7 +19,7 @@ describe("Period-driven dashboard chart states", () => {
       />,
     );
     expect(screen.queryByText(/No estimates sent this period/)).not.toBeInTheDocument();
-    expect(stage("Accepted")).toBe("Accepted0+1 older");
+    expect(stage("Accepted")).toBe("Accepted0+1 other");
   });
 
   it("renders EstimateFunnel empty state only when every stage is zero", () => {
@@ -35,8 +35,8 @@ describe("Period-driven dashboard chart states", () => {
       />,
     );
     expect(stage("Sent")).toBe("Sent10100%");
-    expect(stage("Viewed")).toBe("Viewed880%+4 older");
-    expect(stage("Accepted")).toBe("Accepted220%+1 older");
+    expect(stage("Viewed")).toBe("Viewed880%+4 other");
+    expect(stage("Accepted")).toBe("Accepted220%+1 other");
     expect(stage("Declined")).toBe("Declined110%");
     expect(stage("Pending")).toBe("Pending770%");
     // Each bar is that share of the quotes sent.
@@ -52,7 +52,7 @@ describe("Period-driven dashboard chart states", () => {
   });
 
   it("uses period-neutral empty copy for RevenueByCity", () => {
-    render(<RevenueByCity cities={[]} total={0} />);
+    render(<RevenueByCity cities={[]} />);
     expect(screen.getByText("No completed-service revenue this period")).toBeInTheDocument();
   });
 
