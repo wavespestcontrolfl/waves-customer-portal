@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+let lastOpenSendPromise = null;
 vi.mock('../admin/EstimateToolViewV2', () => ({
   default: ({ initialCustomerName, initialAddress, editEstimateId, walkupScope, onBack }) => (
     <div data-testid="mock-estimator">
@@ -12,12 +13,12 @@ vi.mock('../admin/EstimateToolViewV2', () => ({
       <div>{initialAddress}</div>
       <div>scope:{walkupScope?.intakeId}</div>
       <div>edit:{editEstimateId || 'none'}</div>
-      <button type="button" onClick={() => walkupScope?.openWalkupSend?.('est-1', { expectedEditVersion: 'ver-1' })}>
+      <button type="button" onClick={() => { lastOpenSendPromise = walkupScope?.openWalkupSend?.('est-1', { expectedEditVersion: 'ver-1' }); }}>
         Open Walkup Send
       </button>
       <button
         type="button"
-        onClick={() => walkupScope?.openWalkupSend?.('est-1', { expectedEditVersion: 'ver-2', warning: 'Property data is provisional. Pricing may change.' })}
+        onClick={() => { lastOpenSendPromise = walkupScope?.openWalkupSend?.('est-1', { expectedEditVersion: 'ver-2', warning: 'Property data is provisional. Pricing may change.' }); }}
       >
         Open Walkup Send With Warning
       </button>
@@ -127,12 +128,13 @@ describe('TechWalkupEstimatePage', () => {
     expect(sendBody.idempotencyKey.length).toBeGreaterThanOrEqual(8);
   });
 
-  it('shows the server plain reason when HTTP 200 reports sent:false or uncertain:true', async () => {
+  it('shows the server plain reason when HTTP 200 reports sent:false or uncertain:true, refreshes editVersion before next attempt, and resolves truthy on close', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
         json: async () => ({
           intakeId: 'intake-hold',
+          estimateId: 'est-1',
           customerName: 'Taylor Roe',
           phone: '(941) 555-0104',
           email: 'taylor@example.com',
@@ -158,6 +160,10 @@ describe('TechWalkupEstimatePage', () => {
       })
       .mockResolvedValueOnce({
         ok: true,
+        json: async () => ({ id: 'est-1', editVersion: 'ver-after-hold' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
         json: async () => ({
           ok: false,
           sent: false,
@@ -168,6 +174,10 @@ describe('TechWalkupEstimatePage', () => {
           maxSends: 3,
           channels: { email: { ok: false, uncertain: true } },
         }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 'est-1', editVersion: 'ver-after-uncertain' }),
       });
     vi.stubGlobal('fetch', fetchMock);
 
@@ -182,6 +192,11 @@ describe('TechWalkupEstimatePage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Send by email' }));
     await waitFor(() => expect(screen.getByText(/Delivery outcome is uncertain/i)).toBeInTheDocument());
     expect(screen.queryByText('Estimate sent.')).not.toBeInTheDocument();
+    const secondSendBody = JSON.parse(fetchMock.mock.calls[3][1].body);
+    expect(secondSendBody.expectedEditVersion).toBe('ver-after-hold');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(await lastOpenSendPromise).toMatchObject({ sent: false, uncertain: true });
   });
 
   it('shows server plain error when send is refused with HTTP 409', async () => {

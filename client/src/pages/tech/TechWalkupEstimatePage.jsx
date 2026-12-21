@@ -12,6 +12,14 @@ function newSendAttemptKey() {
   return `ws-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+async function fetchWalkupEditVersion(intakeId, estimateId) {
+  if (!intakeId || !estimateId) return null;
+  const token = getAdminAuthToken();
+  const res = await fetch(`${API_BASE}/tech/walkup-estimates/intakes/${encodeURIComponent(intakeId)}/estimates/${encodeURIComponent(estimateId)}/edit-source`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, cache: 'no-store' }).catch(() => null);
+  const data = res?.ok ? await res.json().catch(() => null) : null;
+  return typeof data?.editVersion === 'string' ? data.editVersion : null;
+}
+
 async function postWalkupSend(intakeId, { channel, expectedEditVersion, idempotencyKey }) {
   const token = getAdminAuthToken();
   const res = await fetch(`${API_BASE}/tech/walkup-estimates/intakes/${encodeURIComponent(intakeId)}/send`, {
@@ -139,11 +147,12 @@ function WalkupSendWarningAck({ warning, acknowledged, disabled, onChange }) {
   );
 }
 
-function WalkupSendDialog({ open, intake, warning = '', expectedEditVersion = '', onClose, onSent }) {
+function WalkupSendDialog({ open, intake, estimateId = '', warning = '', expectedEditVersion = '', onClose, onSent }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [outcome, setOutcome] = useState(null);
   const [warningAck, setWarningAck] = useState(false);
+  const [activeEditVersion, setActiveEditVersion] = useState(expectedEditVersion);
   const attemptKeysRef = useRef({});
 
   useEffect(() => {
@@ -151,11 +160,16 @@ function WalkupSendDialog({ open, intake, warning = '', expectedEditVersion = ''
     setError('');
     setOutcome(null);
     setWarningAck(false);
+    setActiveEditVersion(expectedEditVersion);
     attemptKeysRef.current = {};
   }, [open, warning, expectedEditVersion]);
 
   if (!open || !intake) return null;
 
+  const refreshDialogVersion = async () => {
+    const nextVer = await fetchWalkupEditVersion(intake.intakeId, estimateId || intake.estimateId);
+    if (nextVer) setActiveEditVersion(nextVer);
+  };
   const warningBlocksSend = Boolean(warning) && !warningAck;
   const sendVia = async (channel) => {
     if (sending || warningBlocksSend) return;
@@ -164,14 +178,14 @@ function WalkupSendDialog({ open, intake, warning = '', expectedEditVersion = ''
     const key = attemptKeysRef.current[channel] || newSendAttemptKey();
     attemptKeysRef.current[channel] = key;
     try {
-      const data = await postWalkupSend(intake.intakeId, { channel, expectedEditVersion, idempotencyKey: key });
+      const data = await postWalkupSend(intake.intakeId, { channel, expectedEditVersion: activeEditVersion, idempotencyKey: key });
       if (!data?.uncertain) delete attemptKeysRef.current[channel];
       const summary = summarizeWalkupSendOutcome(data);
-      if (summary.isError) setError(summary.text);
-      else setOutcome(summary);
       onSent?.(data);
+      if (summary.isError) { await refreshDialogVersion(); setError(summary.text); } else setOutcome(summary);
     } catch (err) {
       if (shouldDropAttemptKeyOnError(err)) delete attemptKeysRef.current[channel];
+      if (err?.code === 'SEND_OUTCOME_UNCERTAIN') { onSent?.({ uncertain: true }); await refreshDialogVersion(); }
       setError(err?.message || 'Could not send estimate.');
     } finally {
       setSending(false);
@@ -257,23 +271,24 @@ function useWalkupIntakeLoader(intakeId) {
 export default function TechWalkupEstimatePage() {
   const { intakeId } = useParams();
   const navigate = useNavigate();
-  const [sendModal, setSendModal] = useState({ open: false, warning: '', expectedEditVersion: '' });
+  const [sendModal, setSendModal] = useState({ open: false, estimateId: '', warning: '', expectedEditVersion: '' });
   const sendResolverRef = useRef(null);
   const sentOutcomeRef = useRef(null);
   const { intake, setIntake, initialEditEstimateId, loading, error, loadIntake } = useWalkupIntakeLoader(intakeId);
 
-  const openWalkupSend = useCallback((_estimateId, opts = {}) => new Promise((resolve) => {
+  const openWalkupSend = useCallback((estimateId, opts = {}) => new Promise((resolve) => {
     sendResolverRef.current = resolve;
     sentOutcomeRef.current = null;
     setSendModal({
       open: true,
+      estimateId: typeof estimateId === 'string' ? estimateId : '',
       warning: typeof opts?.warning === 'string' ? opts.warning.trim() : '',
       expectedEditVersion: typeof opts?.expectedEditVersion === 'string' ? opts.expectedEditVersion : '',
     });
   }), []);
 
   const closeSendModal = useCallback(() => {
-    setSendModal({ open: false, warning: '', expectedEditVersion: '' });
+    setSendModal({ open: false, estimateId: '', warning: '', expectedEditVersion: '' });
     const resolve = sendResolverRef.current;
     sendResolverRef.current = null;
     const outcome = sentOutcomeRef.current;
@@ -320,13 +335,12 @@ export default function TechWalkupEstimatePage() {
       <WalkupSendDialog
         open={sendModal.open}
         intake={intake}
+        estimateId={sendModal.estimateId}
         warning={sendModal.warning}
         expectedEditVersion={sendModal.expectedEditVersion}
         onClose={closeSendModal}
         onSent={(data) => {
-          if (data?.sent === true || data?.ok === true || data?.uncertain === true) {
-            sentOutcomeRef.current = data;
-          }
+          sentOutcomeRef.current = data || { attempted: true };
           setIntake((prev) => (prev ? { ...prev, sendCount: data?.sendCount ?? prev.sendCount } : prev));
         }}
       />
