@@ -35,7 +35,10 @@ const {
 } = require('./lead-webhook-intake');
 const { WALKUP_CONSENT_EXEMPTION_WINDOW_MS } = require('./messaging/validators/send-window');
 const { ringExistingMatchAlert, ringSendFailedAlert } = require('./tech-walkup-alerts');
-const { assertNoOperatorPriceAdjustments } = require('./pricing-engine/operator-price-adjustments');
+const {
+  assertNoOperatorPriceAdjustments,
+  sanitizePersistedEstimateDataForDisallowedAdjustments,
+} = require('./pricing-engine/operator-price-adjustments');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -592,7 +595,7 @@ function scopeEstimateDataToIntake(rawEstimateData, intake, { isAdmin, leadIdFor
       notes: isAdmin ? (ed.inputs.notes || '') : '',
     };
   }
-  return ed;
+  return sanitizePersistedEstimateDataForDisallowedAdjustments(ed, Boolean(isAdmin));
 }
 
 function assertAdjustmentPolicyForTech(raw, isAdmin) {

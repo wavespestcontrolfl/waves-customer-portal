@@ -2916,7 +2916,7 @@ async function resolveEstimateWritePayload({
   }
   const { showOneTimeOption, billByInvoice, estimateData } = body;
   const trustedEstimateData = normalizeEstimateDethatchingManagerApproval(estimateData, { technician, technicianId, now });
-  enforceEstimateSavePolicy({ savePolicy, requireServerPricing, disallowPriceAdjustments }, body, trustedEstimateData);
+  enforceEstimateSavePolicy({ savePolicy, requireServerPricing, disallowPriceAdjustments, operatorAdjustmentsAllowed }, body, trustedEstimateData);
   // Delivery receipts are authored only under the send claim. A browser
   // cannot forge a completed attempt or clear the retry guard on revision.
   if (trustedEstimateData) {

@@ -232,6 +232,11 @@ function enforceEstimateSavePolicy(policyArg, body, trustedEstimateData) {
   if (disallowPriceAdjustments) {
     assertNoOperatorPriceAdjustments({ ...(isObj(body) ? body : {}), estimateData: trustedEstimateData });
   }
+  const operatorAdjustmentsAllowed = resolveSaveOperatorAdjustmentsAllowed(
+    policyArg,
+    policyArg?.operatorAdjustmentsAllowed,
+  );
+  sanitizePersistedEstimateDataForDisallowedAdjustments(trustedEstimateData, operatorAdjustmentsAllowed);
   if (!requireServerPricing) return;
   if (trustedEstimateData?.engineRequest != null && trustedEstimateData?.engineInputs != null) {
     throw policyError('Send either engineRequest or engineInputs, not both.', 400, 'AMBIGUOUS_ENGINE_INPUTS');
@@ -301,64 +306,7 @@ const PRICER_OVERRIDE_KEYS_BY_KIND = Object.freeze({
   foam: Object.freeze(['cansEstimated', 'knobs']),
 });
 
-const ENGINE_TOP_LEVEL_STRIP_KEYS = Object.freeze([
-  ...ENGINE_PRICE_ADJUSTMENT_KEYS.objectCarriers,
-  ...ENGINE_PRICE_ADJUSTMENT_KEYS.arrayCarriers,
-  ...ENGINE_PRICE_ADJUSTMENT_KEYS.booleanFlags,
-  ...ENGINE_PRICE_ADJUSTMENT_KEYS.valueCarriers,
-  'pestProgramFloorArmed',
-  'modifierOverrides',
-  'nearWaterManualOverride',
-  'commercialPestCadence',
-  'commercialLawnCadence',
-  'lawnMinimumPerVisitAfterDiscount',
-  'treeShrubPricingKnobs',
-  'termitePricingKnobs',
-  'mistingPricingKnobs',
-  'preSlabTermiticidePricingKnobs',
-  'preSlabLargeRulesReplay',
-  'trenchingTermiticidePricingKnobs',
-  'trenchingRenewalReplay',
-  'boraCarePricingKnobs',
-  'foamPricingKnobs',
-  'foamRecurringPricingKnobs',
-  'areaAddOnPricingKnobs',
-  'pluggingV2Replay',
-  'pluggingPricingKnobs',
-  'fleaSizeBasisReplay',
-  'commercialFloorsArmedServices',
-  'commercialFloorsArmed',
-  'legacyCommercialAutoPrice',
-  'legacyCommercialAutoPriceServices',
-  'rodentBaitLegacyReplay',
-  'rodentWaveguardPostureReplay',
-  'wholeHomeSealReplay',
-  'roofStyleReplay',
-  'oneTimePestNoHomeAgeReplay',
-  'pestLargeHomeBracketsReplay',
-  'pestPlanLargeHomeBracketsReplay',
-  'oneTimePestLargeHomeBracketsReplay',
-  'oneTimePestMemberPerkUnclampedReplay',
-  'savedEstimateReplay',
-  'addedServiceKeys',
-  'savedNewServicesV1Keys',
-  'savedStandaloneFireAntPrice',
-  'palmMinPerVisitReplay',
-  'palmAppsPerYearReplay',
-  'palmLegacyComboReplay',
-  'palmLegacyComboPricePerPalmReplay',
-  'palmPricingV2Replay',
-  'palmLegacyNutritionReplay',
-  'palmLabTestFeeReplay',
-  'palmLabTestModeReplay',
-  'palmLabTestPalmCountReplay',
-  'legacyTermiteBaitPercentDiscount',
-  'legacyLawnMinRaiseList',
-  'legacyMosquitoWaterFlat',
-  'legacyBedBugSubcontractFloor',
-]);
-
-const SERVICE_ENTRY_STRIP_KEYS = Object.freeze([
+const DISALLOWED_OPERATOR_INPUT_KEYS = Object.freeze([
   ...new Set([
     ...ENGINE_PRICE_ADJUSTMENT_KEYS.objectCarriers,
     ...ENGINE_PRICE_ADJUSTMENT_KEYS.arrayCarriers,
@@ -368,6 +316,10 @@ const SERVICE_ENTRY_STRIP_KEYS = Object.freeze([
     'pestProgramFloorArmed',
     'modifiers',
     'modifierOverrides',
+    'nearWaterManualOverride',
+    'commercialPestCadence',
+    'commercialLawnCadence',
+    'lawnMinimumPerVisitAfterDiscount',
     'knobs',
     'pricingKnobs',
     'pluggingPricingKnobs',
@@ -380,6 +332,48 @@ const SERVICE_ENTRY_STRIP_KEYS = Object.freeze([
     'roofMult',
     'constructionMultiplier',
     'constructionMult',
+    'treeShrubPricingKnobs',
+    'termitePricingKnobs',
+    'mistingPricingKnobs',
+    'preSlabTermiticidePricingKnobs',
+    'preSlabLargeRulesReplay',
+    'trenchingTermiticidePricingKnobs',
+    'trenchingRenewalReplay',
+    'boraCarePricingKnobs',
+    'foamPricingKnobs',
+    'foamRecurringPricingKnobs',
+    'areaAddOnPricingKnobs',
+    'pluggingV2Replay',
+    'fleaSizeBasisReplay',
+    'commercialFloorsArmedServices',
+    'commercialFloorsArmed',
+    'legacyCommercialAutoPrice',
+    'legacyCommercialAutoPriceServices',
+    'rodentBaitLegacyReplay',
+    'rodentWaveguardPostureReplay',
+    'wholeHomeSealReplay',
+    'roofStyleReplay',
+    'oneTimePestNoHomeAgeReplay',
+    'pestLargeHomeBracketsReplay',
+    'pestPlanLargeHomeBracketsReplay',
+    'oneTimePestLargeHomeBracketsReplay',
+    'oneTimePestMemberPerkUnclampedReplay',
+    'savedEstimateReplay',
+    'addedServiceKeys',
+    'savedNewServicesV1Keys',
+    'savedStandaloneFireAntPrice',
+    'palmMinPerVisitReplay',
+    'palmAppsPerYearReplay',
+    'palmLegacyComboReplay',
+    'palmLegacyComboPricePerPalmReplay',
+    'palmPricingV2Replay',
+    'palmLegacyNutritionReplay',
+    'palmLabTestFeeReplay',
+    'palmLabTestModeReplay',
+    'palmLabTestPalmCountReplay',
+    'legacyTermiteBaitPercentDiscount',
+    'legacyLawnMinRaiseList',
+    'legacyMosquitoWaterFlat',
   ]),
 ]);
 
@@ -407,24 +401,89 @@ function applyAllowedModifierOverrides(modifiers, rawOverrides, operatorAdjustme
   }
 }
 
-function sanitizeServiceEntryForDisallowedAdjustments(svcVal) {
-  if (Array.isArray(svcVal)) {
-    return svcVal.map((item) => (isObj(item) ? sanitizeServiceEntryForDisallowedAdjustments(item) : item));
-  }
-  if (!isObj(svcVal)) return svcVal;
-  const clean = { ...svcVal, operatorAdjustmentsAllowed: false };
-  for (const key of SERVICE_ENTRY_STRIP_KEYS) delete clean[key];
-  return clean;
+function stripDisallowedKeysFromObject(target) {
+  for (const key of DISALLOWED_OPERATOR_INPUT_KEYS) delete target[key];
+  return target;
 }
 
-function sanitizeServicesMapForDisallowedAdjustments(rawServices) {
+function cloneWithoutDisallowedKeys(obj, extraProps = null) {
+  const clean = extraProps ? { ...obj, ...extraProps } : { ...obj };
+  return stripDisallowedKeysFromObject(clean);
+}
+
+function sanitizeServiceEntry(svcVal, stampRuntimeFlag) {
+  if (Array.isArray(svcVal)) {
+    return svcVal.map((item) => (isObj(item) ? sanitizeServiceEntry(item, stampRuntimeFlag) : item));
+  }
+  if (!isObj(svcVal)) return svcVal;
+  return cloneWithoutDisallowedKeys(svcVal, stampRuntimeFlag ? { operatorAdjustmentsAllowed: false } : null);
+}
+
+function sanitizeServicesMap(rawServices, stampRuntimeFlag) {
   if (!isObj(rawServices)) return {};
   const out = {};
   for (const [svcKey, svcVal] of Object.entries(rawServices)) {
     if (svcKey === 'customLines' || svcKey === 'customItems') continue;
-    out[svcKey] = sanitizeServiceEntryForDisallowedAdjustments(svcVal);
+    out[svcKey] = sanitizeServiceEntry(svcVal, stampRuntimeFlag);
   }
   return out;
+}
+
+function sanitizeV1CarrierObject(base, stampRuntimeFlag) {
+  const clean = cloneWithoutDisallowedKeys(base, stampRuntimeFlag ? { operatorAdjustmentsAllowed: false } : null);
+  if (isObj(clean.property)) clean.property = cloneWithoutDisallowedKeys(clean.property);
+  if (isObj(clean.options)) clean.options = sanitizeRequestOptionsObject(clean.options);
+  if (isObj(base.services)) clean.services = sanitizeServicesMap(base.services, stampRuntimeFlag);
+  return clean;
+}
+
+function sanitizeRequestOptionsObject(rawOptions) {
+  const cleanOpts = cloneWithoutDisallowedKeys(rawOptions);
+  if (isObj(cleanOpts.palmInjection)) {
+    cleanOpts.palmInjection = cloneWithoutDisallowedKeys(cleanOpts.palmInjection);
+  }
+  return cleanOpts;
+}
+
+function sanitizeEngineRequestCarrier(rawReq) {
+  const cleanReq = cloneWithoutDisallowedKeys(rawReq);
+  if (isObj(cleanReq.profile)) cleanReq.profile = cloneWithoutDisallowedKeys(cleanReq.profile);
+  if (isObj(cleanReq.options)) cleanReq.options = sanitizeRequestOptionsObject(cleanReq.options);
+  if (isObj(cleanReq.services)) cleanReq.services = sanitizeServicesMap(cleanReq.services, false);
+  return cleanReq;
+}
+
+function sanitizeFormInputsCarrier(rawInputs) {
+  const cleanInputs = sanitizeV1CarrierObject(rawInputs, false);
+  if (String(cleanInputs.manualDiscountType ?? '').trim().toUpperCase() !== 'NONE') {
+    delete cleanInputs.manualDiscountType;
+  }
+  if (String(cleanInputs.exclWaive ?? '').trim().toUpperCase() !== 'NO') {
+    delete cleanInputs.exclWaive;
+  }
+  return cleanInputs;
+}
+
+function sanitizePersistedEstimateDataForDisallowedAdjustments(estimateData, operatorAdjustmentsAllowed = true) {
+  if (operatorAdjustmentsAllowed !== false || !isObj(estimateData)) return estimateData;
+  stripDisallowedKeysFromObject(estimateData);
+  delete estimateData.engineInput;
+  delete estimateData.serviceOptOut;
+  delete estimateData.sendSnapshot;
+  if (isObj(estimateData.engineInputs)) {
+    estimateData.engineInputs = sanitizeV1CarrierObject(estimateData.engineInputs, false);
+  }
+  if (isObj(estimateData.inputs)) {
+    estimateData.inputs = sanitizeFormInputsCarrier(estimateData.inputs);
+  }
+  if (isObj(estimateData.engineRequest)) {
+    estimateData.engineRequest = sanitizeEngineRequestCarrier(estimateData.engineRequest);
+  }
+  if (isObj(estimateData.summary)) estimateData.summary = cloneWithoutDisallowedKeys(estimateData.summary);
+  if (isObj(estimateData.pricingMetadata)) {
+    estimateData.pricingMetadata = cloneWithoutDisallowedKeys(estimateData.pricingMetadata);
+  }
+  return estimateData;
 }
 
 function prepareEngineInputForAdjustments(rawInput, opts) {
@@ -432,16 +491,9 @@ function prepareEngineInputForAdjustments(rawInput, opts) {
   if (isOperatorAdjustmentsAllowed(base, opts)) {
     return { input: base, services: isObj(base.services) ? base.services : {}, operatorAdjustmentsAllowed: true };
   }
-  const clean = { ...base, operatorAdjustmentsAllowed: false };
-  for (const key of ENGINE_TOP_LEVEL_STRIP_KEYS) delete clean[key];
-  if (isObj(clean.property)) {
-    const cleanProp = { ...clean.property };
-    for (const key of ENGINE_TOP_LEVEL_STRIP_KEYS) delete cleanProp[key];
-    clean.property = cleanProp;
-  }
-  const services = sanitizeServicesMapForDisallowedAdjustments(base.services);
-  clean.services = services;
-  return { input: clean, services, operatorAdjustmentsAllowed: false };
+  const clean = sanitizeV1CarrierObject(base, true);
+  if (!isObj(clean.services)) clean.services = {};
+  return { input: clean, services: clean.services, operatorAdjustmentsAllowed: false };
 }
 
 function sanitizePricerOptions(kind, options, property = null, deriveModifiers = null) {
@@ -544,6 +596,7 @@ function allowedFirstVisitDiscount(estimateData, operatorAdjustmentsAllowed = tr
 
 module.exports = {
   ENGINE_PRICE_ADJUSTMENT_KEYS,
+  DISALLOWED_OPERATOR_INPUT_KEYS,
   findActiveOperatorPriceAdjustment,
   assertNoOperatorPriceAdjustments,
   enforceEstimateSavePolicy,
@@ -553,6 +606,7 @@ module.exports = {
   operatorInput,
   allowedServiceSpecificCredits,
   applyAllowedModifierOverrides,
+  sanitizePersistedEstimateDataForDisallowedAdjustments,
   prepareEngineInputForAdjustments,
   sanitizePricerOptions,
   sanitizePreSlabOptions,

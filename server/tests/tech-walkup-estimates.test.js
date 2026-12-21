@@ -129,6 +129,7 @@ function makeFakeDb() {
           return chain;
         }),
         orWhere: jest.fn(() => chain),
+        andWhere: jest.fn((...args) => chain.where(...args)),
         whereNull: jest.fn((col) => { state.whereNull.push(col); return chain; }),
         whereIn: jest.fn((col, vals) => { state.whereIn.push([col, vals]); return chain; }),
         whereNotIn: jest.fn((col, vals) => { state.whereNotIn.push([col, vals]); return chain; }),
@@ -193,8 +194,12 @@ function makeFakeDb() {
         }),
         update: jest.fn((patch) => {
           if (table.startsWith('customers')) mockState.customerUpdates.push({ where: state.where, patch });
+          const cleanPatch = { ...patch };
+          if (cleanPatch.estimate_data && typeof cleanPatch.estimate_data.__rawJson === 'string') {
+            cleanPatch.estimate_data = cleanPatch.estimate_data.__rawJson;
+          }
           const matched = storeFor().filter(matchRow);
-          for (const r of matched) Object.assign(r, patch);
+          for (const r of matched) Object.assign(r, cleanPatch);
           const p = Promise.resolve(matched.length);
           p.returning = jest.fn(async () => matched);
           return p;
@@ -210,17 +215,21 @@ function makeFakeDb() {
     const dbFn = jest.fn((table) => makeChain(table));
     dbFn.fn = { now: () => new Date() };
     dbFn.schema = { hasTable: jest.fn(async () => false) };
-    dbFn.raw = jest.fn(async (sql, bindings) => {
+    dbFn.raw = jest.fn((sql, bindings) => {
       if (String(sql).includes('tech_property_lookup_daily')) {
         const [techId, etDate, cap] = bindings;
         const key = `${techId}:${etDate}`;
         const cur = mockState.lookupDaily.get(key) || 0;
-        if (cur >= cap) return { rows: [] };
+        if (cur >= cap) return Promise.resolve({ rows: [] });
         const next = cur + 1;
         mockState.lookupDaily.set(key, next);
-        return { rows: [{ lookup_count: next }] };
+        return Promise.resolve({ rows: [{ lookup_count: next }] });
       }
-      return { rows: [] };
+      const p = Promise.resolve({ rows: [] });
+      if (Array.isArray(bindings) && typeof bindings[0] === 'string' && bindings[0].trim().startsWith('{')) {
+        p.__rawJson = bindings[0];
+      }
+      return p;
     });
     dbFn.transaction = jest.fn(async (cb) => {
       if (txReleases) return cb(dbFn);
@@ -297,6 +306,8 @@ jest.mock('../services/admin-estimate-persistence', () => {
     }),
     estimateEditVersion: jest.fn(() => 'v1'),
     estimateReviseBlock: jest.fn(() => null),
+    serverRecomputeFromEstimateData: (...args) => jest.requireActual('../services/admin-estimate-persistence')
+      .serverRecomputeFromEstimateData(args[0], { ...args[1], needsSync: () => false, withTrustedCatalogPricing: async (x) => x }),
   };
 });
 jest.mock('../routes/estimate-public', () => ({
@@ -2178,6 +2189,164 @@ describe('ROUND-0 CODEX REGRESSIONS (all 10 P0/P1 findings)', () => {
       shortSpy.mockRestore();
       auditSpy.mockRestore();
       windowSpy.mockRestore();
+    }
+  });
+
+  test('R8-P1: tech pest+termite save strips modifierOverrides from stored estimateData so public applyServiceMixChange removing pest keeps termite install at $696 (not $1)', async () => {
+    const now = new Date('2026-12-20T20:00:00.000Z');
+    const prevOptOutGate = process.env.GATE_ESTIMATE_SERVICE_OPT_OUT;
+    process.env.GATE_ESTIMATE_SERVICE_OPT_OUT = 'true';
+    try {
+      const intake = pushSeededIntake({
+        id: INTAKE_ID,
+        technician_id: TECH_ID,
+        customer_id: CUST_ID,
+        customer_was_created: true,
+        submitted_first_name: 'MixReplay',
+        submitted_last_name: 'Guard',
+        submitted_email: 'mix.replay@example.com',
+        submitted_address: '600 Replay Blvd, Bradenton, FL 34205',
+        consent_phone_normalized: '+19415550189',
+        expires_at: new Date(now.getTime() + 24 * 60 * 60 * 1000),
+        revoked_at: null,
+      });
+      mockState.customers.push({
+        id: CUST_ID,
+        name: 'MixReplay Guard',
+        email: 'mix.replay@example.com',
+        phone: '+19415550189',
+        active: true,
+      });
+
+      const pestPlusTermitePayload = {
+        estimateData: {
+          inputs: {
+            homeSqFt: 2304,
+            stories: 1,
+            perimeterLF: 240,
+            modifierOverrides: { termiteConstructionMult: 0.001 },
+          },
+          engineInputs: {
+            homeSqFt: 2304,
+            stories: 1,
+            perimeterLF: 240,
+            modifierOverrides: { termiteConstructionMult: 0.001 },
+            services: {
+              pest: { frequency: 'quarterly' },
+              termite: {
+                system: 'trelona',
+                monitoringTier: 'basic',
+                knobs: { stationCost: 0.01 },
+              },
+            },
+          },
+        },
+      };
+
+      const recompute = (ed, deps) => realPersistence.serverRecomputeFromEstimateData(ed, {
+        ...deps,
+        needsSync: () => false,
+        withTrustedCatalogPricing: async (x) => x,
+      });
+
+      const techScopedBody = walkup.buildScopedEstimateBody(intake, pestPlusTermitePayload, { isAdmin: false });
+      const techWritten = await realPersistence.resolveEstimateWritePayload({
+        database: mockDb,
+        body: techScopedBody,
+        technicianId: TECH_ID,
+        technician: TECH,
+        now: () => now,
+        requireServerPricing: true,
+        disallowPriceAdjustments: true,
+        recompute,
+      });
+
+      const savedBlob = JSON.parse(techWritten.estimate_data);
+      const initialTermiteLine = savedBlob.engineResult.lineItems.find((li) => li.service === 'termite_bait');
+      expect(initialTermiteLine.installation.price).toBe(696);
+
+      const savedEstId = '33333333-3333-4333-8333-333333333389';
+      const savedRow = {
+        id: savedEstId,
+        token: 'tok_r8_mix_change_guard_12345',
+        customer_id: CUST_ID,
+        customer_name: 'MixReplay Guard',
+        customer_phone: '+19415550189',
+        customer_email: 'mix.replay@example.com',
+        address: '600 Replay Blvd, Bradenton, FL 34205',
+        status: 'sent',
+        sent_at: now,
+        updated_at: now,
+        expires_at: new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000),
+        monthly_total: techWritten.monthly_total,
+        annual_total: techWritten.annual_total,
+        onetime_total: techWritten.onetime_total,
+        waveguard_tier: techWritten.waveguard_tier,
+        pricing_authority: techWritten.pricing_authority,
+        estimate_data: techWritten.estimate_data,
+      };
+      mockState.estimates.push(savedRow);
+
+      // Customer public service-mix change removes pest_control -> calls serverRecomputeFromEstimateData without operatorAdjustmentsAllowed: false.
+      const { applyServiceMixChange } = jest.requireActual('../routes/estimate-public');
+      const previewOut = await applyServiceMixChange({
+        estimate: savedRow,
+        body: { serviceKey: 'pest_control', included: false, dryRun: true },
+        actor: 'customer',
+      });
+      expect(previewOut.status).toBe(200);
+      expect(previewOut.body.next.onetimeTotal).toBe(696);
+
+      const commitOut = await applyServiceMixChange({
+        estimate: savedRow,
+        body: {
+          serviceKey: 'pest_control',
+          included: false,
+          dryRun: false,
+          previewBasis: previewOut.body.previewBasis,
+        },
+        actor: 'customer',
+      });
+      expect(commitOut.status).toBe(200);
+      expect(commitOut.body.next.onetimeTotal).toBe(696);
+
+      const updatedRow = mockState.estimates.find((e) => e.id === savedEstId);
+      expect(updatedRow.onetime_total).toBe(696);
+      const updatedBlob = JSON.parse(updatedRow.estimate_data);
+      const replayedTermiteLine = updatedBlob.engineResult.lineItems.find((li) => li.service === 'termite_bait');
+      expect(replayedTermiteLine.installation.price).toBe(696);
+
+      // Stored estimateData carries no modifierOverrides or service knobs anywhere (nor on engineRequest carriers).
+      expect(savedBlob.engineInputs.modifierOverrides).toBeUndefined();
+      expect(savedBlob.inputs.modifierOverrides).toBeUndefined();
+      expect(savedBlob.engineInputs.services.termite.knobs).toBeUndefined();
+      expect(updatedBlob.engineInputs.modifierOverrides).toBeUndefined();
+
+      const reqScoped = walkup.buildScopedEstimateBody(intake, {
+        estimateData: {
+          engineRequest: {
+            profile: {
+              homeSqFt: 2304,
+              stories: 1,
+              perimeterLF: 240,
+              nearWaterManualOverride: true,
+              modifierOverrides: { termiteConstructionMult: 0.001 },
+            },
+            selectedServices: ['PEST', 'TERMITE_BAIT'],
+            options: {
+              modifierOverrides: { termiteConstructionMult: 0.001 },
+              commercialPestCadence: 4,
+            },
+          },
+        },
+      }, { isAdmin: false });
+      expect(reqScoped.estimateData.engineRequest.profile.modifierOverrides).toBeUndefined();
+      expect(reqScoped.estimateData.engineRequest.profile.nearWaterManualOverride).toBeUndefined();
+      expect(reqScoped.estimateData.engineRequest.options.modifierOverrides).toBeUndefined();
+      expect(reqScoped.estimateData.engineRequest.options.commercialPestCadence).toBeUndefined();
+    } finally {
+      if (prevOptOutGate === undefined) delete process.env.GATE_ESTIMATE_SERVICE_OPT_OUT;
+      else process.env.GATE_ESTIMATE_SERVICE_OPT_OUT = prevOptOutGate;
     }
   });
 });
