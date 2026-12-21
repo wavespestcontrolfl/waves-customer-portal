@@ -48,7 +48,7 @@ maybeDescribe('voicemail callback reminder vs the Voicemail tab (live Postgres)'
 
   afterAll(async () => { if (ids.length) await db('call_log').whereIn('id', ids).del(); });
 
-  test('reminds only for a voicemail nobody returned, by any way the Voicemail tab counts', async () => {
+  test('reminds only for a voicemail nobody returned: Mark done, an AI- or person-answered later call each count, as in the Voicemail tab and its bell', async () => {
     const [waitP, doneP, aiP, humanP, missedP, earlyP] = [phone(), phone(), phone(), phone(), phone(), phone()];
     const waiting = await voicemail(waitP);
     const markedDone = await voicemail(doneP, { voicemail_done_at: at(5) });

@@ -1469,9 +1469,17 @@ function visitWentAhead(s) {
   return visitUnderwayResolution;
 }
 
-// A voicemail callback request: any contact witness first (callerReached), else the visit.
+// The Communications Voicemail tab's other ways a voicemail is done (owner 2026-12-21): Mark done on its call, or
+// the caller's later call the AI answered. voicemail-callback-reminder.js reached() reads the same two.
+function voicemailTabDone(c) {
+  if (!c) return null;
+  if (c.voicemailDoneAt) return 'Marked done in Voicemail';
+  return contactAfter(c, c.aiInAt) ? 'The AI answered their call' : null;
+}
+
+// A voicemail callback request: any contact witness first (callerReached), the Voicemail tab, else the visit.
 function voicemailAnswered(s) {
-  return callerReached(s) || visitWentAhead(s);
+  return callerReached(s) || voicemailTabDone(s.contact) || visitWentAhead(s);
 }
 
 // An email from a customer: a person's reply in its Gmail thread, else the

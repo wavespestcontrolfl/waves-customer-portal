@@ -75,9 +75,12 @@ function dueItems(rows, now) {
   return items;
 }
 
-const reached = (bundle, emailReplyAt = null) => Boolean(bundle.quote) || [
+// bundle.voicemailDoneAt / aiInAt: the Voicemail tab's Mark done and an AI-answered call (admin-alert-relevance.js
+// voicemailTabDone reads the same two for the bell).
+const reached = (bundle, emailReplyAt = null) => Boolean(bundle.quote) || Boolean(bundle.voicemailDoneAt) || [
   bundle.backAt,
   bundle.inAt,
+  bundle.aiInAt,
   bundle.textAt,
   bundle.replyAt,
   bundle.visitAt,
@@ -107,21 +110,6 @@ async function latestCalledBackAt(conn, { digits, cid, since, before = null }) {
   return row?.last_at || null;
 }
 
-// The Voicemail tab's two ways a voicemail is done that the bundle does not
-// read: its call marked done, or the caller's later call the AI answered.
-async function doneInVoicemailTab(conn, callLogId, { digits, cid, since }) {
-  if (callLogId && await conn('call_log').where('id', callLogId).whereNotNull('voicemail_done_at').first('id')) return true;
-  if (digits.length !== 10 && !cid) return false;
-  const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
-  const aiAnswered = await conn('call_log')
-    .where({ direction: 'inbound', status: 'completed', answered_by: 'ai_agent' })
-    .where('created_at', '>', since)
-    .modify((q) => whereNotSandboxCall(q, 'source'))
-    .modify((q) => applyCallerMatch(q, 'from_phone', digits, cid))
-    .first('id');
-  return Boolean(aiAnswered);
-}
-
 async function stillWaiting(items) {
   if (!items.length) return [];
   const { loadContactBundles } = require('./admin-alert-contact-witnesses');
@@ -149,9 +137,8 @@ async function stillWaiting(items) {
   const waiting = [];
   for (const { item, bundle } of afterEmail) {
     const digits = String(item.refs.phone || '').replace(/\D/g, '').slice(-10);
-    const who = { digits, cid: item.customerId, since: bundle.anchor };
-    if (await latestCalledBackAt(db, who) || await doneInVoicemailTab(db, item.refs.callLogId, who)) continue;
-    waiting.push(item);
+    const cbAt = await latestCalledBackAt(db, { digits, cid: item.customerId, since: bundle.anchor });
+    if (!cbAt) waiting.push(item);
   }
   return waiting;
 }

@@ -125,11 +125,8 @@ describe('voicemail-callback-reminder', () => {
       };
       return q;
     };
-    // The Voicemail tab check (a later call the AI answered) for the caller still waiting: none.
-    const noAiAnswer = { where: jest.fn(() => noAiAnswer), whereRaw: jest.fn(() => noAiAnswer), modify: jest.fn(() => noAiAnswer), first: jest.fn(async () => undefined) };
     mockDb
       .mockReturnValueOnce(makeCbQuery(null))
-      .mockReturnValueOnce(noAiAnswer)
       .mockReturnValueOnce(makeCbQuery(after));
 
     const waiting = await reminder.__private.stillWaiting(items);

@@ -572,6 +572,40 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       expect(await reason(inbound)).toEqual(['relevance', 'A person answered their call']);
     });
 
+    // The Communications Voicemail tab (owner 2026-12-21): Mark done on the voicemail's call, or the caller's later
+    // call the AI answered, closes the bell too; Reopen in the tab re-arms it.
+    test('a voicemail bell closes on Mark done in the Voicemail tab and on a later call the AI answered; an AI call before it does not; Reopen re-arms it', async () => {
+      const t0 = mins(new Date(), -300);
+      const voicemail = async (phone) => {
+        const customer = await customerWith(phone);
+        const call = await insert('call_log', { direction: 'inbound', from_phone: phone, to_phone: BIZ, customer_id: customer.id, status: 'no-answer', twilio_call_sid: sid('CAV'), created_at: t0 });
+        const row = await bell({ category: 'voicemail_callback', created_at: mins(t0, 3),
+          metadata: { triggerKey: 'customer_voicemail_callback', payload: { callLogId: call.id, customerId: customer.id, phone, name: 'Caller' } } });
+        return { customer, phone, call, row };
+      };
+      const aiCall = (c, at) => insert('call_log', { direction: 'inbound', from_phone: c.phone, to_phone: BIZ, customer_id: c.customer.id, status: 'completed',
+        answered_by: 'ai_agent', twilio_call_sid: sid('CAA'), created_at: at, duration_seconds: 90 });
+      const marked = await voicemail('+15555558095');
+      const aiAfter = await voicemail('+15555558096');
+      const aiBefore = await voicemail('+15555558097');
+      const untouched = await voicemail('+15555558098');
+      await db('call_log').where({ id: marked.call.id }).update({ voicemail_done_at: mins(t0, 20) });
+      await aiCall(aiAfter, mins(t0, 30));
+      await aiCall(aiBefore, mins(t0, -30));
+
+      await sweep();
+      const reason = async (c) => { const r = await get(c.row.id); return r.done_at ? [r.done_by, r.resolution] : null; };
+      expect(await reason(marked)).toEqual(['relevance', 'Marked done in Voicemail']);
+      expect(await reason(aiAfter)).toEqual(['relevance', 'The AI answered their call']);
+      expect(await reason(aiBefore)).toBeNull();
+      expect(await reason(untouched)).toBeNull();
+
+      // Reopen in the Voicemail tab clears the mark: the reason no longer holds, so the bell comes back.
+      await db('call_log').where({ id: marked.call.id }).update({ voicemail_done_at: null, voicemail_reopened_at: new Date() });
+      await sweep();
+      expect(await reason(marked)).toBeNull();
+    });
+
     test('a call witness counts by when the call ENDED: a delayed insert of an earlier call, or a post-call row with no end stamp, never closes; a call that began before the event and ended after it does', async () => {
       const t0 = mins(new Date(), -300);
       const stamp = (extra) => JSON.stringify(extra);

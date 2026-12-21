@@ -179,6 +179,7 @@ const SUBJECT_OF = {
       anchor: call ? callStartedAt(call) : null,
       customerId: call?.customer_id ? String(call.customer_id) : null,
       phones: [call?.direction === 'inbound' ? call.from_phone : null, refs.phone],
+      voicemailDoneAt: call?.voicemail_done_at || null,
     };
   },
   email: ({ refs }, { emails }) => {
@@ -201,7 +202,10 @@ function identify(item, lookups) {
   const primaryConv = found.primaryConv || null;
   const hasEmailThread = item.kind === 'email' && Boolean(found.email?.gmail_thread_id);
   if (!anchor || (!customerId && !peers.size && !hasEmailThread)) return null;
-  return { item, customerId, peers, primaryConv, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null, exclusive: item.refs.exclusive === true };
+  return {
+    item, customerId, peers, primaryConv, anchor, pendingAt: found.pendingAt || anchor, email: found.email || null,
+    exclusive: item.refs.exclusive === true, voicemailDoneAt: found.voicemailDoneAt || null,
+  };
 }
 
 // How far back a text or call row ties a customer to a phone when judging whether
@@ -267,8 +271,8 @@ async function ownReplyRows(conn, { customerIds, peers, since }) {
 
 // What a person did, newest per customer / phone, after `since`: texts, calls
 // they placed and spoke on, and calls in that a human answered.
-async function personWitnesses(conn, { customerIds, peers, since }) {
-  if (!customerIds.length && !peers.length) return { textRows: [], backRows: [], inRows: [] };
+async function personWitnesses(conn, { customerIds, peers, since, withAi }) {
+  if (!customerIds.length && !peers.length) return { textRows: [], backRows: [], inRows: [], aiInRows: [] };
   const { withoutProactiveDraft } = require('./call-commitments');
   const textPeer = phoneIdentitySql('os.to_phone');
   const textRows = await whereIdentity(
@@ -300,7 +304,9 @@ async function personWitnesses(conn, { customerIds, peers, since }) {
   // answers the callback bell its own hold raised (call-hold-voicemail:<CallSid>, rung at the voicemail).
   const inRows = await callQuery('inbound', 'cl.from_phone', `COALESCE(${HOLD_VOICEMAIL_AT_SQL}, ${endedAt})`)
     .where('cl.answered_by', 'human');
-  return { textRows, backRows, inRows };
+  // A call in the AI answered (owner 2026-12-21): voicemail bells only (withAi), never another kind's witness.
+  const aiInRows = withAi ? await callQuery('inbound', 'cl.from_phone').where('cl.answered_by', 'ai_agent') : [];
+  return { textRows, backRows, inRows, aiInRows };
 }
 
 // A quote handed off to the customer after the event: the promise lane's own
@@ -563,7 +569,8 @@ async function attachCustomerEmailSends(conn, idents, bundles) {
  *   phone only for a visitor with no customer id).
  * @param {{conn, bookedVisits: (customerIds: string[]) => Promise<Map>}} deps
  * @returns {Promise<Map<string, object>>} notification id -> bundle
- *   { anchor, shared (sms), pending (sms), textAt, backAt, inAt, visitAt, quote, replyAt, visitRanAt,
+ *   { anchor, shared (sms), pending (sms), textAt, backAt, inAt, aiInAt (voice: a call in the AI answered),
+ *     voicemailDoneAt (voice: Mark done in the Voicemail tab), visitAt, quote, replyAt, visitRanAt,
  *     staffActionAt, staffActionKind (sms) };
  *   an item whose subject cannot be identified is absent (never judged).
  */
@@ -574,7 +581,7 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
   const byIds = async (table, ids, columns) => new Map((ids.length ? await conn(table).whereIn('id', ids).select(...columns) : []).map((r) => [String(r.id), r]));
   const lookups = {
     texts: await resolveTexts(conn, unique(items.filter((i) => i.kind === 'sms').flatMap((i) => [i.refs.sid, ...(i.refs.extraSids || [])]))),
-    calls: await byIds('call_log', unique(items.filter((i) => i.kind === 'voice').map((i) => i.refs.callLogId)), ['id', 'created_at', 'customer_id', 'from_phone', 'direction', 'metadata', 'duration_seconds', 'recording_duration_seconds']),
+    calls: await byIds('call_log', unique(items.filter((i) => i.kind === 'voice').map((i) => i.refs.callLogId)), ['id', 'created_at', 'customer_id', 'from_phone', 'direction', 'metadata', 'duration_seconds', 'recording_duration_seconds', 'voicemail_done_at']),
     emails: await byIds('emails', unique(items.filter((i) => i.kind === 'email').map((i) => i.refs.emailId)), ['id', 'gmail_thread_id', 'received_at', 'customer_id', 'from_address', 'reply_to']),
   };
   const idents = items.map((item) => identify(item, lookups)).filter(Boolean);
@@ -603,7 +610,8 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
     pendingPeers = new Set(pending.map((row) => row.peer));
   }
 
-  const { textRows, backRows, inRows } = await personWitnesses(conn, { customerIds, peers, since });
+  const withAi = idents.some((i) => i.item.kind === 'voice');
+  const { textRows, backRows, inRows, aiInRows } = await personWitnesses(conn, { customerIds, peers, since, withAi });
   const shared = smsIdents.length ? await sharedPhoneItems(conn, smsIdents, since) : new Set();
   const replyRows = shared.size ? await ownReplyRows(conn, { customerIds, peers, since }) : [];
   const visits = await bookedVisits(customerIds);
@@ -621,6 +629,8 @@ async function loadContactBundles(items, { conn, bookedVisits }) {
       textAt: own ? latestFor(replyRows, ident, ownMatch) : latestFor(textRows, ident, matches),
       backAt: latestFor(backRows, ident, matches),
       inAt: latestFor(inRows, ident, matches),
+      aiInAt: latestFor(aiInRows, ident, matches),
+      voicemailDoneAt: asDate(ident.voicemailDoneAt),
       visitAt: customerId ? asDate(visits.get(customerId)) : null,
       quote: false,
       replyAt: null,
