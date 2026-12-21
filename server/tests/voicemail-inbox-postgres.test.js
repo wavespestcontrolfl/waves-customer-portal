@@ -120,8 +120,23 @@ maybeDescribe('voicemail inbox (live Postgres)', () => {
 
     const undo = await fetch(`${base}/${id}/done`, { method: 'DELETE' });
     expect(undo.status).toBe(200);
-    expect(await undo.json()).toMatchObject({ id, voicemail_done_at: null, voicemail_done_by: null });
+    const undone = await undo.json();
+    expect(undone).toMatchObject({ id, voicemail_done_at: null, voicemail_done_by: null });
+    // The Voicemail tab compares this stamp with its reloaded list.
+    expect(undone.voicemail_reopened_at).toBeTruthy();
     expect(await count()).toBe(before);
+  });
+
+  test('the Voicemail tab list (?voicemail=1) is voicemail only; without it the calls list is unchanged', async () => {
+    const { whereVoicemailList } = require('../services/voicemail-inbox');
+    const vm = await call({});
+    const outcome = await call({ answered_by: 'human', call_outcome: 'voicemail' });
+    const answered = await call({ answered_by: 'human' });
+    const mine = [vm, outcome, answered];
+    const read = (query) => db('call_log as cl').leftJoin('customers as c', 'cl.customer_id', 'c.id')
+      .whereIn('cl.id', mine).modify(whereVoicemailList, query).pluck('cl.id');
+    expect((await read({ voicemail: '1' })).sort()).toEqual([vm, outcome].sort());
+    expect((await read({})).sort()).toEqual([...mine].sort());
   });
 
   test('a call back that reached the caller, or a delivered staff text, counts as done', async () => {

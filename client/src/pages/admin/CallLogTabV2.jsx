@@ -616,6 +616,23 @@ export function SandyTransferCard({ handoff }) {
   );
 }
 
+// The Voicemail tab's own list (/ai/admin/calls?voicemail=1): every voicemail in the tab count's 30-day window
+// (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey).
+function useVoicemailList(view, active, refreshKey) {
+  const [list, setList] = useState({ rows: null, error: false });
+  const [tick, setTick] = useState(0);
+  const enabled = view === "voicemail" && active !== false;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let live = true;
+    adminFetch("/ai/admin/calls?voicemail=1&days=30&limit=1000&include_month=0")
+      .then((d) => { if (live) setList({ rows: d?.calls || [], error: false }); })
+      .catch(() => { if (live) setList((prev) => ({ ...prev, error: true })); });
+    return () => { live = false; };
+  }, [enabled, refreshKey, tick]);
+  return { rows: list.rows || [], loaded: list.rows !== null, error: list.error, reload: () => setTick((n) => n + 1) };
+}
+
 function useRetainedCallsRefresh(active, loadCalls) {
   const wasActiveRef = useRef(active !== false);
   const latestRef = useRef(loadCalls);
@@ -1104,8 +1121,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
   const answered = calls.filter(isAnswered).length;
   const missed = calls.filter(isReallyMissed).length;
-  const deadAirVoicemails = calls.filter(isDeadAirVm);
-  const voicemailCalls = calls.filter(
+  const voicemailList = useVoicemailList(view, active, calls);
+  const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
+  const voicemailCalls = voicemailList.rows.filter(
     (c) => isVoicemailCall(c) && (showDeadAir || !isDeadAirVm(c)),
   );
   const voicemailWithoutTranscript = voicemailCalls.filter(
@@ -1147,7 +1165,8 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
           onToggleDeadAir={() => setShowDeadAir((v) => !v)}
           displayName={getCallDisplayName}
           onChanged={onVoicemailChange}
-          refreshKey={calls}
+          loadState={voicemailList}
+          refreshKey={voicemailList.rows}
           renderRow={(c, doneControl) => {
             const target = getCallBackTarget(c);
             const transcriptText = displayTranscript(c);

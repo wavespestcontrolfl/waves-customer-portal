@@ -30,8 +30,13 @@ const DEAD_AIR_GRACE_MINUTES = 10;
 const DEAD_AIR_TRANSCRIPTS = ['[NO SPEECH]', '[VOICEMAIL]'];
 const DEAD_AIR_REJECTED_PREFIX = '[Recording had no usable speech';
 
-function whereVoicemail(qb) {
-  qb.where((q) => q.where('answered_by', 'voicemail').orWhere('call_outcome', 'voicemail'));
+function whereVoicemail(qb, t = '') {
+  qb.where((q) => q.where(`${t}answered_by`, 'voicemail').orWhere(`${t}call_outcome`, 'voicemail'));
+}
+
+// GET /ai/admin/calls?voicemail=1 (call_log as cl): the Voicemail tab's own list, apart from the Calls search and page.
+function whereVoicemailList(qb, query) {
+  if (query?.voicemail === '1') whereVoicemail(qb, 'cl.');
 }
 
 // Every test is null-safe: under NOT, one NULL would hide a real voicemail.
@@ -117,8 +122,8 @@ async function setDone(callId, done, { technicianId }) {
     .update(done
       ? { voicemail_done_at: db.fn.now(), voicemail_done_by: technicianId || null }
       : { voicemail_done_at: null, voicemail_done_by: null, voicemail_reopened_at: db.fn.now() })
-    .returning(['id', 'voicemail_done_at', 'voicemail_done_by']);
+    .returning(['id', 'voicemail_done_at', 'voicemail_done_by', 'voicemail_reopened_at']);
   return row || null;
 }
 
-module.exports = { summary, returned, setDone, WINDOW_DAYS, RETURNED_IDS_MAX };
+module.exports = { summary, returned, setDone, whereVoicemailList, WINDOW_DAYS, RETURNED_IDS_MAX };
