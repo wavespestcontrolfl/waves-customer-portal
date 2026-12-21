@@ -8,6 +8,7 @@
 // the protocol before the owner's word check (decision page "Tree & Shrub Outline", choices T1-T6 at their
 // recommended answers). No rate, price, tier, visit count or visit date; product names only in the product list.
 const { inferEstimateServiceLines } = require('./estimate-service-lines');
+const { currentRestrictionPolicy } = require('../config/irrigation-restrictions');
 const {
   PRODUCT_REGISTRY_VERSION,
   TEMPLATE_VERSION,
@@ -284,12 +285,17 @@ function productsSection(productList = []) {
 
 // The month list: each month's steps from its protocol card, its visit line and one thing to do at home. The build
 // month and the next two open; the rest open on a tap.
-function monthsVisual(jurisdictionRule, month) {
+function monthsVisual(jurisdictionRule, month, now = new Date()) {
+  const unrestricted = currentRestrictionPolicy(now)?.unrestricted === true;
   const visits = treeShrubProtocol().visits || [];
   const open = new Set([0, 1, 2].map((ahead) => ((Number(month) - 1 + ahead) % 12) + 1));
   const months = MONTHS.map((label, index) => {
     const number = index + 1;
     const card = visits.find((visit) => visit.month === label);
+    const rawAtHome = TS_COPY.months[number].atHome;
+    const atHome = unrestricted
+      ? rawAtHome.replace(' The watering rules allow new plants extra days for their first 60.', '')
+      : rawAtHome;
     return {
       month: number,
       label,
@@ -297,7 +303,7 @@ function monthsVisual(jurisdictionRule, month) {
       ...monthSteps(card),
       limited: isRestrictedSeason(jurisdictionRule, number, 'landscape'),
       visit: TS_COPY.months[number].visit,
-      atHome: TS_COPY.months[number].atHome,
+      atHome,
       open: open.has(number),
     };
   });
@@ -311,7 +317,8 @@ function monthLines(visual) {
 }
 
 function yourPartTiles(jurisdictionId, now) {
-  const orderLive = WATERING_ORDER.jurisdictions.includes(jurisdictionId) && etDateString(now) <= WATERING_ORDER.until;
+  const unrestricted = currentRestrictionPolicy(now)?.unrestricted === true;
+  const orderLive = !unrestricted && WATERING_ORDER.jurisdictions.includes(jurisdictionId) && etDateString(now) <= WATERING_ORDER.until;
   return [TS_COPY.keepDryTile, ...(orderLive ? [{ ...TS_COPY.wateringOrderTile, until: WATERING_ORDER.until }] : []), ...TS_COPY.yourPartTiles];
 }
 
@@ -332,7 +339,7 @@ function ruleTiles(jurisdictionRule) {
 }
 
 function treeShrubSections({ month, jurisdictionRule, productList, now }) {
-  const months = monthsVisual(jurisdictionRule, month);
+  const months = monthsVisual(jurisdictionRule, month, now);
   return [
     tilesSection('tree_shrub_program', TS_COPY.programTitle, TS_COPY.programBody, TS_COPY.programTiles),
     makeSection('program_year', TS_COPY.yearTitle, TS_COPY.yearBody, monthLines(months), months),

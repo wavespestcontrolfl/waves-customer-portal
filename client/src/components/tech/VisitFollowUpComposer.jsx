@@ -5,6 +5,7 @@ import {
   checkComposerText,
   composerReplacesReviewTiming,
   normalizeRestoredFollowups,
+  normalizeReviewFollowupCount,
   parseDelayDaysInput,
   previewSendDayET,
 } from '../../lib/visit-followup-composer';
@@ -30,7 +31,6 @@ const FOLLOWUP_DAY_CHIPS = [
 export function useVisitFollowUpComposerState() {
   const [reviewCustomNote, setReviewCustomNote] = useState('');
   const [reviewDelayDays, setReviewDelayDays] = useState('');
-  const [reviewChannel, setReviewChannel] = useState('');
   const [reviewFollowupCount, setReviewFollowupCount] = useState('');
   const [aiSkipReason, setAiSkipReason] = useState('');
   const [aiBusy, setAiBusy] = useState(false);
@@ -42,18 +42,17 @@ export function useVisitFollowUpComposerState() {
   });
   const updateFollowup = (id, patch) => setFollowups((prev) => prev.map((r) => (r.id === id ? { ...r, ...patch } : r)));
   const removeFollowup = (id) => setFollowups((prev) => prev.filter((r) => r.id !== id));
-  const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setReviewChannel(''); setReviewFollowupCount(''); setAiSkipReason(''); setAiBusy(false); setFollowups([]); };
+  const reset = () => { setReviewCustomNote(''); setReviewDelayDays(''); setReviewFollowupCount(''); setAiSkipReason(''); setAiBusy(false); setFollowups([]); };
   const restore = (draft = {}) => {
     const d = draft || {};
     setReviewCustomNote(typeof d.reviewCustomNote === 'string' ? d.reviewCustomNote : '');
     setReviewDelayDays(d.reviewDelayDays != null ? String(d.reviewDelayDays) : '');
-    setReviewChannel(['email', 'sms'].includes(d.reviewChannel) ? d.reviewChannel : '');
-    setReviewFollowupCount(d.reviewFollowupCount != null ? String(d.reviewFollowupCount) : '');
+    setReviewFollowupCount(normalizeReviewFollowupCount(d.reviewFollowupCount));
     setAiSkipReason('');
     setAiBusy(false);
     setFollowups(normalizeRestoredFollowups(d.visitFollowups));
   };
-  return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, reviewChannel, setReviewChannel, reviewFollowupCount, setReviewFollowupCount, aiSkipReason, setAiSkipReason, aiBusy, setAiBusy, followups, addFollowup, setFirstFollowup, updateFollowup, removeFollowup, reset, restore };
+  return { reviewCustomNote, setReviewCustomNote, reviewDelayDays, setReviewDelayDays, reviewFollowupCount, setReviewFollowupCount, aiSkipReason, setAiSkipReason, aiBusy, setAiBusy, followups, addFollowup, setFirstFollowup, updateFollowup, removeFollowup, reset, restore };
 }
 
 function DayQuickChips({ options, value, onSelect, disabled, ariaLabel }) {
@@ -82,7 +81,6 @@ function hasReviewComposerEdits(state) {
   return Boolean(
     String(state?.reviewCustomNote || '').trim()
     || String(state?.reviewDelayDays ?? '').trim() !== ''
-    || state?.reviewChannel
     || String(state?.reviewFollowupCount ?? '').trim() !== ''
     || state?.aiSkipReason
     || state?.aiBusy,
@@ -153,7 +151,7 @@ function ReviewComposerCard({ meta, state, reviewHint, disabled, request, onHide
       <PestMentionChips chips={meta.pestChips} customNote={state.reviewCustomNote} disabled={disabled} onSelect={state.setReviewCustomNote} />
       <label htmlFor={noteId} className="tech-visit-muted">Personal middle line (optional — Waves adds greeting &amp; link)</label>
       <textarea id={noteId} rows={2} disabled={disabled} className="ui-control tech-visit-control tech-followup-textarea" placeholder="e.g. Swept the spider webs around your lanai" value={state.reviewCustomNote} onChange={(e) => state.setReviewCustomNote(e.target.value)} />
-      {check && state.reviewChannel !== 'email' && (
+      {check && (
         <div className="tech-followup-preview" aria-label="Review text preview">{check.rendered}</div>
       )}
       <ReviewAiRewriteBar meta={meta} state={state} parsedDays={parsedDays} disabled={disabled} request={request} />

@@ -472,7 +472,7 @@ async function forTask(taskId, requestedBy) {
 // so Confirm can never claim it: only a product choice (`forProductChoice`)
 // can. Any other caller gets product_choice_required and the card stays
 // pending and usable (a stale client's Confirm must not use it up).
-async function claimForConfirm(id, requestedBy, { contractHash = null, trx = null, forProductChoice = false } = {}) {
+async function claimForConfirm(id, requestedBy, { contractHash = null, trx = null, forProductChoice = false, ...contextFilter } = {}) {
   const echoed = contractHash ? String(contractHash) : null;
   const q = trx || db;
   // A card for an intent with a supersede rule claims under the intent lock and
@@ -483,7 +483,7 @@ async function claimForConfirm(id, requestedBy, { contractHash = null, trx = nul
     && String(peek.requested_by) === String(requestedBy)) return { error: 'product_choice_required' };
   const key = peek && peek.status === 'pending' && String(peek.requested_by) === String(requestedBy)
     && new Date(peek.expires_at).getTime() > Date.now() ? intentKey(peek.tool_name, paramsOf(peek)) : null;
-  if (!key) return claimRow(q, id, requestedBy, echoed);
+  if (!key) return claimRow(q, id, requestedBy, echoed, contextFilter);
   const rule = SUPERSEDE_RULES[peek.tool_name];
   return q.transaction(async (trx) => {
     await lockIntent(trx, requestedBy, peek.tool_name, key);
@@ -494,33 +494,62 @@ async function claimForConfirm(id, requestedBy, { contractHash = null, trx = nul
       logger.warn(`[intelligence-bar:pending] Confirm on ${id} refused: a newer card for the same intent exists`);
       return { error: 'cancelled' };
     }
-    return claimRow(trx, id, requestedBy, echoed);
+    return claimRow(trx, id, requestedBy, echoed, contextFilter);
   });
 }
 
-async function claimRow(q, id, requestedBy, echoed) {
-  const [claimed] = await q('ib_pending_actions')
-    .where({ id, status: 'pending', requested_by: String(requestedBy) })
-    .where('expires_at', '>', q.fn.now())
-    .where((qb) => {
-      qb.whereNull('contract_hash');
-      if (echoed) qb.orWhere('contract_hash', echoed);
-    })
+function isContextMismatch(context, { requiredContext = null, excludeContexts = null } = {}) {
+  if (requiredContext && context !== requiredContext) return true;
+  if (Array.isArray(excludeContexts) && excludeContexts.length > 0 && context != null && excludeContexts.includes(context)) return true;
+  return false;
+}
+
+function applyContextFilter(query, { requiredContext = null, excludeContexts = null } = {}) {
+  if (requiredContext) query.where('context', requiredContext);
+  if (Array.isArray(excludeContexts) && excludeContexts.length > 0) {
+    // NULL-safe exclusion: SQL NOT IN drops rows with NULL context, and IB cards may carry NULL context.
+    query.where((qb) => {
+      qb.whereNull('context').orWhereNotIn('context', excludeContexts);
+    });
+  }
+  return query;
+}
+
+function diagnoseUnclaimedRow(id, row, requestedBy, echoed, contextFilter) {
+  if (!row) return { error: 'not_found' };
+  if (String(row.requested_by) !== String(requestedBy)) return { error: 'actor_mismatch' };
+  if (row.status === 'confirmed') return { error: 'already_used' };
+  if (row.status === 'cancelled') return { error: 'cancelled' };
+  const livePending = row.status === 'pending' && new Date(row.expires_at).getTime() > Date.now();
+  if (livePending && isContextMismatch(row.context, contextFilter)) {
+    logger.warn(`[intelligence-bar:pending] Context mismatch on pending action ${id} — refused`);
+    return { error: 'context_mismatch' };
+  }
+  if (livePending && row.contract_hash && row.contract_hash !== echoed) {
+    logger.warn(`[intelligence-bar:pending] Contract hash mismatch on pending action ${id} — refused`);
+    return { error: 'contract_mismatch' };
+  }
+  return { error: 'expired' };
+}
+
+async function claimRow(q, id, requestedBy, echoed, contextFilter = {}) {
+  const query = applyContextFilter(
+    q('ib_pending_actions')
+      .where({ id, status: 'pending', requested_by: String(requestedBy) })
+      .where('expires_at', '>', q.fn.now())
+      .where((qb) => {
+        qb.whereNull('contract_hash');
+        if (echoed) qb.orWhere('contract_hash', echoed);
+      }),
+    contextFilter,
+  );
+  const [claimed] = await query
     .update({ status: 'confirmed', consumed_at: q.fn.now(), updated_at: q.fn.now() })
     .returning('*');
 
   if (!claimed) {
     const row = await q('ib_pending_actions').where({ id }).first();
-    if (!row) return { error: 'not_found' };
-    if (String(row.requested_by) !== String(requestedBy)) return { error: 'actor_mismatch' };
-    if (row.status === 'confirmed') return { error: 'already_used' };
-    if (row.status === 'cancelled') return { error: 'cancelled' };
-    if (row.status === 'pending' && row.contract_hash && row.contract_hash !== echoed
-      && new Date(row.expires_at).getTime() > Date.now()) {
-      logger.warn(`[intelligence-bar:pending] Contract hash mismatch on pending action ${id} — refused`);
-      return { error: 'contract_mismatch' };
-    }
-    return { error: 'expired' };
+    return diagnoseUnclaimedRow(id, row, requestedBy, echoed, contextFilter);
   }
 
   const params = typeof claimed.params === 'string' ? JSON.parse(claimed.params) : claimed.params;

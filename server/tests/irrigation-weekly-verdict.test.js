@@ -125,6 +125,17 @@ describe('irrigation-weekly-verdict & water-saved fixes', () => {
     const rainyForecast = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.8, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: oneDayPolicy });
     expect(rainyForecast).toContain('watch the rain first');
     expect(rainyForecast).toContain('run one normal watering cycle');
+
+    const unrestricted = { unrestricted: true, maxDaysPerWeek: 7, noHourRestriction: true };
+    const dryFree = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.1, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: unrestricted });
+    expect(dryFree).toContain('This week: run one normal watering cycle. Start watering between 4 and 6 AM');
+    expect(dryFree).not.toMatch(/allowed day|permitted|assigned|SWFWMD/i);
+    const wetFree = buildUnscheduledVerdict({ rainInches: 0.85, forecastRainInches: 0.1, targetInches: 0.25, grassLabel: 'St. Augustine', restriction: unrestricted });
+    expect(wetFree).toContain('run one normal watering cycle.');
+    expect(wetFree).not.toMatch(/allowed day/i);
+    const forecastFree = buildUnscheduledVerdict({ rainInches: 0.05, forecastRainInches: 0.8, targetInches: 0.75, grassLabel: 'St. Augustine', restriction: unrestricted });
+    expect(forecastFree).toContain('If ½" or more falls before you water, skip your run. Otherwise run one normal watering cycle. Start watering between 4 and 6 AM');
+    expect(forecastFree).not.toMatch(/allowed day/i);
   });
 
   test('customerHasActiveNewSod uses Eastern calendar days (0..45) and respects rooted date', () => {

@@ -123,9 +123,23 @@ function readGateIndex() {
 // set_railway_gate applies (a plain on/off gate with a description line), plus
 // the page's own exclusions: the flip switch itself stays Railway-only.
 const FLIP_SWITCH = 'GATE_SETTINGS_GATE_FLIP';
+const FLIP_SWITCH_REASON = 'This switch turns gate flipping on and off, so it is set in Railway only.';
+
+// Shared core-gate exclusion used by both Settings → Features and the
+// Intelligence Bar's set_railway_gate tool so both doors enforce the same lock.
+function coreGateRefusal(name) {
+  if (name === FLIP_SWITCH) {
+    return { error: FLIP_SWITCH_REASON, code: 'by_owner_rule', rule: 'core_gate' };
+  }
+  if (NON_FLIPPABLE_CORE_GATES.has(name)) {
+    return { error: CORE_GATE_REASON, code: 'by_owner_rule', rule: 'core_gate' };
+  }
+  return null;
+}
+
 function flipStatus(name, entry) {
-  if (name === FLIP_SWITCH) return { flippable: false, notFlippableReason: 'This switch turns gate flipping on and off, so it is set in Railway only.' };
-  if (NON_FLIPPABLE_CORE_GATES.has(name)) return { flippable: false, notFlippableReason: CORE_GATE_REASON };
+  const core = coreGateRefusal(name);
+  if (core) return { flippable: false, notFlippableReason: core.error };
   if (!entry) return { flippable: false, notFlippableReason: 'Not in the gate catalogue (no description line in feature-gates.js yet). Set it in Railway.' };
   if (entry.kind === 'mode') return { flippable: false, notFlippableReason: 'Takes a mode, timestamp or list, not just on/off. Set it in Railway.' };
   if (!entry.boolean) return { flippable: false, notFlippableReason: 'The code does not show it is a plain on/off switch. Set it in Railway.' };
@@ -228,10 +242,12 @@ module.exports = {
   listGates,
   gateSetting,
   flipStatus,
+  coreGateRefusal,
   mentionedGates,
   readsOnFor,
   activeRestartBlackoutWindow,
   FLIP_SWITCH,
+  CORE_GATE_REASON,
   NON_FLIPPABLE_CORE_GATES,
   RESTART_BLACKOUT_WINDOWS,
 };

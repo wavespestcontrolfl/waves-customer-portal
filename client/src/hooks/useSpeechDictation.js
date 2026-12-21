@@ -122,12 +122,12 @@ function useWarmGlassesBridge() {
   }, []);
 }
 
-async function acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting, onMicError }) {
+async function acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting, onMicError, audioConstraints }) {
   const isStale = () => !mountedRef.current || slot.cancelled() || readToken() !== clip.token;
   if (isStale()) { release(); doneStarting(); return null; }
   let stream;
   try {
-    stream = await requestMicStream();
+    stream = await requestMicStream(audioConstraints);
   } catch (e) {
     const stale = isStale();
     release();
@@ -240,10 +240,9 @@ export default function useSpeechDictation(onTranscript, options = {}) {
   const inlineRetry = Boolean(options.inlineRetry);
   const clipMode = typeof options.clipHandler === "function";
   const clipMaxMs = Number(options.clipMaxMs) > 0 ? Number(options.clipMaxMs) : CLIP_MAX_MS;
-  const clipHandlerRef = useRef(options.clipHandler);
-  clipHandlerRef.current = options.clipHandler;
-  const resendWantedRef = useRef(options.resendWanted);
-  resendWantedRef.current = options.resendWanted;
+  const clipHandlerRef = useRef(options.clipHandler); clipHandlerRef.current = options.clipHandler;
+  const audioConstraintsRef = useRef(options.audioConstraints); audioConstraintsRef.current = options.audioConstraints;
+  const resendWantedRef = useRef(options.resendWanted); resendWantedRef.current = options.resendWanted;
   // Optional ref to a mic control that mounts after a one-tap start replaces the trigger button.
   const externalMicRefRef = useRef(options.micRef || null);
   externalMicRefRef.current = options.micRef || null;
@@ -523,7 +522,7 @@ export default function useSpeechDictation(onTranscript, options = {}) {
     };
     const reportMicError = (message) => reportCaptureError({ inlineRetry, mountedRef, targetRef, saveFailedClip, clip, message });
     if (isGlassesMicReadySync() && await startGlassesDictationSession({ clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef, setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly })) return;
-    const stream = await acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting, onMicError: reportMicError });
+    const stream = await acquireValidatedMicStream({ mountedRef, slot, clip, release, doneStarting, onMicError: reportMicError, audioConstraints: audioConstraintsRef.current });
     if (!stream) return;
     clip.captureMeta = readTrackCaptureMeta(stream, tapStartedAt);
     const mimeType = pickRecorderMime();

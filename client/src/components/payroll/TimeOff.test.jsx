@@ -90,6 +90,11 @@ afterEach(() => {
 
 const writes = () => calls.filter(c => c.method !== 'GET');
 const panel = () => screen.findByRole('region', { name: 'Time off' });
+// The pay settings of an employee sit in one dialog, opened from the employee card.
+const openSettings = async name => {
+  fireEvent.click(await screen.findByRole('button', { name: `Pay settings for ${name}` }));
+  return screen.findByRole('dialog', { name: `Pay settings for ${name}` });
+};
 
 describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
   it('lists the week and upcoming days, with the bank of an employee who has one and the year line of one who has not', async () => {
@@ -406,6 +411,7 @@ describe('Time off in the pay run table and stub', () => {
 
   it('shows the last day box as soon as minimum hours are typed, and sends both in one save', async () => {
     render(<PayrollSettings />);
+    await openSettings('Sample Beta');
     expect(screen.queryByLabelText('Last day for Sample Beta')).toBeNull();
     const hours = await screen.findByLabelText('Minimum paid hours a week for Sample Beta');
     fireEvent.change(hours, { target: { value: '40' } });
@@ -422,10 +428,34 @@ describe('Time off in the pay run table and stub', () => {
       return original(path, options);
     });
     render(<PayrollSettings />);
-    const row = (await screen.findByText('Not W-2 now: clear the minimum')).closest('tr');
-    expect(within(row).getByLabelText('Minimum paid hours a week for Sample Beta')).toBeInTheDocument();
-    expect(within(row).queryByRole('button', { name: 'Enter W-4' })).toBeNull();
-    expect(within(row).queryByLabelText('Paid time off hours per year for Sample Beta')).toBeNull();
+    const row = (await screen.findByText('Not W-2 now: clear the minimum in Settings')).closest('tr');
+    expect(within(row).getAllByRole('button').map(button => button.textContent)).toEqual(['Settings']);
+    const dialog = await openSettings('Sample Beta');
+    expect(within(dialog).getByLabelText('Minimum paid hours a week for Sample Beta')).toHaveValue('40');
+    expect(within(dialog).queryByLabelText('Paid time off hours per year for Sample Beta')).toBeNull();
+  });
+
+  it('closes the Settings dialog and says so on the page when the person leaves the list', async () => {
+    let cleared = false;
+    const original = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation((path, options = {}) => {
+      if (TECH_LIST.includes(path)) {
+        return reply({ technicians: [TECHS[0], ...(cleared ? [] : [{ ...TECHS[1], paidWeekMinimumHours: 40, paidWeekMinimumLastDay: null, notW2: true }])] });
+      }
+      if (path === '/admin/payroll/technicians/tech-b/week-minimum') {
+        cleared = true;
+        return reply({ technician: { id: 'tech-b', paidWeekMinimumHours: null, paidWeekMinimumLastDay: null } });
+      }
+      return original(path, options);
+    });
+    render(<PayrollSettings />);
+    const dialog = await openSettings('Sample Beta');
+    const hours = within(dialog).getByLabelText('Minimum paid hours a week for Sample Beta');
+    fireEvent.change(hours, { target: { value: '' } });
+    fireEvent.click(within(hours.closest('form')).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(screen.getByText('Minimum paid hours a week saved for Sample Beta.')).toBeInTheDocument();
+    expect(within(screen.getByRole('table', { name: 'W-2 employees' })).queryByText('Sample Beta')).toBeNull();
   });
 
   it('does not send a last day typed and then hidden by clearing the hours', async () => {
@@ -435,6 +465,7 @@ describe('Time off in the pay run table and stub', () => {
       return original(path, options);
     });
     render(<PayrollSettings />);
+    await openSettings('Sample Alpha');
     const day = await screen.findByLabelText('Last day for Sample Alpha');
     fireEvent.change(day, { target: { value: '2026-10-13' } });
     const hours = screen.getByLabelText('Minimum paid hours a week for Sample Alpha');
@@ -456,7 +487,10 @@ describe('Time off in the pay run table and stub', () => {
       return original(path, options);
     });
     render(<PayrollSettings />);
-    expect(screen.queryByLabelText('Last day for Sample Beta')).toBeNull();
+    const beta = await openSettings('Sample Beta');
+    expect(within(beta).queryByLabelText('Last day for Sample Beta')).toBeNull();
+    fireEvent.click(within(beta).getByRole('button', { name: 'Close' }));
+    await openSettings('Sample Alpha');
     const day = await screen.findByLabelText('Last day for Sample Alpha');
     fireEvent.change(day, { target: { value: '2026-10-13' } });
     fireEvent.click(within(day.closest('form')).getByRole('button', { name: 'Save' }));
@@ -842,6 +876,7 @@ describe('The banks on the time off panel stay current', () => {
       return original(path, options);
     });
     render(<PayrollSettings />);
+    await openSettings('Sample Alpha');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Alpha');
     await waitFor(() => expect(asked).toBe(1));
     fireEvent.change(input, { target: { value: '96' } });
@@ -876,6 +911,7 @@ describe('The banks on the time off panel stay current', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     expect(await screen.findByRole('button', { name: 'Finalize' })).toBeEnabled();
     const before = runReads();
+    await openSettings('Sample Alpha');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Alpha');
     fireEvent.change(input, { target: { value: '96' } });
     fireEvent.click(within(input.closest('form')).getByRole('button', { name: 'Save' }));
@@ -908,6 +944,7 @@ describe('The banks on the time off panel stay current', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Open pay run for/ }));
     expect(await screen.findByRole('button', { name: 'Finalize' })).toBeEnabled();
     const before = runReads();
+    await openSettings('Sample Alpha');
     const input = await screen.findByLabelText('Minimum paid hours a week for Sample Alpha');
     fireEvent.change(input, { target: { value: '40' } });
     fireEvent.click(within(input.closest('form')).getByRole('button', { name: 'Save' }));
@@ -1005,6 +1042,7 @@ describe('The banks on the time off panel stay current', () => {
       return original(path, options);
     });
     render(<PayrollSettings />);
+    await openSettings('Sample Alpha');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Alpha');
     await waitFor(() => expect(balanceCalls()).toBeGreaterThan(0));
     const before = balanceCalls();
@@ -1051,6 +1089,7 @@ describe('The open pay run stays the one the owner picked', () => {
     render(<PayrollSettings />);
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     await screen.findByLabelText(FIRST);
+    await openSettings('Sample Alpha');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Alpha');
     fireEvent.change(input, { target: { value: '96' } });
     fireEvent.click(within(input.closest('form')).getByRole('button', { name: 'Save' }));
@@ -1100,6 +1139,7 @@ describe('The open pay run stays the one the owner picked', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Open pay run for Oct 12, 2026 to Oct 18, 2026' }));
     await screen.findByLabelText(FIRST);
     const before = firstReads();
+    await openSettings('Sample Alpha');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Alpha');
     fireEvent.change(input, { target: { value: '96' } });
     fireEvent.click(within(input.closest('form')).getByRole('button', { name: 'Save' }));
@@ -1433,28 +1473,69 @@ describe('The open pay run stays the one the owner picked', () => {
 
 describe('Paid time off hours per year (settings)', () => {
   it('shows the allowance per employee and saves a typed value; empty clears it', async () => {
+    let hours = 80;
+    const original = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation((path, options = {}) => {
+      if (TECH_LIST.includes(path)) return reply({ technicians: TECHS.map(tech => (tech.id === 'tech-a' ? { ...tech, ptoHoursPerYear: hours } : tech)) });
+      if (path === '/admin/payroll/technicians/tech-a/pto-allowance') hours = options.body.hoursPerYear == null ? null : Number(options.body.hoursPerYear);
+      return original(path, options);
+    });
     render(<PayrollSettings />);
     await screen.findByRole('columnheader', { name: 'Paid time off hours per year' });
-    const alpha = screen.getByLabelText('Paid time off hours per year for Sample Alpha');
-    const beta = screen.getByLabelText('Paid time off hours per year for Sample Beta');
+    // The card shows the value; the box to change it is in the Settings dialog.
+    const employees = within(screen.getByRole('table', { name: 'W-2 employees' }));
+    const cell = name => employees.getByText(name).closest('tr').querySelector('[data-label="Paid time off hours per year"]');
+    expect(cell('Sample Alpha')).toHaveTextContent('80');
+    expect(cell('Sample Beta')).toHaveTextContent('None');
+    expect(screen.queryByLabelText(/Paid time off hours per year for/)).toBeNull();
+    const dialog = await openSettings('Sample Alpha');
+    const alpha = within(dialog).getByLabelText('Paid time off hours per year for Sample Alpha');
     expect(alpha).toHaveValue('80');
-    expect(beta).toHaveValue('');
     const saveFor = input => within(input.closest('form')).getByRole('button', { name: 'Save' });
     expect(saveFor(alpha)).toBeDisabled();
     fireEvent.change(alpha, { target: { value: '96' } });
     fireEvent.click(saveFor(alpha));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]).toMatchObject({ path: '/admin/payroll/technicians/tech-a/pto-allowance', method: 'PUT', body: { hoursPerYear: '96' } });
-    expect(await screen.findByText('Paid time off hours per year saved for Sample Alpha.')).toBeInTheDocument();
+    // The dialog stays open: the saved setting says so, and its box starts again from the saved value.
+    expect(await within(dialog).findByText('Paid time off hours per year saved for Sample Alpha.')).toBeInTheDocument();
+    await waitFor(() => expect(saveFor(screen.getByLabelText('Paid time off hours per year for Sample Alpha'))).toBeDisabled());
+    expect(cell('Sample Alpha')).toHaveTextContent('96');
     fireEvent.change(screen.getByLabelText('Paid time off hours per year for Sample Alpha'), { target: { value: '' } });
     fireEvent.click(saveFor(screen.getByLabelText('Paid time off hours per year for Sample Alpha')));
     await waitFor(() => expect(writes()).toHaveLength(2));
     expect(writes()[1].body).toEqual({ hoursPerYear: null });
   });
 
+  it('keeps what was typed in another setting when one setting is saved', async () => {
+    let hours = 80;
+    const original = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation((path, options = {}) => {
+      if (TECH_LIST.includes(path)) return reply({ technicians: TECHS.map(tech => (tech.id === 'tech-a' ? { ...tech, ptoHoursPerYear: hours } : tech)) });
+      if (path === '/admin/payroll/technicians/tech-a/pto-allowance') hours = 96;
+      return original(path, options);
+    });
+    render(<PayrollSettings />);
+    const dialog = await openSettings('Sample Alpha');
+    fireEvent.change(within(dialog).getByLabelText('Minimum paid hours a week for Sample Alpha'), { target: { value: '40' } });
+    const allowance = within(dialog).getByLabelText('Paid time off hours per year for Sample Alpha');
+    fireEvent.change(allowance, { target: { value: '96' } });
+    fireEvent.click(within(allowance.closest('form')).getByRole('button', { name: 'Save' }));
+    await within(dialog).findByText('Paid time off hours per year saved for Sample Alpha.');
+    await waitFor(() => expect(within(dialog).getByLabelText('Paid time off hours per year for Sample Alpha')).not.toBe(allowance));
+    expect(within(dialog).getByLabelText('Paid time off hours per year for Sample Alpha')).toHaveValue('96');
+    expect(within(dialog).getByLabelText('Minimum paid hours a week for Sample Alpha')).toHaveValue('40');
+    // One saved line while the dialog is open; the page shows it once the dialog is closed.
+    expect(screen.getAllByText('Paid time off hours per year saved for Sample Alpha.')).toHaveLength(1);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+    expect(screen.getByText('Paid time off hours per year saved for Sample Alpha.')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
   it('shows the server message when the allowance is refused', async () => {
     writeReply = () => reply({ error: 'Hours per year must be 400 or fewer' }, false, 400);
     render(<PayrollSettings />);
+    await openSettings('Sample Beta');
     const input = await screen.findByLabelText('Paid time off hours per year for Sample Beta');
     fireEvent.change(input, { target: { value: '500' } });
     fireEvent.click(within(input.closest('form')).getByRole('button', { name: 'Save' }));
@@ -1486,6 +1567,7 @@ describe('gate off', () => {
     expect(screen.queryByRole('region', { name: 'Time off' })).toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Paid time off hours per year' })).toBeNull();
     expect(screen.queryByLabelText(/Paid time off hours per year/)).toBeNull();
+    expect(screen.queryByRole('button', { name: /Pay settings for/ })).toBeNull();
     expect(screen.queryByText(/Time off/)).toBeNull();
     expect(writes()).toHaveLength(0);
   });

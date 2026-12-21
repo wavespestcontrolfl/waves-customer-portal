@@ -605,7 +605,7 @@ export default function CustomerPropertiesPanelV2({
             {primaryPreview.effects.map(effect => <li key={effect}>{effect}</li>)}
           </ul>
         </DialogBody>
-        <DialogFooter>
+        <DialogFooter className="max-md:portrait:pb-[140px]">
           <Button variant="ghost" disabled={writeBusy} onClick={() => setPrimaryPreview(null)}>Cancel</Button>
           <Button variant="primary" disabled={writeBusy} onClick={confirmPrimary}>{writeBusy ? "Saving…" : "Confirm primary property"}</Button>
         </DialogFooter>

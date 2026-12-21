@@ -271,4 +271,26 @@ describe('every word passes the customer-copy checks', () => {
       expect(new Set(labels).size).toBe(labels.length);
     }
   });
+
+  test('IRRIGATION_RESTRICTION_POLICY=none hides the one-day watering-order tile in Tree & Shrub outlines', async () => {
+    const prev = process.env.IRRIGATION_RESTRICTION_POLICY;
+    try {
+      delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      const restricted = await build({ jurisdictionId: 'manatee_county_fl', month: 12 });
+      const restrictedYourPart = restricted.content.sections.find((s) => s.key === 'your_part');
+      expect(restrictedYourPart.visual.items.some((i) => i.until)).toBe(true);
+      const restrictedAug = restricted.content.sections.find((s) => s.key === 'program_year').visual.months.find((m) => m.month === 8);
+      expect(restrictedAug.atHome).toContain('The watering rules allow new plants extra days for their first 60.');
+
+      process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+      const free = await build({ jurisdictionId: 'manatee_county_fl', month: 12 });
+      const freeYourPart = free.content.sections.find((s) => s.key === 'your_part');
+      expect(freeYourPart.visual.items.some((i) => i.until)).toBe(false);
+      const freeAug = free.content.sections.find((s) => s.key === 'program_year').visual.months.find((m) => m.month === 8);
+      expect(freeAug.atHome).not.toMatch(/watering rules/i);
+    } finally {
+      if (prev === undefined) delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      else process.env.IRRIGATION_RESTRICTION_POLICY = prev;
+    }
+  });
 });

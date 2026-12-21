@@ -5,8 +5,10 @@
 
 const MORNING_LINE = 'On your watering days, start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.';
 const MORNING_LINE_ONE_DAY = 'On your watering day, start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.';
+const MORNING_LINE_UNRESTRICTED = 'Start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.';
 
 function wateringTimeLine(policy) {
+  if (policy?.unrestricted === true) return MORNING_LINE_UNRESTRICTED;
   const days = Number(policy?.maxDaysPerWeek);
   if (!(days > 0) || policy?.allowedHoursMalformed === true) return '';
   const hasHours = (Array.isArray(policy.allowedHours) && policy.allowedHours.length > 0)
@@ -19,4 +21,5 @@ module.exports = {
   wateringTimeLine,
   MORNING_LINE,
   MORNING_LINE_ONE_DAY,
+  MORNING_LINE_UNRESTRICTED,
 };

@@ -371,10 +371,13 @@ export const DICTATION_AUDIO_CONSTRAINTS = Object.freeze({
   }),
 });
 
-/** Opens the microphone with mono field noise suppression, falling back to plain `{ audio: true }` on constraint rejection. */
-export async function requestMicStream() {
+/** Opens the microphone with mono field noise suppression (or explicit test constraints), falling back to `{ audio: true }` on constraint rejection. */
+export async function requestMicStream(audioConstraints) {
+  const constraints = audioConstraints && typeof audioConstraints === "object"
+    ? { audio: audioConstraints }
+    : DICTATION_AUDIO_CONSTRAINTS;
   try {
-    return await navigator.mediaDevices.getUserMedia(DICTATION_AUDIO_CONSTRAINTS);
+    return await navigator.mediaDevices.getUserMedia(constraints);
   } catch (err) {
     if (err?.name !== "OverconstrainedError" && err?.name !== "TypeError") throw err;
     return navigator.mediaDevices.getUserMedia({ audio: true });

@@ -91,7 +91,6 @@ const reviewLink = (channel) => ({
   kind: 'review_request', channel, url: 'example.test/rv/r1', line: 'Would you share how we did? It takes 30 seconds: example.test/rv/r1', firstName: 'Avery', requestId: 'rr-1',
 });
 const REVIEW_DRAFT = "Hi Avery, it's Waves. Would you share how we did? It takes 30 seconds: example.test/rv/r1";
-const EMAIL_TOO = 'Review email also goes out when you send.';
 
 // The message sheet's send answers here as the provider accepting it; each body the panel sent is recorded.
 function answerSends(reply = {}) {
@@ -105,11 +104,10 @@ function answerSends(reply = {}) {
   return sent;
 }
 
-// Review request, then a channel: /^Text/, /^Email/ or /^Both/.
-async function pickReview(channel) {
+// Review request is 1-tap SMS only (owner ruling 2026-12-21).
+async function pickReview() {
   const menu = await openMenu();
   fireEvent.click(within(menu).getByRole('button', { name: 'Review request' }));
-  fireEvent.click(within(menu).getByRole('button', { name: channel }));
 }
 const sendText = () => fireEvent.click(screen.getByRole('button', { name: 'Send text' }));
 
@@ -401,14 +399,21 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
       .toEqual(Array(4).fill('POST /admin/communications/customer-link'));
   });
 
-  it('office: Review request by Text puts the link in the draft, and the send names that review row', async () => {
-    answerLinks(async () => reviewLink('sms'));
+  it('office: Review request is 1-tap SMS only (no Email/Both chooser) and the send names that review row without reviewRequestEmail', async () => {
+    const requests = [];
+    answerLinks(async (body) => {
+      requests.push(body);
+      return reviewLink('sms');
+    });
     const sends = answerSends();
     renderDispatch('admin');
-    await pickReview(/^Text/);
+    await pickReview();
     await screen.findByText('Review request added — personal link for Avery.');
+    expect(requests).toHaveLength(1);
+    expect(requests[0]).toMatchObject({ kind: 'review_request', channel: 'sms' });
     expect(screen.getByRole('textbox', { name: 'Message to Avery Sample' })).toHaveValue(REVIEW_DRAFT);
-    expect(screen.queryByText(EMAIL_TOO)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Email/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Both/ })).not.toBeInTheDocument();
 
     sendText();
     await screen.findByText('Provider accepted; delivery is not yet confirmed.');
@@ -417,42 +422,13 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     expect(sends[0]).not.toHaveProperty('reviewRequestEmail');
   });
 
-  it('office: Review request by Both says the email goes too; the send asks for it and reports it', async () => {
-    answerLinks(async () => reviewLink('both'));
-    const sends = answerSends({ reviewEmail: { sent: true } });
-    renderDispatch('admin');
-    await pickReview(/^Both/);
-    await screen.findByText('Review request added — personal link for Avery; the email goes out when you send.');
-    expect(screen.getByText(EMAIL_TOO)).toBeInTheDocument();
-
-    sendText();
-    await screen.findByText('Provider accepted; delivery is not yet confirmed. Review request emailed too.');
-    expect(sends[0]).toMatchObject({ reviewRequestId: 'rr-1', reviewRequestEmail: true });
-    expect(screen.queryByText(EMAIL_TOO)).not.toBeInTheDocument();
-  });
-
-  it("office: Both, then Don't email: the send names the review row and asks for no email", async () => {
-    answerLinks(async () => reviewLink('both'));
-    const sends = answerSends();
-    renderDispatch('admin');
-    await pickReview(/^Both/);
-    fireEvent.click(await screen.findByRole('button', { name: "Don't email" }, { timeout: 5000 }));
-    expect(screen.queryByText(EMAIL_TOO)).not.toBeInTheDocument();
-
-    sendText();
-    await screen.findByText('Provider accepted; delivery is not yet confirmed.');
-    expect(sends[0]).toMatchObject({ reviewRequestId: 'rr-1' });
-    expect(sends[0]).not.toHaveProperty('reviewRequestEmail');
-  });
-
   it('office: when the person takes the review link out, the send names no review row', async () => {
-    answerLinks(async () => reviewLink('both'));
+    answerLinks(async () => reviewLink('sms'));
     const sends = answerSends();
     renderDispatch('admin');
-    await pickReview(/^Both/);
-    await screen.findByText(EMAIL_TOO);
+    await pickReview();
+    await screen.findByText('Review request added — personal link for Avery.');
     fireEvent.change(screen.getByRole('textbox', { name: 'Message to Avery Sample' }), { target: { value: 'Hi Avery, see you Friday.' } });
-    expect(screen.queryByText(EMAIL_TOO)).not.toBeInTheDocument();
 
     sendText();
     await screen.findByText('Provider accepted; delivery is not yet confirmed.');
@@ -461,77 +437,21 @@ describe('DispatchPageV2 stop menu (Phase 4)', () => {
     expect(sends[0]).not.toHaveProperty('reviewRequestEmail');
   });
 
-  it('office: closing and reopening the sheet keeps the review row and the email notice', async () => {
-    answerLinks(async () => reviewLink('both'));
+  it('office: closing and reopening the sheet keeps the review row and ignores legacy stored emailToo', async () => {
+    answerLinks(async () => reviewLink('sms'));
     const sends = answerSends();
     renderDispatch('admin');
-    await pickReview(/^Both/);
-    await screen.findByText(EMAIL_TOO);
+    await pickReview();
+    await screen.findByText('Review request added — personal link for Avery.');
+    // Simulate a legacy sessionStorage entry that still carried emailToo: true.
+    const key = `c360:sms-review-ask:staff-admin:${STOP.customerId}`;
+    const stored = JSON.parse(sessionStorage.getItem(key));
+    sessionStorage.setItem(key, JSON.stringify({ ...stored, emailToo: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Close messages' }));
 
     fireEvent.click(within(await openMenu()).getByRole('button', { name: 'Message' }));
-    expect(await screen.findByText(EMAIL_TOO)).toBeInTheDocument();
-    expect(screen.getByRole('textbox', { name: 'Message to Avery Sample' })).toHaveValue(REVIEW_DRAFT);
-    sendText();
-    await screen.findByText(/^Provider accepted/);
-    expect(sends[0]).toMatchObject({ reviewRequestId: 'rr-1', reviewRequestEmail: true });
-  });
-
-  it('office: Review request by Email sends at once; the menu says so, opens no sheet, and the saved review link comes out', async () => {
-    const answers = [reviewLink('sms'), { kind: 'review_request', channel: 'email', sent: true, requestId: 'rr-1', firstName: 'Avery' }];
-    answerLinks(async () => answers.shift());
-    renderDispatch('admin');
-    await pickReview(/^Text/);
-    await screen.findByText('Review request added — personal link for Avery.');
-    fireEvent.click(screen.getByRole('button', { name: 'Close messages' }));
-
-    await pickReview(/^Email/);
-    const menu = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
-    expect(await within(menu).findByRole('status')).toHaveTextContent('Review request emailed to Avery. The review link was removed from the saved text.');
-    expect(screen.queryByRole('dialog', sheetName)).not.toBeInTheDocument();
-    expect(sessionStorage.getItem(`c360:sms-draft:staff-admin:${STOP.customerId}`)).toBeNull();
-    expect(sessionStorage.getItem(`c360:sms-review-ask:staff-admin:${STOP.customerId}`)).toBeNull();
-    expect(writes()).toEqual(['POST /admin/communications/customer-link', 'POST /admin/communications/customer-link']);
-  });
-
-  it('office: Email takes the review link out of the saved text even after the person changed its capitals', async () => {
-    const answers = [reviewLink('sms'), { kind: 'review_request', channel: 'email', sent: true, requestId: 'rr-1', firstName: 'Avery' }];
-    answerLinks(async () => answers.shift());
-    renderDispatch('admin');
-    await pickReview(/^Text/);
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Message to Avery Sample' }), {
-      target: { value: "Hi Avery, it's Waves. Would you share how we did? It takes 30 seconds: HTTPS://Example.test/RV/r1 See you Friday." },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Close messages' }));
-
-    await pickReview(/^Email/);
-    const menu = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
-    expect(await within(menu).findByRole('status')).toHaveTextContent('The review link was removed from the saved text.');
-    const saved = sessionStorage.getItem(`c360:sms-draft:staff-admin:${STOP.customerId}`);
-    expect(saved).toContain('See you Friday.');
-    expect(saved.toLowerCase()).not.toContain('example.test/rv/r1');
-    expect(saved).not.toMatch(/https:/i);
-    expect(sessionStorage.getItem(`c360:sms-review-ask:staff-admin:${STOP.customerId}`)).toBeNull();
-  });
-
-  it('office: a review link the cleanup cannot take out stays tracked without the email, so the send names its review row', async () => {
-    const answers = [reviewLink('both'), { kind: 'review_request', channel: 'email', sent: true, requestId: 'rr-1', firstName: 'Avery' }];
-    answerLinks(async () => answers.shift());
-    const sends = answerSends();
-    renderDispatch('admin');
-    await pickReview(/^Both/);
-    // Taking this link out joins its two halves into a new copy of it.
-    fireEvent.change(await screen.findByRole('textbox', { name: 'Message to Avery Sample' }), {
-      target: { value: 'Hi Avery, exexample.test/rv/r1ample.test/rv/r1' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: 'Close messages' }));
-
-    await pickReview(/^Email/);
-    const menu = screen.getByRole('dialog', { name: 'Actions for Avery Sample' });
-    expect(await within(menu).findByRole('status')).toHaveTextContent(/^Review request emailed to Avery\.$/);
-    fireEvent.click(within(menu).getByRole('button', { name: 'Message' }));
-    expect(await screen.findByRole('textbox', { name: 'Message to Avery Sample' })).toHaveValue('Hi Avery, example.test/rv/r1');
-    expect(screen.queryByText(EMAIL_TOO)).not.toBeInTheDocument();
+    expect(await screen.findByRole('textbox', { name: 'Message to Avery Sample' })).toHaveValue(REVIEW_DRAFT);
+    expect(screen.queryByText(/Review email also goes out/i)).not.toBeInTheDocument();
     sendText();
     await screen.findByText(/^Provider accepted/);
     expect(sends[0]).toMatchObject({ reviewRequestId: 'rr-1' });

@@ -34,7 +34,7 @@ describe('the offer email', () => {
     expect(email.text).toBe([
       "Hi Jordan, I'd like you to join Waves as a Pest Control Technician.",
       'Your offer has your start date and pay. Please read it and the Technician Terms, then sign on your phone or computer.',
-      "It stays open until Fri, Dec 18. Please don't give notice at your current job until you have signed it.",
+      "It stays open until Fri, Dec 18. Please don't give notice at your current job until you have signed it with a start date and received written clearance from the owner.",
       LINK,
       'Test Owner, owner',
     ].join('\n\n'));
@@ -149,7 +149,7 @@ describe('the reminder email', () => {
     expect(email.text).toBe([
       'Hi Jordan, your job offer from Waves is still open until Fri, Dec 18.',
       'Your offer has your start date and pay. Please read it and the Technician Terms, then sign on your phone or computer.',
-      "It stays open until Fri, Dec 18. Please don't give notice at your current job until you have signed it.",
+      "It stays open until Fri, Dec 18. Please don't give notice at your current job until you have signed it with a start date and received written clearance from the owner.",
       LINK,
       'Test Owner, owner',
     ].join('\n\n'));

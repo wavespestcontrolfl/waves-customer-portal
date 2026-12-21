@@ -390,17 +390,18 @@ async function loadFieldFindingContext(knex, service, opts = {}) {
   if (!knex || !service?.customerId) return {};
   try {
     const { loadOwnedRecurringServiceKeys } = require('./waveguard-existing-services');
+    let ownedLookupOk = true;
     const [customer, visitRow] = await Promise.all([
-      knex('customers').where({ id: service.customerId }).whereNull('deleted_at').first('id', 'address_line1', 'address_line2', 'city', 'zip', 'lawn_type').catch(() => null),
-      service.id ? knex('scheduled_services').where({ id: service.id }).first('property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip').catch(() => null) : null,
+      knex('customers').where({ id: service.customerId }).whereNull('deleted_at').first('id', 'address_line1', 'address_line2', 'city', 'zip', 'lawn_type').catch(() => { ownedLookupOk = false; return null; }),
+      service.id ? knex('scheduled_services').where({ id: service.id }).first('property_id', 'source_estimate_id', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_zip').catch(() => { ownedLookupOk = false; return null; }) : null,
     ]);
     const { streetScope, isPrimary } = await resolveVisitScope(knex, customer, visitRow);
     const [owned, hasGrassType] = await Promise.all([
-      loadOwnedRecurringServiceKeys(knex, service.customerId, { streetScope }).catch(() => []),
+      loadOwnedRecurringServiceKeys(knex, service.customerId, { streetScope }).catch(() => { ownedLookupOk = false; return []; }),
       hasVisitGrassType(knex, { customerId: service.customerId, propertyId: visitRow?.property_id, customer, isPrimary }),
     ]);
     const barEnabled = opts?.techRole ? featureGates.fieldFindingBarAllowedForRole?.(opts.techRole) === true : true;
-    return { fieldFindingContext: { ownedServiceKeys: Array.isArray(owned) ? [...new Set(owned)] : [], hasGrassType, barEnabled } };
+    return { fieldFindingContext: { ownedServiceKeys: Array.isArray(owned) ? [...new Set(owned)] : [], ownedLookupOk, hasGrassType, barEnabled } };
   } catch (err) {
     logger.warn(`[closeout-handoff] field finding context unavailable for customer ${service.customerId}: ${err?.code || 'Error'}`);
     return {};

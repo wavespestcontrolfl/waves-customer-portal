@@ -672,29 +672,77 @@ function applyDelayedSmsCutoffET(date, step, dayOffset = 1) {
   if (dayOffset > 0 && isSms) return clampDelayedReviewSendET(date, { weekdaysOnly: Boolean(step?.weekdaysOnly) });
   return step?.weekdaysOnly ? shiftToWeekdayMorning(date) : date;
 }
-function isEveningCutoffExempt(seq, now = new Date()) {
+const AUTO_SEQUENCE_STARTERS = new Set(["", "post_service", "yearly"]);
+function isEveningCutoffExempt(seq, now = new Date(), step = null) {
   if (!seq) return true;
-  if (Number(seq.current_step || 0) !== 0 || Number(seq.touches_sent || 0) !== 0) return false;
-  if (seq.customer_requested || (seq.started_by && seq.started_by !== "post_service" && seq.started_by !== "yearly")) return true;
+  if (seq.current_step || seq.touches_sent) return false;
+  if (seq.customer_requested) return true;
+  if (!AUTO_SEQUENCE_STARTERS.has(seq.started_by || "")) return !(Number(step?.day) > 0);
   return parseDecision(seq.decision)?.reason === "after_report" && Boolean(seq.started_at) && etDateString(new Date(seq.started_at)) === etDateString(now);
 }
 function eveningCutoffRetryAt(seq, step, now = new Date(), resolvedChannel = null) {
   const isSms = String(resolvedChannel || step?.channel || "sms").toLowerCase() === "sms";
-  if (!isSms || isEveningCutoffExempt(seq, now)) return null;
+  if (!isSms || isEveningCutoffExempt(seq, now, step)) return null;
   return etParts(now).hour >= REVIEW_DELAYED_CUTOFF_END_HOUR_ET ? clampDelayedReviewSendET(now, { weekdaysOnly: Boolean(step?.weekdaysOnly) }) : null;
 }
-function resolveChannelAndCutoff({ intended, allowed, strictChannel, reviewBlocked, emailBlocked, smsBlocked, eveningCutoff }) {
-  const other = { sms: "email", email: "sms" }[intended];
-  const actualChannel = allowed[intended] ? intended : (!strictChannel && allowed[other] ? other : null);
-  if (!actualChannel) {
-    const optedOut = reviewBlocked || (intended === "email" ? emailBlocked : smsBlocked);
+function resolveChannelAndCutoff({ intended, allowed, reviewBlocked, smsBlocked, eveningCutoff }) {
+  if (intended === "email") {
+    return { outcome: { ok: false, reason: "email_review_requests_disabled", blocked: true, terminal: true } };
+  }
+  if (!allowed.sms) {
+    const optedOut = reviewBlocked || smsBlocked;
     return { outcome: { ok: false, reason: optedOut ? "opted_out" : "no_contact", blocked: optedOut, terminal: true } };
   }
-  if (eveningCutoff && actualChannel === "sms") {
-    const retryAt = eveningCutoffRetryAt(eveningCutoff.seq, eveningCutoff.step, new Date(), actualChannel);
+  if (eveningCutoff) {
+    const retryAt = eveningCutoffRetryAt(eveningCutoff.seq, eveningCutoff.step, new Date(), "sms");
     if (retryAt) return { outcome: { ok: false, deferred: true, reason: "evening_cutoff", nextAllowedAt: retryAt } };
   }
-  return { actualChannel };
+  return { actualChannel: "sms" };
+}
+function nextNonEmailStepIndex(plan, startIdx) {
+  let idx = startIdx;
+  while (idx < plan.length && OUTREACH.isEmailAskStep(plan[idx])) idx += 1;
+  return idx;
+}
+function hasDisabledEmailAskContext(rawAskContext) {
+  let ctx = rawAskContext;
+  if (typeof ctx === "string") {
+    try { ctx = JSON.parse(ctx); } catch { ctx = null; }
+  }
+  return ctx?.reviewChannel === "email" || ctx?.reviewChannel === "email_disabled";
+}
+function reviewPrefsStopReason(prefs, { isAsk = true } = {}) {
+  if (!prefs) return null;
+  if (prefs.review_request === false) return "opted_out";
+  if (prefs.sms_enabled === false || (isAsk && prefs.review_request_channel === "email")) return "no_review_channel";
+  return null;
+}
+const EMAIL_DISABLED_CHANNELS = new Set(["email", "email_disabled"]);
+
+async function isEmailOnlyReviewPref(customerId) {
+  if (!customerId) return false;
+  const query = db("notification_prefs");
+  if (!query || typeof query.where !== "function") return false;
+  const prefs = await query.where({ customer_id: customerId }).first("review_request_channel");
+  return prefs?.review_request_channel === "email";
+}
+
+async function disabledEmailEnrollmentReason(customerId, reviewChannel) {
+  if (EMAIL_DISABLED_CHANNELS.has(reviewChannel)) return "email_review_requests_disabled";
+  if (await isEmailOnlyReviewPref(customerId)) return "no_review_channel";
+  return null;
+}
+
+async function enrollSmsUnavailableReason(customerId, reviewChannel) {
+  if (EMAIL_DISABLED_CHANNELS.has(reviewChannel)) return "email_review_requests_disabled";
+  const [customer, prefs] = await Promise.all([
+    db("customers").where({ id: customerId }).first("phone", "service_contact_phone").catch(() => null),
+    db("notification_prefs").where({ customer_id: customerId }).first("review_request", "sms_enabled", "review_request_channel").catch(() => null),
+  ]);
+  const prefsReason = reviewPrefsStopReason(prefs);
+  if (prefsReason) return prefsReason;
+  if (customer && !customer.phone && !customer.service_contact_phone) return "no_contact";
+  return null;
 }
 function persistTimingOverrideContext({ firstTouchAtOverride, customReviewDelayDays, delayMinutes, askContext }) {
   const customOverride = Boolean(firstTouchAtOverride || customReviewDelayDays != null || (delayMinutes !== undefined && delayMinutes !== null));
@@ -772,7 +820,7 @@ function baseNextTouchAt(startedAt, step, dayOffset, now) {
   return new Date(new Date(anchor).getTime() + dayOffset * 86400000);
 }
 
-function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date() }) {
+function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date(), applySpacingFloor = true }) {
   const dayOffset = Number(step?.day) || 0;
   let at = baseNextTouchAt(startedAt, step, dayOffset, now);
   if (at <= now) at = new Date(now.getTime() + 60000);
@@ -782,7 +830,7 @@ function nextTouchRunAt({ startedAt, step, previousStep = null, now = new Date()
   // (codex #4141 r4 P2) — the runner's delivered-ask re-check is the
   // authority at dispatch. No previousStep = the step just sent was an ask.
   const previousWasAsk = previousStep == null || OUTREACH.isAskTemplate(previousStep.templateKey);
-  if (dayOffset > 0 && previousWasAsk && OUTREACH.isAskTemplate(step?.templateKey)) {
+  if (applySpacingFloor && dayOffset > 0 && previousWasAsk && OUTREACH.isAskTemplate(step?.templateKey)) {
     const minAt = new Date(now.getTime() + ASK_SPACING_MS);
     if (at < minAt) at = minAt;
   }
@@ -995,25 +1043,12 @@ const LEGACY_REVIEW_TICK_MINUTES = [0, 15, 30, 45];
 // check-in labelled "email" is forced to SMS by sendOutreachTouch, so only
 // an ask step's own "email" channel is email here.
 function nextSendTickFor(step, from) {
-  return isEmailAskStep(step) ? nextCadenceTickAt(from) : windowedSmsTickAt(from);
+  return OUTREACH.isEmailAskStep(step) ? nextCadenceTickAt(from) : windowedSmsTickAt(from);
 }
-// The tick an ask step lands on if it swaps to the OTHER channel at send
-// time ({ fallbackChannel, fallbackTickAt }); both null when the step is not
-// an ask (a check-in is always SMS) or the other channel's tick is the same.
-function fallbackTickFor(step, from) {
-  const none = { fallbackChannel: null, plannedChannel: null, fallbackTickAt: null };
-  if (!from || !OUTREACH.isAskTemplate(step?.templateKey)) return none;
-  const emailTick = nextCadenceTickAt(from);
-  const smsTick = windowedSmsTickAt(from);
-  if (!emailTick || !smsTick || smsTick.getTime() === emailTick.getTime()) return none;
-  // Both channel names are spelled here (text/email) so the page renders
-  // them without deciding anything.
-  return isEmailAskStep(step)
-    ? { fallbackChannel: "text", plannedChannel: "email", fallbackTickAt: smsTick }
-    : { fallbackChannel: "email", plannedChannel: "text", fallbackTickAt: emailTick };
-}
-function isEmailAskStep(step) {
-  return String(step?.channel || "sms").toLowerCase() === "email" && OUTREACH.isAskTemplate(step?.templateKey);
+// Cross-channel fallback is disabled now that email review requests are off
+// (owner 2026-12-21); keep the three keys null for API compatibility.
+function fallbackTickFor() {
+  return { fallbackChannel: null, plannedChannel: null, fallbackTickAt: null };
 }
 function windowedSmsTickAt(from) {
   const tick = nextCadenceTickAt(from);
@@ -1336,11 +1371,16 @@ function isHeldReportCandidate(seq) {
     && Date.now() - new Date(seq.started_at || 0).getTime() <= 24 * 3600000;
 }
 
-function preSendSuppressionReason(request, customer) {
+async function preSendSuppressionReason(request, customer) {
   if (request.template_key === "yearly_ask") return "yearly_removed";
   if (customer && customer.deleted_at) return "customer-deleted";
   if (customer && customer.has_left_google_review) return "already-reviewed-flag";
+  if (OUTREACH.isAskTemplate(request.template_key) && await isEmailOnlyReviewPref(request.customer_id)) return "email_review_channel";
   return null;
+}
+
+async function followupCustomerBlocked(customer, customerId) {
+  return !customer || customer.deleted_at || customer.has_left_google_review || await isEmailOnlyReviewPref(customerId);
 }
 
 const ReviewService = {
@@ -2188,6 +2228,8 @@ const ReviewService = {
     reportTextAnchor = null, isBackfill,
     askContext, firstTouchAtOverride, customReviewDelayDays, reviewChannel, reviewFollowupCount,
   }) {
+    const emailBlock = await disabledEmailEnrollmentReason(customerId, reviewChannel);
+    if (emailBlock) return { started: false, reason: emailBlock };
     // Tap pause (owner 2026-11-02, reviews audit D3): a customer who tapped a tracked
     // review link in the last 180 days gets no automatic ask, in either mode. A link the customer
     // asked for (completion panel, or the visit record for a combined visit) still goes. A failed
@@ -2219,15 +2261,9 @@ const ReviewService = {
       }
       // Cadence mode only: this legacy path uses delayMinutes / legacyDelayMinutes.
       return this.create({
-        customerId,
-        serviceRecordId,
-        triggeredBy,
-        // A caller's historical default (120) or an explicit operator delay.
-        delayMinutes: delayMinutes !== undefined && delayMinutes !== null ? delayMinutes : legacyDelayMinutes,
-        techName,
-        serviceType,
-        serviceDate,
-        technicianId,
+        customerId, serviceRecordId, triggeredBy,
+        delayMinutes: delayMinutes ?? legacyDelayMinutes,
+        techName, serviceType, serviceDate, technicianId,
       });
     }
     try {
@@ -2240,13 +2276,15 @@ const ReviewService = {
           .select("service_records.service_type", "technicians.name as tech_name")
           .first()
           .catch(() => null);
-        svcType = svcType || sr?.service_type || null;
-        tName = tName || sr?.tech_name || null;
+        if (sr) { svcType ||= sr.service_type; tName ||= sr.tech_name; }
       }
-      // Owner already asked this customer by hand → the cadence stands down.
-      if (await this.manualReviewAskSentRecently(customerId, { includeReservations: false })) {
-        logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=manual_ask_recent)`);
-        return { started: false, reason: "manual_ask_recent" };
+      // Skip when SMS cannot send (email review requests disabled, opted out, no phone)
+      // or when the owner already asked this customer by hand.
+      const preSkip = (await enrollSmsUnavailableReason(customerId, reviewChannel))
+        || (await this.manualReviewAskSentRecently(customerId, { includeReservations: false }) && "manual_ask_recent");
+      if (preSkip) {
+        logger.info(`[review] Post-service cadence skipped (customerId=${customerId} reason=${preSkip})`);
+        return { started: false, reason: preSkip };
       }
       // Per-type cadence plan (recurring = one ask, one-time = full cadence, multi-treatment = final).
       const { customOverride, effectiveAskContext } = persistTimingOverrideContext({ firstTouchAtOverride, customReviewDelayDays, delayMinutes, askContext });
@@ -2601,8 +2639,8 @@ const ReviewService = {
     const customer = await db("customers")
       .where({ id: request.customer_id })
       .first();
-    // Suppress retired yearly asks, soft-deleted customers, and already-reviewed flags before sending.
-    const suppressReason = preSendSuppressionReason(request, customer);
+    // Suppress retired yearly asks, soft-deleted customers, already-reviewed flags, and email-only prefs before sending.
+    const suppressReason = await preSendSuppressionReason(request, customer);
     if (suppressReason) {
       await db("review_requests").where({ id: requestId }).update({
         status: "suppressed",
@@ -3622,98 +3660,16 @@ const ReviewService = {
   // redirected_at fences are about THIS request's own link. Once the customer
   // taps the link this ask already texted them, the ask has done its job and
   // the owed email copy of it is dropped; staff can still start a fresh ask.
-  async sendInlineEmailCopy(requestId, { skipClickGuard = false } = {}) {
+  async sendInlineEmailCopy(requestId) {
     if (!requestId) return { sent: false, reason: "no_request" };
-    let request = null;
-    // onQueued fires immediately before the provider call: a throw after it
-    // MAY have reached SendGrid (the library's post-dispatch bookkeeping
-    // carries no marker), so it is uncertain — never "try again" (r8 P2).
-    // The owed-leg marker is cleared INSIDE onQueued, durably, while the
-    // email still cannot have gone out; a failed clear aborts the provider
-    // call, so no later Quick Links click can ever re-send an email the
-    // provider may hold (r9 P2).
-    let dispatched = false;
-    try {
-      request = await db("review_requests").where({ id: requestId }).first();
-      if (!request) return { sent: false, reason: "no_request" };
-      // Send-time guard: the customer already tapped a tracked review link.
-      if (!skipClickGuard && OUTREACH.isAskTemplate(request.template_key) && await ClickGuard.askSuppressedByClick(request)) return { sent: false, reason: "review_link_clicked" };
-      const who = await this._inlineEmailRecipient(request);
-      if (who.reason) return { sent: false, reason: who.reason };
-      const { customer, contact } = who;
-      const reviewUrl = await buildReviewUrl(request, customer.id);
-      const EmailLib = require("./email-template-library");
-      const result = await EmailLib.sendTemplate({
-        templateKey: "review_request_email",
-        to: contact.email,
-        payload: {
-          first_name: firstNameFrom(contact.name) || customer.first_name || "",
-          review_url: reviewUrl,
-          // The technician createInline persisted on the row; resolved from
-          // technician_id when the name is missing, neutral otherwise.
-          tech_name: request.tech_name || (await technicianFirstName(request.technician_id)) || TECH_FALLBACK,
-          intro_paragraph: GENERIC_EMAIL_INTRO,
-        },
-        recipientType: "customer",
-        recipientId: customer.id,
-        // Per ATTEMPT, not per row: the durable once-only guard is the owed
-        // marker (cleared conditionally in onQueued below — a sibling attempt
-        // that lost that race aborts before the provider), so a row-stable key
-        // is not needed for dedupe, and it would let one blocked attempt (a
-        // suppressed or stale address) dedupe every later retry as terminal
-        // after staff correct the contact (GH Codex #3856 r10 P2).
-        idempotencyKey: `review_touch:${request.id}:email:${Date.now().toString(36)}`,
-        suppressionGroupKey: "service_operational",
-        categories: ["review_request"],
-        // Provider rejections can echo the recipient address — keep the raw
-        // SendGrid body out of the transport log (AGENTS.md: no email
-        // addresses in logs); the sanitized catch below is the only log.
-        suppressProviderErrorLog: true,
-        onQueued: async () => {
-          dispatched = await this._claimInlineEmailDispatch(request.id, { contact });
-          return dispatched;
-        },
-      });
-      // Aborted at the dispatch boundary (owed clear failed): nothing reached
-      // the provider and the leg is still owed — a plain, retryable failure.
-      if (result?.aborted) return { sent: false, reason: "email_send_failed" };
-      // A definitive not-sent (suppression, no active template) is decided
-      // BEFORE the library inserts its queued row and fires onQueued, so the
-      // owed leg is still set and the operator's next retry finds this row;
-      // after onQueued the provider call either succeeds or throws (the
-      // uncertain path below) — there is no post-dispatch sent:false.
-      if (!result?.sent) return { sent: false, reason: result?.reason || "email_blocked" };
-      // channel 'both' + sent_at were stamped in the dispatch claim (the
-      // outreach analytics count the row as an email touch, channel IN
-      // ('email','both'), and the cooldown / follow-up clock runs from it).
-      return { sent: true };
-    } catch (err) {
-      logger.error(`[review] inline email copy failed (requestId=${requestId} errType=${err?.name || "Error"} dispatched=${dispatched})`);
-      if (!dispatched) return { sent: false, reason: "email_send_failed" };
-      if (isDefiniteProviderRejection(err)) {
-        // Definitely NOT accepted: hand the owed leg back (its original
-        // stamp keeps the retry window) so a corrected address can retry
-        // on the same row — the text's cooldown would refuse a fresh ask.
-        const restored = await stampWithRetry(
-          () => db("review_requests").where({ id: requestId }).whereNull("email_leg_owed_at").update({
-            email_leg_owed_at: request?.email_leg_owed_at || new Date(),
-            // The claim's analytics stamp comes back with the owed leg: no
-            // email went out, so the row is texted-only again.
-            channel: request?.channel || "sms",
-            sent_at: request?.sent_at || null,
-          }),
-          `inline email owed restore after a provider rejection (requestId=${requestId})`,
-        );
-        // Restore lost = this row can no longer be retried from Quick Links
-        // and the text's cooldown refuses a fresh ask: say so instead of
-        // "try again" (r17 P2).
-        return { sent: false, reason: restored ? "email_send_failed" : "email_retry_lost" };
-      }
-      // The provider may hold this email. The owed leg was already cleared
-      // before dispatch, so the Quick Links retry path cannot re-send it —
-      // the operator checks the email log instead.
-      return { sent: false, reason: "email_uncertain" };
-    }
+    // Email review requests are disabled (owner 2026-12-21): clear any legacy
+    // owed-leg marker so no sweep retries it, and refuse without emailing.
+    await db("review_requests")
+      .where({ id: requestId })
+      .whereNotNull("email_leg_owed_at")
+      .update({ email_leg_owed_at: null })
+      .catch(() => {});
+    return { sent: false, reason: "email_review_requests_disabled" };
   },
 
   async markInlineDelivered(requestId, claimToken = null) {
@@ -4470,7 +4426,7 @@ const ReviewService = {
     if (seq.status !== "active" && !parked) return false;
     let plan = Array.isArray(seq.plan) ? seq.plan : JSON.parse(seq.plan || "[]");
     if (!Array.isArray(plan)) plan = [];
-    const nextStep = seq.current_step + 1;
+    const nextStep = nextNonEmailStepIndex(plan, seq.current_step + 1);
     const advance = { current_step: nextStep, touches_sent: (seq.touches_sent || 0) + 1, last_touch_at: now, updated_at: now };
     const updates = nextStep >= plan.length
       ? { ...advance, status: "completed", stop_reason: "completed", next_run_at: null, completed_at: now }
@@ -4823,8 +4779,8 @@ const ReviewService = {
           const customer = await db("customers")
             .where({ id: request.customer_id })
             .first();
-          // Dedup #3: CSR flagged the customer as already-reviewed (Customer 360 toggle).
-          if (!customer || customer.deleted_at || customer.has_left_google_review) {
+          // Dedup #3: CSR flagged the customer as already-reviewed, deleted, or email-only review pref.
+          if (await followupCustomerBlocked(customer, request.customer_id)) {
             await db("review_requests").where({ id: request.id }).update({
               followup_sent: true,
               followup_sent_at: new Date(),
@@ -5187,47 +5143,21 @@ const ReviewService = {
     }
     const reviewBlocked = !!prefs && prefs.review_request === false;
     const smsBlocked = reviewBlocked || (!!prefs && prefs.sms_enabled === false);
-    // The email identity is the service contact as themselves; their OWN
-    // email master switch (contact login) blocks the leg like the holder's
-    // (the SMS identity already fell back to the holder in the resolver).
-    const emailBlocked = reviewBlocked || (!!prefs && prefs.email_enabled === false)
-      || await require("./contact-notification-prefs").contactDeclinesChannel(customer.id, emailContact, "email");
-    // Hard suppression (DNC / wrong-number) on the phone — if the SMS block is
-    // suppression-only, the cadence should fall back to email rather than stall.
-    // sendCustomerMessage would also block it, but checking here lets the channel
-    // resolver pick email (matching the candidate list's sms_suppressed → email).
     const phoneSuppressed = await phoneIsSuppressed(contact.phone);
-    // SMS consent is re-checked downstream in sendCustomerMessage (fails closed
-    // there), so a prefs-read blip can still attempt SMS. Email has NO downstream
-    // consent gate, so it fails CLOSED: it requires an existing prefs row with
-    // review + email enabled (parity with SMS's NO_CONSENT_RECORD on a missing
-    // row) and a clean prefs read.
     const canSms = !!contact.phone && !smsBlocked && !phoneSuppressed;
-    const canEmail = !!emailContact.email && !!prefs && !emailBlocked && !prefsLookupFailed;
 
-    // A no-link private check-in (resolution_check / satisfaction_confirm) must
-    // NEVER route to email — the only email template is review_request_email,
-    // which carries a /rate link, so an email fallback would turn a recovery
-    // message into a review ask (and bypass the cap, since send-request didn't
-    // count it). Keep these SMS-only, ignoring the email channel preference.
+    // A no-link private check-in (resolution_check / satisfaction_confirm) is SMS-only.
     const noLinkSend = !!(templateId && OUTREACH.NO_LINK_TEMPLATE_KEYS.includes(templateId));
 
-    // Per-type channel preference. Only 'email' is treated as an EXCLUSIVE
-    // choice (it is never the column default, so it's deliberate): an 'email'
-    // preference must not fall back to SMS. 'sms' is the backfill DEFAULT, so it
-    // is NOT a deliberate opt-out — it must keep the email fallback / Day-4 email
-    // step working. 'both' / unset allow either with fallback.
+    // Email review requests are disabled (owner 2026-12-21): never fall back to
+    // email, and keep explicit `review_request_channel === 'email'` blocking SMS
+    // so email-only customers never receive unconsented texts.
     const prefChannel = prefs && prefs.review_request_channel;
     const allowSms = canSms && (noLinkSend || prefChannel !== "email");
-    const allowEmail = canEmail && !noLinkSend;
-    const intended = noLinkSend ? "sms" : (channel === "email" || (!strictChannel && prefChannel === "email")) ? "email" : "sms";
+    const intended = noLinkSend ? "sms" : (channel === "email" || prefChannel === "email") ? "email" : "sms";
 
-    // The intended channel when allowed; else the other one unless the
-    // operator chose the channel (strictChannel — Quick Links Email-only,
-    // owner ruling 2026-09-03: an unavailable channel is a refusal, never a
-    // swap); else nothing.
     const resolvedChannel = resolveChannelAndCutoff({
-      intended, allowed: { sms: allowSms, email: allowEmail }, strictChannel, reviewBlocked, emailBlocked, smsBlocked, eveningCutoff,
+      intended, allowed: { sms: allowSms }, reviewBlocked, smsBlocked, eveningCutoff,
     });
     if (resolvedChannel.outcome) return resolvedChannel.outcome;
     const { actualChannel } = resolvedChannel;
@@ -5442,65 +5372,7 @@ const ReviewService = {
       }
     }
 
-    // Personalized EMAIL intro (same gate; owner 2026-08-05 — the email is
-    // the touch that actually converted, so it gets the grounded opener too).
-    // Cadence touches only, and only when the resolved email recipient IS the
-    // account holder (same identity guard as SMS: the account's history must
-    // not leak into a tenant/realtor's inbox). The drafted paragraph is
-    // persisted on custom_body for retry reuse; the CTA button still carries
-    // the tokenized link — the paragraph never does. Only when the ACTIVE
-    // template version actually renders {{intro_paragraph}} (codex #3235 r6
-    // P2): an operator-edited/republished version without the variable would
-    // silently ignore the draft — paying for the LLM call and crediting
-    // control copy to the personalized variant.
-    // Tech voice drafts the review TEXTS only (owner ruling 2026-10-02): the
-    // review email keeps its fixed company-voice copy, since a drafted tech
-    // paragraph inside a company-signed email reads as two voices. A
-    // tech-voice email (its own closing and sign-off) comes with the review
-    // page work.
-    if (actualChannel === "email" && !persistedBody && sequenceId != null && !techVoice
-      && await this._emailIntroVariableActive()) {
-      const recipientIsAccountHolder = !!(emailContact?.email && customer.email
-        && String(emailContact.email).trim().toLowerCase() === String(customer.email).trim().toLowerCase());
-      if (recipientIsAccountHolder) {
-        try {
-          const prior = await db("review_requests")
-            // Channel-scoped (codex #3235 r1 P2): a step that flipped
-            // SMS→email between attempts must not inject the persisted SMS
-            // draft — its single-brace {review_url} placeholder would render
-            // literally in the email paragraph.
-            .where({ sequence_id: sequenceId, sequence_step: sequenceStep, channel: "email" })
-            .whereNotNull("custom_body")
-            .orderBy("created_at", "desc")
-            .first();
-          // Never a tech-voice draft (it may say "today" and would be
-          // recorded as personalized), and an older personalized intro only
-          // if it still passes today's checks (neutral wording, Google named).
-          const priorTechVoice = /_tech_voice$/.test(String(prior?.template_key || ""));
-          const reusable = prior?.custom_body && !priorTechVoice
-            && require("./review-ask-drafter").verifyEmailIntro(prior.custom_body,
-              { firstName: firstNameFrom(emailContact.name) || customer.first_name || "" }) === null;
-          if (reusable) persistedBody = prior.custom_body;
-        } catch { /* reuse is best-effort; a fresh draft is still verified */ }
-        if (!persistedBody) {
-          const Drafter = require("./review-ask-drafter");
-          const draftInput = {
-            customer,
-            recipientFirstName: firstNameFrom(emailContact.name) || customer.first_name || "",
-            serviceType,
-            techName,
-            sequenceStep,
-            // The day the visit was worked, as for the SMS drafts (review-visit-day.js).
-            serviceDate: await require("./review-visit-day").draftServiceDate({ recordDate: serviceDate, serviceRecordId, scheduledServiceId }),
-          };
-          const drafted = await Drafter.draftEmailIntro(draftInput);
-          if (drafted) persistedBody = drafted;
-        }
-        if (persistedBody) {
-          recordedTemplateKey = "review_request_email_personalized";
-        }
-      }
-    }
+    // Email review requests are disabled (owner 2026-12-21): do not draft email intros.
 
     // Cap-exempt provenance survives the email fallback (codex #3235 r1 P1):
     // an email-only/email-preferred customer's FIRST-TREATMENT ask resolves
@@ -6121,6 +5993,10 @@ const ReviewService = {
     // and a sequence step sits with a NULL next_run_at forever. The claim
     // this sender owns is released here and the ordinary failure bookkeeping
     // below applies; only ambiguous outcomes keep the `sending` mark.
+    if (err?.code === "EMAIL_REVIEW_REQUESTS_DISABLED") {
+      await db("review_requests").where({ id: request.id }).update({ status: "suppressed" }).catch(() => {});
+      return { ok: false, blocked: true, terminal: true, channel: "email", requestId: request.id, reason: "email_review_requests_disabled" };
+    }
     const definiteRejection = dispatched && isDefiniteProviderRejection(err);
     if (definiteRejection) {
       await db("review_requests").where({ id: request.id, status: "sending" })
@@ -7438,7 +7314,7 @@ const ReviewService = {
     // `database` only when the cadence row actually moved (it is still active).
     const skipStep = async (reason, detail = null, { database = db, onAdvanced = null } = {}) => {
       const step = seq.current_step;
-      const nextStep = step + 1;
+      const nextStep = nextNonEmailStepIndex(plan, step + 1);
       // The skipped step was the last: the cadence is done, as after a send.
       if (nextStep >= plan.length) {
         const moved = await database("review_sequences").where({ id: seq.id, status: "active" }).update({
@@ -7448,7 +7324,7 @@ const ReviewService = {
         if (moved && onAdvanced) await onAdvanced();
         return { ran: true, sent: false, stepSkipped: true, completed: true, reason, step };
       }
-      const next_run_at = nextTouchRunAt({ startedAt: seq.started_at, step: plan[nextStep], previousStep: plan[step] || null });
+      const next_run_at = nextTouchRunAt({ startedAt: seq.started_at, step: plan[nextStep], previousStep: plan[step] || null, applySpacingFloor: reason !== "email_disabled" });
       const moved = await database("review_sequences").where({ id: seq.id, status: "active" }).update({
         current_step: nextStep,
         next_run_at,
@@ -7526,6 +7402,7 @@ const ReviewService = {
       if (handled) return handled;
     }
     if (seq.current_step >= plan.length) return stop("completed");
+    if (hasDisabledEmailAskContext(seq.ask_context)) return stop("email_disabled");
     // The send-time guard also runs BEFORE the spacing / cap holds for an ask
     // step, so a click ends (or skips) it now instead of leaving it deferred for
     // days; sendOutreachTouch re-checks at the provider boundary.
@@ -7569,12 +7446,9 @@ const ReviewService = {
     }
     if (askStats.count >= 3) return stop("capped");
     try {
-      const prefs = await db("notification_prefs").where({ customer_id: seq.customer_id }).first();
-      if (prefs && prefs.review_request === false) return stop("opted_out");
-      if (prefs && prefs.sms_enabled === false && prefs.email_enabled === false) return stop("opted_out");
-    } catch {
-      /* ignore */
-    }
+      const prefsStop = reviewPrefsStopReason(await db("notification_prefs").where({ customer_id: seq.customer_id }).first(), { isAsk: OUTREACH.isAskTemplate(plan[seq.current_step]?.templateKey) });
+      if (prefsStop) return stop(prefsStop);
+    } catch { /* ignore */ }
     // A combined-visit summary parked as uncertain (a bounce) must settle
     // before its review ask reaches a provider: the step parks the sequence
     // under the reason the closeout coordinator resumes.
@@ -7607,6 +7481,7 @@ const ReviewService = {
     if (dueAtMs != null && Number.isFinite(dueAtMs) && Date.now() - dueAtMs > 7 * 86400000) {
       return stop("stale");
     }
+    if (OUTREACH.isEmailAskStep(plan[seq.current_step])) return skipStep("email_disabled");
     let recentAskRows = [];
     let lastAskAt = null;
     let askLookupFailed = false;
@@ -7678,12 +7553,8 @@ const ReviewService = {
     // Only an ask is spaced: a private no-link check-in an admin plan names
     // (resolution_check / satisfaction_confirm) is a support message and
     // must not wait 72 h behind the last ask (codex #4141 r1).
-    const stepForSpacing = plan[seq.current_step] || {};
-    // By TEMPLATE regardless of the requested channel (codex #4141 r3 P2): an
-    // admin plan may label a no-link check-in "email"; sendOutreachTouch
-    // forces it to SMS anyway, and it is still a support message, not an ask.
-    // A template-less step (the default email nudge) counts as an ask.
-    const stepIsAsk = OUTREACH.isAskTemplate(stepForSpacing.templateKey);
+    const step = plan[seq.current_step] || {};
+    const stepIsAsk = OUTREACH.isAskTemplate(step.templateKey);
     let manualAskAt = null;
     if (stepIsAsk) {
       try {
@@ -7707,17 +7578,12 @@ const ReviewService = {
     const anchorMs = Math.max(lastAskAt ? lastAskAt.getTime() : 0, manualAskAt ? manualAskAt.getTime() : 0);
     if (stepIsAsk && anchorMs && Date.now() - anchorMs < ASK_SPACING_MS) {
       let spacedAt = new Date(anchorMs + ASK_SPACING_MS);
-      if (stepForSpacing.weekdaysOnly) spacedAt = shiftToWeekdayMorning(spacedAt);
+      if (step.weekdaysOnly) spacedAt = shiftToWeekdayMorning(spacedAt);
       await db("review_sequences")
         .where({ id: seq.id, status: "active" })
         .update({ next_run_at: spacedAt, decision: sequenceDecision({ reason: "spacing", plannedAt: spacedAt, nextEvalAt: spacedAt }), updated_at: new Date() });
       return { ran: false, deferred: true, reason: "spacing", retryAt: spacedAt };
     }
-    // Review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, owner rulings
-    // 2026-10-01), read for an ask after every other check
-    // (review-ask-holds.js askHold decides; this applies it). Every hold is
-    // recorded with its reason (the review page shows it).
-    const step = plan[seq.current_step] || {};
     const stepHold = await applyPreSendStepHolds(this, { seq, plan, step, stepIsAsk, skipStep });
     if (stepHold) return stepHold;
 
@@ -7771,7 +7637,7 @@ const ReviewService = {
     }
 
     if (outcome.ok && outcome.sent) {
-      const nextStep = seq.current_step + 1;
+      const nextStep = nextNonEmailStepIndex(plan, seq.current_step + 1);
       // The post-send advance/complete is conditional on status='active': if an
       // admin Stop landed WHILE sendOutreachTouch was awaiting Twilio/SendGrid,
       // status is now 'stopped' and these update 0 rows — so a stop during the
@@ -7842,6 +7708,7 @@ const ReviewService = {
       if (outcome.reason === "no_contact") return stop("no_contact");
       if (outcome.reason === "already_reviewed") return stop("reviewed");
       if (outcome.reason === "review_link_clicked") return (await handleClick()) || stop("clicked");
+      if (outcome.reason === "email_review_requests_disabled") return stop("no_review_channel");
       return stop("opted_out");
     }
 
@@ -8902,6 +8769,7 @@ ReviewService.REVIEW_TOKEN_RE = REVIEW_TOKEN_RE;
 ReviewService.LEGACY_REVIEW_DELAY_MINUTES = LEGACY_REVIEW_DELAY_MINUTES;
 ReviewService.REVIEW_AFTER_REPORT_DELAY_MINUTES = REVIEW_AFTER_REPORT_DELAY_MINUTES;
 ReviewService.supersedeQueuedAsks = supersedeQueuedAsks;
+ReviewService.nextTouchRunAt = nextTouchRunAt;
 ReviewService.customerNeverAskedForReview = customerNeverAskedForReview;
 ReviewService.customerHasLinkedGoogleReview = customerHasLinkedGoogleReview;
 ReviewService.firstAskLockVisit = firstAskLockVisit;

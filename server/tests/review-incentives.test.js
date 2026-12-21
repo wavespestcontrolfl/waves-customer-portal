@@ -1857,11 +1857,19 @@ describe('review incentive audit fixes (removed/downgraded payouts, strict polic
       technician_id: 'tech-new', service_record_id: 'sr-new',
     });
 
+    const payout = connReattr.__state.rows.review_incentive_payouts[0];
+    const snapshot = JSON.parse(payout.attribution_snapshot);
+    expect(snapshot.technicianAssignedAtMs).toEqual(expect.any(Number));
+    // Simulate the JSONB round trip and make a second timestamp distinguishable.
+    payout.attribution_snapshot = { ...snapshot, technicianAssignedAtMs: 1700000000000 };
     // Submitting identical attribution returns reattributed: false
     const noop = await ReviewIncentives.manualAttributeGoogleReview({
       reviewId: 'gr-1', customerId: 'c1', technicianId: 'tech-new', serviceRecordId: 'sr-new', adminId: 'admin-1',
     }, { conn: connReattr, policy: highPolicy });
     expect(noop).toMatchObject({ created: false, reattributed: false, reason: 'duplicate' });
+
+    expect(JSON.parse(connReattr.__state.rows.review_incentive_payouts[0].attribution_snapshot)
+      .technicianAssignedAtMs).toBe(1700000000000);
 
     // Part B: switching a click_auto/manual_no_visit review with an unpaid payout to noVisit deletes the unpaid payout
     const connNoVisit = createDbMock({

@@ -199,6 +199,10 @@ function isAskTemplate(id) {
   return t ? t.body.includes("{review_url}") : true;
 }
 
+function isEmailAskStep(step) {
+  return String(step?.channel || "sms").toLowerCase() === "email" && isAskTemplate(step?.templateKey);
+}
+
 // SQL predicate (on review_requests.template_key): a touch is an "ask" — counts
 // toward the cap/cooldown AND the outreach funnel — unless it used a no-link
 // check-in template. null template_key = canonical ask. The keys are internal
@@ -269,7 +273,6 @@ function isDay0ControlledAsk({ sequenceStep, channel, templateId }) {
 const DEFAULT_SEQUENCE_PLAN = [
   { day: 0, channel: 'sms', templateKey: DAY0_ASK_TEMPLATE_KEY },
   { day: 4, channel: 'sms', templateKey: 'soft_reminder', weekdaysOnly: true },
-  { day: 7, channel: 'email', templateKey: 'final_nudge' },
 ];
 const RECURRING_SEQUENCE_PLAN = [
   { day: 0, channel: 'sms', templateKey: DAY0_ASK_TEMPLATE_KEY },
@@ -348,6 +351,7 @@ module.exports = {
   ASK_TOUCH_SQL,
   CAP_TOUCH_SQL,
   isAskTemplate,
+  isEmailAskStep,
   getOutreachTemplate,
   renderOutreachBody,
   SENDER_FALLBACK,

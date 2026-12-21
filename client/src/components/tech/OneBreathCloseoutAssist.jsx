@@ -134,7 +134,7 @@ function applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, setGapNo
 export function useOneBreathCloseout(opts) {
   const { serviceId, note = '', setNote, setForm, noteOutcome, productVoice, activeRows = [], needsProduct = false, hasAmountFn, onUpdateRow, wrapUp, dictationPending = false, defaultMethod = 'perimeter_spray', restoredFromUndo } = opts;
   const enabled = resolveEnabled(opts);
-  const initialOffice = restoredOfficeNoteOf(restoredFromUndo);
+  const initialOffice = String(opts.initialOfficeNote || '').trim() || restoredOfficeNoteOf(restoredFromUndo);
   const latestRef = useRef({ note, setNote: null, productVoice, wrapUp, defaultMethod });
   const updateNote = useCallback((v, prevNote) => {
     const before = prevNote !== undefined ? prevNote : latestRef.current.note;
@@ -198,10 +198,10 @@ export function useOneBreathCloseout(opts) {
     enabled, serviceId, extracting, officeNote, setOfficeNote, officeNoteTooLong: officeNote.length > OFFICE_NOTE_MAX_CHARS,
     leftoverMarker: hasLeftoverOfficeMarker(note), stale: Boolean(enabled && curHash && curHash !== extractedHash),
     officeNoteField: officeNote.trim() ? { officeNote: officeNote.trim() } : {},
-    completionOfficeField: (draft) => {
-      const merged = appendOfficeLine(draft?.extractedOfficeNote, officeNote);
-      return merged ? { officeNote: merged } : {};
-    },
+    completionOfficeField: (draft) => ({
+      ...(officeNote.trim() ? { officeNote: officeNote.trim() } : {}),
+      ...(draft?.extractedOfficeNote ? { extractedOfficeNote: draft.extractedOfficeNote } : {}),
+    }),
     ...buildReadGuards(enabled, extractedHash, productVoice),
     holdReason: (baseReason) => ownHold || baseReason, runExtract: () => void runExtract(),
     internalChecks, dismissInternalCheck: (idx) => setInternalChecks((p) => p.filter((_, i) => i !== idx)),

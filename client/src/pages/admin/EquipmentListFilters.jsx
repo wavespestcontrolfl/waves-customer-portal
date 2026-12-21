@@ -2,6 +2,7 @@ import { SearchInput } from "../../components/ui";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
 
+// admin-ui-standard: v1
 // Search comes first on both Equipment lists. On a phone the filters sit
 // behind one Filters control; on a wide screen they sit beside the search box.
 export default function EquipmentListFilters({ search, onSearch, activeCount, onClear, children }) {

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useCustomerSms, openEstimateMessages } from "../../components/admin/customer360/CustomerSmsPanel";
 import OfflineQuoteNotesBar from "../../components/admin/OfflineQuoteNotesBar";
@@ -42,7 +43,7 @@ import {
 import { useNavigate } from "react-router-dom";
 import { useIntelligenceBarActions, usePublishIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
-import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, Select, Textarea, UiSurface, cn } from "../../components/ui";
+import { ActionFeedback, Button, Badge, Card, Checkbox, Field, Input, SearchInput, Select, Textarea, UiSurface, cn } from "../../components/ui";
 import { hasIncludedReentryGuarantee } from "@estimate-purchased-warranty";
 import { buildLinePriceOverridesPayload } from "../../lib/linePriceOverrides";
 import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCard";
@@ -55,6 +56,7 @@ import { QuickTopPlansBar, RestoredQuoteDraftNotice } from "../../components/est
 import PestProductionDiagnosticsPanel from "../../components/admin/PestProductionDiagnosticsPanel";
 import { ExternalLink } from "lucide-react";
 import { useEstimateSend } from "../../components/admin/EstimateSendDialog";
+import { OfficeOnly, createEstimateTransport } from "../tech/walkupEstimateHelpers";
 import {
   buildManualDiscountPayload,
   buildServiceSpecificDiscountPayloads,
@@ -1536,7 +1538,7 @@ function MistingNozzlesCell({ withDesigner, onDesign, children }) {
   return (
     <div>
       {children}
-      <Button variant="secondary" data-testid="misting-design-on-map" onClick={onDesign}>Design on map</Button>
+      <Button variant="primary" data-testid="misting-design-on-map" onClick={onDesign}>Design on map</Button>
     </div>
   );
 }
@@ -1751,18 +1753,15 @@ function CheckboxV2({ k, label }) {
 }
 
 // Section header within the Create Estimate form.
-function PanelTitle({ children, description }) {
+function PanelTitle({ children }) {
   return (
     <>
       {" "}
       <h3
-        className="text-18 font-medium text-zinc-900 mt-0 mb-3"
+        className="text-18 font-medium text-ink-primary mt-0 mb-3"
       >
         {children}
       </h3>
-      {description && (
-        <p className="text-14 text-zinc-600 mb-5 leading-snug">{description}</p>
-      )}
     </>
   );
 }
@@ -1773,7 +1772,7 @@ function PanelTitle({ children, description }) {
 function SubGroupLabel({ children, className }) {
   return (
     <h4
-      className={cn("text-16 font-medium text-zinc-900 mt-4 mb-2", className)}
+      className={cn("text-16 font-medium text-ink-primary mt-4 mb-2", className)}
     >
       {children}
     </h4>
@@ -1789,7 +1788,7 @@ function StatusLine({ status }) {
         " text-14 px-3 py-2 rounded-xs mb-3 whitespace-pre-line border-hairline",
         isErr
           ? "bg-alert-bg text-alert-fg border-alert-fg"
-          : "bg-zinc-50 text-ink-secondary border-zinc-200",
+          : "bg-[var(--surface-hover)] text-ink-secondary border-[color:var(--border-default)]",
       )}
     >
       {status.msg}
@@ -1817,28 +1816,29 @@ function TierRowV2({
       onClick={onSelect}
       title={clickable ? "Click to select this frequency" : undefined}
       className={cn(
-        "grid items-center rounded-sm transition-colors px-4 py-3 border-hairline",
-        "grid-cols-[120px_1fr_110px] gap-3",
+        "grid min-h-11 items-center rounded-md transition-colors px-4 py-3 border-hairline u-focus-ring",
+        "grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-1 sm:grid-cols-[120px_minmax(0,1fr)_110px]",
         selected
-          ? "bg-zinc-50 border-zinc-900 ring-2 ring-zinc-900"
-          : "bg-white border-zinc-200",
-        clickable ? "cursor-pointer hover:bg-zinc-50" : "cursor-default",
+          ? "bg-[var(--waves-ice)] border-[color:var(--waves-ocean)] ring-2 ring-[color:var(--waves-ocean)]"
+          : "bg-[var(--surface-primary)] border-[color:var(--border-default)]",
+        clickable ? "cursor-pointer" : "cursor-default",
+        clickable && !selected && "hover:bg-[var(--surface-hover)]",
         dimmed && !selected ? "opacity-50" : "",
       )}
     >
       {" "}
-      <div className="text-14 font-medium text-zinc-900 flex items-center gap-1.5">
+      <div className="text-14 font-medium text-ink-primary flex items-center gap-1.5">
         {name}
         {selected && <span className="text-14 u-nums"></span>}
         {!selected && recommended && (
           <span
-            className="inline-block w-1.5 h-1.5 rounded-full bg-zinc-900"
+            className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)]"
             title="Recommended"
           />
         )}
       </div>{" "}
-      <div className="text-14 text-ink-secondary break-words">{detail}</div>{" "}
-      <div className="text-14 font-medium text-zinc-900 text-right u-nums">
+      <div className="col-span-2 text-14 text-ink-secondary break-words sm:col-span-1">{detail}</div>{" "}
+      <div className="col-start-2 row-start-1 text-14 font-medium text-ink-primary text-right u-nums sm:col-start-3">
         {price}
       </div>{" "}
     </div>
@@ -1847,7 +1847,7 @@ function TierRowV2({
 
 function Tag({ children }) {
   return (
-    <span className="inline-block text-14 font-medium px-2 py-0.5 rounded-xs bg-zinc-100 text-ink-secondary ml-2 align-middle">
+    <span className="inline-block text-14 font-medium px-2 py-0.5 rounded-md bg-[var(--waves-ice)] text-[color:var(--waves-ocean)] ml-2 align-middle">
       {children}
     </span>
   );
@@ -1863,7 +1863,7 @@ function FieldVerifyTag({ children }) {
 
 function DiscBadge({ children }) {
   return (
-    <span className="inline-block text-14 font-medium px-2 py-0.5 rounded-xs bg-zinc-900 text-white ml-2 align-middle u-nums">
+    <span className="inline-block text-14 font-medium px-2 py-0.5 rounded-md bg-[var(--waves-ice)] text-[color:var(--waves-ocean)] ml-2 align-middle u-nums">
       {children}
     </span>
   );
@@ -1871,7 +1871,7 @@ function DiscBadge({ children }) {
 
 function GroupHeader({ children }) {
   return (
-    <div className="text-22 font-bold tracking-tight text-zinc-900 mt-7 mb-3 md:text-14 md:font-medium md:mb-4 md:pb-2 md:border-b-hairline md:border-zinc-300">
+    <div className="text-18 font-semibold text-ink-primary mt-7 mb-3 md:mb-4 md:pb-2 md:border-b-hairline md:border-[color:var(--border-default)]">
       {children}
     </div>
   );
@@ -1881,7 +1881,7 @@ function SectionTitle({ children, className }) {
   return (
     <div
       className={cn(
-        "text-14 font-medium uppercase tracking-label text-zinc-900 mb-3",
+        "text-14 font-medium text-ink-primary mb-3",
         className,
       )}
     >
@@ -2087,30 +2087,10 @@ function FirstVisitDiscountControl({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <PanelTitle className="mb-0">First-Visit-Only Discount (optional, admin)</PanelTitle>
-        <div className="flex flex-wrap gap-1.5">
-          <button
-            type="button"
-            className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-zinc-900 hover:bg-zinc-100"
-            onClick={() => onApplyPreset("50", "$50 off first visit")}
-          >
-            $50 off first visit
-          </button>
-          <button
-            type="button"
-            className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-zinc-900 hover:bg-zinc-100"
-            onClick={() => onApplyPreset("50", "$50 off setup")}
-          >
-            $50 off setup
-          </button>
-          {String(amount || "").trim() !== "" && (
-            <button
-              type="button"
-              className="rounded-xs border-hairline border-zinc-300 bg-white px-2 py-1 text-12 text-ink-secondary hover:bg-zinc-100"
-              onClick={onClear}
-            >
-              Clear
-            </button>
-          )}
+        <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1 max-md:grow max-md:[&:not(:has(>button:nth-child(3)))]:grid max-md:[&:not(:has(>button:nth-child(3)))]:grid-cols-2">
+          <Button onClick={() => onApplyPreset("50", "$50 off first visit")}>$50 off first visit</Button>
+          <Button onClick={() => onApplyPreset("50", "$50 off setup")}>$50 off setup</Button>
+          {String(amount || "").trim() !== "" && <Button onClick={onClear}>Clear</Button>}
         </div>
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -2139,11 +2119,11 @@ function FirstVisitDiscountControl({
         </div>
       </div>
       {!recurringSelected && Number(amount) > 0 && (
-        <div className="text-12 text-amber-800">
+        <div className="text-14 text-warn-fg">
           Select a recurring service for this first-visit discount to apply. One-time-only estimates use the regular manual discount above.
         </div>
       )}
-      <div className="text-12 text-ink-tertiary">
+      <div className="text-14 text-ink-tertiary">
         Reduces ONLY the customer&apos;s first bill (first invoice or Year-1 prepay). Ongoing visit prices and Year 2+ stay unchanged. Re-click Generate Estimate to recalculate.
       </div>
     </div>
@@ -2432,7 +2412,7 @@ const NO_SEED = { form: null, unsaved: false, lookUpAddress: "", groupAnchorId: 
 // One builder per quote. A new hand-off and every "start new" button mount a fresh builder, so nothing of the
 // last quote can reach the next one; only `seed` carries something over. `shows` is the hand-off the builder on
 // screen stands for: a save moves it to the saved estimate and keeps the builder.
-export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, ...props }) {
+export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, walkupScope = null, ...props }) {
   const arriving = handoffOf(props);
   const [job, setJob] = useState({ run: 0, arrived: arriving, shows: arriving, seed: NO_SEED });
   if (job.arrived !== arriving) {
@@ -2449,6 +2429,7 @@ export default function EstimateBuilder({ onBack, onStartNew, onDraftSaved, ...p
         key={job.run}
         {...Object.fromEntries(JSON.parse(job.shows).map((value, i) => [HANDOFF_PROPS[i], value]))}
         seed={job.seed}
+        walkupScope={walkupScope}
         onBack={onBack}
         onStartNew={(seed) => {
           setJob((now) => ({ ...now, run: now.run + 1, shows: handoffOf({}), seed: { ...NO_SEED, ...seed } }));
@@ -2480,12 +2461,15 @@ function EstimateToolViewV2({
   moveId = "",
   // What "Next estimate", "Add another property" or an offline note starts this quote with (NO_SEED).
   seed,
+  walkupScope,
   onDraftSaved,
   onBack,
   onStartNew,
 }) {
   const navigate = useNavigate();
-  const isAdminOperator = useMemo(() => isAdminOperatorSession(), []);
+  const transport = createEstimateTransport(walkupScope, useEstimateSend());
+  const { isWalkupScope, pricingConfigPrefix } = transport;
+  const isAdminOperator = useMemo(() => transport.isAdminOperator(isAdminOperatorSession), [isWalkupScope]);
   // ── Google Maps script (verbatim from V1) ─────────────────────
   const addressRef = useRef(null);
   const autocompleteRef = useRef(null);
@@ -3111,7 +3095,6 @@ function EstimateToolViewV2({
   const [generating, setGenerating] = useState(false);
   const [saving, setSaving] = useState(false);
   const [sending, setSending] = useState(false);
-  const openSend = useEstimateSend();
   const token = localStorage.getItem("waves_admin_token");
   const authHeaders = {
     "Content-Type": "application/json",
@@ -3247,7 +3230,7 @@ function EstimateToolViewV2({
     setLinkedLead,
     pickedContactRef,
     pendingAutoLookupRef,
-    restoreSaved: !seed.form,
+    restoreSaved: transport.restoreSavedDraft(seed.form),
   });
   const dialogSubject = useMemo(() => ({ form, editEstimateId, exclusionStudio }), [form, editEstimateId, exclusionStudio]);
   const { ask, dialog, inform } = useAdminDialogs(dialogSubject);
@@ -3280,7 +3263,7 @@ function EstimateToolViewV2({
   const [groupEstimates, setGroupEstimates] = useState([]);
   const groupSourceId = savedId || editMode?.id || groupAnchorId;
   useEffect(() => {
-    if (!groupSourceId) {
+    if (isWalkupScope || !groupSourceId) {
       setGroupEstimates([]);
       return undefined;
     }
@@ -3305,7 +3288,7 @@ function EstimateToolViewV2({
     return () => {
       cancelled = true;
     };
-  }, [groupSourceId]);
+  }, [groupSourceId, isWalkupScope]);
 
   // Call-intake tie-in: when this estimate is being built from a lead whose
   // call extraction captured ADDITIONAL properties ("my home and my rental"),
@@ -3314,7 +3297,7 @@ function EstimateToolViewV2({
   const [leadAdditionalProperties, setLeadAdditionalProperties] = useState(seed.leadAdditionalProperties);
   const activeLeadId = form.leadId || initialLeadId || "";
   useEffect(() => {
-    if (!activeLeadId) {
+    if (isWalkupScope || !activeLeadId) {
       // Mid-group chaining drops form.leadId (the sibling draft must not
       // re-link the lead), but the extracted address list must survive so a
       // 3+ property call can keep chaining (codex #3244 r3).
@@ -3368,7 +3351,7 @@ function EstimateToolViewV2({
     (async () => {
       setEditLoadError(null);
       try {
-        const r = await fetch(
+        const r = await transport.fetch(
           `/api/admin/estimates/${editEstimateId}/edit-source`,
           {
             headers: {
@@ -3460,7 +3443,7 @@ function EstimateToolViewV2({
   const [moveSeed, setMoveSeed] = useState({ moveId: "", status: "idle", data: null, droppedDiscountLabel: "", error: "", estimateId: null });
   const [moveSeedAttempt, setMoveSeedAttempt] = useState(0);
   useEffect(() => {
-    if (!moveId || editEstimateId) return undefined;
+    if (isWalkupScope || !moveId || editEstimateId) return undefined;
     const customerId = initialCustomerId;
     let cancelled = false;
     if (!customerId) {
@@ -3746,6 +3729,13 @@ function EstimateToolViewV2({
   canChangeLeadLinkRef.current = !editMode?.id && !groupAnchorId && !savedId;
 
   useEffect(() => {
+    if (isWalkupScope) {
+      setCustomers([]);
+      setLeadMatches([]);
+      setCustomerSearchStatus("idle");
+      setLeadSearchStatus("idle");
+      return;
+    }
     const q = customerSearch.trim();
     setCustomers([]);
     setLeadMatches([]);
@@ -4021,7 +4011,7 @@ function EstimateToolViewV2({
     // match left the panel absent on exactly the entry path where staff
     // already told us which customer they mean.
     const customerId = existingCustomerMatch?.id || form.customerId;
-    if (!customerId) return undefined;
+    if (isWalkupScope || !customerId) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -4048,7 +4038,7 @@ function EstimateToolViewV2({
   useEffect(() => {
     setCustomerProperties([]);
     setPropertiesError("");
-    if (!form.customerId) return undefined;
+    if (isWalkupScope || !form.customerId) return undefined;
     const controller = new AbortController();
     void adminFetch(`/admin/customers/${encodeURIComponent(form.customerId)}/properties`, { signal: controller.signal })
       .then(async (response) => {
@@ -4080,7 +4070,7 @@ function EstimateToolViewV2({
   useEffect(() => {
     setOpenAddressAsks([]);
     const customerId = existingCustomerMatch?.id || form.customerId;
-    if (!customerId) return undefined;
+    if (isWalkupScope || !customerId) return undefined;
     let cancelled = false;
     (async () => {
       try {
@@ -4212,7 +4202,7 @@ function EstimateToolViewV2({
         const previewProfile = buildTurfRequestProfile(enrichedProfile || {}, form);
         // Preview only renders while Confirmed Sq Ft is blank.
         delete previewProfile.measuredTurfSf;
-        const r = await fetch("/api/admin/estimator/turf-preview", {
+        const r = await transport.fetch("/api/admin/estimator/turf-preview", {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
@@ -4261,6 +4251,7 @@ function EstimateToolViewV2({
   ]);
 
   const saveVerifiedValues = useCallback(async (field) => {
+    if (isWalkupScope) return;
     const key = { squareFootage: "homeSqFt", lotSize: "lotSqFt", stories: "stories" }[field];
     const value = Number(form[key]);
     const address = form.address.trim();
@@ -4310,6 +4301,7 @@ function EstimateToolViewV2({
     Number.isInteger(unitCountNumber) &&
     unitCountNumber >= 1;
   const saveVerifiedUnitCount = useCallback(async () => {
+    if (isWalkupScope) return;
     const n = Number(form.unitCount);
     if (!form.address || form._unitCountAddress !== form.address || !Number.isInteger(n) || n < 1) return;
     setUnitSaveState("saving");
@@ -4464,7 +4456,7 @@ function EstimateToolViewV2({
     applyServerTermitePricingGates(null);
     (async () => {
       try {
-        const r = await adminFetch("/admin/pricing-config/lawn_pricing_v2");
+        const r = await adminFetch(`${pricingConfigPrefix}/lawn_pricing_v2`);
         if (!r.ok) {
           if (active) applyServerTermitePricingGates(null);
           return;
@@ -4526,6 +4518,7 @@ function EstimateToolViewV2({
     }
   }, [cageTwoSizes, form.poolCageSize, form._poolCageSizeEdited, form._manualFields, loadedCageSize, enrichedProfile, lookupMeta]);
   useEffect(() => {
+    if (isWalkupScope) return;
     (async () => {
       try {
         const r = await adminFetch("/admin/discounts");
@@ -4549,7 +4542,7 @@ function EstimateToolViewV2({
     let active = true;
     (async () => {
       try {
-        const r = await adminFetch("/admin/pricing-config/onetime_flea");
+        const r = await adminFetch(`${pricingConfigPrefix}/onetime_flea`);
         if (!r.ok) return;
         const row = await r.json();
         if (active) setFleaPricingConfig(row?.data || null);
@@ -4576,7 +4569,7 @@ function EstimateToolViewV2({
     let active = true;
     const fetchRow = async (key) => {
       try {
-        const r = await adminFetch(`/admin/pricing-config/${key}`);
+        const r = await adminFetch(`${pricingConfigPrefix}/${key}`);
         if (r.status === 404) return { ok: true, data: null };
         if (!r.ok) return { ok: false, data: null };
         const body = await r.json();
@@ -4622,7 +4615,7 @@ function EstimateToolViewV2({
     let active = true;
     (async () => {
       try {
-        const r = await adminFetch("/admin/pricing-config/termite_rental");
+        const r = await adminFetch(`${pricingConfigPrefix}/termite_rental`);
         if (!r.ok) return;
         const row = await r.json();
         // Explicit true only — a 404 (row not seeded), a transport failure,
@@ -4643,7 +4636,7 @@ function EstimateToolViewV2({
     let active = true;
     (async () => {
       try {
-        const r = await adminFetch("/admin/pricing-config/rodent_dead_animal_removal");
+        const r = await adminFetch(`${pricingConfigPrefix}/rodent_dead_animal_removal`);
         if (!r.ok) return;
         const row = await r.json();
         if (active) setDeadAnimalAvailable(row?.featureAvailable === true);
@@ -4660,7 +4653,7 @@ function EstimateToolViewV2({
     let active = true;
     (async () => {
       try {
-        const r = await adminFetch("/admin/pricing-config/mosquito_misting_pricing");
+        const r = await adminFetch(`${pricingConfigPrefix}/mosquito_misting_pricing`);
         if (!r.ok) return;
         const row = await r.json();
         if (active) setMistingAvailability(readMistingAvailability(row));
@@ -4843,7 +4836,7 @@ function EstimateToolViewV2({
       return false;
     };
     try {
-      const r = await fetch("/api/admin/estimator/property-lookup", {
+      const r = await transport.fetch("/api/admin/estimator/property-lookup", {
         method: "POST",
         headers: authHeaders,
         // An association's common-area job is priced on the whole property,
@@ -5152,7 +5145,7 @@ function EstimateToolViewV2({
       // customer is already linked — a deliberate link is never second-
       // guessed by a re-lookup.
       setAddressMatches([]);
-      if (!customerAlreadyLinked) {
+      if (transport.canAddressMatch(customerAlreadyLinked)) {
         try {
           // Server-side, unit-aware (the canonical street comparator): a
           // typed "Unit 4" excludes "Apt 7" at the same building; a typed
@@ -5780,7 +5773,7 @@ function EstimateToolViewV2({
       const operatorSetupFeeWaiver = setupFeeWaiver.active
         ? { waiveSetupFee: true, internalReason: setupFeeWaiver.reason }
         : undefined;
-      const r = await fetch("/api/admin/estimator/calculate-estimate", {
+      const r = await transport.fetch("/api/admin/estimator/calculate-estimate", {
         method: "POST",
         headers: authHeaders,
         body: JSON.stringify({
@@ -6069,7 +6062,7 @@ function EstimateToolViewV2({
       // A create lands as a draft and the send flow gates on the banner, so
       // it needs no preflight.
       if (isEditRevision) {
-        const pf = await fetch(`/api/admin/estimates/${editMode.id}`, {
+        const pf = await transport.fetch(`/api/admin/estimates/${editMode.id}`, {
           method: "PUT",
           headers: authHeaders,
           body: JSON.stringify({ ...payload, dryRun: true }),
@@ -6092,10 +6085,8 @@ function EstimateToolViewV2({
       }
       // Edit mode revises the existing estimate in place; otherwise a
       // normal create.
-      const r = await fetch(
-        isEditRevision
-          ? `/api/admin/estimates/${editMode.id}`
-          : "/api/admin/estimates",
+      const r = await transport.fetch(
+        isEditRevision ? `/api/admin/estimates/${editMode.id}` : "/api/admin/estimates",
         {
           method: isEditRevision ? "PUT" : "POST",
           headers: authHeaders,
@@ -6193,11 +6184,11 @@ function EstimateToolViewV2({
     ].filter(Boolean).join(" ");
     setSending(true);
     try {
-      const outcome = await openSend(savedId, { expectedEditVersion: editMode.editVersion, warning: warnings });
+      const outcome = await transport.openSend(savedId, { expectedEditVersion: editMode.editVersion, warning: warnings });
       if (!outcome) return;
       // Sending changes status/timestamps. Refresh our own concurrency token
       // without discarding edits or claiming that a handoff means delivery.
-      const response = await fetch(`/api/admin/estimates/${editMode.id}/edit-source`, { headers: authHeaders });
+      const response = await transport.fetch(`/api/admin/estimates/${editMode.id}/edit-source`, { headers: authHeaders });
       const source = await response.json();
       if (!response.ok) throw new Error(source.error || "Refresh the estimate before another edit.");
       if (JSON.stringify(formRef.current) !== savedFormRef.current) {
@@ -6421,12 +6412,12 @@ function EstimateToolViewV2({
       <header className="pt-4 pb-3">
         <Button variant="ghost" className="min-h-11 mb-2" onClick={async () => {
           if (!dirty || await confirmLeave()) onBack?.();
-        }}>← Back to Pipeline</Button>
+        }}>{transport.backLabel}</Button>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="ui-record-title">{editMode ? "Edit estimate" : "Create estimate"}</h1>
           <span role="status" className="text-14 text-zinc-600">{saving ? "Saving…" : generating ? "Recalculating pricing…" : dirty ? "Unsaved changes" : editMode ? "Saved estimate loaded" : "New estimate"}</span>
         </div>
-        {form.customerPhone && <Button variant="secondary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}
+        <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mt-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       </header>
       <EstimateSections />
       {" "}
@@ -6443,10 +6434,10 @@ function EstimateToolViewV2({
               {editLoadError}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Button variant="secondary" size="sm" onClick={() => setEditLoadAttempt(attempt => attempt + 1)}>
+              <Button variant="primary" size="sm" onClick={() => setEditLoadAttempt(attempt => attempt + 1)}>
                 Retry
               </Button>
-              <Button variant="secondary" size="sm" onClick={() => setEditLoadError(null)}>
+              <Button variant="ghost" size="sm" onClick={() => setEditLoadError(null)}>
                 Dismiss
               </Button>
             </div>
@@ -6462,8 +6453,8 @@ function EstimateToolViewV2({
                   <> <a className="underline" href={`/admin/estimates?editEstimateId=${encodeURIComponent(moveSeed.estimateId)}`}>Open new-home estimate</a></>
                 )}
                 <div className="mt-2 flex flex-wrap gap-2">
-                  <Button type="button" variant="secondary" size="sm" onClick={() => setMoveSeedAttempt((n) => n + 1)}>Try again</Button>
-                  <Button type="button" variant="secondary" size="sm" onClick={() => onStartNew({ form, unsaved: dirty, customerMatch: existingCustomerMatch })}>Start a normal estimate instead</Button>
+                  <Button type="button" variant="primary" size="sm" onClick={() => setMoveSeedAttempt((n) => n + 1)}>Try again</Button>
+                  <Button type="button" variant="primary" size="sm" onClick={() => onStartNew({ form, unsaved: dirty, customerMatch: existingCustomerMatch })}>Start a normal estimate instead</Button>
                 </div>
               </div>
             )}
@@ -6533,14 +6524,14 @@ function EstimateToolViewV2({
                 </div>
               )}
             </div>
-            <Button variant="secondary" size="sm" onClick={() => startNew("Start a new estimate with unsaved changes?")}>
+            <Button variant="ghost" size="sm" onClick={() => startNew("Start a new estimate with unsaved changes?")}>
               Exit edit mode
             </Button>
           </div>
         )}
         {(groupEstimates.length > 1 || groupAnchorId) && (
           <Card className="p-4 mb-5">
-            <PanelTitle description="One customer, several service addresses. Sending any estimate in the group delivers a single link that shows every property; each is accepted on its own.">
+            <PanelTitle>
               Multi-Property Group
             </PanelTitle>
             <div className="flex flex-col">
@@ -6602,7 +6593,7 @@ function EstimateToolViewV2({
         )}
         {leadAdditionalProperties.length > 0 && (
           <Card className="p-4 mb-5">
-            <PanelTitle description="The call for this lead mentioned more than one service address. Quote each as its own estimate — chained estimates group under one customer link.">
+            <PanelTitle>
               Caller Mentioned Additional Properties
             </PanelTitle>
             <div className="flex flex-col">
@@ -6659,31 +6650,24 @@ function EstimateToolViewV2({
             <section tabIndex={-1} id="estimate-customer" className="estimate-workflow-section space-y-4" aria-label="Customer and property">
             <h2 className="text-18 font-bold">Customer & property</h2>
             <RestoredQuoteDraftNotice restoredAt={restoredAt} onDiscard={() => startNew("Discard this restored quote draft?")} />
-            <OfflineQuoteNotesBar
-              editEstimateId={editEstimateId}
-              form={form}
-              onLoadNote={(note, lookUpAddress) => startNew("Load this note and discard unsaved changes?", { form: note, unsaved: true, lookUpAddress })}
-            />
+            <OfficeOnly hide={isWalkupScope}><OfflineQuoteNotesBar editEstimateId={editEstimateId} form={form} onLoadNote={(note, lookUpAddress) => startNew("Load this note and discard unsaved changes?", { form: note, unsaved: true, lookUpAddress })} /></OfficeOnly>
             {/* Customer Lookup */}
-            <div>
+            <OfficeOnly hide={isWalkupScope}><div>
               {" "}
               <PanelTitle>Customer Lookup</PanelTitle>{" "}
-              <Field label="Search customers" className="mb-4">
-                <Input
-                  type="text"
-                  value={customerSearch}
-                  onChange={(e) => setCustomerSearch(e.target.value)}
-                  placeholder="Name, phone, email, or address..."
-                  aria-label="Search customers by first name, last name, or full name"
-                  aria-describedby="customer-search-help"
-                  disabled={customerSwitchLocked}
-                />
-              </Field>
-              <p id="customer-search-help" className="text-14 text-ink-secondary mb-3">
-                {customerSwitchLocked
-                  ? "This estimate stays with its customer. To quote a different customer, start a new estimate."
-                  : <>Search by first name, last name, or full name. Phone, email, and address also work.{canChangeLeadLink ? " Leads with no customer record are listed too." : ""}</>}
-              </p>
+              <SearchInput
+                className="mb-4"
+                value={customerSearch}
+                onChange={(e) => setCustomerSearch(e.target.value)}
+                aria-label="Search customers by first name, last name, or full name"
+                aria-describedby={customerSwitchLocked ? "customer-search-help" : undefined}
+                disabled={customerSwitchLocked}
+              />
+              {customerSwitchLocked && (
+                <p id="customer-search-help" className="text-14 text-ink-secondary mb-3">
+                  This estimate stays with its customer. To quote a different customer, start a new estimate.
+                </p>
+              )}
               {customerSearchStatus === "loading" && <p role="status" className="text-14 text-ink-secondary mb-3">Searching customers…</p>}
               {customerSearchStatus === "error" && <p role="alert" className="text-14 text-alert-fg mb-3">Customer search failed. Edit your search to try again.</p>}
               {canChangeLeadLink && leadSearchStatus === "error" && <p role="status" className="text-14 text-ink-secondary mb-3">Lead search failed. Customer results are not affected. Edit your search to try again.</p>}
@@ -6741,7 +6725,7 @@ function EstimateToolViewV2({
                   </div>
                 </div>
               )}
-            </div>
+            </div></OfficeOnly>
             {/* Contact on the estimate. Owner 2026-10-04: nobody types these to start
                 an estimate, the search fills them. They stay closed behind one line
                 that says who the estimate goes to, and open on request (a person who
@@ -6754,10 +6738,7 @@ function EstimateToolViewV2({
                     ? <>Estimate goes to: <strong>{contactSummary}</strong></>
                     : "No one is selected yet."}
                 </span>
-                <button data-ui-text-action type="button" aria-expanded={contactOpen} aria-controls="estimate-contact-fields"
-                  onClick={() => setContactOpen((open) => !open)} className="u-focus-ring min-h-11 max-w-full cursor-pointer whitespace-normal rounded-[10px] border-0 bg-white px-3 text-left text-14 font-medium text-[var(--waves-ocean)]">
-                  {contactOpen ? "Hide contact details" : contactSummary ? "Edit contact details" : "Add a person by hand"}
-                </button>
+                <OfficeOnly hide={isWalkupScope}><Button aria-controls="estimate-contact-fields" onClick={() => setContactOpen((open) => !open)} className="h-auto min-h-11 max-w-full whitespace-normal text-left">{contactOpen ? "Hide contact details" : contactSummary ? "Edit contact details" : "Add a person by hand"}</Button></OfficeOnly>
               </div>
               <div id="estimate-contact-fields" hidden={!contactOpen} className={contactOpen ? "grid grid-cols-1 sm:grid-cols-2 gap-x-3" : "hidden"}>
                 <Field label="Customer name" id="estimate-customerName" className="mb-4">
@@ -6792,7 +6773,8 @@ function EstimateToolViewV2({
                   aria-label="Service address"
                   type="text"
                   value={form.address}
-                  onChange={(e) => set("address", e.target.value)}
+                  readOnly={isWalkupScope}
+                  onChange={(e) => transport.onAddressChange(set, e.target.value)}
                   placeholder="Start typing an address..."
 
                 />
@@ -6803,14 +6785,8 @@ function EstimateToolViewV2({
                   {addressUnverified.reason}
                   {addressUnverified.nearestNumbers?.length ? ` Nearest on the roll: ${addressUnverified.nearestNumbers.join(", ")}.` : ""}
                   {" "}The customer link stays off until the address is corrected or confirmed.
-                  <label className="flex items-center gap-2 mt-2">
-                    <input
-                      type="checkbox"
-                      checked={confirmAddress}
-                      onChange={(e) => setConfirmAddress(e.target.checked)}
-                    />
-                    <span>I confirmed this address with the customer — save to clear the block</span>
-                  </label>
+                  <OfficeOnly hide={!isWalkupScope}><p className="mt-2 mb-0">Ask the office to confirm this address before sending.</p></OfficeOnly>
+                  <OfficeOnly hide={isWalkupScope}><label className="flex items-center gap-2 mt-2"><input type="checkbox" checked={confirmAddress} onChange={(e) => setConfirmAddress(e.target.checked)} /><span>I confirmed this address with the customer — save to clear the block</span></label></OfficeOnly>
                 </div>
               )}
               {form.leadServiceInterest && (
@@ -6820,13 +6796,13 @@ function EstimateToolViewV2({
                 </div>
               )}
               <StatusLine status={lookupStatus} />{" "}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-2">
+              <div className={transport.lookupGridClass}>
                 {" "}
                 <Button onClick={() => doLookup()} variant="primary" size="md" disabled={lookupStatus.type === "loading"}>
                   Property Lookup
                 </Button>{" "}
-                <Button
-                  variant="secondary"
+                <OfficeOnly hide={isWalkupScope}><Button
+                  variant="primary"
                   size="md"
                   onClick={() => {
                     setForm((f) => ({
@@ -6930,7 +6906,7 @@ function EstimateToolViewV2({
                   }}
                 >
                   Clear All
-                </Button>{" "}
+                </Button></OfficeOnly>{" "}
               </div>{" "}
               <StatusLine status={satelliteStatus} />
               {/* Above the property card: for a business inside a shared
@@ -6954,8 +6930,8 @@ function EstimateToolViewV2({
                   meta={lookupMeta}
                   refreshing={lookupStatus.type === "loading"}
                   onRefresh={() => doLookup({ refresh: true })}
-                  onEditAddress={() => addressRef.current?.focus()}
-                  onVerify={saveVerifiedValues}
+                  onEditAddress={transport.pickOffice(() => addressRef.current?.focus())}
+                  onVerify={transport.pickOffice(saveVerifiedValues)}
                   verification={verifySaveState}
                 />
               )}
@@ -6975,7 +6951,7 @@ function EstimateToolViewV2({
               {linkedLead && form.leadId === linkedLead.id && (
                 <div role="status" className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-zinc-900 mr-1.5 align-middle" />
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Linked to lead: <strong>{linkedLead.name}</strong>
                   </span>
                   {canChangeLeadLink && (
@@ -6985,11 +6961,11 @@ function EstimateToolViewV2({
                   )}
                 </div>
               )}
-              <FieldFindingPreviewCard state={fieldFinding} editMode={editMode} leadId={form.leadId} />
+              <OfficeOnly hide={isWalkupScope}><FieldFindingPreviewCard state={fieldFinding} editMode={editMode} leadId={form.leadId} /></OfficeOnly>
               {existingCustomerMatch && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-zinc-900 mr-1.5 align-middle" />
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Existing customer:{" "}
                     <strong>
                       {existingCustomerMatch.firstName}{" "}
@@ -7021,7 +6997,7 @@ function EstimateToolViewV2({
               {!existingCustomerMatch && form.customerId && canUnlink && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900 flex items-center gap-2">
                   <span className="flex-1 min-w-0">
-                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-zinc-900 mr-1.5 align-middle" />
+                    <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                     Linked customer:{" "}
                     <strong>{form.customerName || "from the customer record"}</strong>
                   </span>
@@ -7079,7 +7055,7 @@ function EstimateToolViewV2({
                           </div>
                           <Button
                             type="button"
-                            variant="secondary"
+                            variant="primary"
                             size="sm"
                             onClick={() => applyCustomerLink(c, { adoptAddress: false })}
                           >
@@ -7104,7 +7080,7 @@ function EstimateToolViewV2({
                 )}
               {openAddressNotice && (
                 <div className="mb-2.5 px-3 py-2 bg-zinc-50 border-hairline border-zinc-300 rounded-xs text-14 text-zinc-900">
-                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-zinc-900 mr-1.5 align-middle" />
+                  <span className="inline-block w-1.5 h-1.5 rounded-full bg-[var(--waves-ocean)] mr-1.5 align-middle" />
                   <strong>Address still being confirmed</strong>
                   {" — "}
                   {openAddressNotice.reason}
@@ -7443,21 +7419,7 @@ function EstimateToolViewV2({
               {commercialDetected && (
                 <div className="mb-3 px-3 py-2 bg-alert-bg border-hairline border-alert-fg rounded-xs text-14 text-alert-fg">
                   {COMMERCIAL_WARNING_TEXT}
-                  <div className="mt-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={saving || generating}
-                      title="Generates and saves a draft estimate, then opens the line-item proposal builder"
-                      onClick={openProposalBuilder}
-                    >
-                      {generating
-                        ? "Generating…"
-                        : saving
-                          ? "Saving…"
-                          : "Save draft & build commercial proposal"}
-                    </Button>
-                  </div>
+                  <OfficeOnly hide={isWalkupScope}><div className="mt-2"><Button variant="primary" size="sm" disabled={saving || generating} title="Generates and saves a draft estimate, then opens the line-item proposal builder" onClick={openProposalBuilder}>{generating ? "Generating…" : saving ? "Saving…" : "Save draft & build commercial proposal"}</Button></div></OfficeOnly>
                 </div>
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -7486,7 +7448,7 @@ function EstimateToolViewV2({
                 </>}>
                   <InputV2 k="unitCount" type="number" min="1" max="2000" placeholder="1" />
                 </Field>
-                {unitCountSavable && (
+                <OfficeOnly hide={isWalkupScope}>{unitCountSavable && (
                   <button data-ui-text-action
                     type="button"
                     onClick={saveVerifiedUnitCount}
@@ -7501,7 +7463,7 @@ function EstimateToolViewV2({
                           ? "Save failed — tap to retry"
                           : "Save unit count as field-verified"}
                   </button>
-                )}
+                )}</OfficeOnly>
               </div>
               {(form.svcTs || form.svcInjection) && (
                 <>
@@ -7805,7 +7767,7 @@ function EstimateToolViewV2({
                     {confirmedTurfSqFt !== null && (
                       <Button
                         type="button"
-                        variant="secondary"
+                        variant="primary"
                         size="sm"
                         className="h-10 px-3 text-14"
                         onClick={() => set("measuredTurfSf", "")}
@@ -7897,7 +7859,7 @@ function EstimateToolViewV2({
                       />
                     </Field>{" "}
                   </div>{" "}
-                  {form.roachModifier && form.roachModifier !== "NONE" && (
+                  <OfficeOnly hide={isWalkupScope}>{form.roachModifier && form.roachModifier !== "NONE" && (
                     <>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-2">
                         <Field label="One-Time Fee Override ($)" id="estimate-roachFeeOverride" className="mb-4">
@@ -7913,7 +7875,7 @@ function EstimateToolViewV2({
                         variant="recurring"
                       />
                     </>
-                  )}
+                  )}</OfficeOnly>
                   <div className="text-14 text-ink-secondary mt-2">
                     Adds a one-time Cockroach Treatment line to recurring pest. This is not a recurring per-visit multiplier.
                     {form.roachModifier && form.roachModifier !== "NONE"
@@ -8002,9 +7964,7 @@ function EstimateToolViewV2({
                       )}
                     </div>
                   )}
-                  <Field label="Custom $/palm" id="estimate-palmCustomPricePerPalm" className="mb-4">
-                    <InputV2 k="palmCustomPricePerPalm" type="number" placeholder="Optional" />
-                  </Field>
+                  <OfficeOnly hide={isWalkupScope}><Field label="Custom $/palm" id="estimate-palmCustomPricePerPalm" className="mb-4"><InputV2 k="palmCustomPricePerPalm" type="number" placeholder="Optional" /></Field></OfficeOnly>
                   {palmMeasurementWarning && (
                     <div className="px-3 py-2 bg-alert-bg border-hairline border-alert-fg rounded-xs text-14 text-alert-fg">
                       {palmMeasurementWarning}
@@ -8132,7 +8092,7 @@ function EstimateToolViewV2({
                             </div>{" "}
                             <Button
                               type="button"
-                              variant="secondary"
+                              variant="primary"
                               size="sm"
                               className="h-7 shrink-0 px-2 text-14"
                               onClick={() =>
@@ -8385,7 +8345,7 @@ function EstimateToolViewV2({
                       Manager approval required. Dethatching St. Augustine / Floratam can damage stolons.
                     </div>
                   )}
-                  {isDethatchingStAugustine && (
+                  <OfficeOnly hide={isWalkupScope}>{isDethatchingStAugustine && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
                       <Field label="Manager Approval Reason" id="estimate-dethatchingManagerApprovalReason" className="mb-4">
                         <SelectV2
@@ -8403,7 +8363,7 @@ function EstimateToolViewV2({
                         <CheckboxV2 k="dethatchingManagerApproved" label="Manager approval confirmed" />
                       </div>
                     </div>
-                  )}
+                  )}</OfficeOnly>
                 </div>
               )}
                 </div>
@@ -8594,7 +8554,7 @@ function EstimateToolViewV2({
                         <div className="mb-3">
                           <Button
                             type="button"
-                            variant="secondary"
+                            variant="primary"
                             size="sm"
                             onClick={() => {
                               estimateVersionRef.current += 1;
@@ -8730,7 +8690,7 @@ function EstimateToolViewV2({
                 </div>
               )}
               <div className="my-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
-                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Termite Foam</div>
+                <div className="text-14 font-medium text-ink-secondary mb-1">Termite Foam</div>
               <CheckboxV2 k="svcFoam" label="Termite Foam Service" />
               {form.svcFoam && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -8803,9 +8763,9 @@ function EstimateToolViewV2({
                             type="button"
                             onClick={() => set("fleaComplexity", option.value)}
                             className={cn(
-                              "h-8 px-2.5 rounded-sm border-hairline text-14 font-medium u-focus-ring",
+                              "min-h-11 px-2.5 rounded-md border-hairline text-14 font-medium u-focus-ring",
                               active
-                                ? "bg-zinc-900 border-zinc-900 text-white"
+                                ? "bg-[var(--waves-ice)] border-[color:var(--waves-ocean)] text-[color:var(--waves-ocean)]"
                                 : "bg-white border-zinc-300 text-zinc-700 hover:bg-zinc-100",
                             )}
                             title={option.detail}
@@ -8865,9 +8825,9 @@ function EstimateToolViewV2({
                                 type="button"
                                 onClick={() => set("fleaExteriorAreaSource", option.value)}
                                 className={cn(
-                                  "h-8 px-2.5 rounded-sm border-hairline text-14 font-medium u-focus-ring",
+                                  "min-h-11 px-2.5 rounded-md border-hairline text-14 font-medium u-focus-ring",
                                   active
-                                    ? "bg-zinc-900 border-zinc-900 text-white"
+                                    ? "bg-[var(--waves-ice)] border-[color:var(--waves-ocean)] text-[color:var(--waves-ocean)]"
                                     : "bg-white border-zinc-300 text-zinc-700 hover:bg-zinc-100",
                                 )}
                               >
@@ -9033,7 +8993,7 @@ function EstimateToolViewV2({
                         Override under Pest Control's Roach Activity instead.
                       </div>
                     ) : (
-                      <>
+                      <OfficeOnly hide={isWalkupScope}>
                         <Field label="Fee Override ($)" className="mb-0 mt-2" id="estimate-standaloneRoachFeeOverride">
                           <InputV2
                             k="standaloneRoachFeeOverride"
@@ -9049,7 +9009,7 @@ function EstimateToolViewV2({
                           estimate={estimate}
                           variant="standalone"
                         />
-                      </>
+                      </OfficeOnly>
                     ))}
                 </div>
               )}
@@ -9164,11 +9124,11 @@ function EstimateToolViewV2({
                           ]}
                         />
                       </Field>
-                      {form.bedbugEquipment === "SUBCONTRACT" && (
+                      <OfficeOnly hide={isWalkupScope}>{form.bedbugEquipment === "SUBCONTRACT" && (
                         <Field label="Vendor Cost" id="estimate-bedbugSubcontractCost" className="mb-4">
                           <InputV2 k="bedbugSubcontractCost" type="number" min="1" />
                         </Field>
-                      )}
+                      )}</OfficeOnly>
                     </div>
                   )}
                 </div>
@@ -9176,7 +9136,7 @@ function EstimateToolViewV2({
               <SubGroupLabel className="mt-3">Rodent</SubGroupLabel>{" "}
               <div className="space-y-2">
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
-                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Trapping & Removal</div>
+                <div className="text-14 font-medium text-ink-secondary mb-1">Trapping & Removal</div>
               <CheckboxV2 k="svcRodentTrap" label="Rodent Trapping Service" />{" "}
               {form.svcRodentTrap && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -9248,7 +9208,7 @@ function EstimateToolViewV2({
               {/* Legacy Wire Mesh / Bird Box checkboxes removed — folded into Rodent Exclusion V2 above */}
               </div>
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
-                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Attic Sanitation</div>
+                <div className="text-14 font-medium text-ink-secondary mb-1">Attic Sanitation</div>
               <CheckboxV2 k="svcRodentSanitation" label="Rodent Sanitation" />
               {form.svcRodentSanitation && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
@@ -9291,14 +9251,14 @@ function EstimateToolViewV2({
               )}
               </div>
               <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50/50 px-3 py-2">
-                <div className="text-12 font-medium uppercase tracking-wide text-zinc-500 mb-1">Exclusion & Guarantee</div>
+                <div className="text-14 font-medium text-ink-secondary mb-1">Exclusion & Guarantee</div>
               <CheckboxV2 k="svcExclusion" label="Rodent Exclusion Service" />
               {form.svcExclusion && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 space-y-3">
                   {(exclusionWholeHomeAvailable || form.exclSealScope === "whole_home") && (
                     <ExclusionSealScope estimate={estimate} commercial={commercialDetected} exclusionPricingV2={exclusionPricingV2.available} blockedReason={wholeHomeRegenerateBlock(form, exclusionWholeHomeAvailable)} />
                   )}
-                  {roofReadAvailable && (
+                  <OfficeOnly hide={isWalkupScope}>{roofReadAvailable && (
                     <RoofReadPanel
                       // A new estimate id (the draft was saved) also restarts the panel: a read taken before it
                       // belongs to the pre-draft context, so staff tap again and get this estimate's own copy.
@@ -9309,7 +9269,7 @@ function EstimateToolViewV2({
                       estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)}
                       customerId={form.customerId || null}
                     />
-                  )}{<ExclusionStudioLauncher form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} />}
+                  )}</OfficeOnly><OfficeOnly hide={isWalkupScope}><ExclusionStudioLauncher form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} /></OfficeOnly>
                   {(exclusionRoofStyleAvailable || form.exclRoofStyle) && (
                     <ExclusionRoofStyle
                       evidence={roofEvidenceLine(enrichedProfile) || roofEvidenceLine(estimate?.engineRequest?.profile)}
@@ -9346,15 +9306,7 @@ function EstimateToolViewV2({
                       <InputV2 k="exclMeshConcreteLF" type="number" min="0" />
                     </Field>
                   </div>
-                  <Field label="Waive Inspection ($75)?" id="estimate-exclWaive" className="mb-4">
-                    <SelectV2
-                      k="exclWaive"
-                      options={[
-                        { value: "NO", label: "No — charge $75 (credits toward treatment)" },
-                        { value: "YES", label: "Yes — booking work" },
-                      ]}
-                    />
-                  </Field>
+                  <OfficeOnly hide={isWalkupScope}><Field label="Waive Inspection ($75)?" id="estimate-exclWaive" className="mb-4"><SelectV2 k="exclWaive" options={[{ value: "NO", label: "No — charge $75 (credits toward treatment)" }, { value: "YES", label: "Yes — booking work" }]} /></Field></OfficeOnly>
                 </div>
               )}
               <CheckboxV2 k="svcRodentGuarantee" label="Rodent Guarantee Service" />
@@ -9376,9 +9328,7 @@ function EstimateToolViewV2({
             </section>
             <section tabIndex={-1} id="estimate-pricing" className="estimate-workflow-section space-y-4" aria-label="Pricing and terms">
             <h2 className="text-18 font-medium">Pricing & terms</h2>
-            <Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record.">
-              <Textarea rows={4} value={form.notes || ""} onChange={(event) => set("notes", event.target.value)} />
-            </Field>
+            <OfficeOnly hide={isWalkupScope}><Field label="Customer-visible notes" help="These notes appear on the customer estimate. Keep internal instructions in the lead activity record."><Textarea rows={4} value={form.notes || ""} onChange={(event) => set("notes", event.target.value)} /></Field></OfficeOnly>
                 <div className="mb-3 p-3 border-hairline border-zinc-300 rounded-xs bg-zinc-50">
                   {" "}
                   <div className="text-14 font-medium text-zinc-900 mb-2">
@@ -9414,7 +9364,7 @@ function EstimateToolViewV2({
                         </div>
                         <Button
                           type="button"
-                          variant="secondary"
+                          variant="primary"
                           disabled={generating}
                           onClick={handleAddSilverBundleOption}
                           className="shrink-0"
@@ -9446,7 +9396,7 @@ function EstimateToolViewV2({
                       </span>
                     </label>
                   )}
-                  <label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none">
+                  <OfficeOnly hide={isWalkupScope}><label className="ui-choice-label flex items-start gap-2 cursor-pointer text-14 text-zinc-900 select-none">
                     {" "}
                     <Checkbox
                       type="checkbox"
@@ -9462,9 +9412,9 @@ function EstimateToolViewV2({
                         due immediately when the customer accepts.
                       </span>{" "}
                     </span>{" "}
-                  </label>{" "}
+                  </label></OfficeOnly>{" "}
                 </div>{" "}
-            {E && (
+            <OfficeOnly hide={isWalkupScope}>{E && (
               <LinePriceOverridesCard
                 estimate={E}
                 appliedOverrides={form.linePriceOverrides}
@@ -9474,7 +9424,7 @@ function EstimateToolViewV2({
                   doGenerate({ linePriceOverrides: drafts });
                 }}
               />
-            )}
+            )}</OfficeOnly>
             {isAdminOperator
               && !moveMode
               && !editMoveEstimate
@@ -9491,7 +9441,7 @@ function EstimateToolViewV2({
                 />
               )}
             {/* Manual / Custom Discount */}
-            <div>
+            <OfficeOnly hide={isWalkupScope}><div>
               {" "}
               <PanelTitle>Manual / Custom Discount (optional)</PanelTitle>{" "}
               <Field label="Preset" className="mb-4">
@@ -9568,7 +9518,7 @@ function EstimateToolViewV2({
                 Applies after bundle/WaveGuard discounts to both recurring and
                 one-time services. Re-click Generate Estimate to recalculate.
               </div>{" "}
-            </div>
+            </div></OfficeOnly>
             {isAdminOperator
               && (hasAnyRecurringServiceSelected(form) || String(form.firstVisitDiscountAmount || "").trim() !== "") && (
                 <FirstVisitDiscountControl
@@ -9630,7 +9580,7 @@ function EstimateToolViewV2({
               </Button>{" "}
               {estimate && (
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   size="md"
                   loading={saving}
                   disabled={generateBusy || saving || !!scopeQuestion}
@@ -9640,9 +9590,9 @@ function EstimateToolViewV2({
                   {editMode?.status === "sent" || editMode?.status === "viewed" ? "Save changes" : "Save draft"}
                 </Button>
               )}
-              {estimate && (
+              <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}>{estimate && (
                 <Button
-                  variant="secondary"
+                  variant="primary"
                   size="md"
                   className="gap-2"
                   disabled={generateBusy || saving || !savedId}
@@ -9652,9 +9602,9 @@ function EstimateToolViewV2({
                   <ExternalLink size={14} strokeWidth={1.8} aria-hidden />
                   Preview
                 </Button>
-              )}
+              )}</OfficeOnly>
               <Button
-                variant="secondary"
+                variant="primary"
                 size="md"
                 disabled={generateBusy || !savedId || !!scopeQuestion}
                 title={scopeQuestion || undefined}
@@ -9672,18 +9622,18 @@ function EstimateToolViewV2({
               </ActionFeedback>
             )}
             {/* A new-home estimate is never part of a multi-property group (moving PR B1). */}
-            {(savedId || editMode?.id) && !moveMode && !editMoveEstimate && (
+            <OfficeOnly hide={isWalkupScope}>{(savedId || editMode?.id) && !moveMode && !editMoveEstimate && (
               <Button
-                variant="secondary"
+                variant="primary"
                 size="md"
                 className="mt-2"
                 onClick={() => addAnotherProperty()}
               >
                 Add another property for this customer
               </Button>
-            )}
+            )}</OfficeOnly>
 
-            {savedId && <Button variant="ghost" onClick={() => startNew("Start another estimate with unsaved changes?", { form: keptServices(form) })}>Next estimate (keep services)</Button>}
+            <OfficeOnly hide={isWalkupScope}>{savedId && <Button variant="ghost" onClick={() => startNew("Start another estimate with unsaved changes?", { form: keptServices(form) })}>Next estimate (keep services)</Button>}</OfficeOnly>
             {memberLinkageWarning && (
               <div className="text-14 text-ink bg-zinc-50 border-hairline border-zinc-300 rounded-sm p-3 mt-2">
                 <span className="font-medium">Member pricing not applied.</span>{" "}
@@ -9702,7 +9652,7 @@ function EstimateToolViewV2({
                 . The saved/billed price is the server value.
               </div>
             )}
-            <EstimateWalkthroughPhotosPanel savedId={savedId} editMode={editMode} savedViewUrl={savedViewUrl} /></section>
+            <OfficeOnly hide={isWalkupScope}><EstimateWalkthroughPhotosPanel savedId={savedId} editMode={editMode} savedViewUrl={savedViewUrl} /></OfficeOnly></section>
           </div>
           {/* Saved/working price summary and optional internal diagnostics. */}
           <aside className="min-w-0 lg:sticky lg:top-6 self-start">
@@ -9752,9 +9702,7 @@ function EstimateToolViewV2({
                   {" "}
                   <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                     <h2 className="text-18 font-medium">Pricing summary</h2>
-                    <Button variant="secondary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}>
-                      <ExternalLink size={16} aria-hidden /> Preview saved estimate
-                    </Button>
+                    <OfficeOnly hide={!transport.canPreviewCustomer(savedViewUrl)}><Button variant="primary" onClick={previewCustomerEstimate} disabled={generateBusy || !savedId}><ExternalLink size={16} aria-hidden /> Preview saved estimate</Button></OfficeOnly>
                   </div>
                   <p className="text-14 text-zinc-600 mb-4">{savedId ? "Saved pricing. Preview shows the customer document." : "Working pricing. Save this version before previewing or sending."}</p>
                   {presentQuoteRequired ? <p role="status" className="text-14 mb-4">This scope requires a quote review before a firm price can be sent.</p> : (
@@ -9790,7 +9738,7 @@ function EstimateToolViewV2({
                     </fieldset>
                   )}
                   <p className="text-14 text-zinc-600 mb-4">Service cadence, per-application amounts and payment choices appear in the saved customer preview.</p>
-                  <div>
+                  <OfficeOnly hide={isWalkupScope}><div>
                     <details className="border-hairline border-zinc-300 rounded-sm bg-white mb-2">
                       <summary className="cursor-pointer px-4 py-3 text-14 font-medium text-zinc-900 list-none border-b-hairline border-zinc-200">
                         Estimator engine details
@@ -10048,9 +9996,7 @@ function EstimateToolViewV2({
                       </div>
                     )}
 
-                    <PestProductionDiagnosticsPanel
-                      diagnostics={E.productionDiagnostics}
-                    />
+                    <OfficeOnly hide={isWalkupScope}><PestProductionDiagnosticsPanel diagnostics={E.productionDiagnostics} /></OfficeOnly>
                     {/* Recurring Programs */}
                     {E.hasRecurring && (
                       <>
@@ -10608,7 +10554,7 @@ function EstimateToolViewV2({
                       // 2026-07-17: margins are surfaced, never enforced) —
                       // rendered alongside the engine's pricing metadata so
                       // the owner sees "this looks low" before sending.
-                      const marginNotes = collectMarginReviewNotes(E);
+                      const marginNotes = transport.pickOffice(collectMarginReviewNotes(E), []);
                       const pm = E.pricingMetadata || {};
                       const hasNotes =
                         pm.skippedServices?.length > 0 ||
@@ -10945,7 +10891,7 @@ function EstimateToolViewV2({
                                 </span>
                               </div>
                               {E.firstVisitDiscount.capped && (
-                                <div className="text-12 text-amber-800 mt-0.5">
+                                <div className="text-14 text-warn-fg mt-0.5">
                                   Capped at first-bill total ({fmt(E.firstVisitDiscount.amount)}) — excess does not carry to visits 2+.
                                 </div>
                               )}
@@ -10975,7 +10921,7 @@ function EstimateToolViewV2({
                     )}
                       </div>
                     </details>
-                  </div>{" "}
+                  </div></OfficeOnly>{" "}
                 </Card>{" "}
               </EstimateErrorBoundary>
             )}

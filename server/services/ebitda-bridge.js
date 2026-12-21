@@ -165,4 +165,30 @@ function buildEbitdaBridge({
   };
 }
 
-module.exports = { buildEbitdaBridge };
+const OVH_COLUMNS = [
+  'ovh_office_payroll',
+  'ovh_rent',
+  'ovh_insurance',
+  'ovh_software',
+  'ovh_vehicle_fixed',
+  'ovh_other_ga',
+];
+
+function countEnteredOverhead(row) {
+  if (!row || typeof row !== 'object') return 0;
+  return OVH_COLUMNS.filter((col) => row[col] != null).length;
+}
+
+// Dashboard switches from pricing defaults to entered operating costs only when
+// every one of the 6 ovh_* categories is explicitly filled (type 0 for a real
+// zero; a blank box is not $0).
+function hasAllOverheadEntered(row) {
+  return Boolean(row && row.overhead_entered_at != null && countEnteredOverhead(row) === OVH_COLUMNS.length);
+}
+
+module.exports = {
+  buildEbitdaBridge,
+  OVH_COLUMNS,
+  countEnteredOverhead,
+  hasAllOverheadEntered,
+};

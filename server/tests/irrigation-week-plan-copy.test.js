@@ -750,4 +750,45 @@ describe('restrictionNote: the watering-time line (owner 2026-12-20, 4-6 AM)', (
     expect(after.restriction_note).toBe(`${before.restriction_note} ${MORNING_ONE_DAY}`);
     expect({ ...after, restriction_note: before.restriction_note }).toEqual(before);
   });
+
+  test('unrestricted mode removes all restriction/permitted/SWFWMD/assigned-day wording and keeps only the 4-6 AM line', () => {
+    const UNRESTRICTED = {
+      unrestricted: true,
+      maxDaysPerWeek: 7,
+      effectiveFrom: null,
+      expiresOn: null,
+      label: null,
+      hoursNote: null,
+      allowedHours: null,
+      allowedHoursMalformed: false,
+      noHourRestriction: true,
+      county: null,
+    };
+    expect(note(UNRESTRICTED)).toBe('Start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
+
+    const peakRun = buildWeekPlan({ targetInchesPerWeek: 1.25, season: 'peak', restriction: UNRESTRICTED, ...SPRAY });
+    const email = renderWeekPlanEmail(peakRun, { ...CTX, restriction: UNRESTRICTED });
+    const card = renderWeekPlanReport(peakRun, { runMinutes: 20, restriction: UNRESTRICTED });
+    const { renderWeekPlanAfterTreatment, renderWeekPlanNotBefore } = require('../services/irrigation-week-plan');
+    const afterTreatment = renderWeekPlanAfterTreatment(peakRun, { restriction: UNRESTRICTED });
+    const notBefore = renderWeekPlanNotBefore(peakRun, { runMinutes: 20, restriction: UNRESTRICTED });
+    const restrictedCard = renderWeekPlanReport(buildWeekPlan({ targetInchesPerWeek: 1.25, season: 'peak', restriction: ONE_DAY, ...SPRAY }), { runMinutes: 20, restriction: ONE_DAY });
+    expect(restrictedCard.unrestricted).toBeUndefined();
+    expect(card.unrestricted).toBe(true);
+    expect(email.restriction_note).toBe('Start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
+    expect(email.week_plan).toContain('on 2 watering days this week');
+    expect(afterTreatment.detail).toContain('on another watering day this week');
+    expect(notBefore.detail).toContain('Not before {holdUntil}: wait until after that window to run this week\'s watering; if that falls after this week ends, skip that run.');
+    for (const text of [email.week_plan, email.plan_note, email.restriction_note, card.title, card.detail, afterTreatment.detail, notBefore.detail]) {
+      expect(text).not.toMatch(/SWFWMD|permitted|assigned|allowed hours|limited to|through \d{4}/i);
+    }
+
+    const coolHold = buildWeekPlan({ targetInchesPerWeek: 0.35, lastWeekRainInches: 1.5, season: 'cool', restriction: UNRESTRICTED, ...SPRAY });
+    const holdEmail = renderWeekPlanEmail(coolHold, { ...CTX, restriction: UNRESTRICTED });
+    expect(holdEmail.week_plan).toContain('on your watering day');
+    expect(holdEmail.week_plan).not.toMatch(/permitted|assigned|allowed hours/i);
+
+    expect(_private.samePolicy(UNRESTRICTED, { ...UNRESTRICTED, county: 'Sarasota' })).toBe(true);
+    expect(_private.samePolicy(UNRESTRICTED, ONE_DAY)).toBe(false);
+  });
 });

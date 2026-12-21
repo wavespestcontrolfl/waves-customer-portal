@@ -29,8 +29,8 @@ it('renders fleet alert badges with severity-mapped tones', async () => {
  const tone = label => screen.getByText(label).className;
  expect(tone('critical')).toContain('text-alert-fg');
  expect(tone('high')).toContain('text-alert-fg');
- expect(tone('medium')).toContain('bg-zinc-900');
- expect(tone('low')).toContain('bg-zinc-100');
+ expect(tone('medium')).toContain('text-zinc-900');
+ expect(tone('low')).toContain('text-zinc-700');
  expect(tone('critical')).not.toEqual(tone('low'));
 });
 it('keeps filter selects accessible without adding visible label copy', async () => {

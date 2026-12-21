@@ -251,7 +251,7 @@ function renderLetterMarkdown(view) {
     '# Your job offer',
     `Signed by ${view.owner.name}, ${view.owner.title} · ${fmtDay(view.owner.sentOn, { year: true })}`,
     rows.join('\n'),
-    "Please don't give notice at your current job until you have signed this offer.",
+    "Please don't give notice at your current job until you have signed this offer with a start date and received written clearance from the owner.",
   ];
   if (view.terms && view.terms.markdown) parts.push(`## ${view.terms.title}\n\n${view.terms.markdown}`);
   else parts.push('The Technician Terms are not issued yet.');
