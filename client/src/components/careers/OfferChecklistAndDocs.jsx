@@ -130,8 +130,8 @@ export function VehicleAgreementSection({ vehicleAgreement }) {
 function firstDayChecklistItems(who) {
   return [
     {
-      title: 'Pre-hire paperwork & Florida driving record check',
-      body: `${who} will contact you to collect your signed Job Application Part 2 and Florida driving-record authorization before you drive a Waves vehicle. Waves pays all check fees.`,
+      title: 'Pre-hire checks (before your start date)',
+      body: `${who} will collect your signed Job Application Part 2 and driving-record authorization, call two former employers and run the Florida criminal record check before your start date. Waves pays all check fees.`,
     },
     {
       title: 'IRS Form W-4 (tax withholding)',
@@ -151,7 +151,7 @@ function firstDayChecklistItems(who) {
     },
     {
       title: 'Waves app login & Day-1 sign-offs',
-      body: 'Your Waves Google login turns on on Day 1. You will sign the Employee Handbook, Job Description, Vehicle Agreement, and Field Safety Rules inside the Waves app during paid Day-1 orientation.',
+      body: 'Your Waves Google login turns on on Day 1. You will sign the Employee Handbook, Job Description, Waves Field Safety Rules, HazCom Program, and PPE Assessment inside the Waves app during paid Day-1 orientation, and the Vehicle Agreement when Waves assigns you a truck.',
     },
   ];
 }
