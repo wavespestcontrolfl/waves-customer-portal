@@ -26,6 +26,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
+const techProjection = require('../services/equipment-tech-projection');
 const {
   SYSTEM_ASSET_FIELDS,
   COMPONENT_ASSET_FIELDS,
@@ -362,7 +363,8 @@ router.get('/', async (req, res, next) => {
       .where({ active: true })
       .orderBy('system_type', 'asc')
       .orderBy('name', 'asc');
-    res.json({ systems });
+    // A technician gets a note only when it shows no dollar amount.
+    res.json({ systems: techProjection.isTechnicianCaller(req) ? techProjection.mapRows(systems, techProjection.stripPricedText) : systems });
   } catch (err) { next(err); }
 });
 
@@ -435,7 +437,7 @@ router.get('/calibrations', async (req, res, next) => {
         'es.tank_capacity_gal',
       )
       .orderBy('ec.expires_at', 'asc');
-    res.json({ calibrations: rows });
+    res.json({ calibrations: techProjection.isTechnicianCaller(req) ? techProjection.mapRows(rows, techProjection.stripPricedText) : rows });
   } catch (err) { next(err); }
 });
 
@@ -679,10 +681,11 @@ router.get('/:id', async (req, res, next) => {
       .first();
 
     const linkedAssets = await loadSystemAssets(system);
+    const forCaller = techProjection.isTechnicianCaller(req) ? techProjection.stripPricedText : (row) => row;
 
     res.json({
-      system,
-      calibration: calibration || null,
+      system: forCaller(system),
+      calibration: forCaller(calibration) || null,
       link_labels: SYSTEM_ASSET_LABELS,
       ...linkedAssets,
     });

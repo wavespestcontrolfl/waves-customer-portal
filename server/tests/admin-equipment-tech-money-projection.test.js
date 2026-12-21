@@ -35,12 +35,19 @@ const equipmentRow = {
   purchase_price: '1234.00', purchase_vendor: 'Example Supply', book_value: '900.00',
   depreciation_annual: '100.00', depreciation_method: 'section_179',
   salvage_value: '50.00', tax_equipment_id: 'tax-1',
+  notes: 'Bought for $1,234.00 at Example Supply',
+  specs: { tank_capacity_gal: 4, paid_price: 1234, current_price_url: 'https://shop.example.invalid/item', source: 'Example Supply order 000-0000000' },
+};
+const alertRow = {
+  id: 'alert-1', equipment_id: equipmentId, alert_type: 'maintenance_overdue', severity: 'high', status: 'new',
+  title: 'OVERDUE: Oil change — Synthetic sprayer TAG-1', description: 'Due date: 3/1/2026. Est. cost: $45.00.',
 };
 const recordRow = {
   id: 'rec-1', equipment_id: equipmentId, task_name: 'Oil change', maintenance_type: 'scheduled',
   performed_at: '2026-01-15T12:00:00Z', performed_by: 'Pat Example', vendor_name: 'Example Shop',
   parts_cost: '10.00', labor_cost: '20.00', vendor_cost: '5.00', total_cost: '35.00',
   receipt_url: 'https://example.test/receipt.png', hours_at_service: '12',
+  parts_used: [{ part: 'Filter', cost: 12 }],
 };
 const scheduleRow = {
   id: 'sch-1', equipment_id: equipmentId, task_name: 'Oil change', priority: 'normal',
@@ -59,19 +66,20 @@ const reconciliationRow = { id: 'tax-1', name: 'Synthetic tax row', purchase_cos
 
 const MONEY = {
   equipment: ['purchase_price', 'purchase_vendor', 'book_value', 'depreciation_annual',
-    'depreciation_method', 'salvage_value', 'tax_equipment_id', 'avg_maintenance_cost'],
-  record: ['parts_cost', 'labor_cost', 'vendor_cost', 'total_cost', 'receipt_url'],
+    'depreciation_method', 'salvage_value', 'tax_equipment_id', 'avg_maintenance_cost', 'notes'],
+  record: ['parts_cost', 'labor_cost', 'vendor_cost', 'total_cost', 'receipt_url', 'parts_used'],
 };
 
 function rowsFor(table) {
-  switch (table) {
+  switch (table.split(' as ')[0]) { // the calibration read aliases its table
     case 'equipment': return [equipmentRow];
     case 'maintenance_records': return [recordRow];
     case 'maintenance_schedules': return [scheduleRow];
     case 'equipment_downtime_log': return [downtimeRow];
-    case 'equipment_systems': return [{ id: 'sys-1', name: 'Synthetic rig' }];
+    case 'maintenance_alerts': return [alertRow];
+    case 'equipment_systems': return [{ id: 'sys-1', name: 'Synthetic rig', notes: 'Rebuilt pump, paid $310' }];
     case 'equipment_register': return [reconciliationRow];
-    case 'equipment_calibrations': return [];
+    case 'equipment_calibrations': return [{ id: 'cal-1', carrier_gal_per_1000: '2.00', notes: 'Flow meter was $89', verification_notes: 'Checked on the front lawn' }];
     default: return [];
   }
 }
@@ -135,13 +143,15 @@ describe('equipment list and calibration history', () => {
     const { status, body } = await get('/equipment/equipment', 'technician');
     expect(status).toBe(200);
     absent(body.equipment[0], MONEY.equipment);
-    // Operational columns stay.
+    // Operational columns stay, and the specs keep their build facts only.
     expect(body.equipment[0]).toMatchObject({ name: 'Synthetic sprayer', asset_tag: 'TAG-1', condition_rating: 8 });
+    expect(body.equipment[0].specs).toEqual({ tank_capacity_gal: 4 });
   });
 
   test('an admin still gets every money column on GET /equipment/equipment', async () => {
     const { body } = await get('/equipment/equipment', 'admin');
     present(body.equipment[0], MONEY.equipment.filter(key => key !== 'avg_maintenance_cost'));
+    expect(body.equipment[0].specs).toEqual(equipmentRow.specs);
   });
 
   test('a technician gets no cost fields on calibration history; an admin does', async () => {
@@ -163,10 +173,19 @@ describe('equipment-maintenance reads', () => {
     present(admin.body.equipment[0], ['purchase_price', 'book_value', 'avg_maintenance_cost']);
   });
 
+  test('a technician reads alerts without the estimated cost; an admin keeps it', async () => {
+    const tech = await get('/equipment-maintenance/alerts', 'technician');
+    expect(tech.status).toBe(200);
+    expect(tech.body.alerts[0]).toMatchObject({ id: 'alert-1', title: alertRow.title, description: 'Due date: 3/1/2026.' });
+    const admin = await get('/equipment-maintenance/alerts', 'admin');
+    expect(admin.body.alerts[0].description).toBe(alertRow.description);
+  });
+
   test('a technician gets no money on the equipment detail and no cost of ownership', async () => {
     const tech = await get(`/equipment-maintenance/${equipmentId}`, 'technician');
     expect(tech.status).toBe(200);
     absent(tech.body.equipment, MONEY.equipment);
+    expect(tech.body.equipment.specs).toEqual({ tank_capacity_gal: 4 });
     absent(tech.body.recentRecords[0], MONEY.record);
     absent(tech.body.schedules[0], ['estimated_cost']);
     expect(tech.body.costOfOwnership).toBeNull();
@@ -240,9 +259,19 @@ describe('equipment-systems reads', () => {
     expect(admin.status).toBe(200);
   });
 
-  test('a technician still reads the systems list', async () => {
+  test('a technician still reads the systems list, without a note that shows a dollar amount', async () => {
     const tech = await get('/equipment-systems', 'technician');
     expect(tech.status).toBe(200);
-    expect(tech.body.systems[0].name).toBe('Synthetic rig');
+    expect(tech.body.systems[0]).toEqual({ id: 'sys-1', name: 'Synthetic rig', notes: null });
+    const admin = await get('/equipment-systems', 'admin');
+    expect(admin.body.systems[0].notes).toBe('Rebuilt pump, paid $310');
+  });
+
+  test('a technician reads calibrations without a note that shows a dollar amount; an admin keeps it', async () => {
+    const tech = await get('/equipment-systems/calibrations', 'technician');
+    expect(tech.status).toBe(200);
+    expect(tech.body.calibrations[0]).toMatchObject({ carrier_gal_per_1000: '2.00', notes: null, verification_notes: 'Checked on the front lawn' });
+    const admin = await get('/equipment-systems/calibrations', 'admin');
+    expect(admin.body.calibrations[0].notes).toBe('Flow meter was $89');
   });
 });

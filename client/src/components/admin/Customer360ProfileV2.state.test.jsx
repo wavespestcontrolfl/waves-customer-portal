@@ -1028,7 +1028,6 @@ describe('Customer360ProfileV2 profile state', () => {
   it('keeps arrow-key tab navigation behind the address-review draft guard', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.stubGlobal('fetch', unresolvedGeocodeFetchMock());
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
 
     render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} />);
     fireEvent.click(await screen.findByRole('button', { name: /Primary service location review/ }));
@@ -1039,21 +1038,23 @@ describe('Customer360ProfileV2 profile state', () => {
     const activity = screen.getByRole('tab', { name: 'Activity' });
     summary.focus();
     fireEvent.keyDown(summary, { key: 'ArrowRight' });
-    expect(confirmSpy).toHaveBeenCalledWith('This will discard the unsaved address review draft. Continue?');
+    const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(dialog).toHaveTextContent('This will discard the unsaved address review draft. Continue?');
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
     // Declined: the switch never happened, the draft form is still there.
     expect(summary).toHaveAttribute('aria-selected', 'true');
     expect(activity).toHaveAttribute('aria-selected', 'false');
     expect(activity).toHaveFocus();
     expect(screen.getByLabelText('Evidence')).toBeInTheDocument();
 
-    confirmSpy.mockReturnValue(true);
     summary.focus();
     fireEvent.keyDown(summary, { key: 'ArrowRight' });
-    expect(activity).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard draft' }));
+    await waitFor(() => expect(activity).toHaveAttribute('aria-selected', 'true'));
     expect(activity).toHaveFocus();
     expect(screen.getByRole('tabpanel', { name: 'Activity' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Evidence')).not.toBeInTheDocument();
-    confirmSpy.mockRestore();
   });
 
   // Same choke point, but the control lives OUTSIDE this component's own
@@ -1063,7 +1064,6 @@ describe('Customer360ProfileV2 profile state', () => {
   it('guards the Workspace "All customers" button while an address-review draft is open', async () => {
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
     vi.stubGlobal('fetch', unresolvedGeocodeFetchMock());
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const onClose = vi.fn();
 
     render(
@@ -1074,13 +1074,14 @@ describe('Customer360ProfileV2 profile state', () => {
     await screen.findByLabelText('Evidence');
 
     fireEvent.click(screen.getByRole('button', { name: 'All customers' }));
-    expect(confirmSpy).toHaveBeenCalledWith('This will discard the unsaved address review draft. Continue?');
+    const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(dialog).toHaveTextContent('This will discard the unsaved address review draft. Continue?');
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(onClose).not.toHaveBeenCalled();
 
-    confirmSpy.mockReturnValue(true);
     fireEvent.click(screen.getByRole('button', { name: 'All customers' }));
-    expect(onClose).toHaveBeenCalledOnce();
-    confirmSpy.mockRestore();
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard draft' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
   it('saves a city correction without resubmitting unchanged shared contacts or billing settings', async () => {

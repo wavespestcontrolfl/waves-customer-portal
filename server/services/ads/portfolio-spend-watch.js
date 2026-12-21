@@ -126,7 +126,7 @@ async function emitAlertSafe(spec, { dedupeKey, metadata, refreshOnDedupe = fals
 async function notifyPortfolioSpend(portfolio, { liveGateOn = false, pauseSummary = null, now = new Date() } = {}) {
   if (!portfolio || portfolio.error) return;
   const [todayEt, monthKey] = [etDateString(now), portfolio.monthKey || etDateString(now).slice(0, 7)];
-  const base = { area: 'Leads', severity: 'needs-you', who: 'person', link: '/admin/ads' };
+  const base = { area: 'Leads', severity: 'needs-you', who: 'person', link: '/admin/ppc?tab=route-fill' };
   const spendMeta = { monthSpend: portfolio.monthSpend, capDollars: portfolio.capDollars, byPlatform: portfolio.byPlatform };
   if (portfolio.tripped) {
     const pauseOutcome = capAlertOutcome(liveGateOn, pauseSummary);

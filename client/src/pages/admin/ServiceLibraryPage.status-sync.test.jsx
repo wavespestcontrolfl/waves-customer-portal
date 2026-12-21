@@ -9,7 +9,6 @@ vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 vi.mock("../../components/admin/MobileServiceLibrary", () => ({
   default: () => <div>Mobile services workspace</div>,
 }));
-vi.mock("./LawnProtocolCommandCenterPage", () => ({ default: () => <div /> }));
 
 import ServiceLibraryPage from "./ServiceLibraryPage";
 
@@ -90,6 +89,14 @@ function holdRequests() {
 }
 
 const tap = (name) => act(async () => fireEvent.click(screen.getByRole("button", { name })));
+const inDialog = (name) =>
+  act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name })));
+async function archiveService() {
+  await tap("Archive service");
+  await inDialog("Archive");
+}
+const alerts = () => screen.queryAllByRole("alert").map((el) => el.textContent);
+const follows = (first, second) => Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
 
 function typeNameAndSave(name) {
   fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: name } });
@@ -108,6 +115,8 @@ async function renameAndSave() {
 describe("ServiceLibraryPage status sync", () => {
   beforeEach(() => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1400 });
+    // The confirm step puts the page back where it was on close; jsdom has no scrolling.
+    vi.spyOn(window, "scrollTo").mockImplementation(() => {});
   });
   afterEach(() => {
     cleanup();
@@ -191,7 +200,6 @@ describe("ServiceLibraryPage status sync", () => {
   });
 
   it("never carries an unsaved price over someone else's through the header switch", async () => {
-    vi.spyOn(window, "alert").mockImplementation(() => {});
     stubCatalog({ ...base, base_price: "45.00" });
     await openService();
     const price = () => screen.getByRole("spinbutton", { name: "Price" });
@@ -201,15 +209,22 @@ describe("ServiceLibraryPage status sync", () => {
 
     fireEvent.click(await screen.findByRole("button", { name: "Load the latest" }));
     await waitFor(() => expect(price()).toHaveValue(55));
-    expect(window.alert).toHaveBeenCalledWith(`Status update failed: ${STALE}`);
+    const refusal = screen.getByText(`Status update failed: ${STALE}`);
+    expect(refusal.closest('[role="alert"]')).not.toBeNull();
+    // Said under the status switch, above the form.
+    expect(follows(screen.getByRole("button", { name: /Active/ }), refusal)).toBe(true);
+    expect(follows(refusal, price())).toBe(true);
     expect(puts).toEqual([]);
+
+    await tap(/Active/);
+    expect(puts).toEqual([{ is_active: false }]);
+    expect(alerts()).toEqual([]); // the next write takes the old refusal away
   });
 
   it.each([
-    ["the list reloads", async () => {}],
-    ["the list reloads while a status switch runs", () => tap(/Active/)],
-  ])("does not move an edit onto a copy someone else saved when %s", async (_when, alongside) => {
-    vi.spyOn(window, "alert").mockImplementation(() => {});
+    ["the list reloads", async () => {}, []],
+    ["the list reloads while a status switch runs", () => tap(/Active/), [`Status update failed: ${STALE}`]],
+  ])("does not move an edit onto a copy someone else saved when %s", async (_when, alongside, refusals) => {
     stubCatalog({ ...base, base_price: "45.00" });
     await openService();
     const requests = holdRequests();
@@ -220,7 +235,7 @@ describe("ServiceLibraryPage status sync", () => {
     await alongside();
     for (let next = 1; next < requests.length; next += 1) await requests[next].release();
 
-    expect(screen.getByRole("alert")).toHaveTextContent(STALE);
+    expect(alerts()).toEqual([...refusals, STALE]);
     expect(screen.getByRole("button", { name: "Load the latest" })).toBeEnabled();
     expect(puts).toEqual([{ name: "Renamed Service" }]);
   });
@@ -280,7 +295,6 @@ describe("ServiceLibraryPage status sync", () => {
   });
 
   it("takes a copy someone else saved that arrived during a refused status switch", async () => {
-    vi.spyOn(window, "alert").mockImplementation(() => {});
     stubCatalog({ ...base, base_price: "45.00" });
     await openService();
     const requests = holdRequests();
@@ -292,7 +306,8 @@ describe("ServiceLibraryPage status sync", () => {
 
     expect(requests).toHaveLength(4); // the read after the refusal has no answer yet
     expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55);
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    // Only the refused switch is said: the form calls the copy it took nothing.
+    expect(alerts()).toEqual([`Status update failed: ${STALE}`]);
   });
 
   it("does not call a status switch that has no answer yet someone else's change", async () => {
@@ -315,10 +330,9 @@ describe("ServiceLibraryPage status sync", () => {
   it.each([
     ["a save", base, () => typeNameAndSave("Renamed Service")],
     ["a status switch", base, () => tap(/Active/)],
-    ["an archive", base, () => tap("Archive service")],
+    ["an archive", base, archiveService],
     ["a restore", { ...base, is_active: false, is_archived: true }, () => tap("Restore service")],
   ])("locks the whole pane while %s runs, so no second write starts and nothing typed is lost", async (_what, row, start) => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
     stubCatalog(row);
     await openService(row.is_archived && /^Archived/);
     const requests = holdRequests();
@@ -331,18 +345,32 @@ describe("ServiceLibraryPage status sync", () => {
     for (const box of pane.queryAllByRole("textbox", { name: "Name" })) expect(box).toBeEnabled();
   });
 
+  it("archives nothing when the archive question is answered Cancel", async () => {
+    stubCatalog(base);
+    await openService();
+    await tap("Archive service");
+    expect(screen.getByRole("dialog")).toHaveTextContent(`Archive "${base.name}"?`);
+    await inDialog("Cancel");
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([, options]) => options?.method)).toEqual([]);
+    expect(rows[0].is_archived).toBe(false);
+  });
+
   it("archives only the copy on the screen, and shows the newer one when there is one", async () => {
-    vi.spyOn(window, "confirm").mockReturnValue(true);
-    vi.spyOn(window, "alert").mockImplementation(() => {});
     stubCatalog({ ...base, base_price: "45.00" });
     await openService();
     writeRow({ base_price: "55.00" });
-    await tap("Archive service");
-    expect(window.alert).toHaveBeenCalledWith("Archive failed: " + STALE);
+    await archiveService();
+    const refusal = screen.getByText("Archive failed: " + STALE);
+    expect(refusal.closest('[role="alert"]')).not.toBeNull();
+    // Said above the Archive button, below the form.
+    expect(follows(screen.getByRole("textbox", { name: "Name" }), refusal)).toBe(true);
+    expect(follows(refusal, screen.getByRole("button", { name: "Archive service" }))).toBe(true);
     expect(rows[0].is_archived).toBe(false);
 
     await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Price" })).toHaveValue(55));
-    await tap("Archive service");
+    await archiveService();
     expect(rows[0].is_archived).toBe(true);
     expect(await screen.findByText("Archived")).toBeInTheDocument();
   });

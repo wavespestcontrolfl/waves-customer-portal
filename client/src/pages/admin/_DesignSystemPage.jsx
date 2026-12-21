@@ -1,6 +1,10 @@
+// admin-ui-standard: v1
 import React, { useState } from "react";
+import { FileText } from "lucide-react";
 import {
   Button,
+  SearchInput,
+  useConfirmDialog,
   Field,
   UiSurface,
   Input,
@@ -35,6 +39,10 @@ import {
   TabPanel,
 } from "../../components/ui";
 
+import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import ActionSlider from "../../components/admin/ActionSlider";
+import MobileListFilters from "../../components/admin/MobileListFilters";
+import { MicGlyph } from "../../components/tech/DictationButton";
 import { FieldExample, SaveExample, DataStatesExample, TableControlsExample, DraftOwnershipExample, NestedOverlaysExample, WorkflowDensityExamples } from './_DesignSystemExamples';
 import examplesSource from './_DesignSystemExamples.jsx?raw';
 import primitivesSource from './_DesignSystemPage.jsx?raw';
@@ -73,6 +81,73 @@ function Row({ label, children }) {
   );
 }
 
+const NOTE_GROUPS = [{ key: "site", label: "Site" }, { key: "team", label: "Team" }];
+const NOTE_STATES = [{ key: "open", label: "Open" }, { key: "archived", label: "Archived" }];
+
+function NotesExample() {
+  const [group, setGroup] = useState("site");
+  const [status, setStatus] = useState("open");
+  const [search, setSearch] = useState("");
+  const [starredOnly, setStarredOnly] = useState(false);
+  const [notes, setNotes] = useState([
+    { id: 1, group: "site", status: "open", text: "Check the side gate" },
+    { id: 2, group: "team", status: "open", text: "Restock gloves" },
+  ]);
+  const [confirm, dialog] = useConfirmDialog();
+  const visible = notes.filter(note => note.group === group && note.status === status &&
+    (!starredOnly || note.starred) && note.text.toLowerCase().includes(search.trim().toLowerCase()));
+  const change = (note, fields) => setNotes(items => items.map(item => item.id === note.id ? { ...item, ...fields } : item));
+  async function edit(event, note) {
+    event.currentTarget.focus({ preventScroll: true });
+    const text = await confirm("This example resets when you reload.", {
+      title: note ? "Edit note" : "Add note", input: "Note", value: note?.text, confirmLabel: "Save note",
+    });
+    if (!text) return;
+    setSearch("");
+    if (note) return change(note, { text });
+    setStatus("open");
+    setStarredOnly(false);
+    setNotes(items => [...items, { id: items.length + 1, group, status: "open", text }]);
+  }
+  const archived = status === "archived";
+  return <section id="notes-example" aria-label="Notes example" className="mb-8 space-y-3 max-w-2xl">
+    <AdminCommandHeader title="Field notes" icon={FileText} headingLevel={2} sticky={false}
+      action={{ label: "Add note", onClick: edit }}
+      sections={NOTE_GROUPS} activeKey={group} onSectionChange={setGroup}
+      secondarySections={NOTE_STATES} secondaryActiveKey={status} onSecondaryChange={setStatus}
+      ariaLabel="Note groups" secondaryAriaLabel="Note status" />
+    <MobileListFilters search={search} searchLabel="Search notes" onSearchChange={setSearch}
+      activeFilterCount={Number(starredOnly)} onClearFilters={() => setStarredOnly(false)}>
+      <Checkbox label="Starred only" checked={starredOnly} onChange={event => setStarredOnly(event.target.checked)} />
+    </MobileListFilters>
+    {!visible.length && <p role="status">No matching notes.</p>}
+    {visible.map(note => <Card key={note.id}>
+      <CardBody>
+        <p className="mb-3 break-words">{note.text}</p>
+        <ActionSlider label="Note actions" actions={[
+          { key: "edit", label: "Edit note", onClick: event => edit(event, note) },
+          { key: "star", label: note.starred ? "Remove star" : "Add star", onClick: () => change(note, { starred: !note.starred }) },
+          { key: "archive", label: archived ? "Restore note" : "Archive note", quiet: !archived, onClick: async event => {
+            event.currentTarget.focus({ preventScroll: true });
+            if (!archived && !await confirm("Move this note to Archived?", { confirmLabel: "Archive note" })) return;
+            change(note, { status: archived ? "open" : "archived" });
+          } },
+        ]} />
+      </CardBody>
+    </Card>)}
+    {dialog}
+  </section>;
+}
+
+function MicExample() {
+  const [active, setActive] = useState(false);
+  return <>
+    <button type="button" className="ui-mic u-focus-ring" aria-label="Preview recording" aria-pressed={active}
+      onClick={() => setActive(!active)}><MicGlyph /></button>
+    <span className="text-ui-body">{active ? "Recording preview" : "Idle preview"}. Microphone access stays off.</span>
+  </>;
+}
+
 export default function DesignSystemPage() {
   const [density, setDensity] = useState('comfortable');
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -101,16 +176,11 @@ export default function DesignSystemPage() {
   return (
     <UiSurface density={density} className="bg-surface-page min-h-full max-w-[1500px] mx-auto text-zinc-900">
       {" "}
-      <header className="mb-8">
-        {" "}
-        <div className="ui-label text-ink-secondary">
-          Internal
-        </div>{" "}
-        <h1 className="text-28 font-normal tracking-tight">Design system</h1>{" "}
-        <p className="text-ui-body text-ink-secondary mt-1 max-w-2xl">
-          The shared reference for new and migrated admin work. Comfortable is the default; compact is an explicit dense-data exception. Existing pages retain their presentation until migrated.
-        </p>{" "}
-      </header>{" "}
+      <header className="mb-5">
+        <h1 className="text-28 font-normal tracking-tight">Design system</h1>
+        <p className="text-ui-body text-ink-secondary mt-1">Try the controls with sample data. Reload to reset the field notes.</p>
+      </header>
+      <NotesExample />
       <Section title="Presentation density">
         <Field label="Density" help="Comfortable: 44px. Compact: 36px on large fine-pointer screens, 44px on tablets or touch. Touch: 48px." className="max-w-md">
           <Select value={density} onChange={(event) => setDensity(event.target.value)}>
@@ -131,31 +201,21 @@ export default function DesignSystemPage() {
           <Button>Save</Button> <Button size="sm">Save</Button>{" "}
           <Button disabled>Disabled</Button>{" "}
         </Row>{" "}
-        <Row label="Secondary">
-          {" "}
-          <Button variant="secondary">Cancel</Button>{" "}
-          <Button variant="secondary" size="sm">
-            Cancel
-          </Button>{" "}
-        </Row>{" "}
-        <Row label="Ghost">
-          {" "}
-          <Button variant="ghost">More</Button>{" "}
-        </Row>{" "}
-        <Row label="Danger">
-          {" "}
-          <Button variant="danger">Delete</Button>{" "}
-        </Row>{" "}
+        <Row label="Quiet exits">
+          <Button variant="ghost">Cancel</Button>
+          <Button variant="ghost" size="sm">Back</Button>
+        </Row>
+        <Row label="Dictation"><MicExample /></Row>
       </Section>{" "}
       <Section title="Inputs">
         {" "}
-        <Row label="Text (md)">
+        <Row label="Search">
           {" "}
-          <Field label="Customer search"><Input placeholder="Search customers" className="w-64 max-w-full" /></Field>{" "}
+          <SearchInput aria-label="Customer search" className="w-64 max-w-full" />{" "}
         </Row>{" "}
         <Row label="Text (sm)">
           {" "}
-          <Field label="Filter records"><Input size="sm" placeholder="Filter" className="w-48 max-w-full" /></Field>{" "}
+          <Field label="Short name"><Input size="sm" className="w-48 max-w-full" /></Field>{" "}
         </Row>{" "}
         <Row label="Disabled">
           {" "}
@@ -369,11 +429,11 @@ export default function DesignSystemPage() {
         {" "}
         <Row label="Dialog">
           {" "}
-          <Button onClick={() => setDialogOpen(true)}>Open dialog</Button>{" "}
+          <Button onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setDialogOpen(true); }}>Open dialog</Button>{" "}
         </Row>{" "}
         <Row label="Sheet">
           {" "}
-          <Button variant="secondary" onClick={() => setSheetOpen(true)}>
+          <Button onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); setSheetOpen(true); }}>
             Open sheet
           </Button>{" "}
         </Row>{" "}
@@ -386,7 +446,7 @@ export default function DesignSystemPage() {
       <Section id="nested-overlays" title="Nested overlay interaction"><NestedOverlaysExample /></Section>
       <Section id="workflow-compositions" title="Estimate and technician compositions"><WorkflowDensityExamples /></Section>
       <Section title="Implementation examples">
-        <p className="text-ui-body text-ink-secondary">These are the actual sources rendered above. Import shared controls from components/ui; customer-specific CSS is not required.</p>
+        <p className="text-ui-body text-ink-secondary">These are the actual sources rendered above. Import shared controls from components/ui.</p>
         <details><summary className="py-3 cursor-pointer text-ui-body">Behavior and composition source</summary><pre className="max-h-96 overflow-auto text-ui-caption bg-zinc-50 p-4"><code>{examplesSource}</code></pre></details>
         <details><summary className="py-3 cursor-pointer text-ui-body">Primitive catalog source</summary><pre className="max-h-96 overflow-auto text-ui-caption bg-zinc-50 p-4"><code>{primitivesSource}</code></pre></details>
       </Section>
@@ -405,7 +465,7 @@ export default function DesignSystemPage() {
         </DialogBody>{" "}
         <DialogFooter>
           {" "}
-          <Button variant="secondary" onClick={() => setDialogOpen(false)}>
+          <Button variant="ghost" onClick={() => setDialogOpen(false)}>
             Cancel
           </Button>{" "}
           <Button onClick={() => setDialogOpen(false)}>Archive</Button>{" "}
@@ -420,7 +480,7 @@ export default function DesignSystemPage() {
             <div className="ui-label text-ink-secondary">
               Customer
             </div>{" "}
-            <div className="text-18 font-medium">Miller, Anna</div>{" "}
+            <div className="text-18 font-medium">Sample customer</div>{" "}
           </div>{" "}
           <Button variant="ghost" size="sm" onClick={() => setSheetOpen(false)}>
             Close
@@ -434,7 +494,7 @@ export default function DesignSystemPage() {
         </SheetBody>{" "}
         <SheetFooter>
           {" "}
-          <Button variant="secondary" onClick={() => setSheetOpen(false)}>
+          <Button variant="ghost" onClick={() => setSheetOpen(false)}>
             Close
           </Button>{" "}
         </SheetFooter>{" "}
