@@ -56,6 +56,7 @@ const SmartRebooker = require('../services/rebooker');
 const { noStore } = require('../middleware/no-store');
 const { unauthenticatedAuthLimitKey } = require('../middleware/rate-limit-key');
 const { recordPageView } = require('../services/customer-page-views');
+const failedConfirm = require('../services/reschedule-failed-confirm');
 
 // Token-keyed appointment data (address, visit window) — never cacheable.
 router.use(noStore);
@@ -1237,8 +1238,9 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     return res.status(400).json({ error: 'date (YYYY-MM-DD) and start_time (HH:MM) required' });
   }
 
+  let svc = null;
   try {
-    const svc = await loadByToken(req.params.token);
+    svc = await loadByToken(req.params.token);
     if (!svc || svc.customer_deleted_at) return res.status(404).json({ error: 'Not found' });
 
     const elig = accountInactive(svc)
@@ -1550,14 +1552,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
         return slotTakenResponse();
       }
       if (err?.statusCode) {
-        // subcode (e.g. SERIES_PROJECTION) rides along so the page can
-        // explain a plan-level conflict honestly instead of the "that time
-        // was just taken" retry loop; code semantics are unchanged.
-        return res.status(err.statusCode).json({
-          error: err.message,
-          code: err.code || null,
-          ...(err.subcode ? { subcode: err.subcode } : {}),
-        });
+        return failedConfirm.answerRefusal(res, err, { svc, date, startTime });
       }
       throw err;
     }
@@ -1709,6 +1704,7 @@ router.post('/:token', commitLimiter, async (req, res, next) => {
     });
   } catch (err) {
     next(err);
+    failedConfirm.alertOffice(err, { svc, date, startTime });
   }
 });
 
