@@ -249,3 +249,16 @@ it('keeps the same pending draft on refresh and drops the question on edits or t
   fireEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(1));
 });
+
+it('drops pending approval on a price-only refresh', () => {
+  const panel = (price) => <SmsInlinePendingDrafts drafts={[{
+    id: 'sample', recipientPhone: '+15555550101', draftResponse: 'Same text',
+    contextSummary: `Sample offer: $${price} per application`,
+  }]} />;
+  const view = render(panel(85));
+  fireEvent.click(screen.getByRole('button', { name: 'Approve & send' }));
+  expect(screen.getByRole('dialog')).toBeVisible();
+  view.rerender(panel(95));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(adminFetch).not.toHaveBeenCalled();
+});

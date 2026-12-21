@@ -237,7 +237,11 @@ export default function useEmailEditor(userId) {
     const entry = uncertainSchedule.current[slot];
     if (scheduling || !entry) return;
     // A guard with no key is the operator's call.
-    if (!entry.clientKey) { rememberUncertain(slot, null); return; }
+    if (!entry.clientKey) {
+      rememberUncertain(slot, null);
+      setSendFeedback(feedbackFor(replyId));
+      return;
+    }
     const say = (message, error = false) => setSendFeedback(feedbackFor(replyId, message, error));
     let row;
     try {
@@ -277,7 +281,7 @@ export default function useEmailEditor(userId) {
     }
     if (result === "failed") { say("Could not record the check. Try again in a moment.", true); return; }
     rememberUncertain(slot, null);
-    if (result === "not_sent") return;
+    if (result === "not_sent") return say();
     // Removed only while it is still that email's text (compared by a
     // fingerprint: storage never holds the email); newer edits stay.
     const current = replyId

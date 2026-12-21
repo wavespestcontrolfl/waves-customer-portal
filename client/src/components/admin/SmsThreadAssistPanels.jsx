@@ -231,7 +231,7 @@ function InlinePendingDraftCard({ draft, busy, onApprove, onRevise, onDismiss })
 function useDraftDialogs(drafts, fromNumber, recipientKey, composerDraftId, setError) {
   const { ask, dialog } = useRowDialogs(Array.isArray(drafts) ? drafts : [], (draft) => JSON.stringify([
     fromNumber, recipientKey, composerDraftId, draft.id, draft.recipientPhone, draft.intent,
-    draft.draftResponse, draft.flags, draft.updatedAt,
+    draft.draftResponse, draft.contextSummary, draft.flags, draft.updatedAt,
   ]));
   const blockOffline = () => {
     if (!isBrowserOffline()) return false;

@@ -709,3 +709,21 @@ it("keeps a failed reply visible when a different conversation sends successfull
   expect(await screen.findByText("Failed to send reply: First fixture failed")).toBeVisible();
   expect(screen.queryByText(/A reply in another conversation needs attention/)).toBeNull();
 });
+
+it.each([false, true])("clears the resolved reply warning after a Sent check (settled elsewhere: %s)", async (elsewhere) => {
+  sessionStorage.setItem("waves_email_schedule_uncertain:fixture-owner", JSON.stringify({
+    [`reply:${a.id}`]: { request: "may_have_sent", rowId: "sample-row", clientKey: null },
+  }));
+  const { result } = renderHook(() => useEmailEditor("fixture-owner"));
+  fetch.mockResolvedValueOnce(response({}, 503));
+  await act(async () => result.current.resolveSentCheck(a.id, false));
+  expect(result.current.sendFeedback.replies[a.id].error).toBe(true);
+  fetch.mockResolvedValueOnce(elsewhere ? response({ status: "cancelled" }, 409) : response({ success: true }));
+  await act(async () => result.current.resolveSentCheck(a.id, false));
+  if (elsewhere) {
+    expect(result.current.sendFeedback.replies[a.id].error).toBe(true);
+    await act(async () => result.current.confirmScheduleChecked(a.id));
+  }
+  expect(result.current.scheduleUnconfirmed(a.id)).toBe(false);
+  expect(result.current.sendFeedback.replies[a.id]).toBeUndefined();
+});
