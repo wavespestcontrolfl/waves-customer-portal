@@ -140,22 +140,25 @@ function propKeyName(prop) {
   return prop.key?.type === 'StringLiteral' ? prop.key.value : null;
 }
 
-function classifyObjectPayload(argNode) {
+function classifyObjectPayload(argNode, columns = SLOT_COLUMNS, directKind = 'direct-slot-update', flagDynamic = true) {
   let dynamic = false;
   for (const prop of argNode.properties || []) {
     if (prop.type === 'SpreadElement' || prop.computed) { dynamic = true; continue; }
     const key = propKeyName(prop);
-    if (key && SLOT_COLUMNS.has(key)) return 'direct-slot-update';
+    if (key && columns.has(key)) return directKind;
   }
-  return dynamic ? 'dynamic-slot-payload' : null;
+  return flagDynamic && dynamic ? 'dynamic-slot-payload' : null;
 }
 
-function classifyUpdatePayload(argNode, scopes) {
+function classifyUpdatePayload(argNode, scopes, opts = {}) {
+  const columns = opts.columns || SLOT_COLUMNS;
+  const directKind = opts.directKind || 'direct-slot-update';
+  const flagDynamic = opts.flagDynamic !== false;
   if (!argNode) return null;
-  if (argNode.type === 'ObjectExpression') return classifyObjectPayload(argNode);
+  if (argNode.type === 'ObjectExpression') return classifyObjectPayload(argNode, columns, directKind, flagDynamic);
   const str = resolveConstString(argNode, scopes);
-  if (str) return SLOT_COLUMNS.has(str) ? 'direct-slot-update' : null;
-  return 'dynamic-slot-payload';
+  if (str) return columns.has(str) ? directKind : null;
+  return flagDynamic ? 'dynamic-slot-payload' : null;
 }
 
 function walkScoped(node, visit, scopes) {
@@ -177,12 +180,14 @@ function isKnexWriteMethod(callee) {
   return name === 'update' || name === 'merge';
 }
 
-function classifyInsertArg(arg, scopes) {
-  if (!arg) return 'dynamic-slot-payload';
+function classifyInsertArg(arg, scopes, opts = {}) {
+  const directKind = opts.directKind || 'direct-slot-update';
+  const flagDynamic = opts.flagDynamic !== false;
+  if (!arg) return flagDynamic ? 'dynamic-slot-payload' : null;
   const items = arg.type === 'ArrayExpression' ? (arg.elements || []) : [arg];
-  const kinds = items.map((el) => classifyUpdatePayload(el, scopes));
-  if (kinds.includes('direct-slot-update')) return 'direct-slot-update';
-  return kinds.includes('dynamic-slot-payload') ? 'dynamic-slot-payload' : null;
+  const kinds = items.map((el) => classifyUpdatePayload(el, scopes, opts));
+  if (kinds.includes(directKind)) return directKind;
+  return flagDynamic && kinds.includes('dynamic-slot-payload') ? 'dynamic-slot-payload' : null;
 }
 
 function findInsertCallArg(expr) {
@@ -203,24 +208,34 @@ function isStringLikeExpr(node) {
     || (node.type === 'BinaryExpression' && node.operator === '+');
 }
 
-function hasRawSqlSlotAssignment(text) {
+function hasRawSqlColumnAssignment(text, assignRx = RAW_SQL_SLOT_ASSIGN_RX) {
   RAW_SQL_UPDATE_RX.lastIndex = 0;
   let match = RAW_SQL_UPDATE_RX.exec(text);
   while (match) {
-    if (RAW_SQL_SLOT_ASSIGN_RX.test(match[1])) return true;
+    if (assignRx.test(match[1])) return true;
     match = RAW_SQL_UPDATE_RX.exec(text);
   }
   return false;
 }
 
-function checkNode(node, scopes, emit) {
+const DEFAULT_SCAN_OPTS = {
+  columns: SLOT_COLUMNS,
+  rawSqlAssignRx: RAW_SQL_SLOT_ASSIGN_RX,
+  directKind: 'direct-slot-update',
+  rawSqlKind: 'raw-sql-slot-update',
+  directMessage: 'Direct scheduled_services slot update bypasses the visit-move promise chokepoint (use SmartRebooker or day-replan/apply).',
+  rawSqlMessage: 'Raw SQL UPDATE scheduled_services touching date/window columns bypasses the visit-move promise chokepoint.',
+  flagDynamic: true,
+};
+
+function checkNode(node, scopes, emit, opts = DEFAULT_SCAN_OPTS) {
   if (node.type === 'CallExpression' && isKnexWriteMethod(node.callee) && chainTargetsScheduledServices(node.callee.object, scopes)) {
     const isArglessMerge = node.callee.property?.name === 'merge' && !node.arguments?.[0];
     const kind = isArglessMerge
-      ? classifyInsertArg(findInsertCallArg(node.callee.object), scopes)
-      : classifyUpdatePayload(node.arguments?.[0], scopes);
-    if (kind === 'direct-slot-update') {
-      emit(kind, node, 'Direct scheduled_services slot update bypasses the visit-move promise chokepoint (use SmartRebooker or day-replan/apply).');
+      ? classifyInsertArg(findInsertCallArg(node.callee.object), scopes, opts)
+      : classifyUpdatePayload(node.arguments?.[0], scopes, opts);
+    if (kind === opts.directKind) {
+      emit(kind, node, opts.directMessage);
     } else if (kind === 'dynamic-slot-payload') {
       emit(kind, node, 'Dynamic/spread scheduled_services update payload cannot prove date/window columns are untouched (use literal non-slot keys or canonical mover).');
     }
@@ -228,19 +243,19 @@ function checkNode(node, scopes, emit) {
   }
   if (isStringLikeExpr(node)) {
     const text = resolveConstString(node, scopes, 0, true);
-    if (text && hasRawSqlSlotAssignment(text)) {
-      emit('raw-sql-slot-update', node, 'Raw SQL UPDATE scheduled_services touching date/window columns bypasses the visit-move promise chokepoint.');
+    if (text && hasRawSqlColumnAssignment(text, opts.rawSqlAssignRx)) {
+      emit(opts.rawSqlKind, node, opts.rawSqlMessage);
       return false;
     }
   }
   return undefined;
 }
 
-function checkDirectVisitMovesInSource(relPath, src) {
+function scanScheduledServicesColumns(relPath, src, opts = DEFAULT_SCAN_OPTS) {
   if (isExemptPath(relPath)) return [];
   const lines = src.split('\n');
   const ast = parseCodeAst(src);
-  if (!ast) return [{ kind: 'parse-error', line: 1, excerpt: excerptAt(lines, 1), message: 'Failed to parse file; fix syntax so direct-visit-move checks can verify it.', parseError: true }];
+  if (!ast) return [{ kind: 'parse-error', line: 1, excerpt: excerptAt(lines, 1), message: 'Failed to parse file; fix syntax so scheduled_services write checks can verify it.', parseError: true }];
   const hits = [];
   const seenSites = new Set();
   const emit = (kind, node, message) => {
@@ -251,8 +266,12 @@ function checkDirectVisitMovesInSource(relPath, src) {
     seenSites.add(key);
     hits.push({ kind, line: ln, excerpt: excerptAt(lines, ln), message });
   };
-  walkScoped(ast, (n, scopes) => checkNode(n, scopes, emit), []);
+  walkScoped(ast, (n, scopes) => checkNode(n, scopes, emit, opts), []);
   return hits;
+}
+
+function checkDirectVisitMovesInSource(relPath, src) {
+  return scanScheduledServicesColumns(relPath, src, DEFAULT_SCAN_OPTS);
 }
 
 function loadDirectVisitMoveBaseline(filePath = DIRECT_MOVE_BASELINE_PATH) {
@@ -333,6 +352,10 @@ module.exports = {
   DIRECT_MOVE_BASELINE_REL,
   DIRECT_MOVE_BASELINE_PATH,
   SLOT_COLUMNS,
+  parseCodeAst,
+  isExemptPath,
+  excerptAt,
+  scanScheduledServicesColumns,
   checkDirectVisitMovesInSource,
   loadDirectVisitMoveBaseline,
   reportDirectVisitMoveViolations,

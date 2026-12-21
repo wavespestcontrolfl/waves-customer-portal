@@ -163,6 +163,15 @@ const {
   reportDirectVisitMoveViolations,
   reportStaleDirectVisitMoveBaseline,
 } = require('./lib/direct-visit-move-guards');
+const {
+  emptyScanned: emptyPrelaunchScanned,
+  loadPrelaunchFenceBaseline,
+  checkDirectVisitStatusInSource,
+  checkDuplicateStopDurationsInSource,
+  checkClientUiHygieneInSource,
+  reportPrelaunchFenceViolations,
+  reportStalePrelaunchFenceBaseline,
+} = require('./lib/prelaunch-fences');
 
 // =========================================================================
 // What to scan
@@ -815,6 +824,8 @@ function main() {
   const paidSdkScanned = {};
   const directMoveBaseline = loadDirectVisitMoveBaseline();
   const directMoveScanned = {};
+  const prelaunchBaseline = loadPrelaunchFenceBaseline();
+  const prelaunchScanned = emptyPrelaunchScanned();
   const { catalog: bellCatalog, violations: catalogViolations } = checkDeadBellCatalog(deadBellBaseline);
   let violations = catalogViolations;
   for (const file of files) {
@@ -832,6 +843,7 @@ function main() {
     }
     violations += reportPaidSdkViolations(relPath, src, paidSdkBaseline, paidSdkScanned);
     violations += reportDirectVisitMoveViolations(relPath, src, directMoveBaseline, directMoveScanned);
+    violations += reportPrelaunchFenceViolations(relPath, src, prelaunchBaseline, prelaunchScanned);
   }
   violations += reportStaleAiFenceBaseline(aiFenceBaseline, aiFenceScanned);
   if (bellCatalog) {
@@ -839,6 +851,7 @@ function main() {
   }
   violations += reportStalePaidSdkBaseline(paidSdkBaseline, paidSdkScanned);
   violations += reportStaleDirectVisitMoveBaseline(directMoveBaseline, directMoveScanned);
+  violations += reportStalePrelaunchFenceBaseline(prelaunchBaseline, prelaunchScanned);
 
   // Rules 13–16 — test hygiene & anti-gaming guards (owner 2026-12-04).
   const testFiles = TEST_SCAN_DIRS.reduce((acc, d) => walkTests(d, acc), []);
@@ -895,5 +908,10 @@ module.exports = {
   checkDirectVisitMovesInSource,
   reportDirectVisitMoveViolations,
   reportStaleDirectVisitMoveBaseline,
+  checkDirectVisitStatusInSource,
+  checkDuplicateStopDurationsInSource,
+  checkClientUiHygieneInSource,
+  reportPrelaunchFenceViolations,
+  reportStalePrelaunchFenceBaseline,
   moduleExistsOnDisk,
 };
