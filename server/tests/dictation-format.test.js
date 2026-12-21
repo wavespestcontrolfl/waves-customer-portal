@@ -124,6 +124,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('The gate code is 20-5-1.', 'The gate code is twenty-five one.')).toBe(false);
     expect(validateProtectedFacts('Applied 16-4-8 fertilizer.', 'Applied sixteen four eight fertilizer.')).toBe(false);
     expect(validateProtectedFacts('Check Unit 4 tomorrow.', 'Check Unit four tomorrow.')).toBe(false);
+    expect(validateProtectedFacts('Unit 4. Treatment complete.', 'Unit four. Treatment complete.')).toBe(false);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
     expect(validateProtectedFacts('Possibly ghost ants near kitchen.', 'Ghost ants near kitchen.')).toBe(false);
     expect(validateProtectedFacts('Appears to be chinch bug damage.', 'Chinch bug damage.')).toBe(false);
@@ -151,6 +152,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
       ['We reduced activity by fifty percent.', 'We reduced activity by 50 percent.'],
       ['Used 0.06% mix on perimeter.', 'Used 0.06 percent mix on perimeter.'],
       ['Point zero six percent mix.', '0.06 percent mix.'],
+      ['We applied a point zero six percent mix.', 'We applied a 0.06 percent mix.'],
       ['Treated one thousand five hundred square feet.', 'Treated 1,500 square feet.'],
       ['Treated 2000 square feet of turf.', 'Treated 2,000 square feet of turf.'],
       ['Treated 12500 square feet of turf.', 'Treated 12,500 square feet of turf.'],
@@ -204,7 +206,11 @@ describe('dictation-format (deterministic $0 layer)', () => {
       'Treated twenty five hundred square feet.',
       'Allow 1/2 to 3 hours to dry.',
       'Used 16-4-8 bags on the front lawn.',
+      'Applied 16 - 4 - 8 bags on the lawn.',
       'I arrived at nine twelve PM.',
+      'Booked for 3/12 PM window.',
+      'Booked for December 12 PM window.',
+      'Two to three thousand square feet of turf.',
     ];
     for (const line of immutable) {
       expect(formatDictationDeterministic(line, { channel: 'sms' }).text).toBe(line);

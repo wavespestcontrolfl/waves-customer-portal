@@ -120,7 +120,7 @@ const COMPOUND_TENS_PAT = '(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|nin
 const PREV_WORD_PAT = `(?:${COMPOUND_TENS_PAT}|[a-z]+(?:-[a-z]+)?|\\d+)`;
 const DECIMAL_UNIT_RE = new RegExp(`(?:\\b(${PREV_WORD_PAT})\\s+)?\\bpoint\\s+(${DIGIT_TOKEN_PAT}(?:\\s+${DIGIT_TOKEN_PAT}){0,3})\\s+(${DECIMAL_UNIT_NOUNS})\\b`, 'gi');
 const LARGE_PREFIX_RE = /\b(?:hundred|thousand|million|billion)(?:\s+and)?(?:\s+(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))?[-\s]*$/i;
-const BARE_DECIMAL_LEAD_IN_RE = /^(?:apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)$/;
+const BARE_DECIMAL_LEAD_IN_RE = /^(?:a|an|apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)$/;
 
 const RATE_VERB_AT_RE = /\b(?:spray(?:ed|ing)?|mix(?:ed|ing)?|appl(?:y|ied|ying)|treat(?:ed|ing)?|dilut(?:e|ed|ing)|us(?:e|ed|ing))\s+at\s+$/i;
 
@@ -336,27 +336,33 @@ function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
  * with close spelling distance), explicit filler words, and explicit typed
  * self-corrections. Any reordered or substituted content word is rejected.
  */
-function isCountEquivalence(b, bi, a, ai, bHyphen, aHyphen) {
-  if (bHyphen.has(bi) || aHyphen.has(ai)) return false;
-  const nextB = b[bi + 1];
-  const nextA = a[ai + 1];
-  if (!nextB || nextB !== nextA || !COUNT_UNIT_WORD_SET.has(nextB)) return false;
+const IDENTIFIER_LEAD_TOKEN_RE = /^(?:unit|apt|suite|ste|station|step|reply|lot|gate|pin|code|card|no|route|zone|building|bldg|room|visit|box|lockbox)$/i;
+
+function isPhraseCountToken(tokens, idx, meta) {
+  if (meta.hyphenPart.has(idx) || meta.commaAfter.has(idx) || meta.sentenceBreakBefore.has(idx + 1)) return false;
+  if (idx > 0 && IDENTIFIER_LEAD_TOKEN_RE.test(tokens[idx - 1])) return false;
+  return COUNT_UNIT_WORD_SET.has(tokens[idx + 1]);
+}
+
+function isCountEquivalence(b, bi, a, ai, bMeta, aMeta) {
+  if (!isPhraseCountToken(b, bi, bMeta) || !isPhraseCountToken(a, ai, aMeta)) return false;
+  if (b[bi + 1] !== a[ai + 1]) return false;
   const bNum = canonicalCountToken(b[bi]);
   const aNum = canonicalCountToken(a[ai]);
   return bNum !== null && aNum !== null && bNum === aNum;
 }
 
-function preservesWordOrder(b, a, spans, verifiedNames, commaAfter, bHyphen = new Set(), aHyphen = new Set()) {
+function preservesWordOrder(b, a, spans, verifiedNames, bMeta, aMeta) {
   if (!a.length) return false;
   const correctionByStart = new Map(spans.map((s) => [s.start, s.end]));
   const nameSet = buildNameSet(verifiedNames);
   const failed = new Set();
   const tokenMatches = (bi, ai) => b[bi] === a[ai]
-    || isCountEquivalence(b, bi, a, ai, bHyphen, aHyphen)
+    || isCountEquivalence(b, bi, a, ai, bMeta, aMeta)
     || isVerifiedNameReplacement(b, bi, a[ai], nameSet);
   const skipTarget = (bi) => {
     if (FILLER_WORDS.has(b[bi])) return bi + 1;
-    if (b[bi] === 'you' && b[bi + 1] === 'know' && commaAfter.has(bi - 1) && commaAfter.has(bi + 1)) return bi + 2;
+    if (b[bi] === 'you' && b[bi + 1] === 'know' && bMeta.commaAfter.has(bi - 1) && bMeta.commaAfter.has(bi + 1)) return bi + 2;
     return -1;
   };
   const match = (ai, bi) => {
@@ -374,12 +380,12 @@ function preservesWordOrder(b, a, spans, verifiedNames, commaAfter, bHyphen = ne
   return match(0, 0);
 }
 
-function extractProtectedNums(tokens, skipSpans = [], hyphenPart = new Set()) {
+function extractProtectedNums(tokens, skipSpans = [], meta = { hyphenPart: new Set(), commaAfter: new Set(), sentenceBreakBefore: new Set() }) {
   const skipped = new Set();
   for (const s of skipSpans) for (let idx = s.start; idx < s.end; idx += 1) skipped.add(idx);
   return tokens.flatMap((tok, i) => {
     if (skipped.has(i)) return [];
-    if (!hyphenPart.has(i) && COUNT_UNIT_WORD_SET.has(tokens[i + 1])) {
+    if (isPhraseCountToken(tokens, i, meta)) {
       const canon = canonicalCountToken(tok);
       if (canon !== null) return [canon];
     }
@@ -392,18 +398,18 @@ function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
   const b = normalizeSigns(before);
   const a = normalizeSigns(after);
   if (!a.trim()) return false;
-  const { tokens: beforeTokens, sentenceBreakBefore, commaAfter, hyphenPart: beforeHyphen } = tokenizeWithBreaks(b, false);
-  const { tokens: afterTokens, hyphenPart: afterHyphen } = tokenizeWithBreaks(a, false);
-  const correctionSpans = findSelfCorrectionSpans(beforeTokens, sentenceBreakBefore);
+  const bMeta = tokenizeWithBreaks(b, false);
+  const aMeta = tokenizeWithBreaks(a, false);
+  const correctionSpans = findSelfCorrectionSpans(bMeta.tokens, bMeta.sentenceBreakBefore);
   const afterCounts = new Map();
-  for (const tok of extractProtectedNums(afterTokens, [], afterHyphen)) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
-  for (const tok of extractProtectedNums(beforeTokens, correctionSpans, beforeHyphen)) {
+  for (const tok of extractProtectedNums(aMeta.tokens, [], aMeta)) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
+  for (const tok of extractProtectedNums(bMeta.tokens, correctionSpans, bMeta)) {
     const n = afterCounts.get(tok) || 0;
     if (n <= 0) return false;
     afterCounts.set(tok, n - 1);
   }
-  if (countFactualNegations(afterTokens) < countFactualNegations(beforeTokens, correctionSpans)) return false;
-  return preservesWordOrder(beforeTokens, afterTokens, correctionSpans, verifiedNames, commaAfter, beforeHyphen, afterHyphen);
+  if (countFactualNegations(aMeta.tokens) < countFactualNegations(bMeta.tokens, correctionSpans)) return false;
+  return preservesWordOrder(bMeta.tokens, aMeta.tokens, correctionSpans, verifiedNames, bMeta, aMeta);
 }
 
 function formatDictationDeterministic(rawText, { channel = 'general' } = {}) {

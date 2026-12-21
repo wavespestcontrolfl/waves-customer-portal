@@ -51,6 +51,8 @@ const MONEY_OR_CODE_LEAD_RE = /(?:\$|#|no\.|apt\.?|unit|station|step|reply|card|
 const NON_SENTENCE_ABBREV_RE = /\b(?:approx|a\.m|p\.m|no|sq|ft|st|ave|dr|rd|blvd|ln|ct|mr|mrs|ms|vs|etc)\.\s*$/i;
 
 const SPOKEN_HOUR_LEAD_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*$/i;
+const MONTH_LEAD_RE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s*$/i;
+const DECIMAL_POINT_LEAD_RE = /\bpoint(?:\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}\s*$/i;
 const RANGE_RE = new RegExp(`(?<!\\$)(?<![\\d./-])\\b(${NUM_TOK_PAT})\\s*(?:\\s+(to|or)\\s+|(-))\\s*(${NUM_TOK_PAT})\\s+(${ALL_UNIT_NOUNS})\\b(?!\\s+(?:hundred|thousand|million|billion)\\b)`, 'gi');
 const UNIT_QTY_RE = new RegExp(`(?<!\\$)(?<![\\d.,/-])\\b(${NUM_TOK_PAT})\\s+(${ALL_UNIT_NOUNS})\\b`, 'gi');
 const LARGE_MEAS_WORDS_RE = new RegExp(`(?<![\\d./-])\\b(${NUM_WORD_PAT})\\s+thousand(?:\\s+(?:and\\s+)?(${SIMPLE_WORD_PAT})\\s+hundred)?(?:\\s+(?:and\\s+)?(${NUM_WORD_PAT}))?\\s+(${MEASUREMENT_UNITS})\\b`, 'gi');
@@ -101,7 +103,8 @@ function addCommas(n) {
 function formatNumberRanges(text, { sms = false } = {}) {
   return text.replace(RANGE_RE, (match, aRaw, wordSep, dashSep, bRaw, unit, offset, full) => {
     const before = full.slice(0, offset);
-    if (LARGE_PREFIX_RE.test(before) || MONEY_OR_CODE_LEAD_RE.test(before) || /[\d./-]$/.test(before)) return match;
+    const after = full.slice(offset + match.length);
+    if (LARGE_PREFIX_RE.test(before) || MONEY_OR_CODE_LEAD_RE.test(before) || /[\d./-]\s*$/.test(before) || /^\s*[-/]\s*\d/.test(after)) return match;
     const a = parseNum0to99(aRaw);
     const b = parseNum0to99(bRaw);
     if (a == null || b == null || a >= b) return match;
@@ -123,7 +126,7 @@ function isAtSentenceStart(before) {
 
 function shouldSkipUnitQty(before, after, unit) {
   if (LARGE_PREFIX_RE.test(before) || RANGE_LEAD_RE.test(before) || MONEY_OR_CODE_LEAD_RE.test(before)) return true;
-  if (/[-/]$/.test(before)) return true;
+  if (/[-/]\s*$/.test(before) || /^\s*[-/]\s*\d/.test(after)) return true;
   if (/^second$/i.test(unit) && /\ba\s*$/i.test(before)) return true;
   return /^\s+of\s+\d/i.test(after);
 }
@@ -153,7 +156,8 @@ const COMPOUND_NUM_LEAD_RE = /\b(?:twenty|thirty|forty|fifty|sixty|seventy|eight
 
 function formatSpokenLargeMeasurements(text, { sms = false } = {}) {
   let out = text.replace(LARGE_MEAS_WORDS_RE, (match, th, hu, rem, unit, offset, full) => {
-    if (COMPOUND_NUM_LEAD_RE.test(full.slice(0, offset))) return match;
+    const before = full.slice(0, offset);
+    if (COMPOUND_NUM_LEAD_RE.test(before) || RANGE_LEAD_RE.test(before) || /[-/]\s*$/.test(before)) return match;
     const tVal = parseNum0to99(th);
     if (tVal == null || tVal < 1 || tVal > 99) return match;
     const hVal = hu ? (WORD_TO_NUM[hu.toLowerCase()] || 0) : 0;
@@ -162,7 +166,8 @@ function formatSpokenLargeMeasurements(text, { sms = false } = {}) {
     return `${sms ? addCommas(total) : total} ${unit}`;
   });
   out = out.replace(HUNDREDS_MEAS_WORDS_RE, (match, hu, rem, unit, offset, full) => {
-    if (COMPOUND_NUM_LEAD_RE.test(full.slice(0, offset))) return match;
+    const before = full.slice(0, offset);
+    if (COMPOUND_NUM_LEAD_RE.test(before) || RANGE_LEAD_RE.test(before) || /[-/]\s*$/.test(before)) return match;
     const hVal = WORD_TO_NUM[hu.toLowerCase()];
     if (hVal == null || hVal < 1 || hVal > 19) return match;
     const rVal = rem ? (parseNum0to99(rem) || 0) : 0;
@@ -175,16 +180,20 @@ function formatSpokenLargeMeasurements(text, { sms = false } = {}) {
   return out;
 }
 
+function isClockNoonBlocked(before) {
+  return SPOKEN_HOUR_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /[-–—/]\s*$/.test(before);
+}
+
 function formatSmsDatesAndTimes(text) {
   let out = text.replace(NOON_RE, (m, offset, full) => {
     const before = full.slice(0, offset);
-    if (SPOKEN_HOUR_LEAD_RE.test(before) || /[-–—]\s*$/.test(before)) return m;
+    if (isClockNoonBlocked(before)) return m;
     const prev = before.trimEnd();
     return (!prev || /[.!?\n]$/.test(prev)) ? 'Noon' : 'noon';
   });
   out = out.replace(MIDNIGHT_RE, (m, offset, full) => {
     const before = full.slice(0, offset);
-    if (SPOKEN_HOUR_LEAD_RE.test(before) || /[-–—]\s*$/.test(before)) return m;
+    if (isClockNoonBlocked(before)) return m;
     const prev = before.trimEnd();
     return (!prev || /[.!?\n]$/.test(prev)) ? 'Midnight' : 'midnight';
   });
@@ -213,7 +222,8 @@ function formatSmsNumbers(rawText) {
   text = formatSpokenLargeMeasurements(text, { sms: true });
   text = formatSmsDatesAndTimes(text);
   text = text.replace(SPOKEN_PCT_RE, (m, nStr, offset, full) => {
-    if (LARGE_PREFIX_RE.test(full.slice(0, offset))) return m;
+    const before = full.slice(0, offset);
+    if (LARGE_PREFIX_RE.test(before) || DECIMAL_POINT_LEAD_RE.test(before)) return m;
     const val = parseNum0to99(nStr);
     return val != null ? `${val} percent` : m;
   });
