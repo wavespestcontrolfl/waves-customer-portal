@@ -27,7 +27,7 @@ function buildCallBridgePayload(phone, fromNumber, customerIdHint, onSiteVisitId
 }
 
 let calling = false;
-export async function callViaBridge(phone, customerName = "", fromNumber = DEFAULT_FROM, customerIdHint = null, onSiteVisitId, ask = showAdminDialog) {
+export async function callViaBridge(phone, customerName, fromNumber, customerIdHint, onSiteVisitId, ask = showAdminDialog) {
   if (!phone || calling) return;
   const href = window.location.href;
   const token = localStorage.getItem("waves_admin_token");

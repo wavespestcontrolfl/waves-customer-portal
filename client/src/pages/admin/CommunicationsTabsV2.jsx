@@ -330,7 +330,9 @@ export function SmsTemplatesTabV2() {
     try {
       await adminFetch(
         `/admin/sms-templates/${encodeURIComponent(templateKey)}/variants/${encodeURIComponent(variantKey)}`,
-        { method: "DELETE" },
+        {
+          method: "DELETE",
+        },
       );
       setVariantsByKey((prev) => ({
         ...prev,
@@ -586,9 +588,7 @@ export function SmsTemplatesTabV2() {
                   )}
                   {canDeleteSmsTemplate(t) ? (
                     <Button
-                      variant="ghost"
-                      size="sm"
-                      className="px-2"
+                      variant="ghost" size="sm" className="px-2"
                       aria-label={`Delete ${t.name}`}
                       onClick={() => handleDelete(t)}
                       disabled={deleting === t.id}
@@ -805,9 +805,7 @@ export function SmsTemplatesTabV2() {
                                     Edit
                                   </Button>
                                   <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="px-2"
+                                    variant="ghost" size="sm" className="px-2"
                                     aria-label={`Delete ${variant.name || variant.variant_key}`}
                                     onClick={() => deleteVariant(t.template_key, variant.variant_key)}
                                     disabled={Boolean(variantSaving)}

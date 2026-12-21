@@ -50,8 +50,7 @@ export default function CallRoutingSettingsV2() {
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
 
-  const loadStatus = () =>
-    adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
+  const loadStatus = () => adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
 
   useEffect(() => {
     adminFetch("/admin/settings/call-routing")
@@ -70,8 +69,7 @@ export default function CallRoutingSettingsV2() {
   };
 
   const setField = (key, value) => setConfig((c) => ({ ...c, [key]: value }));
-  const setSched = (field, value) =>
-    setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
+  const setSched = (field, value) => setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
   const toggleDay = (i) =>
     setConfig((c) => {
       const days = new Set(c.answerFirstSchedule?.openDays || []);
@@ -82,7 +80,10 @@ export default function CallRoutingSettingsV2() {
   const save = async () => {
     setSaving(true);
     try {
-      const r = await adminFetch("/admin/settings/call-routing", { method: "PUT", body: JSON.stringify({ config }) });
+      const r = await adminFetch("/admin/settings/call-routing", {
+        method: "PUT",
+        body: JSON.stringify({ config }),
+      });
       setConfig(r.config);
       await loadStatus();
       showToast("Call routing saved");
