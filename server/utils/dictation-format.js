@@ -264,13 +264,13 @@ function tokenizeWithBreaks(text, keepCase = false) {
   let endedSentence = false;
   for (const rawPart of rawParts) {
     const subParts = rawPart.split(/(?<=[A-Za-z0-9])-(?=[A-Za-z0-9])/);
-    const isHyphenGroup = subParts.length > 1;
+    const isDigitHyphenGroup = subParts.length > 1 && subParts.some((p) => /\d/.test(p));
     for (const part of subParts) {
       const clean = cleanWordToken(part);
       if (!clean) continue;
       if (endedSentence) sentenceBreakBefore.add(tokens.length);
       if (/,$/.test(part)) commaAfter.add(tokens.length);
-      if (isHyphenGroup) hyphenPart.add(tokens.length);
+      if (isDigitHyphenGroup) hyphenPart.add(tokens.length);
       tokens.push(clean);
       endedSentence = /[.!?]["')\]]*$/.test(part);
     }

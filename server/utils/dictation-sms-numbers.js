@@ -52,7 +52,10 @@ const NON_SENTENCE_ABBREV_RE = /\b(?:approx|a\.m|p\.m|no|sq|ft|st|ave|dr|rd|blvd
 
 const SPOKEN_HOUR_LEAD_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s*$/i;
 const MONTH_LEAD_RE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December)\s*$/i;
-const DECIMAL_POINT_LEAD_RE = /\bpoint(?:\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}\s*$/i;
+const DECIMAL_POINT_LEAD_RE = /\b(?:zero|oh|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|\d+)\s+point(?:\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}\s*$/i;
+const PCT_POINT_LEAD_RE = /\bpoint(?:\s+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}\s*$/i;
+const STREET_AFTER_RE = /^\.?\s+(?:[A-Za-z.]+\s+){0,2}(?:Road|Rd|Street|St|Avenue|Ave|Drive|Dr|Lane|Ln|Court|Ct|Boulevard|Blvd|Way|Place|Pl|Circle|Cir|Trail|Trl|Parkway|Pkwy|Terrace|Ter|Loop|Highway|Hwy)\.?\b/i;
+const FORT_AFTER_RE = /^\.?\s+[A-Z][a-z]+/;
 const RANGE_RE = new RegExp(`(?<!\\$)(?<![\\d./-])\\b(${NUM_TOK_PAT})\\s*(?:\\s+(to|or)\\s+|(-))\\s*(${NUM_TOK_PAT})\\s+(${ALL_UNIT_NOUNS})\\b(?!\\s+(?:hundred|thousand|million|billion)\\b)`, 'gi');
 const UNIT_QTY_RE = new RegExp(`(?<!\\$)(?<![\\d.,/-])\\b(${NUM_TOK_PAT})\\s+(${ALL_UNIT_NOUNS})\\b`, 'gi');
 const LARGE_MEAS_WORDS_RE = new RegExp(`(?<![\\d./-])\\b(${NUM_WORD_PAT})\\s+thousand(?:\\s+(?:and\\s+)?(${SIMPLE_WORD_PAT})\\s+hundred)?(?:\\s+(?:and\\s+)?(${NUM_WORD_PAT}))?\\s+(${MEASUREMENT_UNITS})\\b`, 'gi');
@@ -100,19 +103,24 @@ function addCommas(n) {
   return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
 }
 
+function isAddressOrFort(unit, after) {
+  if (STREET_AFTER_RE.test(after)) return true;
+  return /^Ft\.?$/.test(unit) && FORT_AFTER_RE.test(after);
+}
+
+function isRangeBlocked(before, after, unit) {
+  if (LARGE_PREFIX_RE.test(before) || DECIMAL_POINT_LEAD_RE.test(before) || MONEY_OR_CODE_LEAD_RE.test(before)) return true;
+  return /[\d./-]\s*$/.test(before) || /^\s*[-/]\s*\d/.test(after) || isAddressOrFort(unit, after);
+}
+
 function formatNumberRanges(text, { sms = false } = {}) {
   return text.replace(RANGE_RE, (match, aRaw, wordSep, dashSep, bRaw, unit, offset, full) => {
-    const before = full.slice(0, offset);
-    const after = full.slice(offset + match.length);
-    if (LARGE_PREFIX_RE.test(before) || MONEY_OR_CODE_LEAD_RE.test(before) || /[\d./-]\s*$/.test(before) || /^\s*[-/]\s*\d/.test(after)) return match;
+    if (isRangeBlocked(full.slice(0, offset), full.slice(offset + match.length), unit)) return match;
     const a = parseNum0to99(aRaw);
     const b = parseNum0to99(bRaw);
     if (a == null || b == null || a >= b) return match;
-    const isMeas = MEASUREMENT_UNIT_RE.test(unit);
     const sep = wordSep ? ` ${wordSep.toLowerCase()} ` : (sms ? ' to ' : '-');
-    if (sms && !isMeas && a < 10 && b < 10) {
-      return `${numberToWord0to99(a)}${sep}${numberToWord0to99(b)} ${unit}`;
-    }
+    if (sms && !MEASUREMENT_UNIT_RE.test(unit) && a < 10 && b < 10) return `${numberToWord0to99(a)}${sep}${numberToWord0to99(b)} ${unit}`;
     return `${a}${sep}${b} ${unit}`;
   });
 }
@@ -125,8 +133,8 @@ function isAtSentenceStart(before) {
 }
 
 function shouldSkipUnitQty(before, after, unit) {
-  if (LARGE_PREFIX_RE.test(before) || RANGE_LEAD_RE.test(before) || MONEY_OR_CODE_LEAD_RE.test(before)) return true;
-  if (/[-/]\s*$/.test(before) || /^\s*[-/]\s*\d/.test(after)) return true;
+  if (LARGE_PREFIX_RE.test(before) || DECIMAL_POINT_LEAD_RE.test(before) || RANGE_LEAD_RE.test(before) || MONEY_OR_CODE_LEAD_RE.test(before)) return true;
+  if (/[-/]\s*$/.test(before) || /^\s*[-/]\s*\d/.test(after) || isAddressOrFort(unit, after)) return true;
   if (/^second$/i.test(unit) && /\ba\s*$/i.test(before)) return true;
   return /^\s+of\s+\d/i.test(after);
 }
@@ -157,25 +165,27 @@ const COMPOUND_NUM_LEAD_RE = /\b(?:twenty|thirty|forty|fifty|sixty|seventy|eight
 function formatSpokenLargeMeasurements(text, { sms = false } = {}) {
   let out = text.replace(LARGE_MEAS_WORDS_RE, (match, th, hu, rem, unit, offset, full) => {
     const before = full.slice(0, offset);
-    if (COMPOUND_NUM_LEAD_RE.test(before) || RANGE_LEAD_RE.test(before) || /[-/]\s*$/.test(before)) return match;
+    const after = full.slice(offset + match.length);
+    if (COMPOUND_NUM_LEAD_RE.test(before) || DECIMAL_POINT_LEAD_RE.test(before) || RANGE_LEAD_RE.test(before) || /[-/]\s*$/.test(before) || isAddressOrFort(unit, after)) return match;
     const tVal = parseNum0to99(th);
     if (tVal == null || tVal < 1 || tVal > 99) return match;
-    const hVal = hu ? (WORD_TO_NUM[hu.toLowerCase()] || 0) : 0;
-    const rVal = rem ? (parseNum0to99(rem) || 0) : 0;
-    const total = tVal * 1000 + hVal * 100 + rVal;
+    const total = tVal * 1000 + (hu ? (WORD_TO_NUM[hu.toLowerCase()] || 0) * 100 : 0) + (rem ? (parseNum0to99(rem) || 0) : 0);
     return `${sms ? addCommas(total) : total} ${unit}`;
   });
   out = out.replace(HUNDREDS_MEAS_WORDS_RE, (match, hu, rem, unit, offset, full) => {
     const before = full.slice(0, offset);
-    if (COMPOUND_NUM_LEAD_RE.test(before) || RANGE_LEAD_RE.test(before) || /[-/]\s*$/.test(before)) return match;
+    const after = full.slice(offset + match.length);
+    if (COMPOUND_NUM_LEAD_RE.test(before) || DECIMAL_POINT_LEAD_RE.test(before) || RANGE_LEAD_RE.test(before) || /[-/]\s*$/.test(before) || isAddressOrFort(unit, after)) return match;
     const hVal = WORD_TO_NUM[hu.toLowerCase()];
     if (hVal == null || hVal < 1 || hVal > 19) return match;
-    const rVal = rem ? (parseNum0to99(rem) || 0) : 0;
-    const total = hVal * 100 + rVal;
+    const total = hVal * 100 + (rem ? (parseNum0to99(rem) || 0) : 0);
     return `${sms && total >= 1000 ? addCommas(total) : total} ${unit}`;
   });
   if (sms) {
-    out = out.replace(DIGITS_COMMA_MEAS_RE, (_, digits, unit) => `${addCommas(digits)} ${unit}`);
+    out = out.replace(DIGITS_COMMA_MEAS_RE, (match, digits, unit, offset, full) => {
+      if (isAddressOrFort(unit, full.slice(offset + match.length))) return match;
+      return `${addCommas(digits)} ${unit}`;
+    });
   }
   return out;
 }
@@ -209,7 +219,7 @@ function formatSmsDatesAndTimes(text) {
 function formatSmsSentenceStartCounts(text) {
   return text.replace(SENTENCE_START_COUNT_RE, (match, lead, numStr, unit, offset, full) => {
     const beforeLead = full.slice(0, offset + lead.length);
-    if (lead && NON_SENTENCE_ABBREV_RE.test(beforeLead)) return match;
+    if ((lead && NON_SENTENCE_ABBREV_RE.test(beforeLead)) || isAddressOrFort(unit, full.slice(offset + match.length))) return match;
     const val = parseNum0to99(numStr);
     if (val == null) return match;
     return `${lead}${capitalize(numberToWord0to99(val))} ${unit}`;
@@ -223,7 +233,7 @@ function formatSmsNumbers(rawText) {
   text = formatSmsDatesAndTimes(text);
   text = text.replace(SPOKEN_PCT_RE, (m, nStr, offset, full) => {
     const before = full.slice(0, offset);
-    if (LARGE_PREFIX_RE.test(before) || DECIMAL_POINT_LEAD_RE.test(before)) return m;
+    if (LARGE_PREFIX_RE.test(before) || PCT_POINT_LEAD_RE.test(before)) return m;
     const val = parseNum0to99(nStr);
     return val != null ? `${val} percent` : m;
   });

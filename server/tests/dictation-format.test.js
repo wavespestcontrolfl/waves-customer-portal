@@ -125,6 +125,7 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Applied 16-4-8 fertilizer.', 'Applied sixteen four eight fertilizer.')).toBe(false);
     expect(validateProtectedFacts('Check Unit 4 tomorrow.', 'Check Unit four tomorrow.')).toBe(false);
     expect(validateProtectedFacts('Unit 4. Treatment complete.', 'Unit four. Treatment complete.')).toBe(false);
+    expect(validateProtectedFacts('Um, a two day wait before mowing.', 'A two-day wait before mowing.')).toBe(true);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
     expect(validateProtectedFacts('Possibly ghost ants near kitchen.', 'Ghost ants near kitchen.')).toBe(false);
     expect(validateProtectedFacts('Appears to be chinch bug damage.', 'Chinch bug damage.')).toBe(false);
@@ -211,6 +212,9 @@ describe('dictation-format (deterministic $0 layer)', () => {
       'Booked for 3/12 PM window.',
       'Booked for December 12 PM window.',
       'Two to three thousand square feet of turf.',
+      'Treated two point five thousand square feet.',
+      'Your address is 5 Station Road.',
+      'Service at 1234 Ft. Myers Road.',
     ];
     for (const line of immutable) {
       expect(formatDictationDeterministic(line, { channel: 'sms' }).text).toBe(line);
