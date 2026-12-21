@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { SearchInput } from "../ui/SearchInput";
 import { renderWithDidYouMean } from "./DidYouMean";
 import { useEffect, useId, useRef, useState } from "react";

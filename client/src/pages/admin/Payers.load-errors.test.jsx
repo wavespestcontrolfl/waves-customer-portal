@@ -63,7 +63,7 @@ describe('payer surfaces on a failed load', () => {
     expect(screen.queryByText(/No outstanding balance/)).not.toBeInTheDocument();
   });
 
-  it('PayerArAgingDialog renders the error and retries instead of "No outstanding payer statements"', async () => {
+  it('PayerArAgingDialog renders the error and retries instead of "No unpaid statements"', async () => {
     let calls = 0;
     vi.stubGlobal('fetch', vi.fn(async () => {
       calls += 1;
@@ -71,8 +71,8 @@ describe('payer surfaces on a failed load', () => {
     }));
     render(<PayerArAgingDialog onClose={() => {}} onSelectPayer={() => {}} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
-    expect(screen.queryByText(/No outstanding payer statements/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No unpaid statements/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText(/No outstanding payer statements/)).toBeInTheDocument();
+    expect(await screen.findByText(/No unpaid statements/)).toBeInTheDocument();
   });
 });

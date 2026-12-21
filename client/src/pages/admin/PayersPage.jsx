@@ -11,14 +11,12 @@
  */
 
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { useState, useEffect, useCallback, useRef } from "react";
-import { BarChart3, Building2, ChevronRight, Plus, Search } from "lucide-react";
+import { Building2, Plus } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
-import {
-  MoneyHeader,
-  MoneyHelpNote,
-  MoneySectionCard,
-} from "../../components/admin/MoneyLayout";
+import { MoneyHeader } from "../../components/admin/MoneyLayout";
+import ActionSlider from "../../components/admin/ActionSlider";
 import {
   Button,
   Input,
@@ -28,6 +26,7 @@ import {
   ActionFeedback,
   Checkbox,
   Field,
+  SearchInput,
   UiSurface,
   Dialog,
   DialogHeader,
@@ -66,27 +65,37 @@ const EMPTY = {
 const FORM_FIELDS = Object.keys(EMPTY);
 const BOOLEAN_FIELDS = new Set(["requires_po", "tax_exempt", "active"]);
 
+// An edit sends only the fields staff changed, so a form opened before someone
+// else's change cannot write the old values back (Active above all: it decides
+// who is billed).
+function changedPayerFields(current, initial) {
+  const changed = FORM_FIELDS.filter((key) => (BOOLEAN_FIELDS.has(key)
+    ? Boolean(current[key]) !== Boolean(initial[key])
+    : (current[key] ?? "") !== (initial[key] ?? "")));
+  return Object.fromEntries(changed.map((key) => [key, current[key]]));
+}
+
 function isPayerFormDirty(current, initial) {
-  return FORM_FIELDS.some((key) => {
-    if (BOOLEAN_FIELDS.has(key)) return Boolean(current[key]) !== Boolean(initial[key]);
-    return (current[key] ?? "") !== (initial[key] ?? "");
-  });
+  return Object.keys(changedPayerFields(current, initial)).length > 0;
+}
+
+function activeChangeAsk(form) {
+  const name = form.display_name.trim();
+  return form.active
+    ? [`Turn on ${name}? Invoices for customers and jobs set to this payer will go to it again.`, { confirmLabel: "Turn on payer" }]
+    : [`Turn off ${name}? Invoices for customers and jobs set to this payer will go to the homeowner.`, { confirmLabel: "Turn off payer" }];
 }
 
 function termLabel(value) {
   return TERMS.find((t) => t.value === value)?.label || value || "—";
 }
 
+// The list route returns at most 100 payers (listPayers' default limit).
+const LIST_CAP = 100;
+
 function PayerList({ payers, loading, loadError, load, search, openStatements, openEdit }) {
   return (
-    <MoneySectionCard
-      title="Third-party payers"
-      right={
-        !loadError && (!loading || payers.length > 0)
-          ? `${payers.length} ${payers.length === 1 ? "result" : "results"}`
-          : undefined
-      }
-    >
+    <section className="money-card money-payers-list" aria-label="Payers" aria-busy={loading}>
       {loading && payers.length === 0 ? (
         <div role="status" className="money-card-section-pad text-center text-ink-secondary min-h-[160px] flex items-center justify-center">
           Loading…
@@ -101,54 +110,35 @@ function PayerList({ payers, loading, loadError, load, search, openStatements, o
         </div>
       ) : (
         payers.map((p) => (
-          <article key={p.id} className="money-payer-row">
+          <article key={p.id} className="money-payer-row" aria-label={p.display_name}>
             <div className="money-identity">
               <div className="money-payer-head">
-                <button
-                  type="button"
-                  className="money-payer-name u-focus-ring"
-                  onClick={(event) => openStatements(p, event)}
-                >
-                  {p.display_name}
-                </button>
-                {p.active ? (
-                  <span className="money-status-active">Active</span>
-                ) : (
-                  <Badge tone="neutral">Inactive</Badge>
-                )}
+                <span className="money-payer-name">{p.display_name}</span>
+                {!p.active && <Badge tone="neutral">Inactive</Badge>}
               </div>
               {p.company_name && p.company_name !== p.display_name && (
                 <div className="money-subline">{p.company_name}</div>
               )}
-              <div className="money-subline">{p.ap_email || "—"}</div>
+              <div className="money-subline">{p.ap_email || "No AP email"}</div>
             </div>
             <div className="money-payer-terms">
-              {termLabel(p.payment_terms)} · {p.requires_po ? "PO required" : "PO optional"}
+              {termLabel(p.payment_terms)}{p.requires_po ? " · Usually needs a PO" : ""}
             </div>
-            <div className="money-row-actions">
-              <button
-                type="button"
-                className="money-link-btn u-focus-ring"
-                aria-label={`Statements for ${p.display_name}`}
-                onClick={(event) => openStatements(p, event)}
-              >
-                <span>Statements</span>
-                <ChevronRight size={15} strokeWidth={1.9} aria-hidden="true" />
-              </button>
-              <Button
-                aria-label={`Edit ${p.display_name}`}
-                onClick={(event) => {
-                  event.currentTarget.focus({ preventScroll: true });
-                  openEdit(p);
-                }}
-              >
-                Edit
-              </Button>
-            </div>
+            <ActionSlider
+              label={`${p.display_name} actions`}
+              className="max-md:mt-2 md:shrink-0"
+              actions={[
+                { key: "statements", label: "Statements", "aria-label": `Statements for ${p.display_name}`, onClick: (event) => openStatements(p, event) },
+                { key: "edit", label: "Edit", "aria-label": `Edit ${p.display_name}`, onClick: (event) => { event.currentTarget.focus({ preventScroll: true }); openEdit(p); } },
+              ]}
+            />
           </article>
         ))
       )}
-    </MoneySectionCard>
+      {!loadError && payers.length >= LIST_CAP && (
+        <p className="money-card-section-pad money-subline">Showing the first {LIST_CAP} payers. Search to find the rest.</p>
+      )}
+    </section>
   );
 }
 
@@ -158,12 +148,13 @@ export default function PayersPage() {
   const [loadError, setLoadError] = useState("");
   const [detailError, setDetailError] = useState("");
   const [search, setSearch] = useState("");
-  const [includeInactive, setIncludeInactive] = useState(false);
   const [editing, setEditing] = useState(null); // payer object, {} for new, or null
   const [form, setForm] = useState(EMPTY);
   const { ask, dialog } = useAdminDialogs(form);
   const initialFormRef = useRef(EMPTY);
   const [saving, setSaving] = useState(false);
+  const [nameMissing, setNameMissing] = useState(false);
+  const nameInputRef = useRef(null);
   const savingRef = useRef(false);
   const loadVersion = useRef(0);
   const detailVersion = useRef(0);
@@ -188,7 +179,9 @@ export default function PayersPage() {
     try {
       const params = new URLSearchParams();
       if (search.trim()) params.set("search", search.trim());
-      if (includeInactive) params.set("includeInactive", "true");
+      // Inactive payers load too (listed after active ones), so search finds a
+      // payer that a "deactivated payer already uses this AP email" refusal names.
+      params.set("includeInactive", "true");
       const r = await adminFetch(`/admin/payers?${params.toString()}`);
       const data = await r.json().catch(() => null);
       if (version !== loadVersion.current) return;
@@ -200,7 +193,7 @@ export default function PayersPage() {
     } finally {
       if (version === loadVersion.current) setLoading(false);
     }
-  }, [search, includeInactive]);
+  }, [search]);
 
   useEffect(() => {
     const t = setTimeout(load, 200);
@@ -218,16 +211,20 @@ export default function PayersPage() {
     setForm(EMPTY);
     setEditing({});
     setError("");
+    setNameMissing(false);
   }
 
   function openEdit(p) {
     detailVersion.current += 1;
     setDetailError("");
-    const initial = { ...EMPTY, ...p };
+    // Blank database values (null) become the empty defaults, so every input
+    // stays controlled and an untouched field never reads as changed.
+    const initial = Object.fromEntries(FORM_FIELDS.map((key) => [key, p[key] ?? EMPTY[key]]));
     initialFormRef.current = initial;
     setForm(initial);
     setEditing(p);
     setError("");
+    setNameMissing(false);
   }
 
   function openStatements(p, event) {
@@ -254,7 +251,8 @@ export default function PayersPage() {
     const version = ++detailVersion.current;
     setDetailError("");
     setArOpen(false);
-    const found = payers.find((p) => p.id === rawId);
+    // A deep-link id arrives as text; the list holds numbers.
+    const found = payers.find((p) => String(p.id) === String(rawId));
     if (found) {
       // The selected worklist button is about to unmount. The sheet returns
       // focus to the directory's persistent AR opener after this handoff.
@@ -278,34 +276,34 @@ export default function PayersPage() {
   }
 
   // Deep link from an invoice row: /admin/payers?payer=<id> opens that payer's
-  // sheet once, then drops the param so refresh or Back does not reopen it.
-  const deepLinkHandled = useRef(false);
+  // sheet, then drops the param so refresh or Back does not reopen it. Keyed on
+  // the param, so a link followed while this page is open works too.
+  const linkedPayerId = searchParams.get("payer");
   useEffect(() => {
-    if (deepLinkHandled.current) return;
-    deepLinkHandled.current = true;
-    const id = searchParams.get("payer");
-    if (!id) return;
-    openDetailById(id);
+    if (!linkedPayerId) return;
+    openDetailById(linkedPayerId);
     const next = new URLSearchParams(searchParams);
     next.delete("payer");
     setSearchParams(next, { replace: true });
-  }, []);
+  }, [linkedPayerId]);
 
   async function save() {
     if (savingRef.current) return;
     if (!form.display_name.trim()) {
-      setError("Payer name is required.");
+      setNameMissing(true);
+      nameInputRef.current?.focus();
       return;
     }
+    const isNew = !editing?.id;
+    const [path, method, body] = isNew
+      ? ["/admin/payers", "POST", form]
+      : [`/admin/payers/${editing.id}`, "PUT", changedPayerFields(form, initialFormRef.current)];
+    if (!isNew && "active" in body && !(await ask(...activeChangeAsk(form)))) return;
     savingRef.current = true;
     setSaving(true);
     setError("");
     try {
-      const isNew = !editing?.id;
-      const r = await adminFetch(
-        isNew ? "/admin/payers" : `/admin/payers/${editing.id}`,
-        { method: isNew ? "POST" : "PUT", body: form },
-      );
+      const r = await adminFetch(path, { method, body });
       const data = await r.json().catch(() => null);
       if (!r.ok) {
         setError(data?.error || "Could not save payer.");
@@ -320,6 +318,8 @@ export default function PayersPage() {
       setSaving(false);
     }
   }
+
+  useUnsavedLeaveGuard(Boolean(editing) && isPayerFormDirty(form, initialFormRef.current), "Leave with unsaved payer changes?");
 
   const closeEditor = async () => {
     if (savingRef.current) return;
@@ -336,41 +336,21 @@ export default function PayersPage() {
         title="Payers"
         icon={Building2}
         right={
-          <Button variant="primary" onClick={openNew}>
-            <Plus size={17} strokeWidth={2} aria-hidden="true" />
-            New payer
-          </Button>
+          <ActionSlider
+            label="Payer actions"
+            actions={[
+              { key: "new", label: <><Plus size={17} strokeWidth={2} aria-hidden="true" />New payer</>, onClick: openNew },
+              { key: "unpaid", label: "Unpaid statements", onClick: openUnpaidStatements },
+            ]}
+          />
         }
       />
 
-      <div className="money-payers-tools">
-        <label className="money-search-wrap">
-          <span className="sr-only">Search payers</span>
-          <Search size={17} strokeWidth={1.9} className="money-search-icon" aria-hidden="true" />
-          <Input className="money-search-input" value={search} onChange={(e) => setSearch(e.target.value)} />
-        </label>
-        <Checkbox
-          label="Show inactive"
-          checked={includeInactive}
-          onChange={(e) => setIncludeInactive(e.target.checked)}
-        />
-        <Button
-          className="money-payers-unpaid"
-          onClick={openUnpaidStatements}
-        >
-          Unpaid statements
-          <BarChart3 size={16} strokeWidth={1.9} aria-hidden="true" />
-        </Button>
-      </div>
+      <SearchInput className="money-search" aria-label="Search payers" value={search} onChange={(e) => setSearch(e.target.value)} />
       {detailError && <ActionFeedback error className="mb-4">{detailError}</ActionFeedback>}
-      {loading && payers.length > 0 && <ActionFeedback className="mb-3">Refreshing payers…</ActionFeedback>}
 
       <PayerList payers={payers} loading={loading} loadError={loadError} load={load}
         search={search} openStatements={openStatements} openEdit={openEdit} />
-
-      <MoneyHelpNote>
-        Assign a payer on the customer profile or on a single job.
-      </MoneyHelpNote>
 
       {editing && (
         <Dialog open onClose={closeEditor}>
@@ -379,16 +359,16 @@ export default function PayersPage() {
           </DialogHeader>
           <DialogBody>
           <fieldset disabled={saving} className="min-w-0 m-0 p-0 border-0 space-y-3">
-            <Field label="Payer name" required>
+            <Field label="Payer name" required error={nameMissing && "Payer name is required."}>
               <Input
+                ref={nameInputRef}
                 value={form.display_name}
-                onChange={(e) => set("display_name", e.target.value)}
-                placeholder="e.g. Homes by West Bay"
+                onChange={(e) => { set("display_name", e.target.value); setNameMissing(false); }}
               />
             </Field>
             <Field label="Company name (shown as Bill-To on the invoice)">
               <Input
-                value={form.company_name || ""}
+                value={form.company_name}
                 onChange={(e) => set("company_name", e.target.value)}
               />
             </Field>
@@ -396,21 +376,22 @@ export default function PayersPage() {
               <Field label="AP email (where invoices go)">
                 <Input
                   type="email"
-                  value={form.ap_email || ""}
+                  value={form.ap_email}
                   onChange={(e) => set("ap_email", e.target.value)}
                   placeholder="ap@example.com"
                 />
               </Field>
               <Field label="AP phone">
                 <Input
-                  value={form.ap_phone || ""}
+                  type="tel"
+                  value={form.ap_phone}
                   onChange={(e) => set("ap_phone", e.target.value)}
                 />
               </Field>
             </div>
             <Field label="Billing address">
               <Input
-                value={form.billing_address_line1 || ""}
+                value={form.billing_address_line1}
                 onChange={(e) => set("billing_address_line1", e.target.value)}
                 placeholder="Street"
               />
@@ -418,20 +399,20 @@ export default function PayersPage() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <Field label="City">
                 <Input
-                  value={form.billing_city || ""}
+                  value={form.billing_city}
                   onChange={(e) => set("billing_city", e.target.value)}
                 />
               </Field>
               <Field label="State">
                 <Input
-                  value={form.billing_state || ""}
+                  value={form.billing_state}
                   onChange={(e) => set("billing_state", e.target.value)}
                   maxLength={2}
                 />
               </Field>
               <Field label="ZIP">
                 <Input
-                  value={form.billing_zip || ""}
+                  value={form.billing_zip}
                   onChange={(e) => set("billing_zip", e.target.value)}
                 />
               </Field>
@@ -451,7 +432,7 @@ export default function PayersPage() {
               </Field>
               <Field label="Tax-exempt certificate #" help={!form.tax_exempt ? "Select Tax-exempt to enter a certificate." : undefined}>
                 <Input
-                  value={form.tax_exempt_cert || ""}
+                  value={form.tax_exempt_cert}
                   onChange={(e) => set("tax_exempt_cert", e.target.value)}
                   disabled={!form.tax_exempt}
                 />
@@ -484,14 +465,14 @@ export default function PayersPage() {
             <Field label="Notes">
               <Textarea
                 rows={2}
-                value={form.notes || ""}
+                value={form.notes}
                 onChange={(e) => set("notes", e.target.value)}
               />
             </Field>
           </fieldset>
             {error && <ActionFeedback error className="mt-3">{error}</ActionFeedback>}
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className="max-md:portrait:pb-[140px]">
             <Button variant="ghost" disabled={saving} onClick={closeEditor}>
               Cancel
             </Button>
@@ -510,7 +491,6 @@ export default function PayersPage() {
             detailVersion.current += 1;
             setDetailPayer(null);
           }}
-          onChanged={load}
         />
       )}
 

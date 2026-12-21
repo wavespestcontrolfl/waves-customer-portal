@@ -92,6 +92,9 @@ describe("AgentActivityTab", () => {
     const reviewLinks = screen.getAllByRole("link", { name: "Review" });
     expect(reviewLinks.length).toBeGreaterThan(0);
     expect(reviewLinks[0]).toHaveAttribute("href", "/admin/blog?tab=autopilot");
+    // The step count shows only for a run with more than one step
+    expect(screen.getByText(/2 of 3 steps/)).toBeInTheDocument();
+    expect(screen.queryByText(/of 1 steps/)).not.toBeInTheDocument();
     // Steps hidden until expanded
     expect(screen.queryByText("Quality gate")).not.toBeInTheDocument();
     fireEvent.click(screen.getAllByRole("button", { name: "Expand" })[0]);

@@ -139,7 +139,7 @@ export default function FollowThroughCards({ ui, onSummary, pollMs = DEFAULT_POL
       <Text tone="muted">{phone(r) ? `${formatPhone(phone(r))} · ` : ''}Call {when(r.call_started_at)}{r.owner_name ? ` · ${r.owner_name}` : ''}</Text>
       {r.owner_name && r.owner_active === false && <Text tone="alert">Assigned to {r.owner_name}, who is no longer active — take this over</Text>}
       {snoozed.includes(r) && <Text tone="muted">Snoozed until {when(r.snoozed_until)}</Text>}
-      <div className="flex md:flex-wrap gap-2 u-mobile-slider">
+      <div className="flex md:flex-wrap gap-2 u-mobile-slider u-action-row">
         {openCall && <Button disabled={!!busy || !phone(r)} onClick={() => act(r.id, () => adminFetch('/admin/communications/call', { method: 'POST', body: JSON.stringify({
           to: phone(r), customerId: r.customer_id || undefined, relatedCommitmentId: r.id, expected_at: r.updated_at,
         }) }), 'The staff phone is ringing. Press 1 to connect.')}>Call</Button>}

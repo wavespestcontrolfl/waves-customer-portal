@@ -454,6 +454,27 @@ describe('service library guardrails', () => {
     expect(auditServiceCatalogChange).not.toHaveBeenCalled();
   });
 
+  test('a fixed price under half a cent is refused: the column keeps whole cents, so it would save as $0.00', async () => {
+    const inserted = [];
+    db.mockImplementation(() => ({
+      insert: jest.fn((row) => {
+        inserted.push(row);
+        return { returning: jest.fn(async () => [{ id: 'service-3', ...row }]) };
+      }),
+    }));
+
+    for (const basePrice of [0.004, '0.0049']) {
+      await expect(serviceLibrary.createService({ name: 'Fixed Sub Cent', pricing_type: 'fixed', base_price: basePrice }))
+        .rejects.toMatchObject({ status: 400, message: 'Fixed pricing requires a base price greater than zero' });
+    }
+    expect(inserted).toEqual([]);
+
+    // Half a cent and up keeps at least one cent.
+    await serviceLibrary.createService({ name: 'Fixed Half Cent', pricing_type: 'fixed', base_price: 0.005 });
+    expect(inserted).toHaveLength(1);
+    expect(auditServiceCatalogChange).toHaveBeenCalledTimes(1);
+  });
+
   test('rejects an inverted price range on create', async () => {
     mockServiceDb();
 

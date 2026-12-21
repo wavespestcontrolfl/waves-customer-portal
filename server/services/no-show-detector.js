@@ -9,7 +9,7 @@ const {
   loadAssignableTechIds, loadRecipientTech,
   isOwnerTechnician, lateStretchFor, stretchAlertBell, officeTrackingBell, reconcileStretchBells,
 } = require('./no-show-tracking-rules');
-const { dateOnlyString } = require('../utils/date-only');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 // Lazy, like this file's other write-path requires (./dispatch-alerts,
 // ./tech-visit-notifications): audit-log.js requires ../models/db at module
 // scope, and ops/agents/replay-no-show-detector.js imports THIS module for
@@ -987,6 +987,26 @@ function seriesTold(move, anchorStopPartner) {
   return { start_at: anchorStopPartner ? anchorStopStartAt(move) : null };
 }
 
+function seriesAfterDateOf(occurrence) {
+  const raw = occurrence?.after?.scheduled_date;
+  return validDateOnly(raw) ? raw : null;
+}
+
+function seriesSupersessionEvent(move, occurrence, visitId) {
+  const anchorStopPartner = occurrence.partner === true
+    && String(occurrence.forOccurrenceId || '') === String(move.anchor_service_id || '');
+  const told = seriesTold(move, anchorStopPartner);
+  const afterDate = told.start_at == null ? seriesAfterDateOf(occurrence) : null;
+  return {
+    visit_id: visitId,
+    ...told,
+    ...(afterDate ? { series_after_date: afterDate } : {}),
+    communicated_at: move.sent_at,
+    source: 'series_move',
+    source_id: move.id,
+  };
+}
+
 function seriesSupersessions(rows = [], candidates = new Set()) {
   // One row per DELIVERED recipient of the move's text (a fan-out to two
   // appointment contacts writes two audit rows), so keep the earliest
@@ -1001,9 +1021,7 @@ function seriesSupersessions(rows = [], candidates = new Set()) {
       const key = `${visitId}:${move.id}`;
       const prior = earliest.get(key);
       if (prior && instant(prior.communicated_at) <= instant(move.sent_at)) continue;
-      const anchorStopPartner = occurrence.partner === true
-        && String(occurrence.forOccurrenceId || '') === String(move.anchor_service_id || '');
-      earliest.set(key, { visit_id: visitId, ...seriesTold(move, anchorStopPartner), communicated_at: move.sent_at, source: 'series_move', source_id: move.id });
+      earliest.set(key, seriesSupersessionEvent(move, occurrence, visitId));
     }
   }
   return [...earliest.values()];

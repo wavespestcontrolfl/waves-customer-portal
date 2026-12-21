@@ -746,15 +746,6 @@ router.get('/admin/calls/route-calibration', adminAuthenticate, requireAdmin, as
   } catch (err) { next(err); }
 });
 
-// GET /api/ai/admin/calls/:id — single call with transcription
-router.get('/admin/calls/:id', adminAuthenticate, requireAdmin, async (req, res, next) => {
-  try {
-    const call = await db('call_log').where('id', req.params.id).first();
-    if (!call) return res.status(404).json({ error: 'Call not found' });
-    res.json({ call });
-  } catch (err) { next(err); }
-});
-
 // POST /api/ai/admin/calls/:id/route-feedback — calibration verdict
 router.post('/admin/calls/:id/route-feedback', adminAuthenticate, requireAdmin, async (req, res, next) => {
   try {

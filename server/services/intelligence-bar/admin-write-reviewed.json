@@ -440,11 +440,6 @@
       "reason": "Chain deletes timeline rows, runs raw SQL writes, settles commitments and re-homes the voice message (conversations)."
     },
     {
-      "method": "PUT",
-      "endpoint": "/admin/call-recordings/calls/:id/disposition",
-      "reason": "Chain deletes rows and runs DDL (alterTable) before the update."
-    },
-    {
       "method": "PATCH",
       "endpoint": "/admin/call-recordings/commitments/:id",
       "reason": "A state machine (confirm, dismiss, fulfill, reopen) that runs callback cards, reschedule-link promises and SMS operational actions."

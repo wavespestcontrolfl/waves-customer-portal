@@ -18,6 +18,7 @@ const {
   applicatorRenderedPdfSignature,
 } = require('./pdf-storage');
 const { loadActiveConfig, pestPressureVisibilitySignature } = require('../pest-pressure/store');
+const { loadReportSectionsVisibilitySignature } = require('./report-sections-signature');
 const { summaryCopySignature, reportDependsOnWriterRules, reportNoteRenderState } = require('./technician-report-copy');
 const { mosquitoReportV2PdfSignature } = require('./mosquito-report-v2');
 const { pestReportV2PdfSignature } = require('./pest-report-v2');
@@ -166,7 +167,7 @@ async function renderAndStoreServiceReportPdf(recordId, {
   let pestPressureConfig = providedPestPressureConfig === undefined
     ? await loadActiveConfig(knex).catch(() => null)
     : providedPestPressureConfig;
-  let visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig);
+  let visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig) + await loadReportSectionsVisibilitySignature(knex);
   // Summary-copy key component (see reports-public direct PDF route): a
   // technician-report-driven summary changes the storage key so stale
   // generic-summary PDFs re-render. Immutable per record — no race re-check.
@@ -320,7 +321,7 @@ async function renderAndStoreServiceReportPdf(recordId, {
     renderImageFailures = rendered.imageFailures ?? null;
 
     const latestPestPressureConfig = await loadActiveConfig(knex).catch(() => null);
-    const latestVisibilitySignature = pestPressureVisibilitySignature(latestPestPressureConfig);
+    const latestVisibilitySignature = pestPressureVisibilitySignature(latestPestPressureConfig) + await loadReportSectionsVisibilitySignature(knex);
     if (latestVisibilitySignature === renderSignature) break;
 
     if (attempt === 1) {
@@ -625,7 +626,7 @@ async function getOrRenderServiceReportPdf(recordId, {
     }
   }
   const pestPressureConfig = await loadActiveConfig(knex).catch(() => null);
-  const visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig);
+  const visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig) + await loadReportSectionsVisibilitySignature(knex);
   const expectedPdfStorageKey = service?.id
     ? reportPdfStorageKey(service.id, {
       // reportPhotoSetPdfSignature reuses this already-loaded `service` row

@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
+import IntegrationHealthSection from "../../components/admin/IntegrationHealthSection";
+import TokensTab from "./knowledge-base/TokensTab";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
@@ -505,6 +507,8 @@ describe("Settings audit fixes", () => {
     expect(screen.queryByText(/Could not load Visit Timeline settings/)).not.toBeInTheDocument();
     // A restore whose reply has no settings is an error, and the form stays.
     fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
+    const confirmButtons = await screen.findAllByRole("button", { name: "Restore defaults" });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
     expect((await screen.findByText("The reply had no settings.")).closest('[role="alert"]')).not.toBeNull();
     expect(screen.getByDisplayValue("Synthetic timeline source note.")).toBeInTheDocument();
   });
@@ -933,5 +937,143 @@ describe("Settings hardening (Track 3)", () => {
     mount("gates");
     await waitFor(() => expect(removeItem).toHaveBeenCalledWith("waves_admin_token"));
     expect(loc.href).toBe(`/admin/login?next=${encodeURIComponent("/admin/settings?tab=gates")}`);
+  });
+
+  it("omits dead Reports controls and honors Show address / Show service date in the preview", async () => {
+    mount("service-reports");
+    await screen.findByText("Service coverage", { exact: true });
+    expect(screen.queryByLabelText("Default layout")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: /Show technician notes/ })).not.toBeInTheDocument();
+    const precision = screen.getByLabelText("Map precision");
+    expect([...precision.options].map((o) => o.value)).toEqual(["exact", "hidden"]);
+
+    expect(screen.getByText("742 Sample Palm Way, Bradenton, FL 34202")).toBeInTheDocument();
+    expect(screen.getByText("Sunday, May 17, 2026")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show address" }));
+    expect(screen.queryByText("742 Sample Palm Way, Bradenton, FL 34202")).not.toBeInTheDocument();
+    expect(screen.getByText("Sunday, May 17, 2026")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show service date" }));
+    expect(screen.queryByText("Sunday, May 17, 2026")).not.toBeInTheDocument();
+  });
+});
+
+describe("Settings audit polish (PR C)", () => {
+  it("filters Feature gates by name and description and shows empty state", async () => {
+    override({
+      "/admin/settings/gates": () => response({
+        flipAvailable: false,
+        gates: [
+          { name: "GATE_ALPHA_TEST", set: true, value: "true", readsOn: true, readByCode: true, description: "Alpha billing flow" },
+          { name: "GATE_BETA_MAIL", set: false, value: null, readsOn: false, readByCode: true, description: "Seasonal postcards" },
+        ],
+      }),
+    });
+    mount("gates");
+    expect(await screen.findByText("GATE_ALPHA_TEST")).toBeInTheDocument();
+    expect(screen.getByText("GATE_BETA_MAIL")).toBeInTheDocument();
+
+    const search = screen.getByLabelText("Search feature gates");
+    fireEvent.change(search, { target: { value: "postcards" } });
+    expect(screen.queryByText("GATE_ALPHA_TEST")).not.toBeInTheDocument();
+    expect(screen.getByText("GATE_BETA_MAIL")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 2 gates.")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "nonexistent-xyz" } });
+    expect(screen.getByText(/No feature gates match/)).toBeInTheDocument();
+  });
+
+  it("retries Day start on failed load and warns on unsaved tab switch", async () => {
+    let reads = 0;
+    override({
+      "/admin/schedule/departure-time": (options) => {
+        if (options.method === "PUT") return response({ success: true, departureTime: "07:00", inUse: true });
+        reads += 1;
+        return reads === 1
+          ? response({ error: "Day start read failed" }, 500)
+          : response({ departureTime: "07:30", saved: true, inUse: true });
+      },
+    });
+    mount("day-start");
+    expect(await screen.findByText(/Could not load Day start settings\. Day start read failed/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const select = await screen.findByLabelText("Van leaves at");
+    expect(select).toHaveValue("07:30");
+
+    fireEvent.change(select, { target: { value: "07:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Van leaves at")).toHaveValue("07:00");
+  });
+
+  it("asks confirmation before restoring defaults on both report cards", async () => {
+    const resetCalls = [];
+    override({
+      "/admin/settings/visit-timeline/reset": () => {
+        resetCalls.push("visit-timeline");
+        return response({ config: visitTimeline });
+      },
+      "/admin/settings/service-coverage/reset": () => {
+        resetCalls.push("service-coverage");
+        return response({ config: serviceCoverage });
+      },
+    });
+    mount("service-reports");
+    await screen.findByText("Service coverage", { exact: true });
+
+    // Cancel Visit Timeline restore -> no POST sent
+    fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
+    expect(await screen.findByText(/Restore Visit Timeline settings to their defaults/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(resetCalls).toEqual([]);
+
+    // Confirm Service Coverage restore -> POST sent
+    fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[1]);
+    expect(await screen.findByText(/Restore Service Coverage settings to their defaults/)).toBeInTheDocument();
+    const confirmBtns = screen.getAllByRole("button", { name: "Restore defaults" });
+    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
+    await screen.findByText("Service Coverage settings restored to defaults.");
+    expect(resetCalls).toEqual(["service-coverage"]);
+  });
+
+  it("shows expiring_soon on IntegrationsHubTab and explicit glyphs on IntegrationHealthSection and TokensTab", async () => {
+    override({
+      "/admin/integrations/health": () => response({
+        generatedAt: "2026-12-21T00:00:00.000Z",
+        integrations: [
+          {
+            id: "sendgrid",
+            category: "Messaging",
+            name: "SendGrid",
+            description: "Email",
+            env: [],
+            gates: [],
+            health: { status: "expiring_soon", label: "Expiring soon", reason: "Expires soon.", children: [] },
+          },
+        ],
+      }),
+      "/admin/kb/tokens/status": () => response({
+        tokens: [
+          { id: 1, platform: "beehiiv", env_var_name: "BEEHIIV_API_KEY", status: "not_configured" },
+          { id: 2, platform: "gbp_lwr", env_var_name: "GBP_LWR", status: "expiring-soon" },
+        ],
+      }),
+    });
+    const view = mount("integrations");
+    expect(await screen.findByText("SendGrid")).toBeInTheDocument();
+    expect(await screen.findByText("Expires soon.")).toBeInTheDocument();
+    expect(screen.getAllByText("Expiring soon").length).toBeGreaterThanOrEqual(1);
+    view.unmount();
+
+    render(
+      <MemoryRouter>
+        <IntegrationHealthSection />
+        <TokensTab />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Expiring soon")).toBeInTheDocument();
+    expect(await screen.findByText("- not_configured")).toBeInTheDocument();
+    expect(screen.getByText("! expiring-soon")).toBeInTheDocument();
   });
 });

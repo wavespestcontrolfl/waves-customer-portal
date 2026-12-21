@@ -179,6 +179,7 @@ const { renderServiceReportV1Pdf, countUnreachableReportPhotos } = require('../s
 const { stripFixedReentryTiming, sanitizeProductTargets, REENTRY_SAFE_COPY } = require('../services/social-media');
 const { publicOriginPdfSignature, configuredPublicPortalOrigin } = require('../utils/portal-url');
 const { reportCleanup1020PdfSignature } = require('../services/service-report/report-cleanup-1020');
+const { loadReportSectionsVisibilitySignature } = require('../services/service-report/report-sections-signature');
 const { dateOnlyStamp } = require('../services/service-report/time-format');
 const {
   getHealthyStoredReportPdf,
@@ -2528,7 +2529,7 @@ router.get('/:token', async (req, res, next) => {
       // the cached PDF is treated as a miss — forcing a re-render with
       // the new visibility decision applied.
       let pestPressureConfig = await loadActiveConfig(db).catch(() => null);
-      let visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig);
+      let visibilitySignature = pestPressureVisibilitySignature(pestPressureConfig) + await loadReportSectionsVisibilitySignature(db);
       // Summary-copy key component: when the technician-report copy drives
       // the rendered summary, the suffix changes the expected key so a PDF
       // cached before this feature (generic summary) re-renders instead of
@@ -2670,7 +2671,7 @@ router.get('/:token', async (req, res, next) => {
           renderImageFailures = rendered.imageFailures ?? null;
 
           const latestPestPressureConfig = await loadActiveConfig(db).catch(() => null);
-          const latestVisibilitySignature = pestPressureVisibilitySignature(latestPestPressureConfig);
+          const latestVisibilitySignature = pestPressureVisibilitySignature(latestPestPressureConfig) + await loadReportSectionsVisibilitySignature(db);
           if (latestVisibilitySignature === renderSignature) break;
 
           if (attempt === 1) {

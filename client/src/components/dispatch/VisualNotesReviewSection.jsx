@@ -157,7 +157,7 @@ export default function VisualNotesReviewSection({ jobId }) {
               placeholder="Caption shown on approved customer report"
             />
 
-            <div className="flex flex-wrap gap-2 mt-3">
+            <div className="u-mobile-slider u-action-row flex md:flex-wrap gap-2 mt-3">
               <Button
                 size="sm"
                 variant="primary"

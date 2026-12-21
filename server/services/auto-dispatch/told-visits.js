@@ -98,14 +98,21 @@ function isReminder72hOnVisitDate(promise, visitDate) {
 }
 
 /** Is this promise about `visitDate` (the REQUESTED visit's own date)? A known slot on another ET date is not (owner
- *  2026-11-24, "fix"), and a 72-hour day-only reminder matches `promised_date` (or 0–4 days when absent). Pre-72h
- *  day-only confirmations, unknown windows, unknown visit dates and unreadable slots keep the promise (fail closed). */
+ *  2026-11-24, "fix"), a 72-hour day-only reminder matches `promised_date` (or 0–4 days when absent), and a
+ *  start_at-null series_move tombstone only pins the occurrence's post-move date (`series_after_date`, owner
+ *  2026-12-21). Pre-72h day-only confirmations, unknown windows, missing/invalid dates and unreadable slots keep
+ *  the promise (fail closed). */
 function onVisitDate(promise, visitDate) {
-  if (!promise || !visitDate) return true;
+  const { validDateOnly } = require('../../utils/date-only');
+  if (!promise || !validDateOnly(visitDate)) return true;
   if (promise.start_at == null) {
-    return promise.tier === 'reminder72h' && promise.level === 'day'
-      ? isReminder72hOnVisitDate(promise, visitDate)
-      : true;
+    if (promise.tier === 'reminder72h' && promise.level === 'day') {
+      return isReminder72hOnVisitDate(promise, visitDate);
+    }
+    if (promise.source === 'series_move' && promise.series_after_date != null) {
+      return !validDateOnly(promise.series_after_date) || promise.series_after_date === visitDate;
+    }
+    return true;
   }
   const at = new Date(promise.start_at);
   const slotDate = Number.isNaN(at.getTime()) ? null : slotDateOf(at);
@@ -141,12 +148,18 @@ function resolveVisitEntry(stop, id, eventsByVisit, latest, now, keep, candidate
   return promise || null;
 }
 
+function keepPredicateFor(sameDateOnly, dropOffDateSeriesTombstones, visitDate) {
+  if (sameDateOnly) return (promise) => onVisitDate(promise, visitDate);
+  if (!dropOffDateSeriesTombstones || !visitDate) return null;
+  return (promise) => !(promise?.source === 'series_move' && promise.start_at == null) || onVisitDate(promise, visitDate);
+}
+
 async function resolvePromises(conn, ids, now, options = {}) {
   // Its own reads on one snapshot too (readSnapshot); it re-enters itself ONCE on the snapshot's transaction (onSnapshot).
   if (!options.onSnapshot && opensSnapshot(conn)) {
     return conn.transaction((trx) => resolvePromises(trx, ids, now, { ...options, onSnapshot: true }), SNAPSHOT);
   }
-  const { sameDateOnly = false, membersOut = null, firstOut = null, candidatesOut = null, latestByVisitOut = null } = options;
+  const { sameDateOnly = false, dropOffDateSeriesTombstones = false, membersOut = null, firstOut = null, candidatesOut = null, latestByVisitOut = null } = options;
   const detector = require('../no-show-detector');
   const wanted = ids.map(String);
   const { stopOf, memberIds, dateOf, rowOf } = await loadStopMembers(conn, wanted);
@@ -172,8 +185,10 @@ async function resolvePromises(conn, ids, now, options = {}) {
     if (expected && dateOf.get(String(id)) !== expected) {
       return [id, { visit_id: id, start_at: null, communicated_at: null, date_mismatch: true }];
     }
-    const visitDate = sameDateOnly ? expected || dateOf.get(String(id)) || null : null;
-    const keep = sameDateOnly ? (promise) => onVisitDate(promise, visitDate) : null;
+    const visitDate = sameDateOnly
+      ? expected || dateOf.get(String(id)) || null
+      : (dropOffDateSeriesTombstones ? dateOf.get(String(id)) || null : null);
+    const keep = keepPredicateFor(sameDateOnly, dropOffDateSeriesTombstones, visitDate);
     if (firstOut && visitDate) {
       const first = earliestToldOnDate(judged.flatMap((m) => eventsByVisit.get(String(m.id)) || []), visitDate, now);
       if (first) firstOut.set(id, first);
@@ -459,4 +474,4 @@ module.exports = {
   QUEUED_IN_FLIGHT_MS,
   resolveSignupEmailEffectiveMs,
   signupEmailMatchesVisitSlot,
-  earliestToldOnDate, loadToldVisitIds, loadSignupEmailToldVisitIds, loadSignupEmailToldRows, loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot };
+  earliestToldOnDate, onVisitDate, loadToldVisitIds, loadSignupEmailToldVisitIds, loadSignupEmailToldRows, loadPromiseLevels, loadPromiseFacts, resolvePromises, promiseLevelOf, readSnapshot };

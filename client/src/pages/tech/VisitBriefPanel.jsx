@@ -1240,7 +1240,8 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
   // opens its own sheet or form, as the page routes it.
   const project = isProjectBackedCompletion(service) ? service.linkedProject : null;
   const reportDisabled = !closeoutAvailable && (TERMINAL_STATUSES.has(service.status) || projectReportClosed(service));
-  const btn = { flex: '1 1 auto' };
+  // One swipe row (admin contract: 3+ actions scroll, never wrap); every tool the same width.
+  const btn = { flex: '0 0 168px', whiteSpace: 'nowrap' };
   return (
     <div style={{ marginTop: 8 }}>
       {showType && (
@@ -1254,7 +1255,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
           </span>
         </p>
       )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div className="u-scroll-strip" style={{ display: 'flex', gap: 8 }}>
         <button
           className="tf-button"
           disabled={reportDisabled}

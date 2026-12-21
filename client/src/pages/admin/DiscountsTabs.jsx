@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+// admin-ui-standard: v1
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ActionFeedback,
   Badge,
-  Button,
   Card,
   CardBody,
   CardHeader,
@@ -21,10 +21,13 @@ import {
   TH,
   THead,
   TR,
-  UiSurface,
 } from "../../components/ui";
+import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import { changedFields } from "../../lib/formChanges";
+import { OpenRecord } from "./service-library/CatalogTab";
+import DiscountList from "./service-library/DiscountList";
 import SaveActions from "./service-library/SaveActions";
+import { NEW } from "./service-library/useOpenService";
 import useRecords from "./service-library/useRecords";
 
 const API = import.meta.env.VITE_API_URL || "/api";
@@ -44,14 +47,6 @@ function af(path, opts = {}) {
     });
   });
 }
-
-const TYPE_LABELS = {
-  percentage: "Percentage (%)",
-  fixed_amount: "Amount ($)",
-  variable_amount: "Variable ($)",
-  variable_percentage: "Variable (%)",
-  free_service: "Free Service",
-};
 
 const EMPTY = {
   discount_key: "",
@@ -174,24 +169,112 @@ function MetricCard({ label, value }) {
 const fetchDiscounts = () =>
   af("/admin/discounts").then((data) => (Array.isArray(data) ? data : []));
 
-function DiscountsSection() {
+// Uses and totals for every discount, read each time the section opens.
+function DiscountStats() {
+  const [stats, setStats] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setFailed(false);
+    setStats(null);
+    af("/admin/discounts/stats")
+      .then((data) => current && setStats(data))
+      .catch(() => current && setFailed(true));
+    return () => {
+      current = false;
+    };
+  }, [attempt]);
+  if (failed) {
+    return (
+      <ActionFeedback error onRetry={() => setAttempt((n) => n + 1)}>
+        Could not load discount statistics.
+      </ActionFeedback>
+    );
+  }
+  if (!stats) return <ActionFeedback>Loading discount statistics…</ActionFeedback>;
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        <MetricCard label="Total Applications" value={stats.totalApplied} />
+        <MetricCard label="Total Discounts Given" value={`$${stats.totalGiven.toFixed(2)}`} />
+      </div>
+      <Card className="overflow-hidden">
+        <Table layout="records" aria-label="Discount statistics">
+          <THead>
+            <TR>
+              <TH>Name</TH>
+              <TH>Key</TH>
+              <TH align="right">Times Applied</TH>
+              <TH align="right">Total Given</TH>
+              <TH>Active</TH>
+            </TR>
+          </THead>
+          <TBody>
+            {stats.discounts.map((discount) => (
+              <TR key={discount.id}>
+                <TD data-label="Name" className="font-medium text-zinc-950">
+                  {discount.name}
+                </TD>
+                <TD data-label="Key">{discount.discount_key}</TD>
+                <TD data-label="Times applied" align="right" nums>
+                  {discount.times_applied || 0}
+                </TD>
+                <TD data-label="Total given" align="right" nums>
+                  ${Number(discount.total_discount_given || 0).toFixed(2)}
+                </TD>
+                <TD data-label="Active">
+                  <Badge tone={discount.is_active ? "strong" : "neutral"}>
+                    {discount.is_active ? "Active" : "Inactive"}
+                  </Badge>
+                </TD>
+              </TR>
+            ))}
+          </TBody>
+        </Table>
+      </Card>
+    </div>
+  );
+}
+
+// A move that stays on the Discounts tab keeps the open form: useOpenService asks about it, and
+// holds the discount on screen until the answer.
+const staysOnDiscounts = (url) => url.searchParams.get("tab") === "discounts";
+
+// One list of discounts at every width; an open discount's form takes the list's place. While a
+// discount saves, nothing here can be tapped. The page holds that lock, so it covers its tabs and
+// Add Discount too, and it shows a save's confirmation. A form's errors stay in the form.
+function DiscountsSection({ opened, saving, setSaving, onNotice }) {
   const { records: discounts, loading, error: loadError, reload: load } = useRecords(fetchDiscounts);
-  const [tab, setTab] = useState("catalog");
+  const { openId, open, close } = opened;
+  const [tab, setTab] = useState("list");
+  const [query, setQuery] = useState("");
   // The discount as it was read when the form opened; null for a new one.
   const [editing, setEditing] = useState(null);
   const [saved, setSaved] = useState({});
   const [form, setForm] = useState({ ...EMPTY });
   const [outdated, setOutdated] = useState(false);
-  // "form" while it saves, "latest" while the newer copy loads, or the id of the discount being switched.
+  // "latest" while the newer copy loads.
   const [pending, setPending] = useState(null);
   const { feedback, show, showError, clear } = useFeedback();
-  const [stats, setStats] = useState(null);
-  const [statsLoading, setStatsLoading] = useState(false);
-  const [statsError, setStatsError] = useState(false);
-  const [statsAttempt, setStatsAttempt] = useState(0);
+  // The form opens on what the link names: a new discount, or one the list has. An open form keeps
+  // its discount, and what was typed, also when a newer list no longer has it.
+  const named = [...discounts, editing].find((discount) => String(discount?.id) === openId);
+  const formOpen = openId === NEW || Boolean(named);
+  useUnsavedLeaveGuard(formOpen && Object.keys(changedFields(saved, form)).length > 0, undefined, {
+    samePageKeepsWork: staysOnDiscounts,
+  });
+  const lastOpen = useRef(null);
+  useEffect(() => {
+    if (openId) lastOpen.current = openId;
+  }, [openId]);
+  // A link to a discount the list does not have opens the list. A list that did not load keeps the link for Try again.
+  useEffect(() => {
+    if (openId && !formOpen && !loading && !loadError) close();
+  }, [openId, formOpen, loading, loadError]);
 
   const save = async () => {
-    setPending("form");
+    setSaving(true);
     try {
       const payload = withBlanksCleared(editing ? changedFields(saved, form) : form);
       if (editing) {
@@ -199,26 +282,28 @@ function DiscountsSection() {
           method: "PUT",
           body: JSON.stringify({ ...payload, expected_updated_at: editing.updated_at }),
         });
-        show("Discount updated");
+        onNotice("Discount updated");
       } else {
         await af("/admin/discounts", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        show("Discount created");
+        onNotice("Discount created");
       }
       await load();
-      setTab("catalog");
+      // Saved, so leaving the form asks nothing.
+      setSaved(form);
+      close();
     } catch (error) {
       showError(error);
       setOutdated(error.code === "record_changed");
     } finally {
-      setPending(null);
+      setSaving(false);
     }
   };
 
   const openCopy = useRef(null);
-  openCopy.current = tab === "form" ? editing : null;
+  openCopy.current = formOpen ? editing : null;
   const loadLatest = async () => {
     setPending("latest");
     const rows = await load();
@@ -231,56 +316,22 @@ function DiscountsSection() {
     show("Latest values loaded");
   };
 
-  const toggleActive = async (d) => {
-    setPending(d.id);
-    try {
-      await af(`/admin/discounts/${d.id}`, {
-        method: "PUT",
-        body: JSON.stringify({ is_active: !d.is_active, expected_updated_at: d.updated_at }),
-      });
-      show(`${d.name} is ${d.is_active ? "off" : "on"}`);
-      await load();
-    } catch (error) {
-      showError(error);
-      // Show the new terms before it can be switched again.
-      if (error.code === "record_changed") await load();
-    } finally {
-      setPending(null);
-    }
-  };
-
   // A message is about what is on screen, so it goes when that is left.
   const goTo = (next) => { clear(); setTab(next); };
 
   const openForm = (discount) => {
     const values = discountFormValues(discount || EMPTY);
     setEditing(discount);
-    setSaved(discount ? values : {});
+    setSaved(values);
     setForm(values);
     setOutdated(false);
-    goTo("form");
+    clear();
   };
 
-  useEffect(() => {
-    if (tab !== "stats") return;
-    let current = true;
-    setStatsLoading(true);
-    setStatsError(false);
-    setStats(null);
-    af("/admin/discounts/stats")
-      .then((data) => {
-        if (current) setStats(data);
-      })
-      .catch(() => {
-        if (current) setStatsError(true);
-      })
-      .finally(() => {
-        if (current) setStatsLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [tab, statsAttempt]);
+  // The form follows the link: a new discount, or the one the link names.
+  useLayoutEffect(() => {
+    if (formOpen) openForm(named ?? null);
+  }, [openId, formOpen]);
 
   const update = (key, value) =>
     setForm((current) => ({ ...current, [key]: value }));
@@ -291,171 +342,32 @@ function DiscountsSection() {
       onChange={(event) => update(key, event.target.checked)}
     />
   );
-  const sortedDiscounts = [...discounts].sort((a, b) =>
-    (a.name || "").localeCompare(b.name || ""),
-  );
-  const visibleTabs = [
-    { key: "catalog", label: "Catalog" },
-    ...(tab === "form"
-      ? [{ key: "form", label: editing ? "Edit" : "Create" }]
-      : []),
-    { key: "stats", label: "Stats" },
-  ];
-
+  // On a phone the last row and the last button scroll clear of the lowest 140 px (tab bar, Safari).
   return (
-    <UiSurface density="comfortable" className="space-y-4 text-ui-body text-zinc-900">
-      <div className="ui-record-actions justify-end">
-        <Button disabled={pending !== null} onClick={() => openForm(null)}>
-          + New Discount
-        </Button>
-      </div>
-      {tab !== "form" && feedback}
-      <Tabs variant="section" value={tab} onValueChange={goTo}>
-        <TabList scrollable aria-label="Discount tools">
-          {visibleTabs.map((item) => (
-            <Tab key={item.key} value={item.key} disabled={pending === "form"}>
-              {item.label}
-            </Tab>
-          ))}
-        </TabList>
+    <fieldset disabled={saving} className="m-0 grid min-w-0 gap-4 border-0 p-0 pb-36 md:pb-0">
+      <Tabs variant="section" value={formOpen ? "form" : tab} onValueChange={goTo}>
+        {!formOpen && (
+          <TabList scrollable aria-label="Discount tools">
+            <Tab value="list">List</Tab>
+            <Tab value="stats">Stats</Tab>
+          </TabList>
+        )}
 
-        <TabPanel value="catalog">
-          {loadError ? (
-            <Card>
-              <CardBody className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <ActionFeedback error className="flex-1">
-                  {loadError}
-                </ActionFeedback>
-                <Button variant="secondary" loading={loading} onClick={load}>
-                  Retry
-                </Button>
-              </CardBody>
-            </Card>
-          ) : sortedDiscounts.length === 0 ? (
-            <Card>
-              <CardBody className="py-10 text-center text-ink-secondary">
-                {loading ? "Loading discounts…" : (
-                  <>No discounts yet. Click <strong>+ New Discount</strong> to add your first one.</>
-                )}
-              </CardBody>
-            </Card>
-          ) : (
-            <Card className="overflow-hidden">
-              <Table layout="records" aria-label="Discount catalog">
-                <THead>
-                  <TR>
-                    <TH>Name</TH>
-                    <TH>Type</TH>
-                    <TH align="right">Amount</TH>
-                    <TH>Eligibility</TH>
-                    <TH>Stack</TH>
-                    <TH>Auto</TH>
-                    <TH align="right">Used</TH>
-                    <TH align="right">Total given</TH>
-                    <TH align="center">Active</TH>
-                    <TH aria-label="Actions" />
-                  </TR>
-                </THead>
-                <TBody>
-                  {sortedDiscounts.map((discount) => {
-                    const rules = [
-                      discount.requires_military && "Military",
-                      discount.requires_senior && "Senior",
-                      discount.requires_multi_home && "Multi-home",
-                      discount.requires_new_customer && "New",
-                      discount.requires_prepayment && "Prepay",
-                      discount.requires_referral && "Referral",
-                      discount.requires_waveguard_tier &&
-                        discount.requires_waveguard_tier,
-                    ].filter(Boolean);
-                    const amount = discount.discount_type.includes("percentage")
-                      ? `${discount.amount}%`
-                      : discount.discount_type.includes("amount") ||
-                          discount.discount_type === "fixed_amount"
-                        ? `$${Number(discount.amount).toFixed(2)}`
-                        : "Free";
-                    return (
-                      <TR
-                        key={discount.id}
-                        className={
-                          discount.is_active ? undefined : "opacity-50"
-                        }
-                      >
-                        <TD
-                          data-label="Name"
-                          className="font-medium text-zinc-950"
-                        >
-                          {discount.name}
-                        </TD>
-                        <TD data-label="Type">
-                          <Badge>
-                            {TYPE_LABELS[discount.discount_type] ||
-                              discount.discount_type}
-                          </Badge>
-                        </TD>
-                        <TD
-                          data-label="Amount"
-                          align="right"
-                          nums
-                          className="font-medium"
-                        >
-                          {amount}
-                        </TD>
-                        <TD data-label="Eligibility">
-                          {rules.length ? (
-                            rules.join(", ")
-                          ) : (
-                            <span className="text-ink-secondary">None</span>
-                          )}
-                        </TD>
-                        <TD data-label="Stack">
-                          {discount.stack_group || (
-                            <span className="text-ink-secondary">—</span>
-                          )}
-                        </TD>
-                        <TD data-label="Auto">
-                          {discount.is_auto_apply ? (
-                            <Badge tone="strong">Auto</Badge>
-                          ) : (
-                            <span className="text-ink-secondary">Manual</span>
-                          )}
-                        </TD>
-                        <TD data-label="Used" align="right" nums>
-                          {discount.times_applied || 0}
-                        </TD>
-                        <TD data-label="Total given" align="right" nums>
-                          $
-                          {Number(discount.total_discount_given || 0).toFixed(
-                            2,
-                          )}
-                        </TD>
-                        <TD data-label="Active" align="center">
-                          <Button
-                            variant="secondary" disabled={pending !== null}
-                            onClick={() => toggleActive(discount)}
-                          >
-                            {discount.is_active ? "On" : "Off"}
-                          </Button>
-                        </TD>
-                        <TD data-label="Actions" align="right">
-                          <Button
-                            variant="ghost" disabled={pending !== null}
-                            onClick={() => openForm(discount)}
-                          >
-                            Edit
-                          </Button>
-                        </TD>
-                      </TR>
-                    );
-                  })}
-                </TBody>
-              </Table>
-            </Card>
-          )}
+        <TabPanel value="list">
+          <DiscountList
+            discounts={discounts}
+            loading={loading}
+            error={loadError}
+            onRetry={load}
+            query={query}
+            onQuery={setQuery}
+            onOpen={open}
+            returnTo={lastOpen.current}
+          />
         </TabPanel>
 
-        <TabPanel value="form" keepMounted={tab === "form"}>
-          <Card>
+        {formOpen && (
+          <OpenRecord onBack={close}>
             <CardHeader>
               <CardTitle>
                 {editing ? "Edit Discount" : "New Discount"}
@@ -513,13 +425,16 @@ function DiscountsSection() {
                 >
                   <Input
                     type="number"
+                    inputMode="decimal"
                     value={form.amount}
                     onChange={(event) => update("amount", event.target.value)}
+                    disabled={form.discount_type === "free_service"}
                   />
                 </Field>
                 <Field label="Max Discount ($)">
                   <Input
                     type="number"
+                    inputMode="decimal"
                     value={form.max_discount_dollars}
                     onChange={(event) =>
                       update("max_discount_dollars", event.target.value)
@@ -561,6 +476,7 @@ function DiscountsSection() {
                 <Field label="Min Subtotal ($)">
                   <Input
                     type="number"
+                    inputMode="decimal"
                     value={form.min_subtotal}
                     onChange={(event) =>
                       update("min_subtotal", event.target.value)
@@ -643,92 +559,26 @@ function DiscountsSection() {
               {feedback}
             </fieldset>
             {/* A reload can be left, a save cannot. */}
-            <fieldset disabled={pending === "form"} className="m-0 min-w-0 border-0 p-4 pt-1">
+            <div className="p-4 pt-1">
               <SaveActions
                 outdated={outdated}
                 onLoadLatest={loadLatest}
                 label={editing ? "Update" : "Create"}
                 onSave={save}
-                saving={pending !== null}
+                saving={saving || pending !== null}
                 disabled={!Object.keys(changedFields(saved, form)).length}
-                onCancel={() => goTo("catalog")}
+                onCancel={close}
               />
-            </fieldset>
-          </Card>
-        </TabPanel>
+            </div>
+          </OpenRecord>
+        )}
 
         <TabPanel value="stats">
-          {statsLoading && (
-            <ActionFeedback>Loading discount statistics…</ActionFeedback>
-          )}
-          {statsError && (
-            <ActionFeedback
-              error
-              onRetry={() => setStatsAttempt((attempt) => attempt + 1)}
-            >
-              Could not load discount statistics.
-            </ActionFeedback>
-          )}
-          {stats && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <MetricCard
-                  label="Total Applications"
-                  value={stats.totalApplied}
-                />
-                <MetricCard
-                  label="Total Discounts Given"
-                  value={`$${stats.totalGiven.toFixed(2)}`}
-                />
-              </div>
-              <Card className="overflow-hidden">
-                <Table layout="records" aria-label="Discount statistics">
-                  <THead>
-                    <TR>
-                      <TH>Name</TH>
-                      <TH>Key</TH>
-                      <TH align="right">Times Applied</TH>
-                      <TH align="right">Total Given</TH>
-                      <TH>Active</TH>
-                    </TR>
-                  </THead>
-                  <TBody>
-                    {stats.discounts.map((discount) => (
-                      <TR key={discount.id}>
-                        <TD
-                          data-label="Name"
-                          className="font-medium text-zinc-950"
-                        >
-                          {discount.name}
-                        </TD>
-                        <TD data-label="Key">{discount.discount_key}</TD>
-                        <TD data-label="Times applied" align="right" nums>
-                          {discount.times_applied || 0}
-                        </TD>
-                        <TD data-label="Total given" align="right" nums>
-                          $
-                          {Number(discount.total_discount_given || 0).toFixed(
-                            2,
-                          )}
-                        </TD>
-                        <TD data-label="Active">
-                          <Badge
-                            tone={discount.is_active ? "strong" : "neutral"}
-                          >
-                            {discount.is_active ? "Active" : "Inactive"}
-                          </Badge>
-                        </TD>
-                      </TR>
-                    ))}
-                  </TBody>
-                </Table>
-              </Card>
-            </div>
-          )}
+          <DiscountStats />
         </TabPanel>
       </Tabs>
-    </UiSurface>
+    </fieldset>
   );
 }
 
-export { DiscountsSection };
+export { DiscountsSection, DiscountStats };

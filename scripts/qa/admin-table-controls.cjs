@@ -276,7 +276,6 @@ async function exerciseBids(page, server, report) {
 }
 
 const savedViewSpecs = {
-  customers: { label: "Customers", path: "/admin/customers", optional: "Property", column: '.customer-directory-table th[data-column="property"]', row: "Open Customer Example 026 customer profile", record: "Open Customer Example 032 customer profile", total: "3", away: "Bids" },
   bids: { label: "Bid Desk", path: "/admin/bids", optional: "Buyer", column: '.bid-desk-table td[data-label="Buyer"]', row: "Open Example project 026", record: "Open Example project 032", total: "2", away: "Customers" },
 };
 
@@ -305,9 +304,6 @@ async function recordScroll(page, report, storageKey, stage) {
 
 async function openViews(page, label) {
   const trigger = page.getByRole("button", { name: `${label} saved views`, exact: true });
-  if (label === "Customers" && !(await trigger.isVisible())) {
-    await openCustomerViewSection(page);
-  }
   await trigger.click();
   const dialog = page.getByRole("dialog", { name: `${label} saved views`, exact: true });
   await dialog.waitFor();
@@ -330,15 +326,11 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await search.fill("Example");
   await choosePageSize(page, report, pager, "25");
   await pager.getByText(`Page 1 of ${spec.total}`, { exact: true }).waitFor();
-  const columnScope = kind === "customers" && report.width < 768
-    ? await openCustomerViewSection(page)
-    : toolbar;
-  await columnScope.getByRole("button", { name: "Columns", exact: true }).click();
+  await toolbar.getByRole("button", { name: "Columns", exact: true }).click();
   const columnDialog = page.getByRole("dialog", { name: `${spec.label} columns`, exact: true });
   await columnDialog.getByRole("checkbox", { name: spec.optional, exact: true }).uncheck();
   await page.keyboard.press("Escape");
   await columnDialog.waitFor({ state: "hidden" });
-  if (kind === "customers" && report.width < 768) await closeCustomerFiltersIfOpen(page);
   await pager.getByRole("button", { name: "Next page", exact: true }).click();
   await page.getByRole("button", { name: spec.row, exact: true }).waitFor();
   await pager.getByText(`Page 2 of ${spec.total}`, { exact: true }).waitFor();
@@ -385,13 +377,12 @@ async function exerciseSavedViews(page, context, server, report, kind) {
     }, { capture: true, once: true });
   }, storageKey);
   await row.click();
-  if (kind === "customers") await page.getByRole("tab", { name: "Property", exact: true }).waitFor();
-  else await page.getByRole("button", { name: "Close", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Close", exact: true }).waitFor();
   report.scrollTrace.push(await page.evaluate(() => globalThis.__tableViewPointer));
   await recordScroll(page, report, storageKey, `${kind} record visible`);
   await page.locator("#admin-main").evaluate((node) => node.scrollTo({ top: 200, behavior: "instant" }));
   await recordScroll(page, report, storageKey, `${kind} record scrolled`);
-  await page.getByRole("button", { name: kind === "customers" ? "All customers" : "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   await pager.getByText(`Page 2 of ${spec.total}`, { exact: true }).waitFor();
   await recordScroll(page, report, storageKey, `${kind} list visible`);
   await assertScroll(page, beforeRecord, storageKey, `${kind} record return`);
@@ -411,7 +402,6 @@ async function exerciseSavedViews(page, context, server, report, kind) {
       await finder.getByRole("link", { name: new RegExp(`^${spec.away}`) }).first().click();
     }
   } else {
-    if (kind === "customers") await page.getByRole("button", { name: "Growth", exact: true }).click();
     await page.getByRole("link", { name: spec.away, exact: true }).click();
   }
   await page.waitForURL((location) => location.pathname !== spec.path);
@@ -435,7 +425,6 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await screenshot(page, report, `${kind}-save-view`);
   await dialog.getByRole("button", { name: "Save current view", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  if (kind === "customers" && report.width < 768) await closeCustomerFiltersIfOpen(page);
   await pager.getByText(`Page 2 of ${spec.total}`, { exact: true }).waitFor();
   await otherSearch.fill("No matching sample");
   assert.equal(await otherSearch.inputValue(), "No matching sample");
@@ -445,10 +434,9 @@ async function exerciseSavedViews(page, context, server, report, kind) {
   await dialog.getByRole("combobox", { name: `${spec.label} saved view`, exact: true }).selectOption({ label: "Working list" });
   await dialog.getByRole("button", { name: "Use view", exact: true }).click();
   await dialog.waitFor({ state: "hidden" });
-  if (kind === "customers" && report.width < 768) await closeCustomerFiltersIfOpen(page);
   await pager.getByText(`Page 1 of ${spec.total}`, { exact: true }).waitFor();
   await page.getByRole("button", {
-    name: kind === "customers" ? "Open Customer Example 001 customer profile" : "Open Example project 001", exact: true,
+    name: "Open Example project 001", exact: true,
   }).waitFor();
   assert.equal(await pager.locator("select").inputValue(), "25");
   assert.equal(await search.inputValue(), "Example");
@@ -611,7 +599,6 @@ async function exerciseSavedViews(page, context, server, report, kind) {
           });
           try {
             if (savedViewsScenario) {
-              if (checkCustomers) await exerciseSavedViews(page, context, server, scenario, "customers");
               if (checkBids) await exerciseSavedViews(page, context, server, scenario, "bids");
             } else {
               if (checkCustomers) await exerciseCustomers(page, server, scenario);

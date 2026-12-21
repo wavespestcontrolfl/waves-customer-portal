@@ -373,7 +373,7 @@ function FleetAlerts({ alerts, onResolve, resolving, readOnly }) {
               {a.description && <span className="block text-ink-tertiary">{a.description}</span>}
             </span>
           </div>
-          {!readOnly && <div className="u-mobile-slider mt-2 flex gap-2">
+          {!readOnly && <div className="u-mobile-slider u-action-row mt-2 flex gap-2">
               {(TOOL_ALERT_OUTCOMES[a.alert_type] || DISMISS_ONLY).map(option => <Button key={option.label} onClick={() => resolve(a, option)} disabled={!!resolving} loading={resolving === `${a.id}:${option.outcome}`} type="button" variant={option.outcome == null || option.sets ? "ghost" : "primary"} className="min-w-11">
                   {option.label}
                 </Button>)}

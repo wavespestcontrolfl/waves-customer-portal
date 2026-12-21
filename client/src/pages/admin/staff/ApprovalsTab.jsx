@@ -1,13 +1,14 @@
 // admin-ui-standard: v1
 import { withStaffConfirmation } from "./withStaffConfirmation";
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { formatETTime, formatETDate, formatETDateTime } from "../../../lib/timezone";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
-import {
-  API_BASE, D, MONO,
-  adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage, ymdOnly,
-  unpaidMinutesOf, LoadFailedNotice,
-} from "./staffShared";
+import { Badge, Button, Card, Checkbox, UiSurface } from "../../../components/ui";
+import { ApprovalsWeekDetail } from "./ApprovalsWeekDetail";
+import { API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
+
+// Minutes from the server as hours; a missing value counts as none.
+const hours = (minutes) => (parseFloat(minutes) || 0) / 60;
 
 // ===========================================================================
 // ApprovalsTab — weekly timesheet approval workflow
@@ -288,561 +289,132 @@ function ApprovalsTab({ confirm, showToast, weekStartParam = null }) {
       .catch((e) => showToast(`Export failed: ${e.message}`));
   };
 
-  const totalOT =
-    rows.reduce((s, t) => s + parseFloat(t.overtime_minutes || 0), 0) / 60;
+  const totalOT = rows.reduce((s, t) => s + hours(t.overtime_minutes), 0);
   const pendingCount = rows.filter((t) => t.status !== "approved").length;
+  const week = weekWords(weekStart);
 
   return (
-    <div>
-      {/* Week nav + actions */}
-      <div
-        style={{
-          ...sCard,
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          flexWrap: "wrap",
-        }}
-      >
-        <button
-          onClick={() => setWeekStart(addDays(weekStart, -7))}
-          style={sBtn(D.card, D.text)}
-        >
-          ← Prev
-        </button>{" "}
-        <div
-          style={{
-            fontSize: 15,
-            fontWeight: 700,
-            color: D.heading,
-            fontFamily: MONO,
-          }}
-        >
-          Week of {weekStart}
-        </div>{" "}
-        <button
-          onClick={() => setWeekStart(addDays(weekStart, 7))}
-          style={sBtn(D.card, D.text)}
-        >
-          Next →
-        </button>{" "}
-        <button
-          onClick={() => setWeekStart(lastMonday)}
-          style={sBtn(D.card, D.muted)}
-        >
-          Last Week
-        </button>{" "}
-        <div style={{ flex: 1 }} />{" "}
-        <button onClick={exportCsv} style={sBtn(D.purple, D.white)}>
-          Export Payroll CSV
-        </button>{" "}
-      </div>
-      {/* Overtime banner */}
-      {totalOT > 0 && (
-        <div
-          style={{
-            ...sCard,
-            background: D.amberBg,
-            border: `1px solid ${D.amber}`,
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-          }}
-        >
-          <span style={{ fontSize: 18 }}>{"\u26A0\uFE0F"}</span>{" "}
-          <div style={{ fontSize: 14, color: D.amberInk }}>
-            <strong>{totalOT.toFixed(1)}h overtime</strong>across the team this
-            week. Review before approving.
-          </div>{" "}
+    <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      <div className="grid gap-3 sm:flex sm:items-center sm:justify-between">
+        <div className="flex items-center gap-1">
+          <Button variant="ghost" aria-label="Previous week" onClick={() => setWeekStart(addDays(weekStart, -7))}>
+            <ChevronLeft aria-hidden size={18} />
+          </Button>
+          <span className="u-nums font-medium">{week}</span>
+          <Button variant="ghost" aria-label="Next week" onClick={() => setWeekStart(addDays(weekStart, 7))}>
+            <ChevronRight aria-hidden size={18} />
+          </Button>
         </div>
+        {/* Two actions on one row: it swipes sideways only when it is too narrow. */}
+        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+          <Button variant="ghost" onClick={() => setWeekStart(lastMonday)}>Last week</Button>
+          <Button onClick={exportCsv}>Export CSV</Button>
+        </div>
+      </div>
+      {totalOT > 0 && (
+        <p className="m-0 text-ink-secondary">
+          <strong className="font-semibold text-warn-fg">{totalOT.toFixed(1)}h overtime</strong> across the team this
+          week. Review before approving.
+        </p>
       )}
-
-      {/* Summary + bulk bar */}
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 12,
-          marginBottom: 12,
-          flexWrap: "wrap",
-        }}
-      >
-        <div style={{ fontSize: 14, color: D.muted }}>
-          {loading
-            ? "Loading…"
-            : current
-              ? `${rows.length} tech${rows.length === 1 ? "" : "s"} · ${pendingCount} pending`
-              : ""}
-        </div>{" "}
-        <div style={{ flex: 1 }} />
-        {pendingCount > 0 && (
-          <button onClick={selectAllPending} style={sBtn(D.card, D.teal)}>
-            Select all pending
-          </button>
-        )}
-        {current && selected.size > 0 && (
-          <button
-            onClick={bulkApprove}
-            disabled={bulkBusy}
-            style={{ ...sBtn(D.green, D.white), opacity: bulkBusy ? 0.6 : 1 }}
-          >
-            {bulkBusy ? "Approving…" : `Approve ${selected.size} selected`}
-          </button>
-        )}
+      <div className="flex items-center justify-between gap-3">
+        <p className="m-0 shrink-0 text-ink-secondary">
+          {loading ? "Loading…" : current ? `${rows.length} tech${rows.length === 1 ? "" : "s"} · ${pendingCount} pending` : ""}
+        </p>
+        <div className="u-scroll-strip -m-1 flex min-w-0 gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+          {pendingCount > 0 && <Button variant="ghost" onClick={selectAllPending}>Select all pending</Button>}
+          {current && selected.size > 0 && (
+            <Button onClick={bulkApprove} disabled={bulkBusy}>{bulkBusy ? "Approving…" : `Approve ${selected.size} selected`}</Button>
+          )}
+        </div>
       </div>
       {loadFailed && !loading && (
-        <LoadFailedNotice onRetry={load}>
-          Could not load timesheets for week of {weekStart}.
-        </LoadFailedNotice>
+        <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
+          Could not load timesheets for {week}.
+          <Button variant="ghost" onClick={load}>Retry</Button>
+        </p>
       )}
       {current && rows.length === 0 && !loading && (
-        <div
-          style={{ ...sCard, textAlign: "center", padding: 40, color: D.muted }}
-        >
-          No timesheets for week of {weekStart}.
-        </div>
+        <p className="m-0 py-10 text-center text-ink-secondary">No timesheets for {week}.</p>
       )}
-
-      {rows.map((t) => {
-        const approved = t.status === "approved";
-        const otHrs = parseFloat(t.overtime_minutes || 0) / 60;
-        // Paid hours when an unpaid lunch is on the week (regular + overtime
-        // from the server); otherwise the shift hours, as before.
-        const lunchHrs = parseFloat(t.unpaid_meal_minutes || 0) / 60;
-        const totalHrs =
-          lunchHrs > 0
-            ? (parseFloat(t.regular_minutes || 0) +
-                parseFloat(t.overtime_minutes || 0)) /
-              60
-            : parseFloat(t.total_shift_minutes || 0) / 60;
-        const isExpanded = expanded === t.technician_id;
-        // The Lunch column appears only when a day in this week has one.
-        const showLunchCol =
-          isExpanded &&
-          !!detail &&
-          (detail.dailies || []).some(
-            (d) => d.no_lunch || unpaidMinutesOf(d) > 0,
-          );
-        return (
-          <div key={t.technician_id} style={sCard}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 12,
-                flexWrap: "wrap",
-              }}
-            >
-              {!approved && (
-                <input
-                  type="checkbox"
-                  aria-label={`Select ${t.tech_name || "this technician"} for bulk approval`}
-                  checked={selected.has(t.technician_id)}
-                  onChange={() => toggleSelect(t.technician_id)}
-                  style={{ width: 18, height: 18, cursor: "pointer" }}
-                />
-              )}
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <div
-                  style={{ fontSize: 15, fontWeight: 700, color: D.heading }}
-                >
-                  {t.tech_name}
-                </div>{" "}
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: D.muted,
-                    marginTop: 2,
-                    display: "flex",
-                    gap: 6,
-                    flexWrap: "wrap",
-                    alignItems: "center",
-                  }}
-                >
-                  <span
-                    style={sBadge(
-                      approved ? D.greenBg : D.amberBg,
-                      approved ? D.green : D.amber,
-                    )}
-                  >
-                    {t.status || "pending"}
-                  </span>
-                  {/* Tech sign-off badge: green when signed, muted when
-                      awaiting. Hidden after admin approval since the
-                      sign-off is moot once the week is locked. */}
-                  {!approved &&
-                    (t.tech_signed_at ? (
-                      <span
-                        style={sBadge(D.greenBg, D.green)}
-                        title={
-                          t.tech_signature
-                            ? `Signed by ${t.tech_signature}`
-                            : ""
-                        }
-                      >
-                        Tech signed
-                      </span>
-                    ) : (
-                      <span style={sBadge(D.border, D.muted)}>
-                        Awaiting tech sign-off
-                      </span>
-                    ))}
-                  {t.auto_close_pending > 0 && (
-                    <span style={sBadge(D.amberBg, D.amber)}>
-                      {t.auto_close_pending} automatic clock-out
-                      {t.auto_close_pending === 1 ? "" : "s"} to review
-                    </span>
-                  )}
-                </div>{" "}
-              </div>{" "}
-              <Stat
-                label={lunchHrs > 0 ? "Paid hours" : "Hours"}
-                value={`${totalHrs.toFixed(1)}h`}
-              />{" "}
-              {lunchHrs > 0 && (
-                <Stat label="Unpaid lunch" value={`${lunchHrs.toFixed(1)}h`} />
-              )}{" "}
-              <Stat
-                label="OT"
-                value={`${otHrs.toFixed(1)}h`}
-                warn={otHrs > 0}
-              />{" "}
-              <Stat label="Jobs" value={t.job_count || 0} />{" "}
-              <Stat label="Revenue" value={fmt(t.total_revenue)} />{" "}
-              <Stat label="RPMH" value={fmt(t.avg_rpmh)} />{" "}
-              <Stat label="Util %" value={fmtPct(t.utilization_pct)} />{" "}
-              <button
-                onClick={() => loadDetail(t.technician_id)}
-                style={sBtn(D.card, D.teal)}
-              >
-                {isExpanded ? "Hide" : "Details"}
-              </button>
-              {approved ? (
-                <button
-                  onClick={() => unlock(t.technician_id)}
-                  disabled={busyTechId === t.technician_id || bulkBusy}
-                  style={{ ...sBtn(D.card, D.red), opacity: busyTechId === t.technician_id || bulkBusy ? 0.6 : 1 }}
-                >
-                  {busyTechId === t.technician_id ? "Working…" : "Unlock"}
-                </button>
-              ) : (
-                <button
-                  onClick={() => approveOne(t.technician_id)}
-                  disabled={busyTechId === t.technician_id || bulkBusy}
-                  style={{ ...sBtn(D.green, D.white), opacity: busyTechId === t.technician_id || bulkBusy ? 0.6 : 1 }}
-                >
-                  {busyTechId === t.technician_id ? "Approving…" : "Approve"}
-                </button>
-              )}
-            </div>
-            {isExpanded && (
-              <div
-                style={{
-                  marginTop: 16,
-                  paddingTop: 16,
-                  borderTop: `1px solid ${D.border}`,
-                }}
-              >
-                {detailError ? (
-                  <div role="alert" style={{ color: D.red, fontSize: 14, display: "flex", alignItems: "center", gap: 10 }}>
-                    <span>Could not load week detail: {detailError}</span>
-                    <button
-                      type="button"
-                      onClick={() => refreshDetail(t.technician_id)}
-                      style={sBtn(D.card, D.text)}
-                    >
-                      Retry
-                    </button>
-                  </div>
-                ) : detailLoading || !detail ? (
-                  <div style={{ color: D.muted, fontSize: 14 }}>
-                    Loading detail…
-                  </div>
-                ) : null}
-                {!detailError && detail && detail.dailies && (
-                  <>
-                    {" "}
-                    <div
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 500,
-                        color: D.heading,
-                        marginBottom: 8,
-                      }}
-                    >
-                      Daily breakdown
-                    </div>{" "}
-                    <div style={{ overflowX: "auto" }}>
-                      {" "}
-                      <table
-                        style={{
-                          width: "100%",
-                          borderCollapse: "collapse",
-                          fontSize: 14,
-                        }}
-                      >
-                        {" "}
-                        <thead>
-                          {" "}
-                          <tr
-                            style={{ background: D.subtle, textAlign: "left" }}
-                          >
-                            {" "}
-                            <th style={{ padding: 8 }}>Date</th>{" "}
-                            <th style={{ padding: 8 }}>Shift</th>{" "}
-                            {showLunchCol && (
-                              <th style={{ padding: 8 }}>Lunch</th>
-                            )}{" "}
-                            <th style={{ padding: 8 }}>Jobs</th>{" "}
-                            <th style={{ padding: 8 }}>OT</th>{" "}
-                            <th style={{ padding: 8 }}>Revenue</th>{" "}
-                            <th style={{ padding: 8 }}>Status</th>{" "}
-                          </tr>{" "}
-                        </thead>{" "}
-                        <tbody>
-                          {detail.dailies.map((d) => (
-                            <tr
-                              key={d.id}
-                              style={{ borderTop: `1px solid ${D.border}` }}
-                            >
-                              {" "}
-                              <td style={{ padding: 8, fontFamily: MONO }}>
-                                {ymdOnly(d.work_date)}
-                              </td>{" "}
-                              <td style={{ padding: 8 }}>
-                                {fmtHrs(d.total_shift_minutes)}
-                              </td>{" "}
-                              {showLunchCol && (
-                                <td style={{ padding: 8 }}>
-                                  {unpaidMinutesOf(d) > 0
-                                    ? `-${fmtHrs(unpaidMinutesOf(d))}`
-                                    : d.no_lunch
-                                      ? ""
-                                      : "--"}
-                                  {d.no_lunch && (
-                                    <span
-                                      style={{
-                                        ...sBadge(D.subtle, D.text),
-                                        marginLeft: unpaidMinutesOf(d) > 0 ? 6 : 0,
-                                      }}
-                                    >
-                                      No lunch
-                                    </span>
-                                  )}
-                                </td>
-                              )}{" "}
-                              <td style={{ padding: 8 }}>{d.job_count || 0}</td>{" "}
-                              <td
-                                style={{
-                                  padding: 8,
-                                  color:
-                                    parseFloat(d.overtime_minutes) > 0
-                                      ? D.amber
-                                      : D.muted,
-                                }}
-                              >
-                                {fmtHrs(d.overtime_minutes)}
-                              </td>{" "}
-                              <td style={{ padding: 8 }}>
-                                {fmt(d.revenue_generated)}
-                              </td>{" "}
-                              <td style={{ padding: 8 }}>
-                                {" "}
-                                <span style={sBadge(D.subtle, D.text)}>
-                                  {d.status || "pending"}
-                                </span>{" "}
-                              </td>{" "}
-                            </tr>
-                          ))}
-                        </tbody>{" "}
-                      </table>{" "}
-                    </div>
-                    {detail.entries &&
-                      detail.entries.some(
-                        (e) => e.auto_closed_at && !e.auto_close_reviewed_at,
-                      ) && (
-                        <div style={{ marginTop: 16 }}>
-                          <div
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 500,
-                              color: D.amber,
-                              marginBottom: 4,
-                            }}
-                          >
-                            Automatic clock-outs to review
-                          </div>
-                          <div
-                            style={{
-                              fontSize: 14,
-                              color: D.muted,
-                              marginBottom: 8,
-                            }}
-                          >
-                            The technician did not clock out, so the shift was
-                            closed for them. Pay for this week is held until
-                            you edit the clock-out or confirm it as it stands.
-                          </div>
-                          {detail.entries
-                            .filter(
-                              (e) => e.auto_closed_at && !e.auto_close_reviewed_at,
-                            )
-                            .map((e) => (
-                              <div
-                                key={e.id}
-                                style={{
-                                  fontSize: 14,
-                                  padding: 8,
-                                  background: D.amberBg,
-                                  borderRadius: 6,
-                                  marginBottom: 4,
-                                  display: "flex",
-                                  alignItems: "center",
-                                  gap: 8,
-                                  flexWrap: "wrap",
-                                }}
-                              >
-                                <div style={{ flex: 1, minWidth: 200 }}>
-                                  <strong>Shift</strong>·{" "}
-                                  {formatETDateTime(e.clock_in)} to{" "}
-                                  {formatETDateTime(e.clock_out)}
-                                </div>
-                                <button
-                                  onClick={() => confirmAutoClose(e.id)}
-                                  style={{
-                                    ...sBtn(D.card, D.teal),
-                                    fontSize: 14,
-                                    padding: "4px 8px",
-                                  }}
-                                >
-                                  Confirm clock-out
-                                </button>
-                              </div>
-                            ))}
-                        </div>
-                      )}
-                    {detail.entries &&
-                      detail.entries.some(
-                        (e) => e.approval_status === "disputed",
-                      ) && (
-                        <div style={{ marginTop: 16 }}>
-                          {" "}
-                          <div
-                            style={{
-                              fontSize: 14,
-                              fontWeight: 500,
-                              color: D.red,
-                              marginBottom: 8,
-                            }}
-                          >
-                            Disputed entries
-                          </div>
-                          {detail.entries
-                            .filter((e) => e.approval_status === "disputed")
-                            .map((e) => (
-                              <div
-                                key={e.id}
-                                style={{
-                                  fontSize: 14,
-                                  padding: 8,
-                                  background: D.redBg,
-                                  borderRadius: 6,
-                                  marginBottom: 4,
-                                }}
-                              >
-                                {" "}
-                                <div>
-                                  <strong>{e.entry_type}</strong> ·{" "}
-                                  {formatETDateTime(e.clock_in)}
-                                  {e.clock_out ? ` – ${formatETTime(e.clock_out)}` : ""}
-                                </div>
-                                {e.approval_notes && (
-                                  <div style={{ color: D.muted, marginTop: 2 }}>
-                                    {e.approval_notes}
-                                  </div>
-                                )}
-                              </div>
-                            ))}
-                        </div>
-                      )}
-                    {detail.entries && !approved && (
-                      <div style={{ marginTop: 12 }}>
-                        {" "}
-                        <div
-                          style={{
-                            fontSize: 14,
-                            color: D.muted,
-                            marginBottom: 6,
-                          }}
-                        >
-                          Flag a specific entry:
-                        </div>{" "}
-                        <div
-                          style={{ display: "flex", flexWrap: "wrap", gap: 6 }}
-                        >
-                          {detail.entries
-                            .filter((e) => e.approval_status !== "disputed")
-                            .map((e) => {
-                              const dateLabel = formatETDate(e.clock_in, { month: "short", day: "numeric" });
-                              const timeRange = `${formatETTime(e.clock_in)}${e.clock_out ? `–${formatETTime(e.clock_out)}` : ""}`;
-                              const durLabel = e.duration_minutes ? ` (${fmtHrs(e.duration_minutes)})` : "";
-                              return (
-                                <button
-                                  key={e.id}
-                                  onClick={() => disputeEntry(e.id)}
-                                  style={{
-                                    ...sBtn(D.card, D.red),
-                                    fontSize: 14,
-                                    padding: "4px 8px",
-                                  }}
-                                >
-                                  Dispute {e.entry_type} {dateLabel} {timeRange}
-                                  {durLabel}
-                                </button>
-                              );
-                            })}
-                        </div>{" "}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })}
-    </div>
+      {rows.map((t) => (
+        <TechWeekCard
+          key={t.technician_id}
+          t={t}
+          selected={selected.has(t.technician_id)}
+          onToggle={() => toggleSelect(t.technician_id)}
+          expanded={expanded === t.technician_id}
+          onDetails={() => loadDetail(t.technician_id)}
+          busy={busyTechId === t.technician_id}
+          bulkBusy={bulkBusy}
+          onApprove={() => approveOne(t.technician_id)}
+          onUnlock={() => unlock(t.technician_id)}
+        >
+          <ApprovalsWeekDetail
+            detail={detail}
+            loading={detailLoading}
+            error={detailError}
+            approved={t.status === "approved"}
+            onRetry={() => refreshDetail(t.technician_id)}
+            onConfirmAutoClose={confirmAutoClose}
+            onDispute={disputeEntry}
+          />
+        </TechWeekCard>
+      ))}
+    </UiSurface>
   );
 }
+
+// The week's numbers. Paid hours when an unpaid lunch is on the week (regular + overtime
+// from the server); otherwise the shift hours, as before.
+function WeekStats({ t }) {
+  const lunch = hours(t.unpaid_meal_minutes);
+  const overtime = hours(t.overtime_minutes);
+  const stats = [
+    [lunch > 0 ? "Paid hours" : "Hours", lunch > 0 ? hours(t.regular_minutes) + overtime : hours(t.total_shift_minutes)],
+    lunch > 0 && ["Unpaid lunch", lunch],
+    ["OT", overtime, overtime > 0 && "warn"],
+  ].filter(Boolean).map(([label, value, tone]) => [label, `${value.toFixed(1)}h`, tone]);
+  stats.push(["Jobs", t.job_count || 0], ["Revenue", fmt(t.total_revenue)], ["RPMH", fmt(t.avg_rpmh)], ["Util %", fmtPct(t.utilization_pct)]);
+  return <StatList stats={stats} />;
+}
+
+// One tech's week: tick it for bulk approval, read its numbers, then Details and Approve or Unlock.
+function TechWeekCard({ t, selected, onToggle, expanded, onDetails, busy, bulkBusy, onApprove, onUnlock, children }) {
+  const status = t.status || "pending";
+  const approved = status === "approved";
+  const action = approved
+    ? { label: "Unlock", busyLabel: "Working…", variant: "ghost", run: onUnlock }
+    : { label: "Approve", busyLabel: "Approving…", variant: "primary", run: onApprove };
+  const reviews = t.auto_close_pending;
+  return (
+    <Card className="grid gap-4 p-4">
+      <div className="flex items-start gap-3">
+        {!approved && (
+          <Checkbox className="mt-1" aria-label={`Select ${t.tech_name || "this technician"} for bulk approval`} checked={selected} onChange={onToggle} />
+        )}
+        <div className="grid min-w-0 gap-1.5">
+          <h3 className="m-0 text-ui-title font-semibold">{t.tech_name}</h3>
+          <div className="flex flex-wrap gap-x-3 gap-y-1">
+            <Badge tone={STATUS_TONE[status]}>{sentenceCase(status)}</Badge>
+            {/* The tech's sign-off matters only until the week is approved. */}
+            {!approved && (t.tech_signed_at
+              ? <Badge tone="strong" title={t.tech_signature && `Signed by ${t.tech_signature}`}>Tech signed</Badge>
+              : <Badge>Awaiting tech sign-off</Badge>)}
+            {reviews > 0 && <Badge tone="warn">{reviews} automatic clock-out{reviews === 1 ? "" : "s"} to review</Badge>}
+          </div>
+        </div>
+      </div>
+      <WeekStats t={t} />
+      <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+        <Button variant="ghost" onClick={onDetails}>{expanded ? "Hide" : "Details"}</Button>
+        <Button variant={action.variant} onClick={action.run} disabled={busy || bulkBusy}>{busy ? action.busyLabel : action.label}</Button>
+      </div>
+      {expanded && <div className="border-t border-hairline pt-4">{children}</div>}
+    </Card>
+  );
+}
+
 
 const ConfirmedApprovalsTab = withStaffConfirmation(ApprovalsTab);
 export { ConfirmedApprovalsTab as ApprovalsTab };
-
-function Stat({ label, value, warn }) {
-  return (
-    <div style={{ minWidth: 64 }}>
-      {" "}
-      <div
-        style={{
-          fontSize: 14,
-          color: D.muted,
-          textTransform: "uppercase",
-          letterSpacing: 0.5,
-        }}
-      >
-        {label}
-      </div>{" "}
-      <div
-        style={{
-          fontSize: 14,
-          fontWeight: 700,
-          fontFamily: "'JetBrains Mono', monospace",
-          color: warn ? D.amber : D.heading,
-        }}
-      >
-        {value}
-      </div>{" "}
-    </div>
-  );
-}
-

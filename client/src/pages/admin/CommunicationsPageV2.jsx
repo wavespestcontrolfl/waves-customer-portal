@@ -57,6 +57,7 @@ import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import AiDraftMetaPanel, {
   AgentDraftRichExtras,
+  AiDraftError,
   buildCustomerLinkRequestBody,
   dispatchSuggestedAction,
   useRichAiDraft,
@@ -145,6 +146,8 @@ const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
 const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
+// These panels draw the Messages header themselves, with their sections as its second row.
+const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates"]);
 const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
 const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
 const Customer360ProfileV2 = lazyPanel(
@@ -169,6 +172,7 @@ import {
   Input,
   Textarea,
   Select,
+  UiSurface,
   cn,
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
@@ -811,7 +815,7 @@ function ThreadLockNotice({ threadLock, onOverride }) {
       <Button
         variant="ghost"
         onClick={onOverride}
-        className="text-ui-body md:text-ui-caption min-h-[44px] md:min-h-0 inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
+        className="text-ui-body md:text-ui-caption min-h-[44px] inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
       >
         Override
       </Button>
@@ -987,10 +991,10 @@ function ConversationViewV2({
           <div className="min-w-0 flex-1">
             {canOpenProfile ? (
               <button type="button" onClick={() => onOpenProfile(profileCustomerId)}
-                className="text-14 font-medium text-zinc-900 truncate hover:underline text-left block max-w-full"
+                className="flex min-h-11 max-w-full items-center text-left text-14 font-medium text-zinc-900 hover:underline"
                 title="Open customer profile"
               >
-                {contactName}
+                <span className="truncate">{contactName}</span>
               </button>
             ) : (
               <div className="text-14 font-medium text-zinc-900 truncate">
@@ -1680,7 +1684,7 @@ export function SmsTab({
   // delivered-marking and suppress an ask the customer actually received.
   const sendInFlightRef = useRef(false);
   const [sendResult, setSendResult] = useState(null);
-  const { aiDrafting, aiDraftMeta, runAiDraft } = useRichAiDraft({
+  const { aiDrafting, aiDraftMeta, aiDraftError, runAiDraft } = useRichAiDraft({
     ownerId: smsDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, customer, customerMessages, messages,
     toNumber, fromNumber, selectedCustomerId, replyContext, isTechnician: smsIsTechnicianRole,
     msgBody, setMsgBody, setDraftForRecipient, phoneKey, smsThreadKey,
@@ -3936,7 +3940,7 @@ export function SmsTab({
           onChange={(e) => setFromNumber(e.target.value)}
           disabled={!!threadLock || sending || uploading || hearing}
           className={cn(
-            "w-full bg-white border-hairline rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 min-h-[44px] md:min-h-0",
+            "w-full bg-white border-hairline rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
             "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
             threadLock
               ? "border-zinc-900 opacity-60 cursor-not-allowed"
@@ -4007,7 +4011,7 @@ export function SmsTab({
             }
           }}
           className={cn(
-            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 min-h-[44px] md:min-h-0",
+            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
             "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
             toResults.length ? "mb-0" : "mb-3",
           )}
@@ -4440,14 +4444,13 @@ export function SmsTab({
           value={sendTiming}
           onChange={(e) => setSendTiming(e.target.value)}
           className={cn(
-            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 min-h-[44px] md:min-h-0",
+            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
             "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
           )}
         >
-          {" "}
-          <option value="now">Immediately</option>{" "}
-          <option value="tomorrow_8">Tomorrow at 8 AM</option>{" "}
-          <option value="custom">Custom time…</option>{" "}
+          <option value="now">Immediately</option>
+          <option value="tomorrow_8">Tomorrow at 8 AM</option>
+          <option value="custom">Custom time…</option>
         </Select>
         </Field>}
         {!smsIsTechnicianRole && sendTiming === "custom" && (
@@ -4457,7 +4460,7 @@ export function SmsTab({
             value={sendCustomAt}
             onChange={(e) => setSendCustomAt(e.target.value)}
             className={cn(
-              "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 min-h-[44px] md:min-h-0 mb-3",
+              "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px] mb-3",
               "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
             )}
           />
@@ -4505,6 +4508,7 @@ export function SmsTab({
             {aiDrafting ? "Drafting…" : "AI Draft"}
           </Button>{" "}
         </div>
+        <AiDraftError error={aiDraftError} />
         {loadedMessageDraft?.id && (
           <Button
             variant="ghost"
@@ -4567,7 +4571,7 @@ export function SmsTab({
           className="fixed z-[300] left-4 right-4 md:left-auto md:right-6 md:w-80 bottom-[calc(80px+env(safe-area-inset-bottom))] md:bottom-6 flex items-center justify-between gap-3 rounded-sm bg-zinc-900 px-4 py-2 text-14 text-white shadow-lg"
         >
           <span>{pendingRead.label}</span>
-          <button type="button" onClick={undoListRead} className="u-focus-ring min-h-[44px] md:min-h-[32px] border-0 bg-transparent px-2 font-medium text-white underline">
+          <button type="button" onClick={undoListRead} className="u-focus-ring min-h-[44px] border-0 bg-transparent px-2 font-medium text-white underline">
             Undo
           </button>
         </div>
@@ -4799,7 +4803,7 @@ export default function CommunicationsPageV2() {
   };
 
   return (
-    <div className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
+    <UiSurface density="comfortable" className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
       {isAdminRole && <LiveCallPanelV2 />}
       <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
@@ -4807,7 +4811,7 @@ export default function CommunicationsPageV2() {
           <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
       </div>}
-      {activeTab !== "email" && <AdminCommandHeader {...navigation} />}
+      {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
@@ -4816,9 +4820,9 @@ export default function CommunicationsPageV2() {
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
         {activeTab === "templates" && <SmsTemplatesTabV2 />}
-        {activeTab === "email_templates" && <EmailTemplatesPanelV2 mobileActionTarget={mobileActionSlot} routeHash={location.hash} />}
+        {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>
-    </div>
+    </UiSurface>
   );
 }

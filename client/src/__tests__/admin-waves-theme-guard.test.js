@@ -62,10 +62,16 @@ const MIGRATED_ADMIN_FILES = [
   'pages/admin/AssessmentsHubPage.jsx',
   'pages/admin/LawnAssessmentPanel.jsx',
   'components/lawn/LawnVisitReview.jsx',
+  'pages/admin/DiscountsTabs.jsx',
+  'pages/admin/MixSafetySection.jsx',
   'pages/admin/NeighborhoodGateCodesPage.jsx',
   'pages/admin/PPCDashboardPage.jsx',
   'pages/admin/PhotoAssessmentDetailSheet.jsx',
   'pages/admin/PhotoAssessmentsPage.jsx',
+  'pages/admin/service-library/CatalogList.jsx',
+  'pages/admin/service-library/CatalogTab.jsx',
+  'pages/admin/service-library/DiscountList.jsx',
+  'pages/admin/service-library/SaveActions.jsx',
 ];
 
 const readSrc = (rel) => readFileSync(resolve(SRC_ROOT, rel), 'utf8');

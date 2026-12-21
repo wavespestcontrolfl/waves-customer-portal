@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // The composer's note when a greeting uses another listed spelling of the customer's first name:
 // "Hi Sarah," to a record that says Sara shows "Record says Sara" and a one-tap fix. The server does
 // the spelling check (POST /admin/communications/name-check); this file only asks, shows, and

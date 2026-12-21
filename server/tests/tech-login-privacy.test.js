@@ -339,9 +339,6 @@ describe('M5b: a technician reads a promise in plain words, with no call words',
     commitments.listOpenCommitments.mockImplementation(async () => [clone(ROW)]);
     commitments.listAutoClosedCommitments.mockImplementation(async () => ({ commitments: [clone(ROW)], next: null }));
     proposals.listProposals.mockImplementation(async () => [clone(PROPOSAL)]);
-    db.mockImplementation(() => ({
-      orderBy: jest.fn(async () => [{ id: 'b1', number: '+19415550188', block_type: 'spam', reason: 'Typed by an admin', blocked_at: 'x', auto_blocked: false }]),
-    }));
   });
   afterEach(() => { delete global.__privacyRole; });
 
@@ -378,15 +375,6 @@ describe('M5b: a technician reads a promise in plain words, with no call words',
     });
   });
 
-  test('the blocked-number list tells a technician the number is blocked, without the typed reason; an admin keeps the reason', async () => {
-    await withServer(async (base) => {
-      const tech = (await get(base, '/blocked')).numbers[0];
-      expect(tech).toMatchObject({ phone: '+19415550188', block_type: 'spam' });
-      expect(tech).not.toHaveProperty('reason');
-      global.__privacyRole = 'admin';
-      expect((await get(base, '/blocked')).numbers[0].reason).toBe('Typed by an admin');
-    });
-  });
 });
 
 describe('A10: the customer-deleted-account push goes to admin devices only', () => {

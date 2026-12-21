@@ -51,14 +51,14 @@ describe('TeamTab service lines', () => {
 
   it('gate off: no card and the service-lines route is never called', async () => {
     const { calls } = setup({ enabled: false });
-    await screen.findByText('Technicians');
+    await screen.findByRole('table', { name: 'Technicians' });
     expect(screen.queryByRole('region', { name: 'Service lines' })).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.includes('service-lines'))).toBe(false);
   });
 
   it('a non-admin never sees the card', async () => {
     const { calls } = setup({ role: 'technician' });
-    await screen.findByText('Technicians');
+    await screen.findByRole('table', { name: 'Technicians' });
     expect(screen.queryByRole('region', { name: 'Service lines' })).not.toBeInTheDocument();
     expect(calls.some((c) => c.url.includes('service-lines'))).toBe(false);
   });
@@ -81,7 +81,7 @@ describe('TeamTab service lines', () => {
     const card = await screen.findByRole('region', { name: 'Service lines' });
     await waitFor(() => expect(within(card).getByLabelText('General pest Home tech')).toHaveValue('tech-new'));
     fireEvent.change(within(card).getByLabelText('Rodent trapping & bait Home tech'), { target: { value: 'tech-new' } });
-    fireEvent.click(within(card).getByRole('button', { name: 'Save service lines' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith('Service lines saved'));
     const put = calls.find((c) => c.method === 'PUT');
     expect(put.body.lines).toHaveLength(6);

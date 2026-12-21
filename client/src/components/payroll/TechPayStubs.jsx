@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';

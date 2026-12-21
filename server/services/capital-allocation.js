@@ -117,6 +117,8 @@ function rankCapitalAllocation(attribution = {}, { minConfidentCustomers = MIN_C
   // can say what a customer costs and how fast the spend comes back, not just
   // the ratio. Both null-safe: no paid customers ⇒ no CAC to state.
   const blendedCac = blendedCustomers > 0 ? Math.round(paidSpend / blendedCustomers) : null;
+  // Lifetime value per paid customer (12-month gross profit), the other half of the blended ratio.
+  const blendedLtv = blendedCustomers > 0 ? Math.round(paidLifetime / blendedCustomers) : null;
   const blendedPaybackMonths = paybackMonthsFor(blendedExact);
 
   // Opportunity (the optimistic "pour cash in" call) requires CONFIDENCE — don't
@@ -149,6 +151,7 @@ function rankCapitalAllocation(attribution = {}, { minConfidentCustomers = MIN_C
       blendedCustomers,
       blendedConfidence,
       blendedCac,
+      blendedLtv,
       blendedPaybackMonths,
       paidSpend: round1(paidSpend),
       topOpportunity: opp

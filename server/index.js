@@ -143,7 +143,6 @@ const adminSeoRoutes = require('./routes/admin-seo-v2');
 const adminContentRoutes = require('./routes/admin-content-v2');
 const adminKnowledgeRoutes = require('./routes/admin-knowledge');
 const adminCsrRoutes = require('./routes/admin-csr');
-const adminCustomerIntelRoutes = require('./routes/admin-customer-intel');
 const techKnowledgeRoutes = require('./routes/tech-knowledge');
 const dispatchRoutes = require('./routes/dispatch');
 const dispatchKnowledgeRoutes = require('./routes/knowledge');
@@ -964,7 +963,6 @@ app.use('/api/admin/visit-closeouts', require('./routes/admin-visit-closeouts'))
 app.use('/api/admin/intelligence-bar', adminIntelligenceBarRoutes);
 app.use('/api/admin/agent-estimate', adminAgentEstimateRoutes);
 app.use('/api/admin/tool-health', toolHealthRoutes);
-app.use('/api/admin/customers/intelligence', adminCustomerIntelRoutes);
 // Mounted before adminCustomerRoutes so the customer router doesn't
 // shadow the turf-profile sub-routes. Both routers share the
 // /api/admin/customers prefix; Express tries them in mount order.

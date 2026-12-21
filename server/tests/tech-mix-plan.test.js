@@ -227,8 +227,8 @@ describe('/api/tech/mix-plan routes', () => {
     expect(res.body.emergency.poisonControl).toBe('1-800-222-1222');
     expect(res.body.emergency.nationalResponseCenter).toBe('1-800-424-8802');
     expect(res.body.emergency.wavesOffice).toBe('(941) 297-5749');
-    expect(res.body.emergency.eyeFlushSource).toMatch(/truck eyewash.*fresh-water/i);
-    expect(res.body.emergency.eyeFlushSource).not.toContain('65-gal');
+    expect(res.body.emergency.eyeFlushSource).toMatch(/fresh-water tank or nearest hose spigot/i);
+    expect(res.body.emergency.eyeFlushSource).not.toMatch(/eyewash|65-gal/i);
   });
 
   test('GET /api/tech/mix-plan/sds-index resolves Adam emergency cell strictly from server env', async () => {

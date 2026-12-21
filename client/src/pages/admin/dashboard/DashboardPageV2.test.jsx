@@ -105,11 +105,6 @@ const FIXTURES = {
   "/admin/dashboard-ops/bi/reports": {
     reports: [{ id: "bi-1", week_of: "2026-06-29", summary: "Strong week for pest renewals.", action_items: "- Call overdue accounts" }],
   },
-  "/admin/dashboard/organic-traffic": {
-    days: 30,
-    gsc: { clicks: 310, impressions: 14200, avgPosition: 13.5, nonbrandClicks: 220, clicksDeltaPct: 12, latestDate: "2026-06-28" },
-    ga4: { sessions: 820, users: 640, conversions: 19, pageviews: 1900, sessionsDeltaPct: 8, latestDate: "2026-06-30" },
-  },
   "/admin/dashboard/report-engagement": {
     total: { sent: 80, opened: 52, open_rate_pct: 65 },
     reserviceWithin14Days: { pest: { visits: 60, reserviced: 1, rate_pct: 1.7 }, lawn: { visits: 20, reserviced: 0, rate_pct: 0 } },
@@ -294,22 +289,6 @@ const FIXTURES = {
   "/admin/dashboard/calls-by-source": { sources: [], period: { label: "Month to Date" } },
   "/admin/dashboard/leads-by-source": { sources: [], period: {} },
   "/admin/dashboard/channel-mix": { channels: [] },
-  "/admin/dashboard/channel-roi": {
-    period: { from: "2026-07-01", to: "2026-07-04", label: "Month to Date" },
-    sources: [
-      { sourceKey: "google_ads", source: "Google Ads", revenue: 1200, grossProfit: 700, lifetimeValue: 2400, adSpend: 400, fixedCost: 100, allInSpend: 500, customers: 6, jobs: 8, roas: 2.4, ltvCac: 4.8, cac: 83, costPerJob: 63 },
-      { sourceKey: "organic", source: "Organic", revenue: 800, grossProfit: 500, lifetimeValue: 900, adSpend: 0, fixedCost: 300, allInSpend: 300, customers: 2, jobs: 2, roas: 2.7, ltvCac: 3, cac: 150, costPerJob: 150 },
-    ],
-    totalRevenue: 2000,
-    totalGrossProfit: 1200,
-    totalLifetimeValue: 3300,
-    totalAdSpend: 400,
-    totalFixedCost: 400,
-    totalAllInSpend: 800,
-    totalJobs: 10,
-    blendedROAS: 2.5,
-    blendedLtvCac: 4.1,
-  },
   "/admin/dashboard/lead-funnel": {
     period: { label: "Month to Date" },
     sources: [
@@ -393,10 +372,12 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
-    // TODAY — consolidated Alerts handoff + completion + collapsible extra reports
+    // TODAY — consolidated Alerts handoff + the completion tile + collapsible extra reports.
+    // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Today's Completion"),
+      screen.getByText("Service Completion"),
     );
+    expect(screen.queryByText("Today's Completion")).not.toBeInTheDocument();
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Open alerts" }),
     );
@@ -418,9 +399,8 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Google Reviews"),
     );
-    expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Organic search & website traffic"),
-    );
+    // The SEO screen shows search and site traffic, so Growth no longer repeats it.
+    expect(screen.queryByText("Organic search & website traffic")).not.toBeInTheDocument();
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Sales capture"),
     );
@@ -441,14 +421,8 @@ describe("DashboardPageV2 sections", () => {
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("What leads asked for"),
     );
-    // Channel ROI: the ad-dollars card's tabular twin — table renders with the
-    // ad/fixed spend split visible on the row (never tooltip-only).
-    expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Channel ROI"),
-    );
-    expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("$400 ad + $100 fixed"),
-    );
+    // Channel ROI repeated "Where to put ad dollars" and Marketing attribution (owner 2026-12-21).
+    expect(screen.queryByText("Channel ROI")).not.toBeInTheDocument();
     expect(document.getElementById("growth")).toContainElement(
       screen.getByText("Termite"),
     );
@@ -474,7 +448,9 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
     expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    expect(screen.getByText("61.2%")).toBeInTheDocument();
+    // The scorecard above the fold repeats the recurring share, so the fold's figure is read inside the buyer view.
+    expect(within(screen.getByLabelText("Buyer view")).getByText("61.2%")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(7);
     expect(screen.getByText("94.1%")).toBeInTheDocument();
     expect(screen.getByText(/per job at standard minutes 55.1%/)).toBeInTheDocument();
     expect(screen.getByText("$11.50")).toBeInTheDocument();
@@ -622,19 +598,6 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.queryByText("Failed to load KPIs for this period")).not.toBeInTheDocument();
   });
 
-  it("keeps attribution visible when optional channel ROI is unavailable", async () => {
-    const fetchFixture = adminFetch.getMockImplementation();
-    adminFetch.mockImplementation((path, options) => {
-      if (path.includes("/channel-roi")) return Promise.reject(new Error("Unavailable"));
-      if (path.includes("/leads-by-source")) return Promise.resolve({ sources: [{ name: "Fixture source", sourceType: "organic", leads: 2, booked: 1, revenue: 100 }] });
-      return fetchFixture(path, options);
-    });
-    renderPage();
-    expect(await screen.findByText("Fixture source")).toBeInTheDocument();
-    expect(await screen.findByText("Could not load channel ROI.")).toBeInTheDocument();
-    expect(screen.queryByText("Could not load marketing attribution.")).not.toBeInTheDocument();
-  });
-
   it("renders KPI history sparklines from the history response and removes them outside MTD", async () => {
     const fetchFixture = adminFetch.getMockImplementation();
     adminFetch.mockImplementation((path, options) => path.includes("/kpi-history")
@@ -674,6 +637,8 @@ describe("DashboardPageV2 sections", () => {
         momentum: null,
         ar: { days: null, open: null, overdueCount: null },
         retention: { pct: null, lost: null },
+        // 3 techs, so the leaderboard card is live and its failed read shows.
+        financial: { ...CORE_KPIS.financial, activeTechs: 3 },
         leaderboard: null,
         sales: { ...CORE_KPIS.sales, callToBooking: null, inboundCalls: null },
         billing: {

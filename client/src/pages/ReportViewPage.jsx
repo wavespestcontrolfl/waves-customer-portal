@@ -63,7 +63,7 @@ import ActivityCard from '../components/ActivityCard';
 import { WAVES_PRODUCTS_SAFETY_URL } from '../constants/business';
 import { resolveApiAssetUrl } from '../utils/apiAssetUrl';
 import { reportGreetingFirstName } from '../lib/reportGreeting';
-import { adminLoginUrl } from '../utils/admin-fetch';
+import { adminLoginUrl, PREVIEW_SIGN_IN_CODES } from '../utils/admin-fetch';
 import createPreloadablePanel from '../components/report/createPreloadablePanel';
 import TracedTreatmentZoneMap from '../components/report/panels/tracedMapPanel';
 import {
@@ -5506,9 +5506,6 @@ function reportDataUrl(token, mode, pinnedAssessment) {
 // page left open (or restored from the background) past this re-requests just
 // the map fields, silently, instead of leaving a dead map behind.
 const REPORT_MAP_STALE_MS = 90 * 60 * 1000;
-
-// 403 codes from adminAuthenticate that the staff sign-in flow resolves.
-const PREVIEW_SIGN_IN_CODES = new Set(['PASSWORD_CHANGE_REQUIRED', 'MFA_ENROLLMENT_REQUIRED', 'MFA_REQUIRED', 'TOKEN_REVOKED', 'TOKEN_EXPIRED']);
 
 // `previewServiceId` (admin route /admin/report-preview/:serviceId) renders the
 // report for a visit that is NOT completed from the admin preview endpoint

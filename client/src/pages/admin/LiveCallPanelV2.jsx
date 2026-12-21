@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { Button, Card } from "../../components/ui";
+import { Button, Card, Select, buttonStyles } from "../../components/ui";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 const POLL_MS = 5000;
@@ -199,7 +200,7 @@ function HoldControl({ call, now, lastPollOkAt, onHoldRequested }) {
   };
   return (
     <div className="mt-3 flex flex-wrap items-center gap-3" data-testid="live-call-hold">
-      <Button variant="secondary" size="sm" onClick={press} disabled={waiting}>
+      <Button size="sm" className="w-full sm:w-auto" onClick={press} disabled={waiting}>
         {waiting ? "Putting on hold…" : "Hold"}
       </Button>
       {errorMessage && <span className="text-14 text-zinc-600">{errorMessage}</span>}
@@ -268,7 +269,7 @@ function BattlecardsBlock({ battlecards }) {
   return (
     <div className="space-y-1.5 pt-1" data-testid="live-call-battlecards">
       {cards.map((card) => (
-        <div key={card.key} className="rounded border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-12 text-indigo-950">
+        <div key={card.key} className="rounded border-hairline border-zinc-200 bg-white px-2.5 py-1.5 text-14 text-ink-primary">
           <span className="font-medium mr-1.5">{`${card.title}:`}</span>
           <span>{card.script}</span>
         </div>
@@ -325,7 +326,7 @@ function LiveCallBookingSummary({ call }) {
       )}
       {isCommercial && (
         <div className="text-14 font-medium text-zinc-800" data-testid="live-call-commercial-note">
-          Commercial call — inline booking is disabled; verify Dispatch before booking.
+          Commercial call. Inline booking is disabled; verify Dispatch before booking.
         </div>
       )}
     </div>
@@ -344,7 +345,7 @@ function CopilotSection({ copilot, hasAssistTimes }) {
   if (!copilot.brief && !prices.length && !slots.length && !battlecards.length && !checklist.length) return null;
 
   return (
-    <div className="mt-3 space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-14 sm:text-13 text-zinc-900" data-testid="live-call-copilot">
+    <div className="mt-3 space-y-2 rounded-md border border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900" data-testid="live-call-copilot">
       <CallerBriefBlock brief={copilot.brief} />
       {prices.length > 0 && (
         <div className="flex flex-wrap items-center gap-1.5" data-testid="live-call-catalog-prices">
@@ -370,8 +371,8 @@ function CopilotSection({ copilot, hasAssistTimes }) {
               key={item.key}
               data-status={item.ok ? "ok" : "missing"}
               className={item.ok
-                ? "rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-12 text-emerald-800"
-                : "rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-12 text-amber-800"}
+                ? "rounded-full border-hairline border-zinc-200 bg-white px-2 py-0.5 text-14 text-ink-primary"
+                : "rounded-full border-hairline border-zinc-200 bg-white px-2 py-0.5 text-14 text-warn-fg"}
             >
               {`${item.ok ? "✓" : "○"} ${item.label}`}
             </span>
@@ -452,8 +453,7 @@ export function pickTwoSlotLabels(call) {
   return routeSlots.length >= 2 ? routeSlots.slice(0, 2) : [];
 }
 
-const BOOK_LINK_CLASS = "inline-flex items-center min-h-[44px] sm:min-h-0 rounded-md border border-solid border-zinc-300 bg-white px-3.5 py-2 sm:px-3 sm:py-1.5 text-14 sm:text-13 font-medium text-zinc-900 no-underline hover:bg-zinc-100";
-const ACTION_BTN_CLASS = "inline-flex items-center min-h-[44px] sm:min-h-0 rounded-md border border-zinc-300 bg-white px-3.5 py-2 sm:px-3 sm:py-1.5 text-14 sm:text-13 font-medium text-zinc-900 hover:bg-zinc-100 cursor-pointer";
+const BOOK_LINK_CLASS = buttonStyles({ density: "comfortable", className: "no-underline" });
 
 function etDateOffset(offsetDays = 0, now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -476,14 +476,13 @@ function SlotBookControls({ call, slotOptions, canInlineBook, onSelectSlot }) {
     );
   }
   return slotOptions.map((slot) => (canInlineBook ? (
-    <button
+    <Button
       key={`${slot.date}-${slot.window_start}`}
-      type="button"
+      size="sm"
       onClick={() => onSelectSlot(slot)}
-      className={ACTION_BTN_CLASS}
     >
       {`Book ${slot.label}`}
-    </button>
+    </Button>
   ) : (
     <a
       key={`${slot.date}-${slot.window_start}`}
@@ -552,22 +551,22 @@ function InlineBookPanel({
   };
 
   return (
-    <div className="rounded-md border border-emerald-200 bg-emerald-50 p-3 text-13 text-zinc-900 space-y-2" data-testid="live-call-inline-book">
+    <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 space-y-2" data-testid="live-call-inline-book">
       <div className="font-medium">{`Confirm booking: ${serviceLabel} · ${slot.label}`}</div>
       {ctx.address && <div className="text-zinc-700">{`Property: ${ctx.address}`}</div>}
-      <label className="flex items-center gap-2 text-12 text-zinc-800">
+      <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
         <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
         <span>Send booking confirmation text & email</span>
       </label>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" size="sm" onClick={confirm} disabled={submitting}>
           {submitting ? "Booking…" : "Confirm & Book"}
         </Button>
-        <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={submitting}>
+        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={submitting}>
           Cancel
         </Button>
       </div>
-      {error && <div className="text-12 text-red-700" data-testid="live-call-book-error">{error}</div>}
+      {error && <div className="text-14 text-alert-fg" data-testid="live-call-book-error">{error}</div>}
     </div>
   );
 }
@@ -618,43 +617,43 @@ function FlexBookPanel({
   };
 
   return (
-    <div className="rounded-md border border-sky-200 bg-sky-50 p-3 text-13 text-zinc-900 space-y-2" data-testid="live-call-flex-book">
+    <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 p-3 text-14 text-zinc-900 space-y-2" data-testid="live-call-flex-book">
       <div className="font-medium">{`Auto-dispatch best slot for ${serviceLabel}`}</div>
       <div className="flex flex-wrap items-center gap-2">
-        <select
+        <Select
           aria-label="Agreed date range"
           value={rangePreset}
           onChange={(e) => setRangePreset(e.target.value)}
-          className="rounded border border-zinc-300 bg-white px-2 py-1 text-13"
+          className="sm:w-auto"
         >
           <option value="today">Today only</option>
           <option value="today_tomorrow">Today or tomorrow</option>
           <option value="next_3_days">Next 3 days</option>
-        </select>
-        <select
+        </Select>
+        <Select
           aria-label="Agreed time window"
           value={daypart}
           onChange={(e) => setDaypart(e.target.value)}
-          className="rounded border border-zinc-300 bg-white px-2 py-1 text-13"
+          className="sm:w-auto"
         >
           <option value="any">Anytime (8 AM–5 PM)</option>
           <option value="morning">Morning (8 AM–12 PM)</option>
           <option value="afternoon">Afternoon (12–5 PM)</option>
-        </select>
+        </Select>
       </div>
-      <label className="flex items-center gap-2 text-12 text-zinc-800">
+      <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
         <input type="checkbox" checked={sendConfirm} onChange={(e) => setSendConfirm(e.target.checked)} />
         <span>Send booking confirmation text & email</span>
       </label>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="grid grid-cols-2 gap-2 sm:flex">
         <Button type="button" size="sm" onClick={submitFlex} disabled={submitting}>
           {submitting ? "Finding slot…" : "Find & Book Best Slot"}
         </Button>
-        <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={submitting}>
+        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={submitting}>
           Cancel
         </Button>
       </div>
-      {error && <div className="text-12 text-red-700" data-testid="live-call-book-error">{error}</div>}
+      {error && <div className="text-14 text-alert-fg" data-testid="live-call-book-error">{error}</div>}
     </div>
   );
 }
@@ -675,7 +674,7 @@ function ChannelMessagePreview({ preview, sendMethod }) {
     ? String(preview.messages.email.text).trim().slice(0, 220)
     : null;
   return (
-    <div className="space-y-1 text-12 text-zinc-700">
+    <div className="space-y-1 text-14 text-ink-secondary">
       {emailSubject && <div className="text-zinc-800">{`Subject: ${emailSubject}`}</div>}
       {emailBody && <div className="rounded bg-zinc-50 px-2 py-1 whitespace-pre-wrap">{emailBody}</div>}
       {showSms && <div className="rounded bg-zinc-50 px-2 py-1">{`SMS: ${preview.messages.sms}`}</div>}
@@ -683,26 +682,30 @@ function ChannelMessagePreview({ preview, sendMethod }) {
   );
 }
 
-function QuoteSendControls({ preview, sendMethod, onChangeMethod, onSend, sending }) {
+// Send and the panel's Close (children) are one pair; a blocked send leaves Close alone.
+function QuoteSendControls({ preview, sendMethod, onChangeMethod, onSend, sending, children }) {
   const blockReason = quoteSendBlockReason(preview);
-  if (blockReason) return <div className="text-12 text-amber-800">{blockReason}</div>;
+  if (blockReason) return <><div className="text-14 text-warn-fg">{blockReason}</div>{children}</>;
   const allowSms = !preview?.smsBlockReason;
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <select
+    <>
+      <Select
         aria-label="Quote delivery channel"
         value={sendMethod}
         onChange={(e) => onChangeMethod(e.target.value)}
-        className="rounded border border-zinc-300 bg-white px-2 py-1 text-13"
+        className="sm:w-auto"
       >
         {allowSms && <option value="both">Email & SMS</option>}
         <option value="email">Email only</option>
         {allowSms && <option value="sms">SMS only</option>}
-      </select>
-      <Button type="button" size="sm" onClick={onSend} disabled={sending}>
-        {sending ? "Sending…" : "Send Quote Now"}
-      </Button>
-    </div>
+      </Select>
+      <div className="grid grid-cols-2 gap-2 sm:flex">
+        <Button type="button" size="sm" onClick={onSend} disabled={sending}>
+          {sending ? "Sending…" : "Send Quote Now"}
+        </Button>
+        {children}
+      </div>
+    </>
   );
 }
 
@@ -743,15 +746,16 @@ function InlineQuotePanel({ callId, estimateId, preview, onClose, onSent }) {
 
   const recipientLine = [preview?.customerEmail, preview?.customerPhone, preview?.address].filter(Boolean).join(" · ");
   return (
-    <div className="rounded-md border border-zinc-300 bg-white p-3 text-13 text-zinc-900 space-y-2" data-testid="live-call-quote-preview-panel">
+    <div className="rounded-md border border-zinc-300 bg-white p-3 text-14 text-zinc-900 space-y-2" data-testid="live-call-quote-preview-panel">
       <div className="font-medium">{`Quote Preview: ${preview?.customerName || "Customer"}`}</div>
-      <div className="text-12 text-zinc-700">{recipientLine}</div>
+      <div className="text-14 text-ink-secondary">{recipientLine}</div>
       <ChannelMessagePreview preview={preview} sendMethod={sendMethod} />
-      <QuoteSendControls preview={preview} sendMethod={sendMethod} onChangeMethod={setSendMethod} onSend={sendNow} sending={sending} />
-      <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={sending}>
-        Close
-      </Button>
-      {error && <div className="text-12 text-red-700" data-testid="live-call-quote-error">{error}</div>}
+      <QuoteSendControls preview={preview} sendMethod={sendMethod} onChangeMethod={setSendMethod} onSend={sendNow} sending={sending}>
+        <Button type="button" variant="ghost" size="sm" onClick={onClose} disabled={sending}>
+          Close
+        </Button>
+      </QuoteSendControls>
+      {error && <div className="text-14 text-alert-fg" data-testid="live-call-quote-error">{error}</div>}
     </div>
   );
 }
@@ -797,23 +801,19 @@ function QuickActionsRow({
   onSelectSlot,
   onToggleFlex,
 }) {
-  const quoteLinkClass = state.canPreviewDraft
-    ? BOOK_LINK_CLASS
-    : "inline-flex items-center min-h-[44px] sm:min-h-0 rounded-md bg-zinc-900 px-3.5 py-2 sm:px-3 sm:py-1.5 text-14 sm:text-13 font-medium text-white no-underline hover:bg-zinc-800";
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       {state.canPreviewDraft && !quoteSent && (
-        <button
-          type="button"
+        <Button
+          size="sm"
           onClick={onOpenDraftPreview}
           disabled={quoteLoading}
-          className="inline-flex items-center min-h-[44px] sm:min-h-0 rounded-md bg-zinc-900 px-3.5 py-2 sm:px-3 sm:py-1.5 text-14 sm:text-13 font-medium text-white hover:bg-zinc-800 cursor-pointer"
           data-testid="live-call-inline-quote-preview"
         >
           {quoteLoading ? "Loading preview…" : "Preview & Send Draft"}
-        </button>
+        </Button>
       )}
-      <a href={buildQuoteActionUrl(call)} target="_blank" rel="noopener noreferrer" className={quoteLinkClass}>
+      <a href={buildQuoteActionUrl(call)} target="_blank" rel="noopener noreferrer" className={BOOK_LINK_CLASS}>
         {state.quoteLabel}
       </a>
       <SlotBookControls
@@ -824,14 +824,13 @@ function QuickActionsRow({
       />
       {state.canInlineBook && (
         <>
-          <button
-            type="button"
+          <Button
+            size="sm"
             onClick={onToggleFlex}
-            className={ACTION_BTN_CLASS}
             data-testid="live-call-flex-book-toggle"
           >
             Flex Book
-          </button>
+          </Button>
           {state.slotOptions.length > 0 && (
             <a href={buildBookActionUrl(call)} target="_blank" rel="noopener noreferrer" className={BOOK_LINK_CLASS}>
               Open Dispatch
@@ -928,10 +927,10 @@ function QuickActionsBar({ call, onActionComplete }) {
         onToggleFlex={() => { setSelectedBooking(null); setFlexBooking((prev) => (prev ? null : { ctx: { ...state.ctx } })); }}
       />
       {bookedInfo && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-13 text-emerald-900 space-y-1" data-testid="live-call-book-success">
+        <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-1.5 text-14 text-ink-primary space-y-1" data-testid="live-call-book-success">
           <div>{bookedInfo.date ? `Booked ${bookedInfo.date}${bookedInfo.windowStart ? ` at ${bookedInfo.windowStart}` : ""}` : "Appointment booked."}</div>
           {bookedInfo.warnings?.length > 0 && (
-            <div className="text-12 text-amber-800">{bookedInfo.warnings.join(" · ")}</div>
+            <div className="text-14 text-warn-fg">{bookedInfo.warnings.join(" · ")}</div>
           )}
         </div>
       )}
@@ -956,14 +955,14 @@ function QuickActionsBar({ call, onActionComplete }) {
           onBooked={(info) => { setFlexBooking(null); setBookedInfo(info); onActionComplete?.(); }}
         />
       )}
-      {quoteError && <div className="text-12 text-red-700" data-testid="live-call-quote-error">{quoteError}</div>}
+      {quoteError && <div className="text-14 text-alert-fg" data-testid="live-call-quote-error">{quoteError}</div>}
       {quoteOutcome && !quoteOutcome.partial && (
-        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-13 text-emerald-900" data-testid="live-call-quote-sent">
+        <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-1.5 text-14 text-ink-primary" data-testid="live-call-quote-sent">
           Draft quote sent.
         </div>
       )}
       {quoteOutcome?.partial && (
-        <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-13 text-amber-900" data-testid="live-call-quote-partial">
+        <div className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-1.5 text-14 text-warn-fg" data-testid="live-call-quote-partial">
           {`Quote partially sent (failed: ${quoteOutcome.failed.join(", ") || "one channel"}). Open Draft Quote to resend.`}
         </div>
       )}
@@ -978,7 +977,7 @@ function QuickActionsBar({ call, onActionComplete }) {
       )}
       {state.twoSlots.length === 2 && (
         <div
-          className="rounded-md border border-sky-200 bg-sky-50 px-3 py-1.5 text-13 text-sky-900"
+          className="rounded-md border-hairline border-zinc-200 bg-zinc-50 px-3 py-1.5 text-14 text-ink-primary"
           data-testid="live-call-two-time-prompt"
         >
           {`Offer 2 times: "Would ${state.twoSlots[0]} or ${state.twoSlots[1]} work better?"`}
@@ -994,20 +993,20 @@ export default function LiveCallPanelV2() {
   const now = useNow(calls.length > 0);
   if (!calls.length) return null;
   return (
-    <div className="space-y-3 px-4 pt-4 pb-36 sm:pb-0" data-testid="live-call-panel">
+    <div className="space-y-3 px-4 pt-4" data-testid="live-call-panel">
       {calls.map((call) => (
         <Card key={call.id} className="p-4">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-14 text-zinc-900">
             {call.customer && (
               <a
-                className="font-medium text-zinc-900 underline"
+                className="inline-flex min-h-11 items-center font-medium text-zinc-900 underline"
                 href={`/admin/customers?customerId=${encodeURIComponent(call.customer.id)}`}
               >
                 {call.customer.name}
               </a>
             )}
             <a
-              className={call.customer ? "text-zinc-600 underline hover:text-zinc-900" : "font-medium text-zinc-900 underline"}
+              className={call.customer ? "inline-flex min-h-11 items-center text-zinc-600 underline hover:text-zinc-900" : "inline-flex min-h-11 items-center font-medium text-zinc-900 underline"}
               href={`#tab=calls&call=${encodeURIComponent(call.id)}`}
             >
               {call.caller_phone || "Unknown"}

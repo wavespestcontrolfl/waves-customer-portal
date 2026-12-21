@@ -1,4 +1,4 @@
-const { sourceSchema, policySchema, validate, renderSource, checkRelease, hash } = require('../services/staff-document-source');
+const { policySchema, validate, renderSource, checkRelease, hash } = require('../services/staff-document-source');
 const { recordAnswers, parseSignedName, hasSignatureField } = require('../services/staff-documents');
 const { validateTemplatePayload } = require('../services/document-template-library');
 const starters = require('../services/staff-document-starters');
@@ -8,14 +8,8 @@ const source = (body = '## PTO {#pto-accrual}\nAccrual: {{policy.pto_accrual}}.'
   metadata: { owner_role: 'Office Manager', review_on: day(30), citations: [], fields: [] } });
 const values = { pay_frequency: 'weekly', pay_schedule: 'QA schedule', pto_accrual: [{ after_years: 0, hours_per_year: 40 }], paid_holidays: [], unpaid_holidays: [], equipment_deduction_terms: 'QA terms' };
 
-test('all starters are valid, have stable anchors and remain blocked by explicit owner decisions', () => {
-  for (const starter of starters) {
-    validate(sourceSchema, starter.source);
-    const rendered = renderSource(starter.source, values);
-    expect(rendered.sections.length).toBeGreaterThan(0);
-    expect(rendered.unresolved.join(' ')).toMatch(/DECISION/);
-    expect(() => checkRelease(starter.source, rendered, new Date())).toThrow(/owner/);
-  }
+test('legacy unissued starter drafts are switched off (owner 2026-12-21 pick 5)', () => {
+  expect(starters).toEqual([]);
 });
 test('shared values render consistently while prior rendered copies and hashes remain unchanged', () => {
   const original = renderSource(source(), values);

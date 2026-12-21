@@ -192,7 +192,7 @@ function EntryRow({ entry, busyKey, editing, formError, onAction, onEdit, onCanc
         )}
       </div>
       {!retired && (
-        <div className="flex shrink-0 items-center gap-2 u-mobile-slider md:flex-wrap">
+        <div className="flex shrink-0 items-center gap-2 u-mobile-slider u-action-row md:flex-wrap">
           <Button disabled={busy} onClick={() => onAction(entry, "confirm")}>Confirm</Button>
           <Button variant="ghost" disabled={busy} onClick={() => onEdit(entry)}>Edit</Button>
           <Button variant="ghost" disabled={busy} onClick={() => onAction(entry, "retire")}>Retire</Button>

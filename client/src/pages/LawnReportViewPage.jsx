@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
+import { useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { COLORS, FONTS } from '../theme-brand';
 import { estimateInnerBox, ESTIMATE_CARD_BORDER } from '../components/estimate/cardStyles';
 import { CustomerColumn, PublicStateCard } from '../components/brand';
 import CustomerReportHeader from '../components/report/CustomerReportHeader';
 import LawnReportCards from '../components/report/LawnReportCards';
-import { SectionCard, SectionTitle, TEXT, BODY } from '../components/report/photoReportCard';
+import { SectionCard, SectionTitle, StaffPreviewNote, TEXT, BODY } from '../components/report/photoReportCard';
+import usePhotoReport, { useStaffPreview } from '../hooks/usePhotoReport';
 import { useGlassSurface } from '../glass/glass-engine';
 import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import GuaranteeStrip from '../components/estimate/GuaranteeStrip';
@@ -25,8 +26,10 @@ const BORDER = ESTIMATE_CARD_BORDER;
 const fmtCents = (n) => Number(n).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 function Page({ children, template = false }) {
+  const preview = useStaffPreview();
   return (
     <div className={`lawn-report-page${template ? ' customer-report-template' : ''}`} style={{ flex: 1, background: BG, fontFamily: FONTS.body, color: BODY, display: 'flex', flexDirection: 'column' }}>
+      {preview ? <StaffPreviewNote>Preview of the customer&rsquo;s lawn report</StaffPreviewNote> : null}
       {/* ---------- liquid glass ----------
           useGlassSurface sets html[data-glass-theme]; every rule below is
           scoped under it so the non-glass page stays pixel-identical. Card
@@ -59,11 +62,12 @@ function Page({ children, template = false }) {
   );
 }
 
-function QuoteRequestForm({ token, firstName }) {
+// `disabled` (staff preview) shows the form as the customer gets it and sends nothing.
+function QuoteRequestForm({ token, firstName, disabled }) {
   const [form, setForm] = useState({ name: firstName || '', phone: '', email: '', best_time: '' });
   const [status, setStatus] = useState('idle'); // idle | loading | success | error
   const [error, setError] = useState('');
-  const busy = status === 'loading' || status === 'success';
+  const busy = disabled || status === 'loading' || status === 'success';
 
   const update = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
 
@@ -154,13 +158,15 @@ function tierPerApplication(tier = {}) {
   return null;
 }
 
+// Staff preview (/lawn-report/<assessment id>?adminPreview=1) renders this same
+// page from the admin assessment detail. Read-only: the page makes no call to
+// the customer's token route.
 export default function LawnReportViewPage() {
   const { token } = useParams();
-  const reqSeqRef = useRef(0);
-  const [report, setReport] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [notFound, setNotFound] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const { report, loading, loadError, refusal, preview, reload } = usePhotoReport(
+    lawnReportUrl(token),
+    `/admin/photo-assessments/lawn/${encodeURIComponent(token)}`,
+  );
 
   // Liquid-glass theme — now unconditional. This page has no pdf/static
   // render modes — the route only ever serves the live customer view.
@@ -168,32 +174,6 @@ export default function LawnReportViewPage() {
   useGlassSurface(glassActive);
   useNoIndexMeta();
   usePageTitle('Lawn Report | Waves Pest Control');
-
-  const load = useCallback(async () => {
-    const seq = ++reqSeqRef.current;
-    setLoading(true);
-    setReport(null);
-    setNotFound(false);
-    setLoadError(false);
-    try {
-      const res = await fetch(lawnReportUrl(token));
-      if (seq !== reqSeqRef.current) return;
-      if (res.status === 404 || res.status === 410) { setNotFound(true); setLoading(false); return; }
-      if (!res.ok) throw new Error(`lawn report fetch failed: ${res.status}`);
-      const body = await res.json();
-      if (seq !== reqSeqRef.current) return;
-      setReport(body.report || null);
-    } catch {
-      if (seq === reqSeqRef.current) setLoadError(true);
-    } finally {
-      if (seq === reqSeqRef.current) setLoading(false);
-    }
-  }, [token]);
-
-  useEffect(() => {
-    load();
-    return () => { reqSeqRef.current += 1; };
-  }, [load]);
 
   if (loading) {
     return (
@@ -206,13 +186,20 @@ export default function LawnReportViewPage() {
   if (loadError) {
     return (
       <Page>
-        <PublicStateCard state="error" title="We couldn&rsquo;t load that lawn report" onRetry={load}>
+        <PublicStateCard state="error" title="We couldn&rsquo;t load that lawn report" onRetry={reload}>
           This looks temporary. Your link is still valid&mdash;check your connection and try again.
         </PublicStateCard>
       </Page>
     );
   }
-  if (notFound || !report) {
+  if (preview && !report) {
+    return (
+      <Page>
+        <PublicStateCard state="not-found" contact="none" title="No preview for this assessment" style={{ marginTop: 40 }}>{refusal}</PublicStateCard>
+      </Page>
+    );
+  }
+  if (!report) {
     return (
       <Page>
         <PublicStateCard state="not-found" title="This lawn report isn&apos;t available" contact="call" style={{ marginTop: 40 }}>
@@ -274,7 +261,7 @@ export default function LawnReportViewPage() {
         <p style={{ margin: '0 0 14px', color: BODY, fontSize: 16, lineHeight: 1.55 }}>
           Tell us how to reach you and we&apos;ll put together a free, no-pressure plan to get {placeLabel} where you want it.
         </p>
-        <QuoteRequestForm token={token} firstName={report.first_name} />
+        <QuoteRequestForm token={token} firstName={report.first_name} disabled={preview} />
       </SectionCard>
 
       <GuaranteeStrip />

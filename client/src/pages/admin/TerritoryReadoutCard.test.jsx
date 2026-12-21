@@ -28,7 +28,9 @@ describe("TerritoryReadoutCard", () => {
     expect(screen.getByText("No area (ZIP outside the map)")).toBeTruthy();
     // Adam's total: (48 + 2) / 4 booked a week.
     expect(screen.getByText("12.5")).toBeTruthy();
-    expect(screen.getAllByText("No technician").length).toBe(2);
+    // Each technician heads its own rows, unassigned last, and each group ends in its total.
+    expect(screen.getAllByRole("rowheader").map((h) => h.textContent)).toEqual(["Adam", "No technician"]);
+    expect(screen.getAllByText("Total")).toHaveLength(2);
   });
 
   it("says when the read-out could not be loaded", async () => {

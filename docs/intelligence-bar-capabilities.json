@@ -87,6 +87,25 @@
     {"id":"da0efe02e53be8e27a2d1c98","module":"CustomerDocumentsSection.jsx","ui":{"file":"client/src/components/admin/CustomerDocumentsSection.jsx","line":262,"handler":"useCustomerDocuments"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/documents","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"BdCFwqRyC42kEN_didJi2bY56ZiogGWMWAvbzuxzmNA","evidence":["server/tests/customer-documents.test.js","client/src/components/admin/CustomerDocumentsSection.test.jsx"],"exception":{"review":"Customer document upload + dark-gated email UI (owner 2026-12-15 EMAIL TOO): source review plus backend route/service guard tests (PR #9474) and client RTL interaction tests.","reason":"Read-only admin lookup listing a customer’s uploaded documents and GATE_CUSTOMER_DOC_UPLOAD_EMAIL status on the Customer 360 Contracts tab; zero mutations. Intelligence Bar parity remains unsupported and unverified."}},
     {"id":"69e3a30975f495aba37ab885","module":"AdminBellPanel.jsx","ui":{"file":"client/src/components/admin/AdminBellPanel.jsx","line":311,"handler":"AdminBellPanel"},"operation":{"method":"GET","endpoint":"/admin/dispatch","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"HrLQIsrDh9pAgDI9rdS7VbfRAawf8pm10T-3F_x_83w","exception":{"review":"PR #9811. AdminBellPanel opens Schedule follow-ups for admins through the existing bell navigation handler.","reason":"This control navigates within the admin app. The destination uses existing separately tracked read and hold actions. The shortcut performs no API operation."}},
     {
+      "id": "3960612517bcb3c374b81ec7",
+      "module": "DiscountsTabs.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/DiscountsTabs.jsx",
+        "line": 181,
+        "handler": "DiscountStats"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": "/admin/discounts/stats",
+        "resolution": "literal_or_template"
+      },
+      "baselineFingerprint": "Brx423juQp8EkI2BRoGTOerL0rNGcBOA9AKtlXZFh-g",
+      "status": "unmapped",
+      "baselineSource": "b3ec520103d986d0a9cb38fbdc68e092703e0721",
+      "relocatedFrom": "a4d1fe70659ee61b6db6d1c3",
+      "relocationReview": "Unchanged statistics GET moved from the Discounts screen into its own Stats section, read each time that section opens. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
+    },
+    {
       "id": "ee542f4900aa942100ee6ed4",
       "module": "HouseholdLinkStrip.jsx",
       "ui": {
@@ -834,25 +853,6 @@
         "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (6097ed7fd2bc7744bb7e4af8) to client/src/pages/admin/staff/ApprovalsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
         "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
       }
-    },
-    {
-      "id": "04e3fbf1feecac57ab496a47",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 257,
-        "handler": "DiscountsSection"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/discounts/stats",
-        "resolution": "literal_or_template"
-      },
-      "baselineFingerprint": "Brx423juQp8EkI2BRoGTOerL0rNGcBOA9AKtlXZFh-g",
-      "status": "unmapped",
-      "baselineSource": "b3ec520103d986d0a9cb38fbdc68e092703e0721",
-      "relocatedFrom": "a4d1fe70659ee61b6db6d1c3",
-      "relocationReview": "Unchanged statistics GET moved from loadStats to the tab effect for cancellation and retry. Existing unsupported IB status is preserved; no endpoint, payload or permission change."
     },
     {
       "id": "04e91caf11ca0df501909c4f",
@@ -1844,26 +1844,7 @@
         "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
       }
     },
-    {
-      "id": "0b110f94ad60ff1ffc0ede80",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 2425,
-        "handler": "EarningsModal"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/timetracking/technicians/:param/earnings",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "x9MpcvpnA8oybww1V_BlLdkgcMxXcBzUlMgLPgTtiUI",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (f715a3932dddb4e4999f204e) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
+    {"id":"ca80b600563ab0979eb86a9b","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamDialogs.jsx","line":162,"handler":"read"},"operation":{"method":"GET","endpoint":"/admin/timetracking/technicians/:param/earnings","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"YDALwdz9oCo2GcjtQTJaScDmhAmmvNLdtrl2UT_kAuo","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (0b110f94ad60ff1ffc0ede80, 7cf0ce3ad374cca958a48930) to client/src/pages/admin/staff/TeamDialogs.jsx when the Earnings statement moved to the new admin look (PR #10197, 2026-12-21); the two reads became one helper called for this week and last week, with the same method, endpoint and query.","reason":"Read-only earnings statement for one staff member, opened from the Roster; Intelligence Bar parity stays unsupported and unverified, as for the TeamTab call sites it replaces."}},
     {
       "id": "0b186010234880be36d62a86",
       "module": "DocumentTemplatesPage.jsx",
@@ -4992,6 +4973,30 @@
       "status": "unmapped"
     },
     {
+      "id": "460ffcfd826c3ee288e59f66",
+      "module": "shared admin",
+      "ui": {
+        "file": "client/src/hooks/usePhotoReport.js",
+        "line": 45,
+        "handler": "usePhotoReport"
+      },
+      "operation": {
+        "method": "GET",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YR8EWKb38ADzoZi9Z4pysXPhXIv-uXKhdUQzdj0rOEQ",
+      "evidence": [
+        "client/src/pages/photoReportPreview.test.jsx",
+        "server/tests/admin-photo-assessments.test.js"
+      ],
+      "exception": {
+        "review": "PR #10046, 2026-12-20. Staff preview of the lawn and pest report pages (?adminPreview=1): traced from usePhotoReport to the existing GET /admin/photo-assessments/:type/:id (adminAuthenticate + requireAdmin).",
+        "reason": "Read-only request. The preview page reads the assessment detail and renders its customer_preview. It never calls the customer's token route and posts nothing. No assistant tool is added."
+      }
+    },
+    {
       "id": "1d54400ec38eb41add8bf468",
       "module": "SEOPage.jsx",
       "ui": {
@@ -5231,26 +5236,7 @@
         "reason": "Admin Contracts screen manual send/template actions; covered by dedicated admin routes and tests rather than Intelligence Bar write tools."
       }
     },
-    {
-      "id": "1f39bf4ee8a9933b94d2b4ef",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 2011,
-        "handler": "handleSetPin"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/timetracking/technicians/:param/voice-pin",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "IQjCKjMfvL1R0krjrBr0GAz1oFUCOPcYBL2MPjoMN30",
-      "exception": {
-        "review": "Hands-free field voice PR 3b (GATE_TECH_VOICE_LINE, dark; owner 2026-11-01 \"ok build\"): the Team tab technician form's Voice line PIN field sets or resets a technician's tech voice line PIN. Admin only; the server stores a salted hash and never returns the PIN. Covered by TimeTrackingPage.voice-pin.test.jsx. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.",
-        "reason": "Sets a staff credential (the PIN that unlocks the tech voice line). The Intelligence Bar must never set, reset or see a PIN, so this action stays out of it."
-      }
-    },
+    {"id":"88c46f68b103939624e326a5","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":252,"handler":"setVoicePin"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param/voice-pin","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"IQjCKjMfvL1R0krjrBr0GAz1oFUCOPcYBL2MPjoMN30","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (1f39bf4ee8a9933b94d2b4ef) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: Hands-free field voice PR 3b (GATE_TECH_VOICE_LINE, dark; owner 2026-11-01 \"ok build\"): the Team tab technician form's Voice line PIN field sets or resets a technician's tech voice line PIN. Admin only; the server stores a salted hash and never returns the PIN. Covered by TimeTrackingPage.voice-pin.test.jsx. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Sets a staff credential (the PIN that unlocks the tech voice line). The Intelligence Bar must never set, reset or see a PIN, so this action stays out of it."}},
     {
       "id": "1f48874455d7dbc5a520b88f",
       "module": "CallIntelligencePanel.jsx",
@@ -6313,6 +6299,30 @@
       }
     },
     {
+      "id": "25d8e20a3c0bd0da7fee6a7e",
+      "module": "PhotoAssessmentReportEdits.jsx",
+      "ui": {
+        "file": "client/src/pages/admin/PhotoAssessmentReportEdits.jsx",
+        "line": 19,
+        "handler": "post"
+      },
+      "operation": {
+        "method": "POST",
+        "endpoint": null,
+        "resolution": "unresolved"
+      },
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "sAhoQdLDZIvRMR-48SDl1YZAd5CM8VSD-3mLh6oGV7M",
+      "evidence": [
+        "client/src/pages/admin/PhotoAssessmentReportEdits.test.jsx",
+        "server/tests/admin-photo-assessments.test.js"
+      ],
+      "exception": {
+        "review": "Report edit controls, 2026-12-21. Edit report and Update link in the assessment sheet's Report tab: traced from post() to POST /admin/photo-assessments/:type/:id/edits (adminAuthenticate + requireAdmin; refused 409 unless the report is releasable, 400 for an edit outside the owner's list or a summary the customer-copy screen refuses) and the existing POST /admin/photo-assessments/:type/:id/generate-link (same guards).",
+        "reason": "Staff-only edits to the working draft of the customer report, and a refresh of the link already issued. Neither call sends anything to a customer. No assistant tool is added."
+      }
+    },
+    {
       "id": "25e079bcd2aa2107027860af",
       "module": "AdsPage.jsx",
       "ui": {
@@ -7316,26 +7326,8 @@
       "baselineFingerprint": "P9Nd9anvLAVb47bdAQjIVRmVkFTPJ5BhlsCAi-UTs3g",
       "status": "unmapped"
     },
-    {
-      "id": "2a22d1dd9554604e54bea6fe",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 2158,
-        "handler": "handleSave"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/timetracking/technicians/:param/capabilities",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "eg2L5wJlAj57NvLaXbP-fzUG3lQBCuRTG_s_iqxXjh4",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (9052bc016c62e8bbf19f2419) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
+    {"id":"15c982297c66c64e2c59c097","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamDialogs.jsx","line":289,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param/capabilities","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"jEoNM8JfAGKOL6gBNUfuzyhyMHDZpYcFygvwGxg7ha0","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (a972c1446dcfd82e5a573f18, 2a22d1dd9554604e54bea6fe) to client/src/pages/admin/staff/TeamDialogs.jsx when the Capabilities editor moved to the new admin look (2026-12-21); the read and the save keep the same method, endpoint and request body (only changed rows, each with the expected_updated_at it was read at).","reason":"Capabilities editor for one staff member, opened from the Roster; Intelligence Bar parity stays unsupported and unverified, as for the TeamTab call sites it replaces."}},
+    {"id":"868956ea360042ef21116d98","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamDialogs.jsx","line":255,"handler":"CapabilitiesDialog"},"operation":{"method":"GET","endpoint":"/admin/timetracking/technicians/:param/capabilities","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"X9EX-bC1uXpHDSNRofEdf1Aqy05dhBCP2kkJhOIIJZI","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (a972c1446dcfd82e5a573f18, 2a22d1dd9554604e54bea6fe) to client/src/pages/admin/staff/TeamDialogs.jsx when the Capabilities editor moved to the new admin look (2026-12-21); the read and the save keep the same method, endpoint and request body (only changed rows, each with the expected_updated_at it was read at).","reason":"Capabilities editor for one staff member, opened from the Roster; Intelligence Bar parity stays unsupported and unverified, as for the TeamTab call sites it replaces."}},
     {
       "id": "2a3fa93672e6f7187216c7d6",
       "module": "NewsletterPage.jsx",
@@ -12260,30 +12252,6 @@
       "status": "unmapped"
     },
     {
-      "id": "498d76372a7dee80089d5812",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 305,
-        "handler": "submit"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "eEe5r6fRL_ai9yC4LTv4kav2u7MsacGxXFP4YMZE3g0",
-      "evidence": [
-        "client/src/components/admin/MobileServiceLibrary.test.jsx",
-        "server/tests/admin-discounts-validation.test.js"
-      ],
-      "exception": {
-        "review": "Phone discount editor: the same admin-only POST or PUT. An edit carries only the changed fields plus expected_updated_at, and the server answers 409 record_changed when someone else has saved since.",
-        "reason": "Admin-only edit of discount amounts. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
-    },
-    {
       "id": "49eca77374346ec7d1508ea8",
       "module": "ReviewVelocityEngine.jsx",
       "ui": {
@@ -14470,7 +14438,7 @@
       "module": "PayersPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/PayersPage.jsx",
-        "line": 143,
+        "line": 331,
         "handler": "save"
       },
       "operation": {
@@ -14479,7 +14447,17 @@
         "resolution": "unresolved"
       },
       "baselineFingerprint": "eXM3vTgEhk90U8u-Q9mLdt_lOeYP5VOmPssMtUtCylc",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "EEcz8i7LyY-zgL4_bqm8pfbuKBMv3UD2C7EOrTUc6aA",
+      "tools": [],
+      "evidence": [
+        "client/src/pages/admin/Payers.actions.test.jsx",
+        "client/src/pages/admin/AdminBillingFoundation.test.jsx"
+      ],
+      "exception": {
+        "review": "Payers audit (owner 2026-12-19 admin audit program): source review plus client Vitest RTL tests of the payer save (new payer POST body, edit PUT with changed fields only, Active change confirm).",
+        "reason": "Same staff payer create/update calls (POST /admin/payers, PUT /admin/payers/:id). An edit now sends only the fields staff changed and asks before Active changes; no new Intelligence Bar action or parity claim."
+      }
     },
     {
       "id": "5603f904e5c994a1d86aa49f",
@@ -16387,30 +16365,6 @@
       },
       "baselineFingerprint": "aLQb2VkUKzfkETzpTSEnb8xYJsG3Zhb744InqDiog3Q",
       "status": "unmapped"
-    },
-    {
-      "id": "ed750287cf9de27b57323ce4",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 124,
-        "handler": "fetchDiscounts"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/discounts",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "wP7M0rvNk8XSnOwZqE9_x7ZRl1ICJZOXKcEN9pxTxaM",
-      "evidence": [
-        "client/src/pages/admin/service-library/useRecords.test.jsx",
-        "client/src/components/admin/MobileServiceLibrary.test.jsx"
-      ],
-      "exception": {
-        "review": "Services -> Discounts on a phone: the same admin list read, moved out of the component so the shared useRecords hook can drop a reply that is not the newest.",
-        "reason": "Read-only admin list, request unchanged. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
-      }
     },
     {
       "id": "60bdf6ebfa3de0145c440d2b",
@@ -20928,26 +20882,6 @@
       "status": "unmapped"
     },
     {
-      "id": "7cf0ce3ad374cca958a48930",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 2422,
-        "handler": "EarningsModal"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/timetracking/technicians/:param/earnings",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "aaez2MCKHzTab3RAsLjy532vXXOcONv021UTWnFpalk",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (3da23c5a0e688ea34d4178a6) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
-    {
       "id": "7cf63a43bae2859a6de20207",
       "module": "MessengerTabV2.jsx",
       "ui": {
@@ -23328,26 +23262,7 @@
         "reason": "Office directory: neighborhood gate codes are staff-only raw access codes, admin-only by role, and must never be placed in an LLM prompt; no Intelligence Bar tool reads or writes them."
       }
     },
-    {
-      "id": "8a71eba3c8c369db6ebe6183",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 337,
-        "handler": "saveGoogleSignin"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/timetracking/technicians/:param/google-signin",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "jKxlCuBY7ZgtMaz_-j2_QnmGPBCopF4MahoM6lrRgEc",
-      "exception": {
-        "review": "Staff Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN, owner \"yes\" to the recommended plan 2026-11-02): the staff sign-in page asks the server whether Google sign-in is on (GET /admin/auth/google/status), sends the browser to GET /admin/auth/google/start with the SHA-256 of a page secret (Waves Admin 1.7+ runs it in Apple's sign-in sheet instead), returns to /admin/login with the one-time result and POSTs /admin/auth/google/finish with the secret; the Team tab links or clears a staff member's company Google account through PUT /admin/timetracking/technicians/:id/google-signin (admin only, the owner row only from the owner login). Tests: server staff-google-signin-postgres.test.js; client AdminLoginPage.test.jsx, TimeTrackingTeam.test.jsx. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.",
-        "reason": "Choosing which Google account can sign in as a staff member is a staff identity change kept on the Team tab; the Intelligence Bar does not change who can sign in. Parity remains unsupported and unverified."
-      }
-    },
+    {"id":"e5c09701d379dc0f61729650","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":222,"handler":"linkGoogleSignin"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param/google-signin","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"P5hAbMe0hZDQOkHklBLsepFf1Z3XEeD2rishS_Z6itE","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (8a71eba3c8c369db6ebe6183) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: Staff Sign in with Google (GATE_STAFF_GOOGLE_SIGNIN, owner \"yes\" to the recommended plan 2026-11-02): the staff sign-in page asks the server whether Google sign-in is on (GET /admin/auth/google/status), sends the browser to GET /admin/auth/google/start with the SHA-256 of a page secret (Waves Admin 1.7+ runs it in Apple's sign-in sheet instead), returns to /admin/login with the one-time result and POSTs /admin/auth/google/finish with the secret; the Team tab links or clears a staff member's company Google account through PUT /admin/timetracking/technicians/:id/google-signin (admin only, the owner row only from the owner login). Tests: server staff-google-signin-postgres.test.js; client AdminLoginPage.test.jsx, TimeTrackingTeam.test.jsx. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Choosing which Google account can sign in as a staff member is a staff identity change kept on the Team tab; the Intelligence Bar does not change who can sign in. Parity remains unsupported and unverified."}},
     {
       "id": "8a993408e27ffaced8c7a14b",
       "module": "EstimatePage.jsx",
@@ -25353,30 +25268,6 @@
       "exception": {
         "review": "docs/design/admin-knowledge-base-ui-acceptance-2026-09-10.md#intelligence-bar-census",
         "reason": "The existing DELETE /admin/kb/:param request moved from inline KnowledgeBasePage into BrowseTab.jsx; its request inputs and server effects are unchanged. Extraction adds only guarded loading, error, or retry behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
-    {
-      "id": "96d50d7f4643687e9d2e6fa2",
-      "module": "DiscountsTabs.jsx",
-      "ui": {
-        "file": "client/src/pages/admin/DiscountsTabs.jsx",
-        "line": 245,
-        "handler": "toggleActive"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/discounts/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "-wt2q1Tq81nM3ovxA4EGxkl8XRZEBRRuMsT2WGGGqSQ",
-      "evidence": [
-        "client/src/pages/admin/DiscountsTabs.test.jsx",
-        "server/tests/admin-discounts-validation.test.js"
-      ],
-      "exception": {
-        "review": "Services -> Discounts: the same admin On/Off switch; the request now also names the copy it was clicked on (expected_updated_at), so the server refuses it when the discount changed since.",
-        "reason": "Operator-only switch on the existing admin route. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
     {
@@ -28388,26 +28279,6 @@
         "server/tests/billing-v2-remove-card-guard.test.js",
         "client/src/components/admin/RemovePaymentMethodDialog.test.jsx"
       ]
-    },
-    {
-      "id": "a972c1446dcfd82e5a573f18",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 2105,
-        "handler": "CapabilitiesModal"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/timetracking/technicians/:param/capabilities",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "D-lZOD_9TvDdmVVK4TkhOUM3ks6OqCQ2EjJu-A4oxng",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (43bc554f2f3c8f339bc459da) to client/src/pages/admin/staff/TeamTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
     },
     {
       "id": "a973881f6c386d509ed067ea",
@@ -32287,26 +32158,7 @@
       "baselineFingerprint": "HYaRS64ollTHjB5BCWBVTkgOVmh0A2Ln55hUDXIaBiQ",
       "status": "unmapped"
     },
-    {
-      "id": "beb28e0bf3872067f1d60f16",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 400,
-        "handler": "handleSave"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/timetracking/technicians",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "4XsTdbLJOX_GAK0SI1W-0T1w6dUUn3fKM90Wq8vNT0U",
-      "exception": {
-        "review": "PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) and GATE_TECH_SHIFT_HOURS (owner 2026-11-19): route validation tests and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.",
-        "reason": "Existing admin Team-tab Add now strips the start-point and shift-hours form fields before the same POST, adds workDays (null = every day) only while GATE_TECH_WORK_DAYS is on and adds shiftHours ({ start, end } HH:MM, null = no set hours) only while GATE_TECH_SHIFT_HOURS is on; otherwise the request body is unchanged in content. Staff-only HR record creation; the Intelligence Bar does not create technicians."
-      }
-    },
+    {"id":"37a2b6cb62a13b1f88289ed6","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":203,"handler":"sendTechnician"},"operation":{"method":"POST","endpoint":"/admin/timetracking/technicians","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"iS_8m6tIzm5O7GhyEvZ9oyteDF8IBxHxnnam2YKV6aw","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (beb28e0bf3872067f1d60f16) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) and GATE_TECH_SHIFT_HOURS (owner 2026-11-19): route validation tests and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Existing admin Team-tab Add now strips the start-point and shift-hours form fields before the same POST, adds workDays (null = every day) only while GATE_TECH_WORK_DAYS is on and adds shiftHours ({ start, end } HH:MM, null = no set hours) only while GATE_TECH_SHIFT_HOURS is on; otherwise the request body is unchanged in content. Staff-only HR record creation; the Intelligence Bar does not create technicians."}},
     {
       "id": "becd52cfa36878f285f8bef2",
       "module": "TaxPage.jsx",
@@ -32623,22 +32475,6 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "PLT_SvSoT8k5ILwhQb6kqa7eK4ifT6NrMD6AAEUnPk0",
-      "status": "unmapped"
-    },
-    {
-      "id": "c0c16b125e02e8277442bc93",
-      "module": "MobileServiceLibrary.jsx",
-      "ui": {
-        "file": "client/src/components/admin/MobileServiceLibrary.jsx",
-        "line": 30,
-        "handler": "aFetch"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": null,
-        "resolution": "unresolved"
-      },
-      "baselineFingerprint": "hC3I1Gbyq8hVovWPqguxOj0uEFv01n66R62C9XAhPdI",
       "status": "unmapped"
     },
     {
@@ -34335,26 +34171,7 @@
         "reason": "The initial authenticated source-list GET moved from the inline Sources view into KnowledgeSources with the same response projection. Loading, error, and retry UI add no server effect; Intelligence Bar parity remains unsupported and unverified."
       }
     },
-    {
-      "id": "cac61e37bf883998ad33e433",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/TeamTab.jsx",
-        "line": 385,
-        "handler": "handleSave"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/timetracking/technicians/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_exception",
-      "reviewedFingerprint": "3otqUcKzQbWI2S3oFSSpb72Uy2VNynAqlWB4Em7LPdQ",
-      "exception": {
-        "review": "PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.",
-        "reason": "Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only). Staff-only HR record edit on the same PUT; the Intelligence Bar does not edit technician records, and the start address is staff PII kept admin-only."
-      }
-    },
+    {"id":"25fb0752039fed2aff52ab58","module":"staff","ui":{"file":"client/src/pages/admin/staff/TeamForm.jsx","line":207,"handler":"sendTechnician"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/technicians/:param","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"x-DRqbx4bGipBXKD9QRVeWAcy8KFCs0oHT0e8Z7zoBA","exception":{"review":"Moved from client/src/pages/admin/staff/TeamTab.jsx (cac61e37bf883998ad33e433) to client/src/pages/admin/staff/TeamForm.jsx when the Add/Edit technician form became a dialog in the new admin look (2026-12-21); the method, endpoint and request body do not change. Earlier review: PR #6435 technician start points (owner 2026-10-22), re-reviewed for GATE_TECH_WORK_DAYS (owner 2026-10-25) GATE_TECH_SHIFT_HOURS (owner 2026-11-19) and the supply store (owner 2026-11-27; sent only when the admin changes it): route validation tests (admin-timetracking-supply-store.test.js) and Team-tab work-days and shift-hours vitest, admin-only fields, no logging. Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx during the Staff tab decomposition.","reason":"Existing admin Team-tab Update now also sends workDays (the weekdays the tech works, null = every day, only while GATE_TECH_WORK_DAYS is on), shiftHours (the hours of each work day as { start, end } HH:MM, null = no set hours; only while GATE_TECH_SHIFT_HOURS is on and only when the admin changed the times) startPoint (where the tech starts the day: null = office, or address + lat + lng) and supplyStore (the supplier branch the tech buys from, free text, null = none; sent on Edit only). Staff-only HR record edit on the same PUT; the Intelligence Bar does not edit technician records, and the start address is staff PII kept admin-only."}},
     {
       "id": "cada7ff47949e760e729cf98",
       "module": "SEOPage.jsx",
@@ -35296,26 +35113,7 @@
       "baselineFingerprint": "StTf3GCswrGGKsAvmgo5R8YhjbqIjTmcdHf9g30bkxw",
       "status": "unmapped"
     },
-    {
-      "id": "d0fa1a020ce3ec126a5932e5",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/DocumentsTab.jsx",
-        "line": 219,
-        "handler": "handleEditSave"
-      },
-      "operation": {
-        "method": "PUT",
-        "endpoint": "/admin/timetracking/documents/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "xlGG2hfaECbhnVaZTF_I1wOYjDo-_8svYPVxBduWSUc",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (87ea252222b3e2890f88486b) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
+    {"id":"829b384ce2084dbeaa383fa8","module":"staff","ui":{"file":"client/src/pages/admin/staff/DocumentForms.jsx","line":134,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/documents/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"qPOLx4Aui7FmLrPl3ZIPxklKpn2i57EQrFw3IaiFtaU","exception":{"review":"Moved from client/src/pages/admin/staff/DocumentsTab.jsx (d0fa1a020ce3ec126a5932e5) to client/src/pages/admin/staff/DocumentForms.jsx when the upload and edit forms became dialogs (2026-12-21); same request and body.  Earlier review: Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (87ea252222b3e2890f88486b) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.","reason":"Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."}},
     {
       "id": "d114c5d42ca76fafa5763827",
       "module": "CashForecastTab.jsx",
@@ -39032,26 +38830,7 @@
         "reason": "A read-only refresh of stock figures inside the completion sheet. Not an operator action for the Intelligence Bar to map."
       }
     },
-    {
-      "id": "e62cab1fd668d151c3dec4de",
-      "module": "staff",
-      "ui": {
-        "file": "client/src/pages/admin/staff/DocumentsTab.jsx",
-        "line": 149,
-        "handler": "handleUpload"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/timetracking/documents/upload",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "P1sfBCIyA0BvL9rbF7vD5gAtMr1965ciBy2CYKb_ihk",
-      "exception": {
-        "review": "Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (ca59ec47d32016f6375ad5d7) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.",
-        "reason": "Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."
-      }
-    },
+    {"id":"f7f1eee42e313a2859d17393","module":"staff","ui":{"file":"client/src/pages/admin/staff/DocumentForms.jsx","line":77,"handler":"upload"},"operation":{"method":"POST","endpoint":"/admin/timetracking/documents/upload","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"P1sfBCIyA0BvL9rbF7vD5gAtMr1965ciBy2CYKb_ihk","exception":{"review":"Moved from client/src/pages/admin/staff/DocumentsTab.jsx (e62cab1fd668d151c3dec4de) to client/src/pages/admin/staff/DocumentForms.jsx when the upload and edit forms became dialogs (2026-12-21); same request and body.  Earlier review: Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (ca59ec47d32016f6375ad5d7) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.","reason":"Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."}},
     {
       "id": "e659fa65b3e0377af204e4b3",
       "module": "ProjectsPage.jsx",

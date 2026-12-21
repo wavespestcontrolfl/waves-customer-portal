@@ -1858,14 +1858,12 @@ export default function DispatchPageV2({
         todayDate={formatDateISO(new Date())}
         technicians={technicians}
         onClose={() => setShowBatchRainOut(false)}
-        onDone={() => {
-          fetchSchedule(displayedDateRef.current, { silent: true });
-          setScheduleRefreshKey((k) => k + 1);
-        }}
+        onDone={() => { fetchSchedule(displayedDateRef.current, { silent: true }); setScheduleRefreshKey((k) => k + 1); }}
       />
       <ScheduleBlockModal
         open={showBlockModal}
         onClose={() => setShowBlockModal(false)}
+        onChanged={() => { fetchSchedule(displayedDateRef.current, { silent: true }); setScheduleRefreshKey((k) => k + 1); }}
         defaultDate={date}
         technicians={technicians}
         apiUrl={API_BASE}

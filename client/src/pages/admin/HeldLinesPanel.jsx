@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import React, { useState, useCallback } from "react";
-import { Button, Card, CardBody, cn } from "../../components/ui";
+import { Button, Card, CardBody } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 
 // Held lines: every line whose texts are held because the caller said it cannot get texts. The inbox
@@ -82,20 +83,10 @@ export function useHeldLines({ onError }) {
 export function HeldLinesChip({ held, isAdmin }) {
   if (!isAdmin) return null;
   return (
-    <button
-      type="button"
-      onClick={held.toggle}
-      aria-pressed={held.open}
-      className={cn(
-        "ui-btn-secondary inline-flex items-center gap-1.5 h-8 px-3 rounded-md border-hairline text-14 font-medium transition-colors",
-        held.open
-          ? "bg-zinc-900 text-white border-zinc-900"
-          : "bg-surface-card text-ink-secondary border-zinc-200 hover:bg-surface-hover"
-      )}
-    >
+    <Button density="comfortable" onClick={held.toggle} aria-pressed={held.open}>
       Held lines
-      {held.lines && <span className={cn("text-14", held.open ? "text-current" : "text-ink-tertiary")}>{groupHeldLines(held.lines).length}</span>}
-    </button>
+      {held.lines && <span className="font-mono u-nums">{groupHeldLines(held.lines).length}</span>}
+    </Button>
   );
 }
 
@@ -116,7 +107,7 @@ function HeldLineRow({ group, actioning, onRelease }) {
           <div className="text-14 text-alert-fg">A call on this line also has an open "not my number" card. Resolve that card first.</div>
         )}
       </div>
-      <Button size="sm" variant="secondary" disabled={actioning === primary.card_id} onClick={() => onRelease(heldLineItem(primary))}>
+      <Button size="sm" variant="primary" disabled={actioning === primary.card_id} onClick={() => onRelease(heldLineItem(primary))}>
         Line can get texts
       </Button>
     </div>
@@ -135,9 +126,6 @@ export default function HeldLinesPanel({ held, isAdmin, triageMode, actioning, o
     <Card>
       <CardBody>
         <div className="px-3 pt-3 text-14 font-medium text-zinc-900">Held lines</div>
-        <p className="px-3 text-14 text-ink-tertiary mb-2">
-          Lines where the caller said texts cannot arrive. They stay blocked until someone confirms the line can get texts.
-        </p>
         {body}
       </CardBody>
     </Card>

@@ -20,7 +20,6 @@ const response = (path) => {
   if (path.includes('/bi/reports')) return { reports: [] };
   if (path === '/admin/dashboard') return { path, kpis: { revenue: 100 } };
   if (path.includes('/funnel')) return { path, funnel: {} };
-  if (path.endsWith('/organic-traffic')) return { path, gsc: {}, ga4: {} };
   if (path.endsWith('/report-engagement')) return { path, total: {} };
   if (path.endsWith('/aging')) return { path, aging: {} };
   if (path.endsWith('/cash-forecast') || path.endsWith('/cash-runway')) return { path, opening: { bank_usd: 1000 } };
@@ -88,7 +87,8 @@ describe('dashboard request recovery', () => {
     const { result, rerender } = renderHook(({ tab }) => useDashboardData(tab, 'period=mtd'), { initialProps: { tab: 'today' } });
     await waitFor(() => expect(result.current.refreshing).toBe(false));
     const paths = adminFetch.mock.calls.map(([path]) => path);
-    expect(paths).toHaveLength(9);
+    expect(paths).toHaveLength(12);
+    expect(paths).toContain('/admin/dashboard/recurring-plans-bridge?months=12');
     expect(paths).toContain('/admin/dashboard/buyer-view');
     expect(paths).toContain('/admin/dashboard/ops-scoreboard');
     expect(paths).toContain('/admin/dashboard-ops/bi/reports?limit=1');
@@ -97,12 +97,12 @@ describe('dashboard request recovery', () => {
     const retainedKpis = result.current.values.kpis;
     rerender({ tab: 'profit' });
     await waitFor(() => expect(result.current.values.ebitda).toBeTruthy());
-    expect(adminFetch.mock.calls.slice(9).map(([path]) => path)).toEqual([
+    // Work and routes already loaded for the Today scorecard, so Profit does not ask for it again.
+    expect(adminFetch.mock.calls.slice(12).map(([path]) => path)).toEqual([
       '/admin/dashboard/service-mix?period=mtd',
       '/admin/dashboard/ebitda-bridge',
       '/admin/dashboard/office-cost-per-stop?months=12',
       '/admin/dashboard/cross-sell?months=12',
-      '/admin/dashboard/ops-buyer-metrics',
       '/admin/revenue/overview?period=month',
     ]);
     expect(result.current.values.kpis).toBe(retainedKpis);
@@ -110,11 +110,11 @@ describe('dashboard request recovery', () => {
     expect(result.current.values.staleVisits).toBeUndefined();
     rerender({ tab: 'today' });
     expect(result.current.values.staleVisits).toEqual({ visits: [] });
-    expect(adminFetch).toHaveBeenCalledTimes(15);
+    expect(adminFetch).toHaveBeenCalledTimes(17);
     rerender({ tab: 'profit' });
     expect(result.current.values.ebitda).toBeTruthy();
     expect(result.current.values.kpis).toBe(retainedKpis);
-    expect(adminFetch).toHaveBeenCalledTimes(15);
+    expect(adminFetch).toHaveBeenCalledTimes(17);
   });
 
   it('refreshes a stale hidden section while reusing shared feeds refreshed more recently', async () => {
@@ -155,6 +155,8 @@ describe('dashboard request recovery', () => {
       '/admin/dashboard/buyer-view',
       '/admin/dashboard/ops-scoreboard',
       '/admin/dashboard-ops/bi/reports?limit=1',
+      '/admin/ads/capital-allocation?period=quarter',
+      '/admin/dashboard/recurring-plans-bridge?months=12',
     ]);
     expect(result.current.values.alerts).toEqual({ alerts: [{ id: 'new-alert' }] });
     expect(result.current.values.kpis).toBe(freshSharedKpis);
@@ -287,7 +289,6 @@ describe('dashboard request recovery', () => {
       '/admin/dashboard/leads-by-source?period=qtd',
       '/admin/dashboard/channel-mix?period=qtd',
       '/admin/dashboard/lead-funnel?period=qtd',
-      '/admin/dashboard/channel-roi?period=qtd',
       '/admin/dashboard/service-lines?period=qtd',
       '/admin/dashboard/service-mix?period=qtd',
     ]);
@@ -329,8 +330,8 @@ describe('dashboard request recovery', () => {
 
     await act(async () => newCycle.resolve());
     await waitFor(() => expect(result.current.refreshing).toBe(false));
-    expect(adminFetch).toHaveBeenCalledTimes(42);
-    expect(adminFetch.mock.calls.slice(4, 18).map(([path]) => path)).toEqual([
+    expect(adminFetch).toHaveBeenCalledTimes(40);
+    expect(adminFetch.mock.calls.slice(4, 17).map(([path]) => path)).toEqual([
       '/admin/dashboard/alerts',
       '/admin/dashboard/today-completion',
       '/admin/command-center/stale-visits',
@@ -342,7 +343,6 @@ describe('dashboard request recovery', () => {
       '/admin/dashboard/leads-by-source?period=qtd',
       '/admin/dashboard/channel-mix?period=qtd',
       '/admin/dashboard/lead-funnel?period=qtd',
-      '/admin/dashboard/channel-roi?period=qtd',
       '/admin/dashboard/service-lines?period=qtd',
       '/admin/dashboard/service-mix?period=qtd',
     ]);
@@ -380,7 +380,7 @@ describe('dashboard request recovery', () => {
     expect(adminFetch).not.toHaveBeenCalled();
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
     await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-    expect(adminFetch).toHaveBeenCalledTimes(9);
+    expect(adminFetch).toHaveBeenCalledTimes(12);
   });
 
   it('refreshes a visible dashboard after one minute', async () => {
@@ -392,7 +392,7 @@ describe('dashboard request recovery', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(59999); });
     expect(adminFetch).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(adminFetch).toHaveBeenCalledTimes(9);
+    expect(adminFetch).toHaveBeenCalledTimes(12);
     expect(result.current.refreshing).toBe(false);
   });
 

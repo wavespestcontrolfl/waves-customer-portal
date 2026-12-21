@@ -329,7 +329,7 @@ describe('ReportViewPage service coverage helper', () => {
       serviceLine: 'pest',
       serviceType: 'Quarterly Pest Control Service',
       serviceDate: '2026-05-17',
-      propertyAddress: '12312 Cedar Pass Trl, Parrish, FL 34219',
+      propertyAddress: '742 Sample Palm Way, Bradenton, FL 34202',
       serviceAreas: ['Perimeter', 'Entry Points'],
       zones: [
         { id: 'zone-a', letter: 'A', label: 'Perimeter' },

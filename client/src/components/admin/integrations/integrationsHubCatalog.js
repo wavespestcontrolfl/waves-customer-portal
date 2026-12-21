@@ -269,7 +269,7 @@ export function normalizeStatus(rawStatus) {
   if (rawStatus === "connected" || rawStatus === "healthy") {
     return { state: "connected", tone: "accent", label: "Connected" };
   }
-  if (rawStatus === "expiring-soon" || rawStatus === "expiring") {
+  if (rawStatus === "expiring-soon" || rawStatus === "expiring_soon" || rawStatus === "expiring") {
     return { state: "expiring", tone: "warn", label: "Expiring soon" };
   }
   if (rawStatus === "expired" || rawStatus === "error" || rawStatus === "degraded" || rawStatus === "missing") {
@@ -420,23 +420,27 @@ function resolveGbpStatus(item, parts) {
   if (total === 0) return item;
   const connectedCount = parts.filter((p) => p.state === "connected").length;
   const anyAttention = parts.some((p) => p.state === "needs_attention");
-  const allConnected = connectedCount === total && !anyAttention;
 
-  if (allConnected && item.state === "connected") {
-    return { ...item, state: "connected", badgeTone: "accent", badgeLabel: `${connectedCount} of ${total} offices`, problemMessage: "" };
+  if (connectedCount === total && !anyAttention) {
+    if (item.state === "connected") {
+      return { ...item, state: "connected", badgeTone: "accent", badgeLabel: `${connectedCount} of ${total} offices`, problemMessage: "" };
+    }
+    if (item.state === "expiring") {
+      return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: item.problemMessage };
+    }
   }
-  if (allConnected && item.state === "expiring") {
-    return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: item.problemMessage };
-  }
+  const errDetail = parts.find((p) => p.detail)?.detail || item.problemMessage;
   if (anyAttention || connectedCount > 0 || item.state === "needs_attention") {
-    const errDetail = parts.find((p) => p.detail)?.detail;
     return {
       ...item,
       state: "needs_attention",
       badgeTone: "alert",
       badgeLabel: "Needs attention",
-      problemMessage: errDetail || item.problemMessage || `${connectedCount} of ${total} offices connected.`,
+      problemMessage: errDetail || `${connectedCount} of ${total} offices connected.`,
     };
+  }
+  if (item.state === "expiring" || parts.some((p) => p.state === "expiring")) {
+    return { ...item, state: "expiring", badgeTone: "warn", badgeLabel: "Expiring soon", problemMessage: errDetail };
   }
   return { ...item, state: "not_set_up", badgeTone: "neutral", badgeLabel: "Not set up", problemMessage: "" };
 }
@@ -728,7 +732,7 @@ function applyTokenExpiryHint(item, tokenByPlatform) {
   if (!token) return item;
   const expiryLabel = token.expires_at ? formatETDate(token.expires_at) : (item.expiryLabel || "");
   const lastCheckedAt = item.lastCheckedAt || token.last_verified_at || null;
-  if (token.status === "expiring-soon" && item.state !== "needs_attention") {
+  if (normalizeStatus(token.status).state === "expiring" && item.state !== "needs_attention") {
     const msg = token.last_error || (expiryLabel ? `Token expires ${expiryLabel}.` : "Token is expiring soon.");
     const parts = (item.parts || []).map((part) => (
       part.state === "needs_attention"

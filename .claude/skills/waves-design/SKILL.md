@@ -72,7 +72,7 @@ and sub-components consumed by V2 (`CompletionPanel` / `RescheduleModal` /
 `EditServiceModal` / `ProtocolPanel` / `MONTH_NAMES` / `STATUS_CONFIG` / `PIPELINE_FILTERS` /
 `DECLINE_REASONS` / `classifyEstimate` / `getUrgencyIndicator` /
 `detectCompetitor` / `PRODUCT_DESCRIPTIONS` / `TRACK_SAFETY_RULES` / `stripLegacyBoilerplate`).
-(`CommunicationsPage.jsx` and `CustomersPage.jsx` were retired after moving `ALL_NUMBERS` / `REPLY_LINE_NUMBERS` / `NUMBER_LABEL_MAP` to `constants/phoneNumbers.js` and `CustomerMap` / `CustomerIntelligenceTab` to `components/admin/`.)
+(`CommunicationsPage.jsx` and `CustomersPage.jsx` were retired after moving `ALL_NUMBERS` / `REPLY_LINE_NUMBERS` / `NUMBER_LABEL_MAP` to `constants/phoneNumbers.js`; the Customers Map and AI Advisor views were removed 2026-12-21.)
 AGENTS.md points here for this inventory, but it is NOT exhaustive —
 `SchedulePage.jsx` also exports `completionResumeOwed`/`…Key`/`…Error`,
 `ZoneMarkingStep` and `StationMarkingStep`, and `EstimatePage.jsx` exports
