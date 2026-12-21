@@ -1880,9 +1880,9 @@ export default function TriageInboxTabV2({ isAdmin }) {
             </DialogHeader>
             <DialogBody>
               <p className="mb-3 text-14 font-medium text-zinc-900">{callerName(denyFor.item)}</p>
-              <div className="u-scroll-strip -m-1 mb-2 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Wrong parts">
+              <div className="mb-3 grid grid-cols-2 gap-2" role="group" aria-label="Wrong parts">
                 {WRONG_FIELD_OPTIONS.map((o) => (
-                  <Button key={o.key} aria-pressed={denyFields.includes(o.key)} onClick={() => toggleDenyField(o.key)}>
+                  <Button key={o.key} className="last:odd:col-span-2" aria-pressed={denyFields.includes(o.key)} onClick={() => toggleDenyField(o.key)}>
                     {o.label}
                   </Button>
                 ))}
