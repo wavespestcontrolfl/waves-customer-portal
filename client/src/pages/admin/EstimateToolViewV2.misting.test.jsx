@@ -263,7 +263,7 @@ describe("what the calculate request carries", () => {
     fireEvent.click(await toggle());
     typeInto("Nozzles", "30");
     const body = await generate();
-    expect(window.alert).not.toHaveBeenCalledWith("Enter home sq ft or lot size.");
+    expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
     expect(body.selectedServices).toEqual(["MOSQUITO_MISTING"]);
     expect(body.options.mosquitoMisting).toEqual({ nozzles: "30", refillsPerYear: "4" });
   });

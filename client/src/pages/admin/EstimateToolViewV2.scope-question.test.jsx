@@ -480,7 +480,7 @@ describe("scope question", { timeout: 20000 }, () => {
     fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
     const prompt = await screen.findByRole("region", { name: "Scope question" });
     expect(prompt).toHaveTextContent(QUESTION);
-    expect(window.alert).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeDisabled();
   });
 

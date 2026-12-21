@@ -1,3 +1,4 @@
+import { useVisitDialogs } from "../../hooks/useVisitDialogs";
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
 import {
   STATION_DRAG_SLOP,
@@ -127,7 +128,7 @@ import {
   formatReentryStepperMinutes,
   nextReviewChoice,
   normalizeReviewTiming,
-  pickFirstAskOptOutReason,
+  firstAskOptOutChoices,
   reviewBoxLabel,
   reviewDelayMinutesOf,
   reviewOptOutFields,
@@ -1190,6 +1191,16 @@ export function completionPromiseMarksPrompt(error) {
   if (error?.code !== "promise_marks_changed") return null;
   const lead = String(error?.message || "").trim();
   return `${lead}\n\nOK — send as is.\nCancel — go back (the promise list reloads).`;
+}
+
+// A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
+async function chooseFirstAskReason(reasons, ask) {
+  for (const [message, code] of firstAskOptOutChoices(reasons)) {
+    const approved = await ask(message, { confirmLabel: "OK" });
+    if (approved === null) return undefined;
+    if (approved) return code;
+  }
+  return null;
 }
 
 export const PROMISE_MARKS_CHANGED_PROMPT = "You changed a promise mark after the report was written, so the report may not match it.\n\nOK — send as is.\nCancel — go back and write the report again.";
@@ -7029,13 +7040,12 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
 // /admin/protocols/job-card/:serviceId (services/job-card.js).
 
 const JOB_CARD_CHIP = {
-  ok: { label: "OK", bg: "#F4F4F5", fg: "#3F3F46" },
-  // Rain likely but the dose stays on the card; neutral, as red is for a hold.
-  caution: { label: "Caution", bg: "#F4F4F5", fg: "#3F3F46" },
-  // Rain very likely (owner 2026-10-29, step 2): the dose still shows. Dark, not red: the admin stays monochrome.
-  warning: { label: "Warning", bg: "#18181B", fg: "#FFFFFF" },
+  ok: { label: "OK", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
+  // Rain warnings still show a dose. Reserve red for an actual hold.
+  caution: { label: "Caution", bg: "var(--waves-tint-warn-bg, #fff7df)", fg: "var(--waves-tint-warn-ink, #754500)" },
+  warning: { label: "Warning", bg: "var(--waves-navy, #1b2c5b)", fg: "var(--surface-primary, #fff)" },
   hold: { label: "Hold", bg: "#C8312F", fg: "#FFFFFF" },
-  unknown: { label: "Unknown", bg: "#F4F4F5", fg: "#71717A" },
+  unknown: { label: "Unknown", bg: "var(--surface-hover, #edf5fb)", fg: "var(--text-secondary, #43546a)" },
 };
 
 function JobCardChip({ tone = "unknown", label, D }) {
@@ -7045,10 +7055,10 @@ function JobCardChip({ tone = "unknown", label, D }) {
       style={{
         display: "inline-block",
         padding: "2px 8px",
-        borderRadius: 2,
+        borderRadius: 6,
         background: c.bg,
         color: c.fg,
-        fontSize: 11,
+        fontSize: 14,
         fontWeight: 500,
         textTransform: "uppercase",
         letterSpacing: "0.06em",
@@ -7072,12 +7082,14 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
         aria-expanded={open}
         style={{
           width: "100%",
+          minWidth: 0,
           display: "flex",
+          flexWrap: "wrap",
           alignItems: "center",
           justifyContent: "space-between",
           gap: 8,
           padding: "12px 14px",
-          minHeight: 44,
+          minHeight: 48,
           background: "transparent",
           border: "none",
           cursor: "pointer",
@@ -7089,13 +7101,13 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
       >
         <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
           <span style={{ color: D.muted, fontSize: 12, width: 10, flexShrink: 0 }}>{open ? "▾" : "▸"}</span>
-          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{title}</span>
+          <span style={{ overflowWrap: "anywhere" }}>{title}</span>
         </span>
-        {right && <span style={{ display: "flex", alignItems: "center", gap: 6, flexShrink: 0 }}>{right}</span>}
+        {right && <span style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", minWidth: 0 }}>{right}</span>}
       </button>
   );
   return (
-    <div style={{ border: `1px solid ${D.border}`, borderRadius: 2, background: D.card, marginBottom: 8 }}>
+    <div style={{ border: `1px solid ${D.border}`, borderRadius: 14, background: D.card, marginBottom: 8 }}>
       {aside ? <div style={{ display: "flex", alignItems: "center" }}>{header}{aside}</div> : header}
       {open && <div style={{ padding: "0 14px 14px", borderTop: `1px solid ${D.border}` }}>{children}</div>}
     </div>
@@ -7105,23 +7117,7 @@ function JobCardCollapsible({ title, right = null, aside = null, defaultOpen = f
 function JobCardStrip({ strip, D }) {
   const [shown, setShown] = useState({});
   const phoneHref = strip?.phone ? strip.phone.replace(/[^\d+]/g, "") : "";
-  const btn = {
-    flex: 1,
-    display: "inline-flex",
-    alignItems: "center",
-    justifyContent: "center",
-    minHeight: 44,
-    padding: "0 12px",
-    borderRadius: 2,
-    border: `1px solid ${D.heading}`,
-    background: D.heading,
-    color: D.white,
-    fontSize: 12,
-    fontWeight: 500,
-    textTransform: "uppercase",
-    letterSpacing: "0.06em",
-    textDecoration: "none",
-  };
+  const btn = { ...D.action, flex: 1, display: "inline-flex", alignItems: "center", justifyContent: "center", textDecoration: "none" };
   return (
     <div style={{ marginBottom: 12 }}>
       <div style={{ fontSize: 16, fontWeight: 500, color: D.heading }}>{strip?.name || "Customer"}</div>
@@ -7129,7 +7125,7 @@ function JobCardStrip({ strip, D }) {
       {phoneHref && (
         <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
           <a href={`tel:${phoneHref}`} style={btn}>Call</a>
-          <a href={`sms:${phoneHref}`} style={{ ...btn, background: D.card, color: D.heading }}>Text</a>
+          <a href={`sms:${phoneHref}`} style={btn}>Text</a>
         </div>
       )}
       {(strip?.access?.codes || []).length > 0 && (
@@ -7140,9 +7136,9 @@ function JobCardStrip({ strip, D }) {
               type="button"
               onClick={() => setShown((s) => ({ ...s, [c.label]: !s[c.label] }))}
               style={{
-                minHeight: 36,
+                minHeight: 48,
                 padding: "0 10px",
-                borderRadius: 2,
+                borderRadius: 8,
                 border: `1px solid ${D.inputBorder}`,
                 background: D.card,
                 color: D.text,
@@ -7187,16 +7183,16 @@ function JobCardSprayCheck({ sprayCheck, products, D }) {
         )}
         {sprayCheck?.heatSafety?.text && (
           // Tech safety line (owner 2026-10-31): a warning beside the weather, never a verdict, hold or chip.
-          <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: "#B45309", fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
+          <div data-testid="job-card-heat-safety" style={{ marginTop: 6, color: D.amber, fontWeight: sprayCheck.heatSafety.level === "extreme" ? 600 : 500 }}>{sprayCheck.heatSafety.text}</div>
         )}
         {products.length > 0 && (
           <div style={{ marginTop: 8, display: "grid", gap: 4 }}>
             {products.map((p) => (
-              <div key={jobCardRowId(p)} style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}>
-                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{jobCardProductTitle(p)}</span>
-                <span style={{ display: "flex", gap: 6, alignItems: "center", flexShrink: 0 }}>
+              <div key={jobCardRowId(p)} style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                <span style={{ overflowWrap: "anywhere" }}>{jobCardProductTitle(p)}</span>
+                <span style={{ display: "flex", gap: 6, alignItems: "center", marginLeft: "auto", minWidth: 0 }}>
                   {p.verdict !== "ok" && p.verdictReason && (
-                    <span style={{ fontSize: 12, color: p.verdict === "hold" ? "#C8312F" : D.muted }}>{p.verdictReason}</span>
+                    <span style={{ fontSize: 14, color: p.verdict === "hold" ? D.red : D.muted }}>{p.verdictReason}</span>
                   )}
                   <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
                 </span>
@@ -7278,7 +7274,7 @@ export function JobCardGoverned({ governed, D, pending = false }) {
   const rate = (
     <>
       <div>Rate: {governed.rate}</div>
-      {governed.rateNote && <div role="alert" style={{ color: "#C8312F" }}>Warning: {governed.rateNote}</div>}
+      {governed.rateNote && <div role="alert" style={{ color: D.red }}>Warning: {governed.rateNote}</div>}
     </>
   );
   return (
@@ -7313,7 +7309,7 @@ function JobCardMixNotes({ mix, D }) {
   return (
     <>
       {notes.length > 0 && (
-        <div role="alert" style={{ fontSize: 14, color: "#C8312F", display: "grid", gap: 4 }}>
+        <div role="alert" style={{ fontSize: 14, color: D.red, display: "grid", gap: 4 }}>
           {notes.map((warning, i) => <div key={i}>Warning: {warning}</div>)}
         </div>
       )}
@@ -7391,7 +7387,7 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
       <JobCardChip tone={p.verdictLevel === "warning" ? "warning" : p.verdict} D={D} />
       {amount && <span style={{ fontSize: 13, color: D.text, fontVariantNumeric: "tabular-nums" }}>{amount}</span>}
       {/* The warning rides beside the amount wherever the amount shows, collapsed card included (owner 2026-11-26). */}
-      {p.amountNote && !pending && <span role="alert" style={{ fontSize: 12, color: "#C8312F", maxWidth: 220 }}>Warning: {p.amountNote}</span>}
+      {p.amountNote && !pending && <span role="alert" style={{ fontSize: 14, color: D.red, maxWidth: 220 }}>Warning: {p.amountNote}</span>}
       {pending && <span style={{ fontSize: 14, color: D.muted }}>Checking the amounts…</span>}
     </>
   );
@@ -7402,13 +7398,13 @@ function JobCardProduct({ p, serviceId, D, use = null, pending = false }) {
         <JobCardSpreader spreader={p.spreader} pending={pending} D={D} />
         <JobCardGoverned governed={p.governed} D={D} pending={pending} />
         {p.verdict !== "ok" && p.verdictReason && (
-          <div style={{ color: p.verdict === "hold" ? "#C8312F" : D.muted }}>Spray check: {p.verdictReason}</div>
+          <div style={{ color: p.verdict === "hold" ? D.red : D.muted }}>Spray check: {p.verdictReason}</div>
         )}
         {p.verdictAction && <div style={{ fontSize: 14, color: D.text }}>{p.verdictAction}</div>}
         {p.precautions && <div>{p.precautions}</div>}
         {p.signalWord && <div style={{ color: D.muted }}>Signal word: {p.signalWord}</div>}
         {short && (
-          <div style={{ color: "#C8312F" }}>
+          <div style={{ color: D.red }}>
             {demand
               ? `On hand ${fmtAmount(p.onHand, p.onHandUnit)} vs ${demand} planned.`
               : `On hand ${fmtAmount(p.onHand, p.onHandUnit)} — short of the planned amount.`}
@@ -7489,12 +7485,12 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
 
   const pill = (selected) => ({
     flex: 1,
-    minHeight: 44,
-    borderRadius: 2,
-    border: `1px solid ${selected ? D.heading : D.inputBorder}`,
-    background: selected ? D.heading : D.card,
-    color: selected ? D.white : D.text,
-    fontSize: 12,
+    minHeight: 48,
+    borderRadius: 8,
+    border: `1px solid ${selected ? D.teal : D.inputBorder}`,
+    background: selected ? "var(--waves-ice, #e3f5fd)" : D.card,
+    color: selected ? D.teal : D.text,
+    fontSize: 14,
     fontWeight: 500,
     textTransform: "uppercase",
     letterSpacing: "0.06em",
@@ -7523,7 +7519,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
     >
       <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
         {tank && !tank.calibrated && (
-          <div style={{ fontSize: 13, color: "#C8312F" }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
+          <div style={{ fontSize: 13, color: D.red }}>{tank.reason}. Per-1,000 sq ft amounts for a searched product need a rig calibration or protocol carrier on file to be worked out; per-gallon dilutions still mix.</div>
         )}
         <div style={{ display: "flex", gap: 8 }}>
           <button type="button" style={pill(!rig && gallons === primaryGallons)} onClick={() => { setGallons(primaryGallons); setRigId(null); }}>{primaryGallons} gal</button>
@@ -7589,7 +7585,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
               {mix?.sprayCheck && <JobCardChip tone={mix.sprayCheck.level === "warning" ? "warning" : mix.sprayCheck.verdict} D={D} />}
             </div>
             {mix?.sprayCheck && mix.sprayCheck.verdict !== "ok" && mix.sprayCheck.reason && (
-              <div style={{ fontSize: 12, color: mix.sprayCheck.verdict === "hold" ? "#C8312F" : D.muted }}>Spray check: {mix.sprayCheck.reason}</div>
+              <div style={{ fontSize: 12, color: mix.sprayCheck.verdict === "hold" ? D.red : D.muted }}>Spray check: {mix.sprayCheck.reason}</div>
             )}
             {mix?.sprayCheck?.action && <div style={{ fontSize: 14, color: D.text }}>{mix.sprayCheck.action}</div>}
             {mix?.context?.line && <div style={{ fontSize: 12, color: D.muted }}>Under add-on: {mix.context.line}{mix.context.conditional ? " · if needed" : ""}</div>}
@@ -7605,7 +7601,7 @@ function JobCardTank({ tank, serviceId, primaryGallons, ticks = "", D }) {
                 {mix.serviceAmounts.map((row) => <JobCardServiceAmount key={row.service} row={row} gallons={mix.gallons ?? gallons} rigName={mix.rig?.name} D={D} />)}
               </div>
             ) : (
-              <div style={{ fontSize: 13, color: "#C8312F" }}>{mix?.reason || "No mix available"}</div>
+              <div style={{ fontSize: 13, color: D.red }}>{mix?.reason || "No mix available"}</div>
             )}
             {/* A card's label rate holds only at its own spray volume (Tekko Pro on cockroaches: 1 gal per 1,000 sq ft). */}
             {!busy && mix?.amount != null && mix.sprayVolumeGalPer1000 > 0 && (
@@ -7747,7 +7743,7 @@ function JobCardWeatherSection({ card, products, D }) {
         padding: "10px 12px",
         marginBottom: 10,
         fontSize: 13,
-        color: "#B45309",
+        color: D.amber,
         fontWeight: heat.level === "extreme" ? 600 : 500,
       }}
     >
@@ -7818,8 +7814,8 @@ export function JobCardTab({ card, loading, error, D, lawn = null, visitTextsReq
       <JobCardWeatherSection card={card} products={products} D={D} />
       <JobCardMixSection card={card} lawn={lawn} D={D} />
       {!lawn?.pending && card.planBlocks?.length > 0 && (
-        <div style={{ border: "1px solid #C8312F", borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
-          <div style={{ fontWeight: 500, color: "#C8312F", marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
+        <div style={{ border: `1px solid ${D.red}`, borderRadius: 2, padding: "10px 12px", margin: "14px 0 0", fontSize: 14, color: D.text }}>
+          <div style={{ fontWeight: 500, color: D.red, marginBottom: 4 }}>Lawn plan warnings — amounts shown, check these first</div>
           {card.planBlocks.map((b, i) => <div key={b.code || i}>{b.message}</div>)}
           {lawn?.onOpenPlan && (
             <button
@@ -7879,33 +7875,39 @@ function currentETMonthNumber() {
 
 const NO_TICKS = [];
 
+const PROTOCOL_THEME = {
+  bg: "var(--surface-page, #f3f7fa)",
+  card: "var(--surface-primary, #fff)",
+  border: "var(--border-default, #dce5ef)",
+  input: "var(--surface-primary, #fff)",
+  teal: "var(--waves-ocean, #065a8c)",
+  green: "var(--waves-tint-success-ink, #176542)",
+  amber: "var(--waves-tint-warn-ink, #754500)",
+  red: "var(--waves-ring-alert, #c8312f)",
+  blue: "var(--waves-ocean, #065a8c)",
+  purple: "var(--waves-navy, #1b2c5b)",
+  gray: "var(--text-tertiary, #64748b)",
+  text: "var(--text-primary, #1b2c5b)",
+  muted: "var(--text-secondary, #43546a)",
+  heading: "var(--text-primary, #1b2c5b)",
+  white: "var(--surface-primary, #fff)",
+  action: {
+    minHeight: 48, padding: "8px 12px", borderRadius: 10, border: "none",
+    background: "var(--waves-gold, #ffd700)", color: "var(--waves-gold-ink, #04395e)",
+    fontSize: 16, fontWeight: 500, cursor: "pointer",
+  },
+  inputBorder: "var(--border-strong, #a6baca)",
+};
+
 // `initialSection`: the tab to open on ("lawn_plan" from the Plan entry points); lawn visits only.
 export function ProtocolPanel({ service, onClose, initialSection = null }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
   const isMobile = useIsMobile(640);
   const panelRef = useModalFocus(true, onClose);
   useLockBodyScroll();
-  // Monochrome admin V2 palette — shadows the module-level D inside this panel
-  // so the Service Protocol flyout matches the zinc admin shell instead of the
-  // warmer legacy slate/teal/amber accents.
-  const D = {
-    bg: "#F4F4F5",
-    card: "#FFFFFF",
-    border: "#E4E4E7",
-    input: "#FFFFFF",
-    teal: "#18181B",
-    green: "#52525B",
-    amber: "#52525B",
-    red: "#C8312F",
-    blue: "#18181B",
-    purple: "#52525B",
-    gray: "#A1A1AA",
-    text: "#3F3F46",
-    muted: "#71717A",
-    white: "#FFFFFF",
-    heading: "#18181B",
-    inputBorder: "#D4D4D8",
-  };
+  const adminShellClass = useAdminPortalShellClass();
+  const fieldClass = useFieldPortalClass();
+  const D = PROTOCOL_THEME;
   const [lawnProtocol, setLawnProtocol] = useState(null);
   const [lawnMix, setLawnMix] = useState(null);
   const [lawnContext, setLawnContext] = useState({
@@ -8195,6 +8197,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 
   return createPortal(
     <div
+      className={[adminShellClass, fieldClass].filter(Boolean).join(" ")}
       onClick={(event) => {
         event.stopPropagation();
         if (event.target === event.currentTarget) onClose();
@@ -8220,6 +8223,8 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           minWidth: isMobile ? 0 : 380,
           height: "100%",
           background: D.card,
+          color: D.text,
+          overflowWrap: "anywhere",
           borderLeft: isMobile ? "none" : `1px solid ${D.border}`,
           display: "flex",
           flexDirection: "column",
@@ -8251,16 +8256,16 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
         {" "}
         <div>
           {" "}
-          <h2 id="service-protocol-title" style={{ fontSize: 16, fontWeight: 500, color: D.heading, margin: 0 }}>
+          <h2 id="service-protocol-title" style={{ fontSize: 18, fontWeight: 500, color: D.heading, margin: 0 }}>
             Service Protocol
           </h2>{" "}
           {!jobCardEnabled && service && (
-            <div style={{ fontSize: 12, color: D.muted, marginTop: 2 }}>
+            <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
               {service.serviceType} — {service.customerName}
             </div>
           )}
           {!jobCardEnabled && jobCardError && (
-            <div style={{ fontSize: 12, color: "#C8312F", marginTop: 2 }}>
+            <div style={{ fontSize: 14, color: D.red, marginTop: 2 }}>
               Job card unavailable right now — safety facts, precautions and plan checks did not load.
             </div>
           )}
@@ -8275,8 +8280,9 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             color: D.muted,
             fontSize: 20,
             cursor: "pointer",
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
+            flexShrink: 0,
           }}
         >
           <span aria-hidden="true">×</span>
@@ -8299,13 +8305,14 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           />
         </div>
       )}
-      {/* Section tabs — equal pills, same look as the mobile Schedule/More
-          row on Dispatch (h-11, uppercase label, zinc-900 active). */}
       <div
+        role="group"
+        aria-label="Service sections"
         style={{
           display: "flex",
+          flexShrink: 0,
           gap: 8,
-          padding: "0 16px 12px",
+          padding: "0 16px",
           borderBottom: `1px solid ${D.border}`,
           overflowX: "auto",
           WebkitOverflowScrolling: "touch",
@@ -8318,22 +8325,22 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
           return (
             <button
               key={s.id}
+              aria-pressed={active}
+              type="button"
+              aria-current={active ? "page" : undefined}
               onClick={() => selectSection(s.id)}
               style={{
                 flex: "1 0 auto",
-                minWidth: 96,
-                height: 44,
+                minHeight: 48,
                 padding: "0 12px",
-                borderRadius: 2,
-                border: `1px solid ${active ? D.heading : D.inputBorder}`,
-                background: active ? D.heading : D.card,
-                color: active ? D.white : D.muted,
+                border: "none",
+                borderBottom: `3px solid ${active ? D.teal : "transparent"}`,
+                background: "transparent",
+                color: active ? D.teal : D.muted,
                 cursor: "pointer",
                 whiteSpace: "nowrap",
-                fontSize: 14,
-                fontWeight: 500,
-                textTransform: "uppercase",
-                letterSpacing: "0.06em",
+                fontSize: 16,
+                fontWeight: active ? 600 : 500,
               }}
             >
               {s.label.trim()}
@@ -8351,7 +8358,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
             <button
               type="button"
               onClick={() => setLoadAttempt((attempt) => attempt + 1)}
-              style={{ marginTop: 8, minHeight: 44, padding: "8px 12px", border: `1px solid ${D.inputBorder}`, borderRadius: 4, background: D.card, color: D.heading, fontSize: 14, cursor: "pointer" }}
+              style={{ ...D.action, marginTop: 8 }}
             >
               Retry loading
             </button>
@@ -8414,7 +8421,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                 >
                   {lawnProtocol?.name || "Lawn Protocol"}
                 </div>{" "}
-                <div style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}>
+                <div style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}>
                   Current month products, mix math, tank calibration, and full
                   annual calendar
                 </div>
@@ -8422,7 +8429,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                   <div
                     style={{
                       color: D.muted,
-                      fontSize: 13,
+                      fontSize: 14,
                       padding: 20,
                       textAlign: "center",
                     }}
@@ -8437,7 +8444,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       <div
                         style={{
                           color: D.muted,
-                          fontSize: 13,
+                          fontSize: 14,
                           padding: 20,
                           textAlign: "center",
                         }}
@@ -8457,7 +8464,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         {" "}
                         <div
                           style={{
-                            fontSize: 13,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.heading,
                             marginBottom: 6,
@@ -8469,7 +8476,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             key={i}
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               color: note.startsWith("") ? D.red : D.text,
                               lineHeight: 1.45,
                               marginBottom: 4,
@@ -8488,7 +8495,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           padding: 12,
                           border: `1px solid ${D.border}`,
                           color: D.text,
-                          fontSize: 12,
+                          fontSize: 14,
                           lineHeight: 1.45,
                           marginBottom: 12,
                         }}
@@ -8529,7 +8536,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.teal,
                                 textTransform: "uppercase",
@@ -8540,7 +8547,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.muted,
                                 marginTop: 2,
                               }}
@@ -8558,7 +8565,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             style={{
                               textAlign: "right",
-                              fontSize: 11,
+                              fontSize: 14,
                               color: D.muted,
                             }}
                           >
@@ -8574,7 +8581,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           <div
                             key={`${w.code}-${index}`}
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               // A standing sprayer number is a note, not an alert.
                               color: w.severity === "note" ? D.muted : D.red,
                               marginBottom: 6,
@@ -8613,7 +8620,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                                   {" "}
                                   <div
                                     style={{
-                                      fontSize: 12,
+                                      fontSize: 14,
                                       fontWeight: 500,
                                       color: D.heading,
                                     }}
@@ -8637,7 +8644,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                                 </div>{" "}
                                 <div
                                   style={{
-                                    fontSize: 11,
+                                    fontSize: 14,
                                     color: plannedOnly ? D.muted : D.text,
                                     textAlign: "right",
                                     flexShrink: 0,
@@ -8665,7 +8672,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
                                 textTransform: "uppercase",
@@ -8679,7 +8686,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                               <div
                                 key={`${step.step}-${step.productId}`}
                                 style={{
-                                  fontSize: 11,
+                                  fontSize: 14,
                                   color: D.text,
                                   marginBottom: 3,
                                 }}
@@ -8750,7 +8757,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       <>
                         <div
                           style={{
-                            fontSize: 12,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.heading,
                             marginBottom: 8,
@@ -8781,20 +8788,20 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                               {" "}
                               <div
                                 style={{
-                                  fontSize: 12,
+                                  fontSize: 14,
                                   fontWeight: 500,
                                   color: D.heading,
                                 }}
                               >
                                 Visit {v.visit} · {v.month}
                               </div>{" "}
-                              <div style={{ fontSize: 11, color: D.muted }}>
+                              <div style={{ fontSize: 14, color: D.muted }}>
                                 Legacy mat: ${v.material_cost || "—"}
                               </div>{" "}
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.text,
                                 whiteSpace: "pre-wrap",
                                 lineHeight: 1.45,
@@ -8805,7 +8812,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {v.secondary && (
                               <div
                                 style={{
-                                  fontSize: 11,
+                                  fontSize: 14,
                                   color: D.muted,
                                   whiteSpace: "pre-wrap",
                                   lineHeight: 1.45,
@@ -8855,7 +8862,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                     {serviceProtocol.name}
                   </div>{" "}
                   <div
-                    style={{ fontSize: 11, color: D.muted, marginBottom: 12 }}
+                    style={{ fontSize: 14, color: D.muted, marginBottom: 12 }}
                   >
                     Best matching template first, with the full service-line
                     protocol available below.
@@ -8869,7 +8876,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         padding: 10,
                         border: `1px solid ${D.border}`,
                         color: D.text,
-                        fontSize: 11,
+                        fontSize: 14,
                         lineHeight: 1.45,
                         marginBottom: 8,
                       }}
@@ -8913,7 +8920,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 12,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.heading,
                             }}
@@ -8954,7 +8961,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       </div>{" "}
                       <div
                         style={{
-                          fontSize: 11,
+                          fontSize: 14,
                           fontWeight: 500,
                           color: D.teal,
                           textTransform: "uppercase",
@@ -8966,7 +8973,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                       </div>{" "}
                       <div
                         style={{
-                          fontSize: 11,
+                          fontSize: 14,
                           color: D.text,
                           whiteSpace: "pre-wrap",
                           lineHeight: 1.45,
@@ -8979,7 +8986,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           {" "}
                           <div
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               fontWeight: 500,
                               color: D.muted,
                               textTransform: "uppercase",
@@ -8992,7 +8999,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                           </div>{" "}
                           <div
                             style={{
-                              fontSize: 11,
+                              fontSize: 14,
                               color: D.muted,
                               whiteSpace: "pre-wrap",
                               lineHeight: 1.45,
@@ -9006,7 +9013,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                   )}
                   <div
                     style={{
-                      fontSize: 11,
+                      fontSize: 14,
                       fontWeight: 500,
                       color: D.muted,
                       textTransform: "uppercase",
@@ -9046,7 +9053,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 12,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.heading,
                               }}
@@ -9080,7 +9087,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         </div>{" "}
                         <div
                           style={{
-                            fontSize: 11,
+                            fontSize: 14,
                             fontWeight: 500,
                             color: D.teal,
                             textTransform: "uppercase",
@@ -9092,7 +9099,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                         </div>{" "}
                         <div
                           style={{
-                            fontSize: 11,
+                            fontSize: 14,
                             color: D.text,
                             whiteSpace: "pre-wrap",
                             lineHeight: 1.45,
@@ -9105,7 +9112,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             {" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 fontWeight: 500,
                                 color: D.muted,
                                 textTransform: "uppercase",
@@ -9118,7 +9125,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
                             </div>{" "}
                             <div
                               style={{
-                                fontSize: 11,
+                                fontSize: 14,
                                 color: D.muted,
                                 whiteSpace: "pre-wrap",
                                 lineHeight: 1.45,
@@ -9134,7 +9141,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
               )}
 
             {!isLawn && !serviceProtocol && (
-              <div style={{ color: D.muted, fontSize: 13, padding: 20, textAlign: "center" }}>
+              <div style={{ color: D.muted, fontSize: 14, padding: 20, textAlign: "center" }}>
                 {loadErrors.includes("Service protocol") ? "Service protocol unavailable" : "No protocol matched this visit."}
               </div>
             )}
@@ -9148,6 +9155,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 }
 
 export function RescheduleModal({ service, onClose, onRescheduled }) {
+  const { dialog, inform } = useVisitDialogs(service.id);
   const [options, setOptions] = useState([]);
   const [reason, setReason] = useState("customer_request");
   const [notes, setNotes] = useState("");
@@ -9295,14 +9303,14 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         { method: "POST", body: JSON.stringify(body) },
       );
       if (body.notifyCustomer && result?.notificationSent === false) {
-        alert(
+        await inform(
           `Appointment moved, but SMS notification failed: ${result.notificationError || "customer was not notified"}`,
         );
       }
       // Advisory schedule-overlap notes — the move committed (conflicts no
       // longer block staff saves); say what now stacks before closing.
       if (Array.isArray(result?.warnings) && result.warnings.length) {
-        alert(`Moved.\n\n${result.warnings.join("\n\n")}`);
+        await inform(`Moved.\n\n${result.warnings.join("\n\n")}`);
       }
       setSeriesConfirm(null);
       onRescheduled?.();
@@ -9322,7 +9330,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         });
       } else {
         console.error(e);
-        alert(
+        await inform(
           `Reschedule failed: ${e.message || "the slot may have just been taken — pick another"}`,
         );
       }
@@ -9355,16 +9363,14 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // manual path: never submit a midnight-truncated block.
     const suggestedBlock = windowFor(opt.suggestedWindow?.start);
     if (!suggestedBlock) {
-      alert(
-        "That start time would run past midnight for this visit's duration — pick another slot.",
-      );
+      await inform("That start time would run past midnight for this visit's duration — pick another slot.");
       return;
     }
     // Same no-op guard as the manual path: a suggestion can equal the
     // current slot (the visit excludes itself from conflict checks), and
     // submitting it would log a reschedule and text an unchanged customer.
     if (opt.date === currentDateOnly && suggestedBlock.start === currentStart) {
-      alert("The appointment is already scheduled at that date and time.");
+      await inform("The appointment is already scheduled at that date and time.");
       return;
     }
     await submitReschedule({
@@ -9388,14 +9394,12 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // reschedule and (with Text selected) tell the customer their
     // appointment moved when nothing changed.
     if (manualDate === currentDateOnly && manualTime === currentStart) {
-      alert("The appointment is already scheduled at that date and time.");
+      await inform("The appointment is already scheduled at that date and time.");
       return;
     }
     const window = windowFor(manualTime);
     if (!window) {
-      alert(
-        "That start time would run past midnight for this visit's duration — pick an earlier hour.",
-      );
+      await inform("That start time would run past midnight for this visit's duration — pick an earlier hour.");
       return;
     }
     await submitReschedule({
@@ -9427,36 +9431,39 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   ];
 
   return (
-    <RescheduleDialogView
-      service={service} reason={reason} setReason={setReason} notes={notes} setNotes={setNotes}
-      notificationType={notificationType} setNotificationType={setNotificationType}
-      customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime}
-      sending={sending}
-      timePromise={buildRescheduleTimePromiseProps({ service, sending, picked: timePromisePicked, setPicked: setTimePromisePicked })}
-      seriesConfirm={seriesConfirm}
-      seriesConfirmDate={seriesConfirmDate}
-      confirmSeriesMove={confirmSeriesMove}
-      clearSeriesConfirm={() => setSeriesConfirm(null)}
-      reasons={REASONS}
-      loading={loading}
-      options={options}
-      optionsError={optionsError}
-      onRetryOptions={loadOptions}
-      windowFor={windowFor}
-      handleReschedule={handleReschedule}
-      showManual={showManual}
-      setShowManual={setShowManual}
-      manualDate={manualDate}
-      setManualDate={setManualDate}
-      manualTime={manualTime}
-      setManualTime={setManualTime}
-      durationMinutes={durationMinutes}
-      handleManualReschedule={handleManualReschedule}
-      manualConflicts={manualConflicts}
-      manualShiftWarning={manualShiftWarning}
-      manualAvailability={manualAvailability}
-      onClose={onClose}
-    />
+    <>
+      {dialog}
+      <RescheduleDialogView
+        service={service} reason={reason} setReason={setReason} notes={notes} setNotes={setNotes}
+        notificationType={notificationType} setNotificationType={setNotificationType}
+        customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime}
+        sending={sending}
+        timePromise={buildRescheduleTimePromiseProps({ service, sending, picked: timePromisePicked, setPicked: setTimePromisePicked })}
+        seriesConfirm={seriesConfirm}
+        seriesConfirmDate={seriesConfirmDate}
+        confirmSeriesMove={confirmSeriesMove}
+        clearSeriesConfirm={() => setSeriesConfirm(null)}
+        reasons={REASONS}
+        loading={loading}
+        options={options}
+        optionsError={optionsError}
+        onRetryOptions={loadOptions}
+        windowFor={windowFor}
+        handleReschedule={handleReschedule}
+        showManual={showManual}
+        setShowManual={setShowManual}
+        manualDate={manualDate}
+        setManualDate={setManualDate}
+        manualTime={manualTime}
+        setManualTime={setManualTime}
+        durationMinutes={durationMinutes}
+        handleManualReschedule={handleManualReschedule}
+        manualConflicts={manualConflicts}
+        manualShiftWarning={manualShiftWarning}
+        manualAvailability={manualAvailability}
+        onClose={onClose}
+      />
+    </>
   );
 }
 
@@ -13646,6 +13653,7 @@ export function CompletionPanel({
   // meanwhile (codex P2 #3187 r7).
   const sideEffectsPollTimerRef = useRef(null);
   const completionPanelClosedRef = useRef(false);
+  const { ask, dialog, inform } = useVisitDialogs(service.id);
   useEffect(() => {
     completionPanelClosedRef.current = false;
     return () => {
@@ -14599,14 +14607,15 @@ export function CompletionPanel({
     if (reviewFirstAsk && !requestReview && !reviewOptOutReason && !lateCloseSuppressedByFailure) setRequestReview(true);
   }, [reviewFirstAsk, requestReview, reviewOptOutReason, lateCloseSuppressedByFailure]);
   const reviewBoxText = reviewBoxLabel({ reviewSuppressionReason, oneTimeRecapOnly, firstAsk: reviewFirstAsk, reviewedOn: reviewAlreadyReviewed?.reviewedOn, lateCloseAskKept: backfillQuietCloseout && reviewLateCloseAskKept, willReview });
-  const handleReviewToggle = (checked) => {
+  const handleReviewToggle = async (checked) => {
+    let reason = null;
+    if (!checked && reviewFirstAsk) {
+      reason = await chooseFirstAskReason(reviewFirstAskReasons, ask);
+      if (reason === undefined || completionPanelClosedRef.current) return;
+    }
     // Only the operator re-checking the box clears a failed-check suppression.
     setLateCloseSuppressedByFailure(false);
-    const next = nextReviewChoice({
-      checked,
-      firstAsk: reviewFirstAsk,
-      pickOptOutReason: () => pickFirstAskOptOutReason(reviewFirstAskReasons, (text) => window.confirm(text)),
-    });
+    const next = nextReviewChoice({ checked, firstAsk: reviewFirstAsk, pickOptOutReason: () => reason });
     setRequestReview(next.requestReview);
     setReviewOptOutReason(next.reviewOptOutReason);
   };
@@ -16307,7 +16316,7 @@ export function CompletionPanel({
         || (Array.isArray(savedDraft.typedNextStepChips) && savedDraft.typedNextStepChips.length > 0);
       if (draftHadTypedEntries) {
         restorePruned = true;
-        alert(
+        void inform(
           "This service now completes with the standard form. The typed findings saved in this draft (rooms, evidence, treatment, activity…) can't be restored — re-enter anything still needed in the notes or observations.",
         );
       }
@@ -17008,7 +17017,7 @@ export function CompletionPanel({
     const { payload, hasReportInput } = buildAiReportPayload();
     if (!hasReportInput) {
       setGenerating(false);
-      alert("Add service notes, products, or visit details first.");
+      await inform("Add service notes, products, or visit details first.");
       return;
     }
     setGenerating(true);
@@ -17016,7 +17025,7 @@ export function CompletionPanel({
       const r = await generateAiReport(payload);
       if (r.report) applyGeneratedReport(r.report, { deterministic: r.deterministic === true, photoGroundingUsed: r.photoGroundingUsed === true });
     } catch (e) {
-      alert("AI report failed: " + e.message);
+      await inform("AI report failed: " + e.message);
     }
     setGenerating(false);
   }
@@ -17032,20 +17041,20 @@ export function CompletionPanel({
     // AFTER the mic stops (an async server round-trip), so a snapshot taken
     // now would miss it. Hold the action until the transcript has landed.
     if (anyDictationPending || (dictation.mode === "upload" && (dictation.starting || dictation.listening || dictation.uploading))) {
-      alert("Stop dictation and wait for the transcript to appear in your notes first.");
+      await inform("Stop dictation and wait for the transcript to appear in your notes first.");
       return;
     }
     if (photoDescriptionOpen) {
-      alert(PHOTO_DESCRIPTION_OPEN_ALERT);
+      await inform(PHOTO_DESCRIPTION_OPEN_ALERT);
       return;
     }
     // The card answer decides which actions the report may name (cardAnswerPending): wait for it, as the submit does.
     if (cardAnswerPending) {
-      alert("The protocol card is still loading. Try again in a moment.");
+      await inform("The protocol card is still loading. Try again in a moment.");
       return;
     }
     if (promiseMarksPending) {
-      alert(PROMISE_MARKS_LOADING_ALERT);
+      await inform(PROMISE_MARKS_LOADING_ALERT);
       return;
     }
     if (dictation.listening) dictation.toggle();
@@ -17934,9 +17943,7 @@ export function CompletionPanel({
       }
     }
     if (failed > 0) {
-      alert(
-        `${failed} photo${failed === 1 ? "" : "s"} could not be prepared for completion.`,
-      );
+      await inform(`${failed} photo${failed === 1 ? "" : "s"} could not be prepared for completion.`);
     }
     if (photoInputRef.current) photoInputRef.current.value = "";
   }
@@ -17992,7 +17999,7 @@ export function CompletionPanel({
         approved_week: "its week is already approved",
         multiple_job_entries: "several timer entries are linked to this visit",
       }[completion.timeEntryCorrectionBlocked] || "it could not be edited automatically";
-      alert(
+      await inform(
         `Service completed with the corrected duration, but the technician's linked job timer was NOT changed (${timerReason}) — it still shows the old span in Timesheets until corrected there.`,
       );
     }
@@ -18160,7 +18167,7 @@ export function CompletionPanel({
   // completionCrossKeyCompleted): clear every chain artifact so the
   // completed visit stops being reopenable, run the parent-equivalent
   // bookkeeping, and close out — never the generic failure path.
-  function resolveCrossKeyCompleted() {
+  async function resolveCrossKeyCompleted() {
     clearSavedDraft();
     sideEffectsCommittedRef.current = false;
     lastSubmitBodyRef.current = null;
@@ -18173,7 +18180,8 @@ export function CompletionPanel({
     // Stale-mount guard (codex P2 r10): bookkeeping and storage cleanup
     // above are safe post-close; the dialog and onClose(true) are not.
     if (!completionPanelClosedRef.current) {
-      alert(CROSS_KEY_COMPLETED_MESSAGE);
+      await inform(CROSS_KEY_COMPLETED_MESSAGE);
+      if (completionPanelClosedRef.current) return;
       setSubmitting(false);
       onClose(true);
     }
@@ -18232,7 +18240,7 @@ export function CompletionPanel({
         lastSubmitBodyRef.current = null;
         setCommittedReplayReady(false);
         if (!completionPanelClosedRef.current) {
-          alert(
+          await inform(
             "Completion needs another try: " +
               (status.error || "the previous attempt did not finish."),
           );
@@ -18245,7 +18253,7 @@ export function CompletionPanel({
     // when the chain committed.
     sideEffectsRetryRef.current = 0;
     if (!completionPanelClosedRef.current) {
-      alert(SIDE_EFFECTS_GIVE_UP_MESSAGE);
+      await inform(SIDE_EFFECTS_GIVE_UP_MESSAGE);
       setSubmitting(false);
     }
   }
@@ -18292,17 +18300,17 @@ export function CompletionPanel({
     // Upload-mode dictation lands asynchronously after the mic stops; a
     // completion posted now would ship notes without it (pre-push P1).
     if (anyDictationPending || (dictation.mode === "upload" && (dictation.starting || dictation.listening || dictation.uploading))) {
-      alert("Stop dictation and wait for the transcript to appear in your notes before completing.");
+      await inform("Stop dictation and wait for the transcript to appear in your notes before completing.");
       return;
     }
     if (photoDescriptionOpen) {
-      alert(PHOTO_DESCRIPTION_OPEN_ALERT);
+      await inform(PHOTO_DESCRIPTION_OPEN_ALERT);
       return;
     }
     // Marks restored with a draft are checked against the promise list once
     // it loads; completing before then would drop them (Codex #5516).
     if (!reconcileConfirmed && !rulesConfirmed && !promisesConfirmed && !resumingPoll && promiseMarksPending) {
-      alert(PROMISE_MARKS_LOADING_ALERT);
+      await inform(PROMISE_MARKS_LOADING_ALERT);
       return;
     }
     // A promise mark changed after the report was written and the tech kept
@@ -18312,7 +18320,7 @@ export function CompletionPanel({
       && installedReportDraftRef.current
       && generationPromiseSignatureRef.current != null
       && generationPromiseSignatureRef.current !== effectivePromiseSignature
-      && !window.confirm(PROMISE_MARKS_CHANGED_PROMPT)) {
+      && !(await ask(PROMISE_MARKS_CHANGED_PROMPT, { confirmLabel: "OK" }))) {
       return;
     }
     const specialtyPrecheckAlert = [
@@ -18344,7 +18352,7 @@ export function CompletionPanel({
       ),
     ].find(Boolean);
     if (specialtyPrecheckAlert) {
-      alert(specialtyPrecheckAlert);
+      await inform(specialtyPrecheckAlert);
       return;
     }
     if (zeroChem.shouldPrompt([zeroChemConfirmed, resumingPoll, reconcileConfirmed, rulesConfirmed, promisesConfirmed].some(Boolean))) return;
@@ -18352,7 +18360,7 @@ export function CompletionPanel({
     // replace the notes, and submitting now would either lose the generated copy
     // or rebuild the structured fields from soon-to-be-overwritten notes.
     if (generating) {
-      alert("Hang on — finishing the AI draft. Try again in a moment.");
+      await inform("Hang on — finishing the AI draft. Try again in a moment.");
       return;
     }
     // A billing-detour draft can restore station pins, moves, statuses, and
@@ -18363,7 +18371,7 @@ export function CompletionPanel({
     // the registry confirms, or the tech explicitly discards the edits via
     // the registry note.
     if (stationEditsBlocked) {
-      alert(stationEditsBlockTransient
+      await inform(stationEditsBlockTransient
         ? "Hang on — confirming the existing trap/station map. Try again in a moment."
         : "The trap/station map isn't available for this completion, so it can't save the map edits restored from your draft. Discard them from the station section, or reload to retry.");
       return;
@@ -18371,14 +18379,14 @@ export function CompletionPanel({
     // WaveGuard lawn: the compliance advisories come from the plan request —
     // completing before it settles would record conditions the tech never saw.
     if (closeoutAdvisoriesPending) {
-      alert("Hang on — loading the WaveGuard plan. Try again in a moment.");
+      await inform("Hang on — loading the WaveGuard plan. Try again in a moment.");
       return;
     }
     // The turf-height flag drives the (optional) gauge-reading section on lawn
     // visits; don't submit until its state is loaded so a pre-load submit can't
     // silently drop a reading/photo. The flag is session-cached so this rarely waits.
     if (isLawn && !turfHeightFlagReady) {
-      alert("Completion options are still loading — please try again in a moment.");
+      await inform("Completion options are still loading — please try again in a moment.");
       return;
     }
     // Tree/Shrub closeout findings warn inline in TreeShrubCloseoutBlock without blocking submission (owner 2026-11-26).
@@ -18389,7 +18397,7 @@ export function CompletionPanel({
     if (liveAdjustEligible && String(adjustedTimeOnSite || "").trim() !== "") {
       const adjusted = Math.round(Number(adjustedTimeOnSite));
       if (!Number.isFinite(adjusted) || adjusted < 1 || adjusted > 720) {
-        alert("Adjusted time on site must be 1–720 minutes.");
+        await inform("Adjusted time on site must be 1–720 minutes.");
         return;
       }
     }
@@ -18442,7 +18450,7 @@ export function CompletionPanel({
         ["Recommendations", recommendationEntries, normalizedEntries(recommendationFreeText())],
       ]);
       if (freeTextProblems.length) {
-        alert(`Shorten these before submitting — ${freeTextProblems.join("; ")}.`);
+        await inform(`Shorten these before submitting — ${freeTextProblems.join("; ")}.`);
         return;
       }
     }
@@ -18469,7 +18477,7 @@ export function CompletionPanel({
         && typedActivityScore == null;
       if (missingTypedRequired.length || typedScoreMissing) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           `Complete the required service findings before submitting: ${[
             ...missingTypedRequired,
             ...(typedScoreMissing ? [typedFindingsSchema.activity.label] : []),
@@ -18486,7 +18494,7 @@ export function CompletionPanel({
       );
       if (scoreConflict) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(`Fix the activity score before submitting: ${scoreConflict}.`);
+        await inform(`Fix the activity score before submitting: ${scoreConflict}.`);
         return;
       }
       // Mirror the server's field-value contradiction rejections (termite
@@ -18498,7 +18506,7 @@ export function CompletionPanel({
       );
       if (fieldConflicts.length) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           `Fix the findings before submitting: ${fieldConflicts.join("; ")}.`,
         );
         return;
@@ -18524,7 +18532,7 @@ export function CompletionPanel({
         )
       ) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           'A trap marked "Serviced" contradicts an initial setup — the traps went out on this visit. Clear the serviced mark, or set this visit to "Follow-up check".',
         );
         return;
@@ -18554,7 +18562,7 @@ export function CompletionPanel({
           !!schema.activity && !schema.activity.deriveField && entry.score == null;
         if (missingCompanionRequired.length || companionScoreMissing) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
+          await inform(
             `${label}: complete the required service findings before submitting: ${[
               ...missingCompanionRequired,
               ...(companionScoreMissing ? [schema.activity.label] : []),
@@ -18569,9 +18577,7 @@ export function CompletionPanel({
         );
         if (companionScoreConflict) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
-            `${label}: fix the activity score before submitting: ${companionScoreConflict}.`,
-          );
+          await inform(`${label}: fix the activity score before submitting: ${companionScoreConflict}.`);
           return;
         }
         const companionFieldConflicts = typedFieldValueConflicts(
@@ -18581,15 +18587,13 @@ export function CompletionPanel({
         );
         if (companionFieldConflicts.length) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
-            `${label}: fix the findings before submitting: ${companionFieldConflicts.join("; ")}.`,
-          );
+          await inform(`${label}: fix the findings before submitting: ${companionFieldConflicts.join("; ")}.`);
           return;
         }
       }
     }
     if (calibrationRequired && !isIncompleteVisit && !selectedProducts.length) {
-      alert(
+      await inform(
         "Add the products applied on this visit before closeout — a WaveGuard lawn completion records product actuals.",
       );
       return;
@@ -18598,7 +18602,7 @@ export function CompletionPanel({
       productActualsRequired &&
       selectedProductsMissingActualAmount.length
     ) {
-      alert(
+      await inform(
         `Enter actual product amount and unit before closeout: ${selectedProductsMissingActualAmount
           .map((product) => product.name || "Selected product")
           .join(", ")}.`,
@@ -18610,7 +18614,7 @@ export function CompletionPanel({
       !isIncompleteVisit &&
       treatmentPlanGatingInventoryBlocks.length
     ) {
-      alert(
+      await inform(
         `Resolve inventory blocks before closeout: ${treatmentPlanGatingInventoryBlocks
           .map((block) => block.message)
           .filter(Boolean)
@@ -18621,7 +18625,7 @@ export function CompletionPanel({
     const selectedReviewDelayMinutes = reviewDelayMinutes();
     const selectedReviewScheduledFor = reviewScheduledFor();
     if (!oneTimeRecapOnly && willReview && selectedReviewDelayMinutes === null) {
-      alert("Choose a review request time.");
+      await inform("Choose a review request time.");
       return;
     }
     // "Automatic" is a server decision bucketed by time of day: re-check it
@@ -18651,7 +18655,7 @@ export function CompletionPanel({
       if (lateCloseAskKeptFrom(probe)) {
         setReviewSendPreview(probe);
         setReviewLateCloseAskKept(true);
-        alert(LATE_CLOSE_NOW_KEPT_MESSAGE);
+        await inform(LATE_CLOSE_NOW_KEPT_MESSAGE);
         return;
       }
     }
@@ -18690,7 +18694,7 @@ export function CompletionPanel({
       if (verdict) {
         if (verdict.noticed) previewFailureNoticedRef.current = true;
         if (verdict.dropShown) setReviewSendPreview(null);
-        alert(verdict.message);
+        await inform(verdict.message);
         return;
       }
     }
@@ -18704,18 +18708,18 @@ export function CompletionPanel({
       sideEffectsCommitted: sideEffectsCommittedRef.current, panelIsAdmin, composerMeta: visitComposerMeta,
       willReview, oneTimeRecapOnly, backfillQuietCloseout, visitComposer, reviewTiming, reviewCustomAt, customReviewTimeProblem,
     });
-    if (reviewTimeProblem) { alert(reviewTimeProblem); return; }
+    if (reviewTimeProblem) { await inform(reviewTimeProblem); return; }
     // An incomplete visit skips the ordinary row checks, but a submitted add-on row still needs its actuals (the server refuses it).
     // The feed could not say whether this visit carries add-on treatments: a completed visit is not submitted blind.
     if (service?.areaAddOnsLookupFailed === true && !isIncompleteVisit) {
-      alert(AREA_ADDONS_LOOKUP_FAILED_MESSAGE);
+      await inform(AREA_ADDONS_LOOKUP_FAILED_MESSAGE);
       return;
     }
     // Chemical add-on actuals / missing records are shown as non-blocking warnings in AreaAddOnFields
     // and routed to office billing review on the server (owner 2026-11-26).
     const productRowProblem = isIncompleteVisit ? null : completionProductRowProblem(service, selectedProducts, typeFor);
     if (productRowProblem) {
-      alert(productRowProblem);
+      await inform(productRowProblem);
       return;
     }
     setSubmitting(true);
@@ -19180,7 +19184,7 @@ export function CompletionPanel({
     const reconcileText = completionReconcilePrompt(e);
     if (reconcileText) {
       setSubmitting(false);
-      if (window.confirm(reconcileText)) {
+      if (await ask(reconcileText, { confirmLabel: "OK" })) {
         return handleSubmit(true, { rulesConfirmed, promisesConfirmed });
       }
       return;
@@ -19190,7 +19194,7 @@ export function CompletionPanel({
     const rulesText = completionReportRulesPrompt(e);
     if (rulesText) {
       setSubmitting(false);
-      if (window.confirm(rulesText)) {
+      if (await ask(rulesText, { confirmLabel: "OK" })) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed: true, promisesConfirmed });
       }
       return;
@@ -19201,7 +19205,7 @@ export function CompletionPanel({
     const promiseText = completionPromiseMarksPrompt(e);
     if (promiseText) {
       setSubmitting(false);
-      if (window.confirm(promiseText)) {
+      if (await ask(promiseText, { confirmLabel: "OK" })) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed, promisesConfirmed: true });
       }
       setPromiseReloadKey((key) => key + 1);
@@ -19233,7 +19237,7 @@ export function CompletionPanel({
       lastSubmitBodyRef.current = null;
       setCommittedReplayReady(false);
       clearCompletionResumeOwed(service.id);
-      alert(
+      await inform(
         "This closeout is already saved — the retry didn't match the original submission. The office can bill the visit from Billing Recovery.",
       );
       setSubmitting(false);
@@ -19271,7 +19275,7 @@ export function CompletionPanel({
       await persistCompletionResumeOwed(service.id, lastSubmitBodyRef.current);
       setCommittedReplayReady(true);
       if (!completionPanelClosedRef.current) {
-        alert(retryPlan.message);
+        await inform(retryPlan.message);
         setSubmitting(false);
       }
       return;
@@ -19404,7 +19408,7 @@ export function CompletionPanel({
           [option.action.label],
         );
         if (findingClash) {
-          alert(findingClash);
+          void inform(findingClash);
           return;
         }
         const reconciled = reconcileExclusiveProtocolSelections(
@@ -19482,7 +19486,7 @@ export function CompletionPanel({
       activeSelectedLabels(selectedProtocolActionLabels),
     );
     if (actionClash) {
-      alert(actionClash);
+      void inform(actionClash);
       return;
     }
     const detachedAfterInvalidation = invalidateGeneratedReportOnTypedEdit();
@@ -19992,7 +19996,7 @@ export function CompletionPanel({
 
     return createPortal(
       <>
-        {" "}
+        {dialog}
         <div
           role="presentation"
           onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -22508,7 +22512,7 @@ export function CompletionPanel({
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
     <>
-      {" "}
+      {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
         style={{

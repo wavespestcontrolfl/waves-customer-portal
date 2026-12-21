@@ -2,6 +2,7 @@
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import CrossSellCard from "./CrossSellCard";
 
 // recharts' ResponsiveContainer needs ResizeObserver, which jsdom lacks.
@@ -24,26 +25,27 @@ const DATA = {
 
 describe("CrossSellCard", () => {
   afterEach(cleanup);
+  const show = (data) => render(<MemoryRouter><CrossSellCard data={data} /></MemoryRouter>);
 
-  test("shows today's share with its counts and the plain note that nothing is sent", () => {
-    render(<CrossSellCard data={DATA} />);
+  test("shows today's share with its counts and the stored months", () => {
+    show(DATA);
     expect(screen.getByText("12.0%")).toBeInTheDocument();
     expect(screen.getByText("of recurring customers have 2+ services")).toBeInTheDocument();
     expect(screen.getByText(/33 of 275/)).toBeInTheDocument();
     expect(screen.getByText(/as of Nov 26/)).toBeInTheDocument();
     expect(screen.getByRole("img", { name: "Customers with 2+ services by month" })).toBeInTheDocument();
-    expect(screen.getByText("Counts recurring visits on the schedule. Sends nothing.")).toBeInTheDocument();
   });
 
   test("lists the sources that have customers, biggest first, and leaves out zeros", () => {
-    render(<CrossSellCard data={DATA} />);
+    show(DATA);
     const items = screen.getAllByRole("listitem").map((li) => li.textContent);
     expect(items.slice(0, 3)).toEqual(["Added by the office30", "Bought in the Waves app2", "Phone call1"]);
     expect(screen.queryByText("Website quote")).not.toBeInTheDocument();
   });
 
-  test("the pest-only list is collapsed, counts its customers and shows names and city only", () => {
-    render(<CrossSellCard data={DATA} />);
+  test("the pest-only list is collapsed, counts its customers, and each name opens that customer", () => {
+    show(DATA);
+    expect(screen.getByRole("link", { name: /Sample Alpha/ })).toHaveAttribute("href", `/admin/customers?customerId=${DATA.pestOnly[0].id}`);
     expect(screen.getByText("Pest-only customers (2)").closest("details")).not.toHaveAttribute("open");
     expect(screen.getByText("Sample Alpha")).toBeInTheDocument();
     expect(screen.getByText("Parrish")).toBeInTheDocument();
@@ -51,20 +53,20 @@ describe("CrossSellCard", () => {
   });
 
   test("a day with no recurring customers shows a dash, not 0%, and no stored months says so", () => {
-    render(<CrossSellCard data={{ ...DATA, series: [], now: { asOf: "2026-11-26", recurringCustomers: 0, multiServiceCustomers: 0, share: null }, pestOnly: [] }} />);
+    show({ ...DATA, series: [], now: { asOf: "2026-11-26", recurringCustomers: 0, multiServiceCustomers: 0, share: null }, pestOnly: [] });
     expect(screen.getByText("—")).toBeInTheDocument();
     expect(screen.getByText(/No stored months yet/)).toBeInTheDocument();
     expect(screen.getByText("Pest-only customers (0)")).toBeInTheDocument();
   });
 
   test("a capped list shows the full count and says only the first names are listed", () => {
-    render(<CrossSellCard data={{ ...DATA, pestOnlyTotal: 612 }} />);
+    show({ ...DATA, pestOnlyTotal: 612 });
     expect(screen.getByText("Pest-only customers (612)")).toBeInTheDocument();
     expect(screen.getByText("Showing the first 2 by last name.")).toBeInTheDocument();
   });
 
   test("shows a loading note until the data arrives", () => {
-    render(<CrossSellCard data={null} />);
+    show(null);
     expect(screen.getByText("Loading…")).toBeInTheDocument();
   });
 });

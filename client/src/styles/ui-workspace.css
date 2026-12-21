@@ -195,3 +195,54 @@ button.ui-mic[aria-pressed="true"] {
   background-color: var(--waves-ice, #e3f5fd) !important; color: var(--waves-ocean, #065a8c) !important;
 }
 button.ui-mic:disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Shared Waves Admin V2 dictation surfaces (light, dark, body-portaled FocusedBoxMic, and Tech Field fallbacks). */
+.waves-dictation-card {
+  background-color: var(--surface-primary, #ffffff);
+  border: 1px solid var(--border-default, #d7e4ef);
+  color: var(--text-primary, #1b2c5b);
+  border-radius: 14px;
+  box-shadow: var(--waves-shadow-panel, 0 1px 2px rgba(27, 44, 91, 0.04));
+}
+.waves-dictation-warn {
+  background-color: var(--waves-tint-warn-bg, #fffbeb);
+  border: 1px solid var(--waves-tint-warn-border, #fde68a);
+  color: var(--waves-tint-warn-ink, #92400e);
+  border-radius: 14px;
+}
+.waves-dictation-choice {
+  background-color: var(--waves-ice, #e3f5fd);
+  border: 1px solid var(--waves-ice-border, #b8e3fa);
+  color: var(--waves-ocean, #065a8c);
+  border-radius: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.waves-dictation-choice:hover:not(:disabled) {
+  background-color: var(--surface-hover, #edf5fb);
+  border-color: var(--waves-ocean, #065a8c);
+}
+.waves-dictation-pill {
+  background-color: var(--surface-primary, #ffffff);
+  border: 1px solid var(--border-default, #d7e4ef);
+  color: var(--text-primary, #1b2c5b);
+  border-radius: 10px;
+  box-shadow: var(--waves-shadow-panel, 0 1px 2px rgba(27, 44, 91, 0.04));
+}
+.waves-dictation-pill--recording {
+  background-color: var(--waves-ice, #e3f5fd);
+  border-color: var(--waves-ice-border, #b8e3fa);
+  color: var(--waves-ocean, #065a8c);
+}
+.waves-dictation-dot {
+  background-color: var(--waves-ring-gold, #b45309);
+}
+.waves-dictation-cancel {
+  color: currentColor;
+  border-radius: 8px;
+  transition: background-color 120ms ease;
+}
+.waves-dictation-cancel:hover {
+  background-color: var(--surface-hover, #edf5fb);
+}

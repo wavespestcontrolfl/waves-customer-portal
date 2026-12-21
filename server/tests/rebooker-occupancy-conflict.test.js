@@ -2022,4 +2022,39 @@ describe('reschedule — shared arrival window co-visit premise hydration', () =
       { allowSharedArrivalWindow: true },
     )).rejects.toMatchObject({ statusCode: 409, code: 'SLOT_TAKEN' });
   });
+
+  test('standalone reschedule without caller-owned options.trx NEVER defers whole-day shared check even when deferSharedArrivalCheckToCaller is true', async () => {
+    jest.spyOn(require('../services/scheduling/blackout-dates'), 'isBlackoutDate').mockResolvedValue(false);
+    const svc = service({
+      id: 'svc-a2',
+      customer_id: 'cust-a',
+      technician_id: 'tech-1',
+      visit_id: null,
+      lat: 27.4989,
+      lng: -82.5748,
+      service_address_line1: '999 Other Rd',
+      customer_address_line1: '999 Other Rd',
+      estimated_duration_minutes: 25,
+      window_start: '13:00:00',
+      window_end: '14:00:00',
+    });
+    wireRescheduleMocks(svc);
+    findConflictingVisits.mockResolvedValue([
+      { id: 'svc-b1', technician_id: 'tech-1', customer_id: 'cust-b', visit_id: null },
+    ]);
+    const verifySpy = jest.spyOn(sharedWindows, 'verifyTechDaySharedHours').mockResolvedValue({
+      fits: false,
+      reason: 'shared_pair_too_far',
+    });
+
+    await expect(SmartRebooker.reschedule(
+      'svc-a2',
+      TARGET,
+      { start: '15:00', end: '16:00' },
+      'auto_dispatch',
+      'auto_dispatch',
+      { deferSharedArrivalCheckToCaller: true },
+    )).rejects.toMatchObject({ statusCode: 409, code: 'SLOT_TAKEN' });
+    expect(verifySpy).toHaveBeenCalledTimes(1);
+  });
 });

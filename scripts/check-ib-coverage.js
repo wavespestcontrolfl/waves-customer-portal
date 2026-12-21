@@ -6,22 +6,73 @@
  * endpoints and local exports stay explicitly unresolved until mapped by hand.
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const parser = require('@babel/parser');
 const { execFileSync } = require('child_process');
 const ROOT = path.resolve(__dirname, '..');
 const MANIFEST = path.join(ROOT, 'docs/intelligence-bar-capabilities.json');
+const WALK_SKIP = new Set(['loc', 'start', 'end', 'comments', 'tokens']);
+const CACHE_MAX_ENTRIES = 4000;
+const SCRIPT_HASH = crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex').slice(0, 16);
+
+function defaultCachePath() {
+  if (process.env.IB_COVERAGE_NO_CACHE === '1' || process.env.JEST_WORKER_ID) return null;
+  if (process.env.IB_COVERAGE_CACHE_PATH) return process.env.IB_COVERAGE_CACHE_PATH;
+  if (process.env.CI) return null;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 'u';
+  return path.join(os.tmpdir(), `waves-ib-census-${uid}-${SCRIPT_HASH}.json`);
+}
+
+function loadCensusCache(cachePath) {
+  if (!cachePath) return { data: null, dirty: false, path: null };
+  const data = Object.create(null);
+  try {
+    const raw = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+    const ok = raw && raw.v === 1 && raw.hash === SCRIPT_HASH && raw.entries && typeof raw.entries === 'object' && !Array.isArray(raw.entries);
+    if (!ok) return { data, dirty: false, path: cachePath };
+    for (const [k, v] of Object.entries(raw.entries)) {
+      if (Array.isArray(v)) data[k] = v;
+    }
+  } catch { /* cold or corrupt cache: rebuild cleanly */ }
+  return { data, dirty: false, path: cachePath };
+}
+
+function saveCensusCache(cache) {
+  if (!cache?.path || !cache.dirty || !cache.data) return;
+  const tmp = `${cache.path}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    const keys = Object.keys(cache.data);
+    const entries = keys.length > CACHE_MAX_ENTRIES
+      ? Object.fromEntries(keys.slice(-CACHE_MAX_ENTRIES).map(k => [k, cache.data[k]]))
+      : cache.data;
+    fs.mkdirSync(path.dirname(cache.path), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify({ v: 1, hash: SCRIPT_HASH, entries }));
+    fs.renameSync(tmp, cache.path);
+    cache.dirty = false;
+  } catch {
+    try { fs.unlinkSync(tmp); } catch { /* ignore cleanup failure */ }
+  }
+}
 
 function walk(node, visit, parents = []) {
   if (!node || typeof node !== 'object') return;
-  if (node.type) visit(node, parents);
-  const next = node.type ? [...parents, node] : parents;
-  for (const [key, value] of Object.entries(node)) {
-    if (['loc', 'start', 'end', 'comments', 'tokens'].includes(key)) continue;
-    if (Array.isArray(value)) value.forEach(child => walk(child, visit, next));
-    else if (value && typeof value === 'object') walk(value, visit, next);
+  const hasType = Boolean(node.type);
+  if (hasType) {
+    visit(node, parents);
+    parents.push(node);
   }
+  for (const key of Object.keys(node)) {
+    if (WALK_SKIP.has(key)) continue;
+    const value = node[key];
+    if (Array.isArray(value)) {
+      for (let i = 0; i < value.length; i += 1) walk(value[i], visit, parents);
+    } else if (value && typeof value === 'object') {
+      walk(value, visit, parents);
+    }
+  }
+  if (hasType) parents.pop();
 }
 
 function expressionText(node) {
@@ -66,9 +117,13 @@ function sourceFiles(dir, ref) {
     .trim().split('\n').filter(f => /\.(jsx?|tsx?)$/.test(f) && !/\.(test|spec)\./.test(f)).map(f => path.join(ROOT, f));
 }
 
-function parseFile(file, ref) {
-  const source = ref ? execFileSync('git', ['show', `${ref}:${path.relative(ROOT, file)}`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+function readFileSource(file, ref) {
+  return ref ? execFileSync('git', ['show', `${ref}:${path.relative(ROOT, file)}`], { cwd: ROOT, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
     : fs.readFileSync(file, 'utf8');
+}
+
+function parseFile(file, ref) {
+  const source = readFileSource(file, ref);
   return { source, ast: parser.parse(source, { sourceType: 'unambiguous', plugins: ['jsx', 'typescript'] }) };
 }
 
@@ -117,10 +172,21 @@ function frontendSourceCensus(source, relative) {
   return out.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-function frontendCensus(ref) {
+function cachedFrontendSourceCensus(source, relative, cache) {
+  if (!cache?.data) return frontendSourceCensus(source, relative);
+  const key = crypto.createHash('sha256').update(relative).update('\0').update(source).digest('base64url');
+  const hit = cache.data[key];
+  if (Array.isArray(hit)) return hit;
+  const rows = frontendSourceCensus(source, relative);
+  cache.data[key] = rows;
+  cache.dirty = true;
+  return rows;
+}
+
+function frontendCensus(ref, cache) {
   return sourceFiles(path.join(ROOT, 'client/src'), ref).flatMap(file => {
-    const { source } = parseFile(file, ref);
-    return frontendSourceCensus(source, path.relative(ROOT, file));
+    const source = readFileSource(file, ref);
+    return cachedFrontendSourceCensus(source, path.relative(ROOT, file), cache);
   }).sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -172,7 +238,44 @@ function checkCoverage(current, manifest, policy, baselineProof = new Set()) {
   return errors;
 }
 
-function verifiedBaselineProof(current, manifest) {
+function readBaselineIdentities(ref, file, cache) {
+  const key = `${ref}:${file}`;
+  const cacheKey = cache?.data ? `git:${key}` : null;
+  if (cacheKey && Array.isArray(cache.data[cacheKey])) return new Set(cache.data[cacheKey]);
+  try {
+    const source = execFileSync('git', ['show', key], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8 * 1024 * 1024 });
+    const ids = cachedFrontendSourceCensus(source, file, cache).map(row => `${row.id}:${row.fingerprint}`);
+    if (cacheKey) {
+      cache.data[cacheKey] = ids;
+      cache.dirty = true;
+    }
+    return new Set(ids);
+  } catch {
+    return new Set();
+  }
+}
+function isValidBaselineRef(ref, revisions) {
+  if (revisions.has(ref)) return revisions.get(ref);
+  let valid = /^[a-f0-9]{7,40}$/i.test(ref || '');
+  if (valid) {
+    try { execFileSync('git', ['merge-base', '--is-ancestor', ref, 'origin/main'], { cwd: ROOT, stdio: 'ignore' }); }
+    catch { valid = false; }
+  }
+  revisions.set(ref, valid);
+  return valid;
+}
+
+function isValidRelocation(previous, action, stored, currentIds, relocationCounts) {
+  const original = stored.get(previous.relocatedFrom);
+  // An explicitly reviewed move of an unchanged call retains its unsupported
+  // status. It cannot cover a copy, a payload change, or source never on main.
+  return Boolean(original) && !currentIds.has(original.id) && relocationCounts.get(original.id) === 1
+    && original.status === 'unmapped' && original.baselineFingerprint === action.fingerprint
+    && original.ui.file === action.ui.file
+    && typeof previous.relocationReview === 'string' && previous.relocationReview.trim().length > 0;
+}
+
+function verifiedBaselineProof(current, manifest, cache) {
   const stored = new Map(manifest.actions.map(action => [action.id, action]));
   const currentIds = new Set(current.map(action => action.id));
   const relocationCounts = new Map();
@@ -184,43 +287,24 @@ function verifiedBaselineProof(current, manifest) {
   for (const action of current) {
     const previous = stored.get(action.id);
     if (previous?.baselineFingerprint !== action.fingerprint) continue;
-    const original = stored.get(previous.relocatedFrom);
-    // An explicitly reviewed move of an unchanged call retains its unsupported
-    // status. It cannot cover a copy, a payload change, or source never on main.
-    const relocated = original && !currentIds.has(original.id) && relocationCounts.get(original.id) === 1
-      && original.status === 'unmapped' && original.baselineFingerprint === action.fingerprint
-      && original.ui.file === action.ui.file
-      && typeof previous.relocationReview === 'string' && previous.relocationReview.trim();
+    const relocated = previous.relocatedFrom && isValidRelocation(previous, action, stored, currentIds, relocationCounts);
     if (previous.relocatedFrom && !relocated) continue;
     const ref = previous.baselineSource || manifest.baselineCommit;
     // Baseline allowances may only name source already merged on main.
     // A contributor's new call plus a matching JSON row is not a baseline.
-    if (!revisions.has(ref)) {
-      let valid = /^[a-f0-9]{7,40}$/i.test(ref || '');
-      if (valid) {
-        try { execFileSync('git', ['merge-base', '--is-ancestor', ref, 'origin/main'], { cwd: ROOT, stdio: 'ignore' }); }
-        catch { valid = false; }
-      }
-      revisions.set(ref, valid);
-    }
-    if (!revisions.get(ref)) continue;
+    if (!isValidBaselineRef(ref, revisions)) continue;
     const key = `${ref}:${action.ui.file}`;
-    if (!sources.has(key)) {
-      try {
-        const source = execFileSync('git', ['show', key], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 8 * 1024 * 1024 });
-        sources.set(key, new Set(frontendSourceCensus(source, action.ui.file).map(row => `${row.id}:${row.fingerprint}`)));
-      } catch { sources.set(key, new Set()); }
-    }
-    const identity = `${action.id}:${action.fingerprint}`;
-    const sourceIdentity = `${relocated ? original.id : action.id}:${action.fingerprint}`;
-    if (sources.get(key).has(sourceIdentity)) proof.add(identity);
+    if (!sources.has(key)) sources.set(key, readBaselineIdentities(ref, action.ui.file, cache));
+    const sourceId = relocated ? previous.relocatedFrom : action.id;
+    if (sources.get(key).has(`${sourceId}:${action.fingerprint}`)) proof.add(`${action.id}:${action.fingerprint}`);
   }
   return proof;
 }
 
 function main() {
   const baselineRef = process.argv.includes('--snapshot') ? 'a2bb0bc49' : null;
-  const current = frontendCensus(baselineRef);
+  const cache = loadCensusCache(defaultCachePath());
+  const current = frontendCensus(baselineRef, cache);
   if (process.argv.includes('--snapshot')) {
     const backend = backendCensus(baselineRef);
     if (fs.existsSync(MANIFEST)) throw new Error('Baseline already exists. Map changes; do not erase uncovered actions.');
@@ -235,11 +319,13 @@ function main() {
     fs.writeFileSync(MANIFEST, encoded + '\n');
     const routeCount = Object.values(backend).reduce((n, group) => n + group.routes.length, 0);
     console.log(`Initial census: ${current.length} UI request/export sites, ${routeCount} backend route registrations. Zero actions claimed verified.`);
+    saveCensusCache(cache);
     return;
   }
   const manifest = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
   const policy = JSON.parse(fs.readFileSync(path.join(ROOT, 'server/services/intelligence-bar/action-policy.json'), 'utf8'));
-  const errors = checkCoverage(current, manifest, policy, verifiedBaselineProof(current, manifest));
+  const errors = checkCoverage(current, manifest, policy, verifiedBaselineProof(current, manifest, cache));
+  saveCensusCache(cache);
   const { recorded, unsupported } = coverageCounts(manifest.actions);
   console.log(`IB coverage: ${recorded} recorded UI sites; ${unsupported} unsupported/unverified. ${errors.length} new/changed unmapped sites.`);
   errors.forEach(error => console.error(error));
@@ -261,4 +347,16 @@ function compactManifest(manifest) {
 }
 
 if (require.main === module) main();
-module.exports = { frontendCensus, frontendSourceCensus, backendCensus, checkCoverage, coverageCounts, verifiedBaselineProof, normalizedEndpoint, compactManifest };
+module.exports = {
+  frontendCensus,
+  frontendSourceCensus,
+  cachedFrontendSourceCensus,
+  loadCensusCache,
+  saveCensusCache,
+  backendCensus,
+  checkCoverage,
+  coverageCounts,
+  verifiedBaselineProof,
+  normalizedEndpoint,
+  compactManifest,
+};

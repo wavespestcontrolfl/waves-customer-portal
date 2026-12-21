@@ -119,7 +119,7 @@ describe('Maintenance tab', () => {
 
   it('shows a technician the fleet with no spend cards, cost columns, cost of ownership or mileage log', async () => {
     mountPage('tab=maintenance', 'technician');
-    await screen.findByText('Total Assets');
+    await screen.findByText('Overdue Maintenance');
     expect(screen.getByText('YTD Mileage')).toBeInTheDocument();
     for (const label of ['YTD Maintenance', 'YTD Fuel', 'YTD IRS Deduction']) expect(screen.queryByText(label)).not.toBeInTheDocument();
     expect(screen.queryByRole('option', { name: 'Sort: Cost' })).not.toBeInTheDocument();

@@ -377,7 +377,7 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
 
   test('passing payday check uses Gemini 4 Carbon policy with previous photos + open_defects and never rings owner', async () => {
     const conn = makeFakeDb({
-      defects: [{ title: 'Cracked passenger mirror', description: 'Waiting on part', equipment_name: 'Ford Transit', status: 'new' }],
+      defects: [{ title: 'Cracked passenger mirror', description: 'Waiting on part. Est. cost: $45.00.', equipment_name: 'Ford Transit', status: 'new' }],
     });
     mockDispatchWithFallback.mockResolvedValueOnce(makeModelPass());
 
@@ -414,7 +414,9 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
       ...svc.PHOTO_SLOTS,
       ...svc.PHOTO_SLOTS.map((s) => `previous_${s}`),
     ]);
-    expect(payloadArg.text).toContain('Cracked passenger mirror');
+    expect(payloadArg.text).toContain('Cracked passenger mirror (Waiting on part.)');
+    // The technician reads the model's answer: no alert cost goes into the prompt.
+    expect(payloadArg.text).not.toContain('$');
     expect(payloadArg.laneId).toBe('truck_photo_check');
     expect(payloadArg.promptVersion).toBe('truck-photo-v1');
     expect(mockNotifyAdmin).not.toHaveBeenCalled();
@@ -454,6 +456,8 @@ describe('Automated Payday Truck Photo Check (Scorecard v2 PR 4)', () => {
     expect(opts.dedupeKey).toBe(`truck-photo-check:${result.id}`);
     expect(opts.metadata.subject).toEqual({ type: 'equipment', id: VEHICLE_ID });
     expect(opts.metadata.doneWhen).toBe('truck_photo_reviewed');
+    // The alert opens the tab that holds the flagged check and its two decision buttons.
+    expect(opts.link).toBe('/admin/timetracking?tab=scoreboard-preview');
   });
 
   test('single-photo retake sends ONLY retaken slot + previous slot, converts second retake to fail, and enforces 24h deadline', async () => {

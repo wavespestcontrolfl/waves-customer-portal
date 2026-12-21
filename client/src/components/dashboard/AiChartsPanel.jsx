@@ -354,7 +354,7 @@ export default function AiChartsPanel({ active = true }) {
     <ChartCard title="Ask for a chart">
       <div className="mb-3 flex flex-wrap items-end gap-2">
         <Field label="Describe a metric" className="w-full md:w-auto md:flex-1">
-          <Input
+          <Input data-own-mic="true"
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => { if (e.key === "Enter") onGenerate(); }}

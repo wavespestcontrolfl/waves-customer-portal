@@ -6432,6 +6432,13 @@ means "4.59 acres or more": it is never priced as 4.59 acres. It still answers `
 `reason: "mosquito_lot_above_2_acres"` with no price fields, and the office bell reads "Lot is 4.59 acres or more
 (property records stop there): enter the real lot size to price mosquito, or set the price by hand".
 Commercial manual-only gate (`GATE_COMMERCIAL_MANUAL_ONLY`, `commercialManualOnlyLive()` in `server/config/feature-gates.js`, default OFF): when enabled, new commercial recurring estimates (`commercial_pest`, `commercial_lawn`, `commercial_tree_shrub`, `commercial_mosquito`, `commercial_termite_bait`, `commercial_rodent_bait`) emit `manual_quote` (`quoteRequired: true`, `price: null`) with no auto-pricing or `$99` rodent setup line, while saved auto-priced commercial estimates preserve their stored pricing for those already-priced commercial services on `/api/estimates/:token/*` replay via server-derived `legacyCommercialAutoPriceServices` (`applyCommercialReplayPins` in `server/services/commercial-floor-replay.js`, set even when empty and stripped from client inputs alongside `legacyCommercialAutoPrice` in `sanitizeClientIdentityFields`). No auth, rate-limit, header, or residential payload change.
+
+`GATE_INVENTORY_MANUAL_PRICE_COSTS` keeps stated shipping and tax on manual
+edits to the same vendor item at the signed-in admin route
+`PUT /api/admin/inventory/:productId/pricing`. Inventory still estimates unknown
+shipping when a manual price lists zero tax alone. Public routes and token
+links keep their existing access rules and response fields.
+
 A `leadId` that names a web-form lead (`lead_type` `form_submission`; its
 id reaches a visitor only through the quiz hand-off) is written only while
 that lead passes the hand-off's rule: open, not deleted, not commercial
@@ -8774,7 +8781,7 @@ home (`visitAtCustomerHome`). In every other case the key is absent and the payl
 carries a pet name, a count or any other pet detail. A lookup failure fails soft: the key is omitted and a warning is
 logged, never a 500. The page's "Before your lawn visit" card reads this key. While `petsOnFile` is false the card
 shows an "Add your pets" link to `/?tab=property#pets` (the portal's Pets section; the customer signs in there). Once
-it is true the card shows no pets link (owner 2026-11-14: no pets link after the customer adds pets). `wateringLine` (owner 2026-11-14, decision 1A) is one of two fixed, owner-approved sentences from `wateringTimeLine` in `server/services/lawn-watering-time-line.js`, chosen from the restriction policy in force on the visit's date for the customer's county (`currentRestrictionPolicy`, county from the same inputs the lawn prep guide email uses), and the key is absent when no sentence applies (no policy on file, or hours that fit neither sentence). The payload carries the sentence only, never the county, the hours or the policy. The card shows it as a fourth bullet. A failed read of the watering inputs drops only `wateringLine`, never `petsOnFile` or the card.
+it is true the card shows no pets link (owner 2026-11-14: no pets link after the customer adds pets). `wateringLine` (owner 2026-11-14, decision 1A; updated 2026-12-20) is one of two fixed, owner-approved 4–6 AM sentences from `wateringTimeLine` in `server/services/lawn-watering-time-line.js` (`MORNING_LINE_ONE_DAY` when `maxDaysPerWeek === 1`, else `MORNING_LINE`), emitted whenever the restriction policy in force on the visit's date for the customer's county (`currentRestrictionPolicy`, county from the same inputs the lawn prep guide email uses) permits watering (`maxDaysPerWeek !== 0`) and configures either `allowedHours` or `noHourRestriction` — recommending 4–6 AM morning watering regardless of county drought-hour windows (owner 2026-12-20). The key is absent when no policy is on file, when `maxDaysPerWeek === 0`, or when neither `allowedHours` nor `noHourRestriction` is present. The payload carries the sentence only, never the county, the hours or the policy. The card shows it as a fourth bullet. A failed read of the watering inputs drops only `wateringLine`, never `petsOnFile` or the card.
 `GET /api/booking/config` (the /book page's public config payload, no token)
 gains `van_scene` — the same `GATE_VAN_SCENE` boolean, read by booking step 4
 to show the van scene above the secure-card block. Unset gate = `false`

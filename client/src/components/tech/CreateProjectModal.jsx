@@ -253,7 +253,7 @@ function chemistryNote(key, chemistry) {
   return notes[chemistry?.status]?.[key];
 }
 
-const SEND_OUTCOME_UNKNOWN = 'Connection dropped while sending. Open the report on the State Forms page to verify status before retrying. Tap Save for later.';
+const SEND_OUTCOME_UNKNOWN = 'Connection dropped while sending. Open the report on the Forms page to verify status before retrying. Tap Save for later.';
 
 // This popup only ever makes the first send: the server refuses if the report already went out.
 const FIRST_SEND = { expected_sent: false };
@@ -276,10 +276,10 @@ function heldSendConfirmText(preview) {
 // the copy matches the Reports page drawer (ProjectsPage sendWithInvoiceNotice).
 function heldSendStopReason(sent) {
   if (sent.report_held !== true) {
-    return 'The invoice was sent, but the WDO report hold was not confirmed. Open the report on the State Forms page to check it before finishing. Tap Save for later.';
+    return 'The invoice was sent, but the WDO report hold was not confirmed. Open the report on the Forms page to check it before finishing. Tap Save for later.';
   }
   if (sent.channels?.email?.uncertain) {
-    return 'The invoice email outcome is unknown. Check that the customer got it on the State Forms page before resending. The report stays held until the invoice is paid. Tap Save for later.';
+    return 'The invoice email outcome is unknown. Check that the customer got it on the Forms page before resending. The report stays held until the invoice is paid. Tap Save for later.';
   }
   return null;
 }
@@ -287,8 +287,8 @@ function heldSendStopReason(sent) {
 // Why a send must not be repeated from here, or null when its answer is clear. The unknown email
 // outcome comes before `sent`: a WDO email timeout answers sent=false and may still arrive.
 function sendStopReason(answer) {
-  if (answer.code === 'report_already_sent') return 'This report was already sent, so nothing new went out. Open it on the State Forms page to check it or send it again. Tap Save for later.';
-  if (isDeliveryEmailUncertain(answer)) return 'The email outcome is unknown. Check that the customer got it on the State Forms page before finishing. Tap Save for later.';
+  if (answer.code === 'report_already_sent') return 'This report was already sent, so nothing new went out. Open it on the Forms page to check it or send it again. Tap Save for later.';
+  if (isDeliveryEmailUncertain(answer)) return 'The email outcome is unknown. Check that the customer got it on the Forms page before finishing. Tap Save for later.';
   return typeof answer.sent === 'boolean' ? null : SEND_OUTCOME_UNKNOWN;
 }
 

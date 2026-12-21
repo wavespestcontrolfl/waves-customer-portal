@@ -361,10 +361,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
 
   return <Card className="grid gap-3 p-4" aria-label="Waiting on you">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h3 className="m-0 text-ui-title font-semibold waves-heading">Waiting on you</h3>
-        <p className="m-0 text-ui-caption text-ink-secondary">Only flagged truck checks, busy-season prize choices, and missing hire dates appear here.</p>
-      </div>
+      <h3 className="m-0 text-ui-title font-semibold waves-heading">Waiting on you</h3>
       <Badge tone={totalCount > 0 ? 'strong' : 'neutral'}>{totalCount} open</Badge>
     </div>
 
@@ -508,18 +505,12 @@ export function ScoreboardPreview() {
       onSavePrizeChoice={handleSavePrizeChoice}
     />
     <Card className="grid gap-4 p-4" aria-label="Scoreboard preview">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="m-0 text-ui-title font-semibold waves-heading">Scoreboard preview</h2>
-          <p className="m-0 text-ui-caption text-ink-secondary">What one technician sees on their own Scoreboard tab. Check the numbers here before turning the technician view on.</p>
-        </div>
-        <Field label="Technician">
-          <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
-            <option value="">Choose a technician</option>
-            {(technicians || []).map(t => <option key={t.id} value={t.id}>{t.active === false ? `${t.name} (no longer active)` : t.name}</option>)}
-          </Select>
-        </Field>
-      </div>
+      <Field label="Technician">
+        <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
+          <option value="">Choose a technician</option>
+          {(technicians || []).map(t => <option key={t.id} value={t.id}>{t.active === false ? `${t.name} (no longer active)` : t.name}</option>)}
+        </Select>
+      </Field>
       {notice && <p role="status" className="m-0 text-ui-caption text-ink-primary">{notice}</p>}
       {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
       {technicianId && !board && !error && <p role="status" className="m-0">Loading…</p>}

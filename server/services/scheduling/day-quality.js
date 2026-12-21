@@ -16,7 +16,7 @@ const { plannedWorkMinutes } = require('./planning-minutes');
 const { loadTechStartPoints, homeFromMap } = require('./tech-start-point');
 const { normalizeRampMinutes, rampFromMap, annotateStopsWithRamp } = require('./tech-ramp');
 const {
-  sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs, annotateStopsForTechRole,
+  sharedArrivalWindowsLive, filterVerifiedDoubleBookedPairs,
 } = require('./shared-arrival-windows');
 
 function resolveDoubleBookedVisits(stops, simulation, { origin, departureMin, RouteOptimizer } = {}) {
@@ -392,7 +392,7 @@ async function getScheduleQualityMeasurements(input = {}, conn = require('../../
     const unallocated = stops.filter(stop => !techs.some(tech => tech.id === stop.technician_id));
     const closed = blackouts.dates.has(date);
     const byTech = techs.map(tech => {
-      const techStops = annotateStopsForTechRole(stops.filter(stop => stop.technician_id === tech.id), tech.role);
+      const techStops = stops.filter(stop => stop.technician_id === tech.id);
       const home = homeFromMap(techHomes, tech.id);
       const quality = measureDayQuality(RouteOptimizer, techStops, {
         departureMinutes, targetReturnMinutes, breakMinutes, future: date > today,

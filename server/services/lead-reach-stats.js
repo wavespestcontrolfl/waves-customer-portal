@@ -567,16 +567,11 @@ function judgeReach(cohort, evidence, sidOwners = new Map(cohort.filter((l) => l
   return new Map(cohort.map((lead) => [String(lead.id), bucketReach(reachItems(lead, index, owners), asMs(lead.first_contact_at))]));
 }
 
-/**
- * Count a cohort: how many were reached within the window, and how many never were.
- * `leads` are rows with id, status, phone, email, customer_id, estimate_id, first_contact_at,
- * twilio_call_sid. Returns { cohort, reachedWithin, reachedLater, neverReached, notJudged,
- * withinMinutes }; cohort leaves out the notJudged leads, so they are in no other count.
- */
-async function loadLeadReachStats(leads, { conn = db } = {}) {
+// One evidence read per cohort, even when a report breaks the result down by campaign and day.
+// Rows need id, status, phone, email, customer_id, estimate_id, first_contact_at and twilio_call_sid.
+async function loadLeadReachById(leads, { conn = db } = {}) {
   const cohort = reachCohort(leads);
-  const stats = { cohort: cohort.length, reachedWithin: 0, reachedLater: 0, neverReached: 0, notJudged: 0, withinMinutes: REACH_WITHIN_MINUTES };
-  if (!cohort.length) return stats;
+  if (!cohort.length) return new Map();
 
   const since = new Date(Math.min(...cohort.map((l) => asMs(l.first_contact_at))));
   const peers = uniq(cohort.map((l) => usablePhoneKey(l.phone)));
@@ -591,13 +586,23 @@ async function loadLeadReachStats(leads, { conn = db } = {}) {
   ]);
 
   const sidOwners = await sidOwnersOf(conn, calls);
-  for (const minutes of judgeReach(cohort, { texts, calls, emails, estimates, owners }, sidOwners).values()) {
-    if (minutes === NOT_JUDGED) { stats.notJudged += 1; stats.cohort -= 1; }
-    else if (minutes == null) stats.neverReached += 1;
-    else if (minutes <= REACH_WITHIN_MINUTES) stats.reachedWithin += 1;
-    else stats.reachedLater += 1;
-  }
+  return judgeReach(cohort, { texts, calls, emails, estimates, owners }, sidOwners);
+}
+
+// A missing lead or an inconclusive time must never be reported as an unanswered lead.
+function responseBucket(minutes) {
+  if (minutes === null) return 'noContact';
+  if (!Number.isFinite(minutes)) return 'unknown';
+  return minutes <= REACH_WITHIN_MINUTES ? 'within' : 'later';
+}
+
+async function loadLeadReachStats(leads, options) {
+  const reach = await loadLeadReachById(leads, options);
+  const stats = { cohort: reach.size, reachedWithin: 0, reachedLater: 0, neverReached: 0, notJudged: 0, withinMinutes: REACH_WITHIN_MINUTES };
+  const field = { within: 'reachedWithin', later: 'reachedLater', noContact: 'neverReached', unknown: 'notJudged' };
+  for (const minutes of reach.values()) stats[field[responseBucket(minutes)]] += 1;
+  stats.cohort -= stats.notJudged;
   return stats;
 }
 
-module.exports = { loadLeadReachStats, judgeReach, reachCohort, estimateSends, estimateItems, REACH_WITHIN_MINUTES, NOT_JUDGED, _test: { usablePhoneKey, leadEmail, bucketReach } };
+module.exports = { loadLeadReachStats, loadLeadReachById, responseBucket, judgeReach, reachCohort, estimateSends, estimateItems, REACH_WITHIN_MINUTES, NOT_JUDGED, _test: { usablePhoneKey, leadEmail, bucketReach } };

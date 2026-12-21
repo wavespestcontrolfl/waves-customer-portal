@@ -1,5 +1,7 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { checkServerDictation, refreshServerDictation, tidyDictationText } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
@@ -247,7 +249,8 @@ function Notice({ message, host }) {
   return createPortal(
     <div
       role="status"
-      className="fixed left-1/2 -translate-x-1/2 max-w-[90vw] rounded-sm border border-zinc-300 bg-white px-3 py-2 text-ui-body text-zinc-900 shadow-sm"
+      data-focused-box-mic="true"
+      className="waves-dictation-card fixed left-1/2 -translate-x-1/2 max-w-[90vw] px-3.5 py-2.5 text-ui-body shadow-md"
       style={{ bottom: "var(--admin-float-bottom, 16px)", zIndex: Z_INDEX }}
     >
       {message}
@@ -343,7 +346,7 @@ function MicButton({ micRef, host, place, starting, listening, uploading, liveTe
       aria-pressed={listening}
       aria-label={label}
       title={`${label} (Option+Shift+D)`}
-      className={"ui-mic fixed shadow-sm" + (isStarting || uploading ? " animate-pulse" : "")}
+      className="ui-mic fixed shadow-sm"
       style={{ ...style, zIndex: Z_INDEX }}
     >
       <MicGlyph size={iconSize} />
@@ -404,27 +407,28 @@ function UndoToast({ undoEntry, notice, busy, failedClip, pendingInsert, tidyAva
   const toastHost = undoEntry?.el ? hostFor(undoEntry.el) : null;
   if (!toastHost || [notice, failedClip, pendingInsert, busy && !tidying].some(Boolean)) return null;
   const showTidy = Boolean(tidyAvailable && !undoEntry.tidied && undoEntry.snippet);
+  const keepFocus = (e) => e.preventDefault();
   return createPortal(
     <div
-      className="fixed left-1/2 -translate-x-1/2 z-[1200] flex items-center gap-3 rounded-full bg-zinc-900 px-3 py-1.5 text-12 text-white shadow-md"
+      className="waves-dictation-card fixed left-1/2 -translate-x-1/2 z-[1200] flex max-w-[92vw] flex-wrap items-center gap-2 px-3.5 py-2 text-ui-body shadow-md"
       style={{ bottom: "var(--admin-float-bottom, 16px)" }}
       data-testid="focused-mic-undo"
       data-focused-box-mic="true"
     >
-      <span>Dictation inserted</span>
+      <span className="font-medium">Dictation inserted</span>
       {showTidy && (
-        <button type="button" data-testid="focused-mic-tidy" className="font-semibold underline disabled:opacity-50" disabled={tidying} onMouseDown={(e) => e.preventDefault()} onClick={onTidy}>
+        <Button type="button" size="sm" variant="primary" data-testid="focused-mic-tidy" loading={tidying || undefined} disabled={tidying} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onTidy}>
           {tidying ? "Tidying…" : "Tidy"}
-        </button>
+        </Button>
       )}
       {undoEntry.tidied && undoEntry.rawValue && (
-        <button type="button" className="font-semibold underline disabled:opacity-50" disabled={tidying} onMouseDown={(e) => e.preventDefault()} onClick={onUseRaw}>
+        <Button type="button" size="sm" variant="ghost" disabled={tidying} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onUseRaw}>
           Use raw
-        </button>
+        </Button>
       )}
-      <button type="button" className="font-semibold underline disabled:opacity-50" disabled={tidying} onMouseDown={(e) => e.preventDefault()} onClick={onUndo}>
+      <Button type="button" size="sm" variant="ghost" disabled={tidying} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onUndo}>
         Undo
-      </button>
+      </Button>
     </div>,
     toastHost,
   );

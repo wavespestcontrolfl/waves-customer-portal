@@ -184,3 +184,41 @@ test('React state setters and lazy module imports are not requests', () => {
   expect(rows).toHaveLength(1);
   expect(rows[0].operation).toEqual({ method: 'GET', endpoint: null, resolution: 'unresolved' });
 });
+
+test('content-hash census cache matches cold parse and invalidates on source edits', () => {
+  const fs = require('fs');
+  const os = require('os');
+  const path = require('path');
+  const { cachedFrontendSourceCensus, loadCensusCache, saveCensusCache } = require('../../scripts/check-ib-coverage');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ib-cache-'));
+  const cachePath = path.join(tmp, 'census.json');
+  try {
+    const file = 'client/src/pages/admin/CacheFixture.jsx';
+    const srcA = `function first() { adminFetch('/admin/a'); } function second() { adminPost('/admin/b', body); }`;
+    const srcB = `function first() { adminFetch('/admin/a'); } function second() { adminPost('/admin/c', body); }`;
+    const directA = frontendSourceCensus(srcA, file);
+    expect(directA.map((r) => [r.ui.handler, r.operation.endpoint]).sort()).toEqual([
+      ['first', '/admin/a'],
+      ['second', '/admin/b'],
+    ]);
+
+    const cache1 = loadCensusCache(cachePath);
+    const cold = cachedFrontendSourceCensus(srcA, file, cache1);
+    expect(cold).toEqual(directA);
+    expect(cache1.dirty).toBe(true);
+    saveCensusCache(cache1);
+    expect(cache1.dirty).toBe(false);
+
+    const cache2 = loadCensusCache(cachePath);
+    const warm = cachedFrontendSourceCensus(srcA, file, cache2);
+    expect(warm).toEqual(directA);
+    expect(cache2.dirty).toBe(false);
+
+    const edited = cachedFrontendSourceCensus(srcB, file, cache2);
+    expect(edited).toEqual(frontendSourceCensus(srcB, file));
+    expect(edited).not.toEqual(directA);
+    expect(cache2.dirty).toBe(true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

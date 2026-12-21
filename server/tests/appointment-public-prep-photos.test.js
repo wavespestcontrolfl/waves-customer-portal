@@ -970,22 +970,22 @@ describe('GET /api/public/appointment/:token — additive lawnPrep', () => {
       if (prevPolicy === undefined) delete process.env.IRRIGATION_RESTRICTION_POLICY; else process.env.IRRIGATION_RESTRICTION_POLICY = prevPolicy;
     });
 
-    test('the order\'s hours: the midnight sentence, with petsOnFile, and nothing else about the rule', async () => {
+    test('active hours config recommends 4 to 6 AM, with petsOnFile, and nothing else about the rule', async () => {
       setPolicy();
       const body = await payload(VISIT, { petsRow: { pets_structured: [{ name: 'Biscuit', type: 'dog' }] } });
       expect(body.lawnPrep).toEqual({
         petsOnFile: true,
-        wateringLine: 'On your watering day, use the 12:01 to 4 AM window, not the evening one. A lawn that stays wet all night gets more fungus.',
+        wateringLine: 'On your watering day, start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.',
       });
       // The county, the hours and the policy never ride on the public payload.
       expect(JSON.stringify(body)).not.toMatch(/Manatee|allowedHours|noHourRestriction|maxDaysPerWeek|Phase III|00:01|23:59/);
     });
 
-    test('a rule that permits 6 to 8 AM: the morning sentence (singular for one day, plural for more)', async () => {
+    test('4 to 6 AM sentence uses singular for one day and plural for two or more days', async () => {
       setPolicy({ allowedHours: [{ start: '05:00', end: '09:00' }] });
-      expect((await payload(VISIT)).lawnPrep.wateringLine).toBe('On your watering day, water between 6 and 8 AM.');
+      expect((await payload(VISIT)).lawnPrep.wateringLine).toBe('On your watering day, start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
       setPolicy({ maxDaysPerWeek: 2, allowedHours: [{ start: '05:00', end: '09:00' }] });
-      expect((await payload(VISIT)).lawnPrep.wateringLine).toBe('On your watering days, water between 6 and 8 AM.');
+      expect((await payload(VISIT)).lawnPrep.wateringLine).toBe('On your watering days, start watering between 4 and 6 AM, not in the evening. A lawn that stays wet all night gets more fungus.');
     });
 
     test('the policy is judged on the visit\'s date: expired, or not yet effective, leaves the key out', async () => {

@@ -31,22 +31,59 @@ function renderTab(entry = "/admin/agents?tab=models") {
 }
 
 describe("AgentModelsTab", () => {
-  it("renders one card per lane grouped by area, with model names only", async () => {
+  it("renders one row per lane grouped by area, with model names only", async () => {
     renderTab();
     expect(await screen.findByText("SMS intent")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "SMS & messaging" })).toBeInTheDocument();
-    const card = screen.getByText("SMS intent").closest(".p-4");
+    const card = screen.getByText("SMS intent").closest("[data-lane-model]");
     expect(within(card).getByText("Claude Opus 4.8")).toBeInTheDocument();
     expect(within(card).getByText("GPT-5.6 Luna")).toBeInTheDocument();
-    // No env / file vocabulary on a card.
+    // No env / file vocabulary on a row.
     expect(within(card).queryByText(/MODEL_FLAGSHIP|Model via|Where/)).toBeNull();
-    const draftCard = screen.getByText("SMS draft").closest(".p-4");
+    const draftCard = screen.getByText("SMS draft").closest("[data-lane-model]");
     expect(within(draftCard).getByText("No backup")).toBeInTheDocument();
+  });
+
+  it("search narrows the lanes by every typed word across name, what it does, area and models, and survives a chip change", async () => {
+    renderTab();
+    await screen.findByText("SMS intent");
+    const search = screen.getByRole("searchbox", { name: "Search lanes" });
+    // GPT-5.6 Luna is the backup of SMS intent and of Intelligence Bar, and of no other lane.
+    fireEvent.change(search, { target: { value: "luna" } });
+    expect(screen.getByText("SMS intent")).toBeInTheDocument();
+    expect(screen.queryByText("SMS draft")).toBeNull();
+    expect(screen.queryByText("Report copy")).toBeNull();
+    // An area word plus a word from what the lane does: both must match.
+    fireEvent.change(search, { target: { value: "messaging reply" } });
+    expect(screen.getByText("SMS draft")).toBeInTheDocument();
+    expect(screen.queryByText("SMS intent")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "No backup" }));
+    expect(search).toHaveValue("messaging reply");
+    expect(screen.getByText("SMS draft")).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "no such lane" } });
+    expect(screen.getByText("No lanes match this filter.")).toBeInTheDocument();
+  });
+
+  it("a row opens to what the lane does and why it is locked, and badges only a lane that has a check", async () => {
+    renderTab();
+    const locked = (await screen.findByText("Deep audit")).closest("[data-lane-model]");
+    expect(within(locked).getByText("Bake-off")).toBeInTheDocument();
+    expect(within(locked).getByText("Verified")).toBeInTheDocument();
+    expect(within(locked).queryByRole("button", { name: /Change/ })).toBeNull();
+    expect(within(locked).queryByText("Audits the books")).toBeNull();
+    fireEvent.click(within(locked).getByRole("button", { name: "Show details for Deep audit" }));
+    expect(within(locked).getByText("Audits the books")).toBeInTheDocument();
+    expect(within(locked).getByText("pinned by ruling")).toBeInTheDocument();
+    // Unchecked is the usual case, so the row carries no badge for it; its details still say so.
+    const unchecked = screen.getAllByText("Intelligence Bar").map((e) => e.closest("[data-lane-model]")).find(Boolean);
+    expect(within(unchecked).queryByText("Unchecked")).toBeNull();
+    fireEvent.click(within(unchecked).getByRole("button", { name: "Show details for Intelligence Bar" }));
+    expect(within(unchecked).getByText("Nothing catches a regression after a switch except you.")).toBeInTheDocument();
   });
 
   it("does not refresh while a picker or unsaved model draft is open", async () => {
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest(".p-4");
+    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
     const modelReads = () => adminFetch.mock.calls.filter(([path]) => path === "/admin/agents/models").length;
     expect(modelReads()).toBe(1);
 
@@ -63,7 +100,7 @@ describe("AgentModelsTab", () => {
 
   it.each(["picker", "migration"])("resumes refresh after %s supersedes a foreground retry", async (dialogType) => {
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest(".p-4");
+    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
     adminFetch.mockRejectedValueOnce(new Error("registry unavailable"));
     fireEvent(window, new Event("focus"));
     await screen.findByRole("alert");
@@ -93,9 +130,18 @@ describe("AgentModelsTab", () => {
     expect(screen.getByText("No lanes match this filter.")).toBeInTheDocument();
   });
 
+  it("a Change model link from Overview (?lane=) opens that lane's picker once", async () => {
+    const laneId = makeData().lanes.find((l) => l.name === "SMS intent").id;
+    renderTab(`/admin/agents?tab=models&lane=${laneId}`);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("SMS intent")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Cancel|Close/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
   it("picking a model for a lane drafts the shared setting and the review dialog shows the env line", async () => {
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest(".p-4");
+    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
     fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
     // Dialog lists what the lane can run; Use probes then drafts.
     const dialog = await screen.findByRole("dialog");
@@ -122,7 +168,7 @@ describe("AgentModelsTab", () => {
       throw new Error(path);
     });
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest(".p-4");
+    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
     fireEvent.click(within(card).getByRole("button", { name: /Change/ }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: /Remove the FLAGSHIP override · back to the registry default \(Claude Opus 5\)/ }));
@@ -134,7 +180,7 @@ describe("AgentModelsTab", () => {
   it("moving a lane's backup never promises that backup as coverage", async () => {
     renderTab();
     await screen.findByText("SMS intent");
-    const card = screen.getAllByText("Intelligence Bar").map((e) => e.closest(".p-4")).find(Boolean); // the lane card, not the area heading
+    const card = screen.getAllByText("Intelligence Bar").map((e) => e.closest("[data-lane-model]")).find(Boolean); // the lane card, not the area heading
     fireEvent.click(within(card).getByRole("button", { name: "Show details for Intelligence Bar" }));
     const change = within(card).getAllByRole("button", { name: "Change" });
     fireEvent.click(change[change.length - 1]); // the backup leg (OPENAI_FAST)
@@ -157,13 +203,13 @@ describe("AgentModelsTab", () => {
       return {};
     });
     renderTab();
-    const sms = (await screen.findByText("SMS intent")).closest(".p-4");
+    const sms = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
     fireEvent.click(within(sms).getByRole("button", { name: /Change/ }));
     let dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Claude Opus 5 (m2) → cannot be checked here → unverified
     expect(await screen.findByText(/Drafted UNVERIFIED/)).toHaveTextContent(/Claude Opus 5 \(MODEL_FLAGSHIP\)/);
     // A later VERIFIED pick on another env must not clear it.
-    const ib = screen.getAllByText("Intelligence Bar").map((e) => e.closest(".p-4")).find(Boolean);
+    const ib = screen.getAllByText("Intelligence Bar").map((e) => e.closest("[data-lane-model]")).find(Boolean);
     fireEvent.click(within(ib).getByRole("button", { name: "Show details for Intelligence Bar" }));
     const change = within(ib).getAllByRole("button", { name: "Change" });
     fireEvent.click(change[change.length - 1]);
@@ -189,7 +235,7 @@ describe("AgentModelsTab", () => {
       return {};
     });
     renderTab();
-    const sms = (await screen.findByText("SMS intent")).closest(".p-4");
+    const sms = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
     fireEvent.click(within(sms).getByRole("button", { name: /Change/ }));
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]);
@@ -213,7 +259,7 @@ describe("AgentModelsTab", () => {
       throw new Error(path);
     });
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest(".p-4");
+    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
     expect(within(card).getByText(/Alongside/)).toBeInTheDocument();
     expect(within(card).queryByText(/Backup/)).toBeNull();
   });
@@ -233,7 +279,7 @@ describe("AgentModelsTab", () => {
       throw new Error(path);
     });
     renderTab();
-    const card = (await screen.findByText("SMS intent")).closest(".p-4");
+    const card = (await screen.findByText("SMS intent")).closest("[data-lane-model]");
     expect(within(card).getByText(/Backup/)).toBeInTheDocument();
     expect(within(card).getByText("GPT-5.6 Terra")).toBeInTheDocument();
     expect(within(card).queryByText(/then/)).toBeNull();
@@ -243,7 +289,7 @@ describe("AgentModelsTab", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]);
     // The dialog also carries the lane name, so re-find the lane card itself.
-    const cardNow = () => screen.getAllByText("SMS intent").map((e) => e.closest(".p-4")).find((c) => c && /Runs on/.test(c.textContent));
+    const cardNow = () => screen.getAllByText("SMS intent").map((e) => e.closest("[data-lane-model]")).find((c) => c && /Runs on/.test(c.textContent));
     await waitFor(() => expect(within(cardNow()).getByText(/then/)).toBeInTheDocument());
     expect(within(cardNow()).getByText("Claude Opus 4.8")).toBeInTheDocument();
   });
@@ -407,7 +453,7 @@ describe("AgentModelsTab", () => {
       throw new Error(path);
     });
     renderTab();
-    const sharedCard = (await screen.findByText("Shared Gemini lane")).closest(".p-4");
+    const sharedCard = (await screen.findByText("Shared Gemini lane")).closest("[data-lane-model]");
     fireEvent.click(within(sharedCard).getByRole("button", { name: /Change/ }));
     let dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4
@@ -416,7 +462,7 @@ describe("AgentModelsTab", () => {
     expect(screen.queryByText(/Moves inbound customer content onto Gemini/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    const legacyCard = screen.getByText("Legacy API inbound lane").closest(".p-4");
+    const legacyCard = screen.getByText("Legacy API inbound lane").closest("[data-lane-model]");
     fireEvent.click(within(legacyCard).getByRole("button", { name: /Change/ }));
     dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4
@@ -425,7 +471,7 @@ describe("AgentModelsTab", () => {
     expect(warning).toHaveTextContent(/Legacy API inbound lane/);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    const contactCard = screen.getByText("Contact dictation decoder").closest(".p-4");
+    const contactCard = screen.getByText("Contact dictation decoder").closest("[data-lane-model]");
     fireEvent.click(within(contactCard).getByRole("button", { name: /Change/ }));
     dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getAllByRole("button", { name: "Use" })[0]); // Gemini 4

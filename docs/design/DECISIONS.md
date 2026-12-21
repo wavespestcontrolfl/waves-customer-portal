@@ -3678,3 +3678,37 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 The [admin UI contract](admin-ui-consistency-contract.md) governs new work and refreshes. The older monochrome styling and December 1 typography restrictions remain historical. The [slider rules](admin-ui-consistency-contract.md#sliders) incorporate #9969 and #9974. Section navigation and action rows serve different purposes.
 
 The contract also records the single mobile title (#9787), create placement (#9967, #9973), search and retained filters (#9920, #9971) and shared dictation mic (#9968). Keep the existing workflow when applying these rules. A list that already handles every filter through search or sections needs no extra Filters button.
+
+## 2026-12-20 — Agents: Models back in the section row, "Change model" on each lane card
+
+**Decision** The owner asked for a place to change the model a lane runs on. The Models section already does this (search, provider check, env lines to paste into Railway), but had been direct-link-only since 2026-12-01. It is now the third section in the Agents row (Overview, Runs, Models). Each Overview lane card carries a **Change model** link to `/admin/agents?tab=models&lane=<id>`; the Models section scrolls to that lane, opens its picker once and drops `?lane=`. A locked or fixed-in-code lane opens no picker; its card says why.
+**Supersedes** The 2026-12-01 ruling only where it hid Models from the row. Drafts, Shadow and Dispatch stay direct-link-only.
+**Retained** The Models section never writes: a switch is still a Railway variable change plus restart. Data, endpoints and the picker's provider rules are unchanged.
+**Revisit if** switching from the screen without Railway (a saved setting read at call time) is approved; that is scoped separately.
+
+## 2026-12-21 — Agents Overview: compact lane cards, details in a sheet
+
+**Decision** The owner found the Overview lane cards too wordy on a phone. Each lane is now a compact card (name, status, attention reason, three numbers: Calls, Speed, Errors, and the model name) under the phone-first standard. Tapping a card opens `LaneDetailSheet` with the description, the full metrics, the trend, the model and backup, and two yellow actions: Runs and Change model. Status chips and the time window are 44px Waves-blue selections; the window is three buttons instead of a phone dropdown.
+**Removed** The "Corrections" and "Verified" cells (always a dash, "arrives with verification"), the Cost cell while cost tracking is off, the "N lanes · window" summary line, and the separate "Needs attention" list on the attention filter (each card already shows its reason).
+**Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on chips, dash-with-reason for a metric that has nothing behind it (now in the sheet), and red only for attention.
+**Revisit if** the owner wants cost or verification on the card once those phases send data.
+
+## 2026-12-21 — Agents Runs and Models brought to the phone-first standard
+
+**Decision** Runs: the Window, Status and Agent dropdowns are replaced by a blank search (matches title, agent, subtitle and status word), a swipe row of status chips with the server's counts, and three window buttons. Rows read title, badge and one meta line; Review, Open and Done are yellow buttons that fill the row on a phone. Models: 14px text floor, 44px controls, the lane filter uses the same chip row, and the description line under the header is gone. Both share `StatusStrip` and `WindowPresets` with Overview.
+**Retained** Endpoints, the `?focus=` deep link, Done's version check, the picker's provider rules, and the fact that Models never writes.
+**Revisit if** staff miss filtering Runs by one agent with a single tap.
+
+## 2026-12-21 — Agents Overview opens on an areas board
+
+**Decision** With every area and every status in view, Overview opens on one table: a row per product area with Calls, Errors and Cost for the window (Lanes and Change join at desktop width), read from the existing `/admin/agents/control/areas`. A row opens that area's lane cards. Lanes that need attention are listed above the table. A blank search finds a lane by name, purpose, area or model. Inside an area, lanes that need attention come first, then active, then idle.
+**Why** The default view was a card for every lane (180 of them, most idle), which the owner called messy with all the text.
+**Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on the chips, the lane card and its sheet, and red only for attention. An area, a status chip or a search word still shows lane cards.
+**Revisit if** the owner wants fleet totals above the table, or idle lanes folded away inside an area.
+
+## 2026-12-21 — Agents Models lists lanes as rows
+
+**Decision** Each product area on Models is one card of rows: the lane name, `Runs on` and `Backup`, the Change button and a details button. What the lane does, why it is locked, the other legs and the continuity note open under the row. A row badges `Verified` or `Judged`; an unchecked lane carries no badge. A blank search finds a lane by name, purpose, area or any model it runs on, and sits above the chips. The area sentence, the icons in the buttons and the see-through pending bar are gone.
+**Why** The tab was a card per lane with a sentence on each (about 53 phone screens for 180 lanes), which the owner called messy with all the text.
+**Retained** The `/admin/agents/models` read, the chips, the picker, the migration set, the pending bar and the review dialog with its warnings. The Unchecked chip, the pending bar count and the review dialog still name every unchecked lane before a change.
+**Revisit if** the owner wants the unchecked state shown on every row, or areas folded shut by default.

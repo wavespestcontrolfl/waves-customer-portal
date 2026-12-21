@@ -185,7 +185,7 @@ describe("a host row and an add-on row of the SAME product are two rows", () => 
   it("a completed visit is not submitted when the feed could not read its add-ons, and an add-on row is never an off-protocol host product", () => {
     const refusal = pageSource.indexOf("if (service?.areaAddOnsLookupFailed === true && !isIncompleteVisit) {");
     expect(refusal).toBeGreaterThan(0);
-    expect(pageSource.slice(refusal, refusal + 120)).toContain("alert(AREA_ADDONS_LOOKUP_FAILED_MESSAGE);");
+    expect(pageSource.slice(refusal, refusal + 150)).toMatch(/await inform\(AREA_ADDONS_LOOKUP_FAILED_MESSAGE\);\s*return;/);
     expect(refusal).toBeLessThan(pageSource.indexOf("completionProductRowProblem(service, selectedProducts, typeFor)"));
     expect(pageSource).toContain("(p) => !p.areaAddOnKey && !treatmentPlanProductIds.includes(String(p.productId)),");
   });

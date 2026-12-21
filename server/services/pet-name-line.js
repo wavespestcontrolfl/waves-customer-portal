@@ -181,5 +181,7 @@ module.exports = {
   petLine,
   petLineForCompletion,
   yardPets,
+  parsePets,
+  cleanName,
   LINE_ENDINGS,
 };

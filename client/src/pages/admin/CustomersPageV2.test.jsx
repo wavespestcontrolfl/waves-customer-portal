@@ -9,7 +9,7 @@ import CustomersPageV2 from './CustomersPageV2';
 import { CustomerSmsProvider } from '../../components/admin/customer360/CustomerSmsPanel';
 
 vi.mock('../../components/admin/Customer360ProfileV2', () => ({
-  default: function Profile({ customerId, initialTab, onClose, onCustomerMutation, onDraftActiveChange, feedbackEnabled }) {
+  default: function Profile({ customerId, initialTab, onClose, onCustomerMutation, onDraftActiveChange }) {
     const [tab, setTab] = React.useState(initialTab);
     // Stands in for the embedded address-review panel's own draft-active
     // signal (CustomerGeocodeReviewPanel -> useCustomerProfileNavigation),
@@ -18,7 +18,6 @@ vi.mock('../../components/admin/Customer360ProfileV2', () => ({
     return <div data-testid="customer-profile">Profile {customerId}
       <button onClick={onClose}>All customers</button>
       <span data-testid="profile-active-tab">{tab}</span>
-      <span data-testid="profile-feedback-enabled">{String(feedbackEnabled)}</span>
       <span data-testid="draft-open">{String(draftOpen)}</span>
       <button onClick={() => setTab('overview')}>Profile overview</button>
       <button onClick={() => onCustomerMutation?.({ customerId, action: 'update' })}>Save profile address</button>
@@ -26,9 +25,6 @@ vi.mock('../../components/admin/Customer360ProfileV2', () => ({
       <button onClick={() => { setDraftOpen(false); onDraftActiveChange?.(false); }}>Close address draft</button>
     </div>;
   },
-}));
-vi.mock('../../components/admin/MobileNewCustomerSheet', () => ({
-  default: ({ open, onClose }) => (open ? <div role="dialog" aria-label="New customer sheet"><button type="button" onClick={onClose}>Close new customer</button></div> : null),
 }));
 vi.mock('../../components/admin/CustomerGeocodeReviewPanel', () => ({
   default: function GeocodeReviewPanel({ refreshToken = 0, onResolved, onDraftActiveChange }) {
@@ -44,7 +40,7 @@ vi.mock('../../components/admin/CustomerGeocodeReviewPanel', () => ({
       <button type="button" onClick={() => { setDraftOpen(true); onDraftActiveChange?.(true); }}>Open queue draft</button>
     </>;
   },
-  confirmDiscardDraft: () => window.confirm('This will discard the unsaved address review draft. Continue?'),
+  DISCARD_DRAFT_MESSAGE: 'This will discard the unsaved address review draft. Continue?',
 }));
 vi.mock('../../components/AddressAutocomplete', () => ({
   default: ({ id, value, onChange, onSelect }) => (
@@ -138,20 +134,20 @@ describe('CustomersPageV2 workflow state', () => {
     const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/admin/customers?'));
     render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter>);
     const controls = within(screen.getByRole('region', { name: 'Customers controls' }));
-    const newCustomer = controls.getByRole('button', { name: 'New Customer' });
-    const field = controls.getByRole('searchbox', { name: 'Customers search' });
+    const newCustomer = controls.getByRole('button', { name: 'New customer' });
+    const field = controls.getByRole('searchbox', { name: 'Search' });
+    expect(field).not.toHaveAttribute('placeholder');
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Directory' })).toBeNull();
-    expect(screen.queryByRole('button', { name: 'Add Customer' })).toBeNull();
-    expect(screen.getAllByRole('button', { name: 'New Customer' })).toHaveLength(1);
-    expect(newCustomer).toHaveClass('ui-command-action', 'ui-btn-primary');
+    expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
+    expect(newCustomer).toHaveClass('ui-btn-primary', 'w-full');
     expect(newCustomer.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(controls.queryByRole('button', { name: 'List options' })).toBeNull();
     expect(controls.getByRole('button', { name: 'Filter customers' })).toHaveTextContent('Filters');
     expect(controls.getByText('1 result')).toBeVisible();
     fireEvent.click(newCustomer);
-    expect(await screen.findByRole('dialog', { name: 'New customer sheet' })).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Close new customer' }));
+    expect(await screen.findByRole('dialog', { name: 'New customer' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(controls.getByRole('button', { name: 'Filter customers' }));
     const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
     const viewToggle = dialog.getByRole('button', { name: 'View' });
@@ -172,7 +168,7 @@ describe('CustomersPageV2 workflow state', () => {
     vi.stubGlobal('innerWidth', 1200);
     fireEvent(window, new Event('resize'));
     expect(screen.getByRole('button', { name: 'Directory' })).toBeVisible();
-    expect(screen.getAllByRole('button', { name: 'Add Customer' })).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'New customer' })).toHaveLength(1);
     expect(screen.getAllByText('1 result')).toHaveLength(1);
     expect(reads()).toHaveLength(3);
   });
@@ -193,7 +189,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByRole('tab', { name: 'At risk' })).toHaveAttribute('aria-selected', 'true');
     expect(controls.getByText('1 result')).toBeVisible();
 
-    const field = controls.getByRole('searchbox', { name: 'Customers search' });
+    const field = controls.getByRole('searchbox', { name: 'Search' });
     fireEvent.change(field, { target: { value: 'Avery' } });
     await waitFor(() => expect(String(reads().at(-1)[0])).toContain('search=Avery'));
 
@@ -250,28 +246,25 @@ describe('CustomersPageV2 workflow state', () => {
     render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Opportunities', exact: true })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Add Customer', exact: true })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New customer', exact: true })).not.toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/customers/intelligence'))).toBe(false);
   });
 
   // The call bridge is an owner-only route: a technician's customer list offers
   // no "Call via Waves" (row button or workspace menu item); an admin keeps both.
-  it.each([
-    ['/admin/customers'],
-    ['/admin/customers?customer360=workspace'],
-  ])('hides Call via Waves from a technician and keeps it for an admin at %s', async (entry) => {
+  it('hides Call via Waves from a technician and keeps it for an admin', async () => {
     const withPhone = { ...list, customers: [{ ...list.customers[0], phone: '+15555550104' }] };
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(withPhone) : response({})));
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician' }));
-    const tech = render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
+    const tech = render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.queryByRole('button', { name: 'Call via Waves' })).not.toBeInTheDocument();
-    expect(screen.queryByText('Call via Waves')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /via Waves/i, hidden: true })).not.toBeInTheDocument();
+    expect(screen.queryByText(/via Waves/i)).not.toBeInTheDocument();
     tech.unmount();
     localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
-    render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    expect(screen.getAllByRole('button', { name: 'Call via Waves' }).length).toBeGreaterThan(0);
+    expect(screen.getByRole('button', { name: 'Call Avery Customer via Waves', hidden: true })).toBeInTheDocument();
   });
 
   // The Map plots coordinates the server withholds from a technician, and three filters read fields it also
@@ -386,10 +379,9 @@ describe('CustomersPageV2 workflow state', () => {
   // A search can match one of a customer's other homes; the server then sends it as matchedHomeAddress.
   // Every directory view shows and maps that home, and falls back to the main address without it.
   it.each([
-    ['desktop cards', '/admin/customers', 1200],
-    ['workspace table', '/admin/customers?customer360=workspace', 1200],
-    ['mobile cards', '/admin/customers', 500],
-  ])('shows and maps the matched home in the %s', async (_name, entry, width) => {
+    ['desktop list', 1200],
+    ['phone list', 500],
+  ])('shows and maps the matched home in the %s', async (_name, width) => {
     Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
     const rows = {
       ...list,
@@ -400,7 +392,7 @@ describe('CustomersPageV2 workflow state', () => {
       total: 2,
     };
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(rows) : response({})));
-    render(<MemoryRouter initialEntries={[entry]}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Mia Matched customer profile' });
 
     const mapsHref = (address) => `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
@@ -456,12 +448,12 @@ describe('CustomersPageV2 workflow state', () => {
     await waitFor(() => expect(calls.some((u) => u.includes('/admin/communications/messages/read'))).toBe(true));
   });
 
-  it('hides Opportunities from the header while keeping Add Customer and ?view=intelligence bookmarks', async () => {
+  it('hides Opportunities from the header while keeping New customer and ?view=intelligence bookmarks', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByRole('button', { name: 'Opportunities', exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Add Customer', exact: true })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New customer', exact: true })).toBeInTheDocument();
   });
 
   it('counts exact results and suggestions apart when the server returns sound-alike rows', async () => {
@@ -484,14 +476,14 @@ describe('CustomersPageV2 workflow state', () => {
       requests.push(parsed.searchParams);
       return response(list);
     }));
-    render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace&healthRisk=at_risk']}><RemountableDirectory /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers?from=dashboard&healthRisk=at_risk']}><RemountableDirectory /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(requests.every((params) => params.get('section') === 'at_risk')).toBe(true);
     const selected = () => screen.getByRole('tab', { selected: true });
     expect(selected()).toHaveTextContent('At risk');
     fireEvent.click(screen.getByRole('tab', { name: 'Active' }));
     await waitFor(() => expect(requests.at(-1).get('section')).toBe('active'));
-    expect(screen.getByTestId('directory-url')).toHaveTextContent('?customer360=workspace');
+    expect(screen.getByTestId('directory-url')).toHaveTextContent('?from=dashboard');
     expect(screen.getByTestId('directory-url')).not.toHaveTextContent('healthRisk');
     fireEvent.click(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
     fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
@@ -530,93 +522,15 @@ describe('CustomersPageV2 workflow state', () => {
     await waitFor(() => expect(requests.at(-1).has('section')).toBe(false));
   });
 
-  it.each([
-    ['absent', '/admin/customers?customer360=workspace'],
-    ['zero', '/admin/customers?customer360=workspace&feedback=0'],
-  ])('retains an edit and the existing alert path when feedback is %s', async (_gate, route) => {
-    const writes = [];
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (options.method === 'PUT') {
-        writes.push({ path: parsed.pathname, body: JSON.parse(options.body) });
-        return writes.length === 1 ? response({ error: 'Try again' }, 500) : response({ success: true });
-      }
-      return response(parsed.pathname === '/api/admin/customers' ? list : {});
-    }));
-    render(<MemoryRouter initialEntries={[route]}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    fireEvent.click(screen.getByLabelText('Actions for Avery Customer'));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
-    fireEvent.change(screen.getByDisplayValue('Avery'), { target: { value: 'Edited name' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
-    fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
-    expect(screen.getByDisplayValue('Edited name')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
-    await waitFor(() => expect(alert).toHaveBeenCalledWith('Save failed: Try again'));
-    expect(screen.getByDisplayValue('Edited name')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
-    await waitFor(() => expect(screen.queryByDisplayValue('Edited name')).not.toBeInTheDocument());
-    expect(writes).toHaveLength(2);
-    expect(writes[1]).toEqual(writes[0]);
-    expect(writes[0]).toMatchObject({
-      path: '/api/admin/customers/customer-a',
-      body: { firstName: 'Edited name', tier: null, serviceContactEmail: '' },
-    });
-    alert.mockRestore();
-  });
-
-  it('shows gated inline save feedback, retries the same draft, and keeps the write payload unchanged', async () => {
-    const writes = [];
-    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
-    vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (options.method === 'PUT') {
-        writes.push({ path: parsed.pathname, body: JSON.parse(options.body) });
-        return writes.length === 1 ? response({ error: 'Try again' }, 500) : response({ success: true });
-      }
-      return response(parsed.pathname === '/api/admin/customers' ? list : {});
-    }));
-    render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace&feedback=1']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-    fireEvent.click(screen.getByLabelText('Actions for Avery Customer'));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
-    fireEvent.change(screen.getByDisplayValue('Avery'), { target: { value: 'Edited inline' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Save', exact: true }));
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('Save failed: Try again');
-    expect(alert).not.toHaveBeenCalled();
-    expect(screen.getByDisplayValue('Edited inline')).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
-    await waitFor(() => expect(screen.queryByDisplayValue('Edited inline')).not.toBeInTheDocument());
-    expect(writes).toHaveLength(2);
-    expect(writes[1]).toEqual(writes[0]);
-    expect(writes[0]).toMatchObject({
-      path: '/api/admin/customers/customer-a',
-      body: { firstName: 'Edited inline', tier: null, serviceContactEmail: '' },
-    });
-    alert.mockRestore();
-  });
-
-  it.each([
-    ['/admin/customers?customerId=customer-a', 'false'],
-    ['/admin/customers?customerId=customer-a&feedback=0', 'false'],
-    ['/admin/customers?customerId=customer-a&feedback=1', 'true'],
-  ])('enables profile feedback only for the exact feedback=1 query (%s)', async (route, expected) => {
-    vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
-    render(<MemoryRouter initialEntries={[route]}><CustomersPageV2 /></MemoryRouter>);
-    expect(await screen.findByTestId('profile-feedback-enabled')).toHaveTextContent(expected);
-  });
-
-  it('does not render the directory-level address review queue panel and refreshes the customer list after city save and deletion', async () => {
+  it('deletes a customer from the list only after a yes, shows why a delete was refused, and then reads the list again', async () => {
     const writes = [];
     let customerReads = 0;
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    let refuse = true;
     vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
       if (options.method === 'PUT' || options.method === 'DELETE') {
         writes.push({ method: options.method, path: parsed.pathname, body: options.body });
-        return response({ success: true });
+        return refuse ? response({ error: 'This customer has an open invoice' }, 409) : response({ success: true });
       }
       if (parsed.pathname === '/api/admin/customers') {
         customerReads += 1;
@@ -629,18 +543,22 @@ describe('CustomersPageV2 workflow state', () => {
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByTestId('geocode-review-refresh')).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByLabelText('Actions for Avery Customer'));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
-    const editor = screen.getByRole('region', { name: 'Edit customer' });
-    fireEvent.change(within(editor).getByLabelText('City'), { target: { value: 'Sarasota' } });
-    fireEvent.click(within(editor).getByRole('button', { name: 'Save', exact: true }));
+    const answer = async (button) => {
+      fireEvent.click(screen.getByLabelText('Actions for Avery Customer'));
+      fireEvent.click(screen.getByRole('button', { name: 'Delete customer' }));
+      fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete customer' })).getByRole('button', { name: button }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    };
+    await answer('Cancel');
+    expect(writes).toHaveLength(0);
+    await answer('Delete customer');
+    expect(await screen.findByText(/This customer has an open invoice/)).toBeInTheDocument();
+    expect(customerReads).toBe(1);
+    refuse = false;
+    await answer('Delete customer');
     await waitFor(() => expect(customerReads).toBe(2));
-
-    fireEvent.click(screen.getByLabelText('Actions for Avery Customer'));
-    fireEvent.click(screen.getByRole('button', { name: 'Delete customer' }));
-    await waitFor(() => expect(customerReads).toBe(3));
-    expect(writes.map(({ method }) => method)).toEqual(['PUT', 'DELETE']);
-    confirm.mockRestore();
+    expect(screen.queryByText(/This customer has an open invoice/)).toBeNull();
+    expect(writes.map(({ method, path }) => `${method} ${path}`)).toEqual(Array(2).fill('DELETE /api/admin/customers/customer-a'));
   });
 
   it('refreshes the customer list on the current page after quick-add and Customer 360 mutations', async () => {
@@ -657,18 +575,18 @@ describe('CustomersPageV2 workflow state', () => {
       return response({});
     }));
 
-    render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     expect(screen.queryByTestId('geocode-review-refresh')).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await waitFor(() => expect(pagesRequested.at(-1)).toBe('2'));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add Customer' }));
-    const dialog = within(screen.getByRole('dialog'));
-    fireEvent.change(dialog.getByLabelText('First name *'), { target: { value: 'New' } });
-    fireEvent.change(dialog.getByLabelText('Phone *'), { target: { value: '5551234567' } });
-    fireEvent.click(dialog.getByRole('button', { name: 'Submit' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New customer' }));
+    const dialog = within(await screen.findByRole('dialog', { name: 'New customer' }));
+    fireEvent.change(dialog.getByRole('textbox', { name: 'First name' }), { target: { value: 'New' } });
+    fireEvent.change(dialog.getByRole('textbox', { name: 'Phone number' }), { target: { value: '5551234567' } });
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(pagesRequested).toHaveLength(3));
     expect(pagesRequested.at(-1)).toBe('2');
 
@@ -678,7 +596,8 @@ describe('CustomersPageV2 workflow state', () => {
     expect(pagesRequested.at(-1)).toBe('2');
   });
 
-  it.each(['/admin/customers', '/admin/customers?customer360=workspace'])('refreshes the directory after a workspace address review at %s', async (entry) => {
+  it('refreshes the directory after a workspace address review', async () => {
+    const entry = '/admin/customers';
     let customerReads = 0;
     const reviewedAddress = '25 Reviewed Ave, Naples FL 34102';
     vi.stubGlobal('fetch', vi.fn((url) => {
@@ -709,7 +628,7 @@ describe('CustomersPageV2 workflow state', () => {
       }
       return response({});
     }));
-    render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     const score = await screen.findByRole('img', { name: 'Health score: 90/100' });
     expect(score.parentElement).toContainElement(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
     expect(screen.queryByRole('button', { name: 'Health', exact: true })).not.toBeInTheDocument();
@@ -727,7 +646,7 @@ describe('CustomersPageV2 workflow state', () => {
     fireEvent.change(maximum, { target: { value: '80' } });
     expect(maximum).toHaveValue(80);
     fireEvent.change(dialog.getByLabelText('Minimum health score'), { target: { value: '0' } });
-    fireEvent.change(dialog.getByLabelText('Retention outcome'), { target: { value: 'saved' } });
+    fireEvent.change(dialog.getByLabelText('Retention outcome, last 30 days'), { target: { value: 'saved' } });
     fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
     await waitFor(() => expect(Object.fromEntries(requests.at(-1))).toMatchObject({ page: '1', search: 'Avery', healthGrade: 'A', healthRisk: 'low', minHealthScore: '0', maxHealthScore: '80', retention: 'saved' }));
     fireEvent.click(screen.getByRole('button', { name: 'Open Avery Customer customer profile' }));
@@ -758,14 +677,14 @@ describe('CustomersPageV2 workflow state', () => {
       });
     }));
 
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=1']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByRole('button', { name: 'Open Page 2 Customer customer profile' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Filter customers' }));
     let dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'All Tiers', exact: true }));
+    fireEvent.click(within(dialog.getByRole('group', { name: 'Tier' })).getByRole('button', { name: 'Any' }));
     await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
     expect(requestedPages).toEqual([1, 2, 1]);
     fireEvent.click(dialog.getByRole('button', { name: 'Done' }));
@@ -779,7 +698,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(requestedPages).toEqual([1, 2, 1, 2, 1]);
   });
 
-  it('restores legacy controls and the 500-row request with tableControls=0', async () => {
+  it.each(['?tableControls=0', '?customer360=overlay'])('opens the one list and the one record from an old rollback link (%s)', async (query) => {
     const requests = [];
     vi.stubGlobal('fetch', vi.fn((url) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
@@ -787,16 +706,13 @@ describe('CustomersPageV2 workflow state', () => {
       return response(list);
     }));
 
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=0&savedViews=1']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
-
-    expect(requests.at(-1).get('limit')).toBe('500');
-    expect(screen.getByRole('searchbox', { name: 'Search customers' })).toBeInTheDocument();
+    render(<MemoryRouter initialEntries={[`/admin/customers${query}`]}><CustomersPageV2 /></MemoryRouter>);
+    const open = await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
+    expect(requests.at(-1).get('limit')).toBe('100');
+    expect(screen.getByRole('searchbox', { name: 'Customers search' })).toBeInTheDocument();
+    fireEvent.click(open);
+    expect(await screen.findByTestId('customer-profile')).toHaveTextContent('customer-a');
     expect(screen.queryByRole('searchbox', { name: 'Customers search' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Customers sort' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Columns' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Customers saved views' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('navigation', { name: 'Customers pagination' })).not.toBeInTheDocument();
   });
 
   it('hydrates remembered settings before the first request, sanitizes columns, and persists current paging on remount', async () => {
@@ -967,7 +883,7 @@ describe('CustomersPageV2 workflow state', () => {
         navigate(`${loc.pathname}?${p.toString()}`);
       }}>Jump to Map</button>;
     }
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=1']}><MapBookmarkJump /><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><MapBookmarkJump /><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('searchbox', { name: 'Customers search' });
     fireEvent.change(screen.getByRole('combobox', { name: 'Customers rows per page' }), {
       target: { value: '25' },
@@ -1051,7 +967,7 @@ describe('CustomersPageV2 workflow state', () => {
         const row = { ...list.customers[0], lastServiceDate: '2026-09-29', balanceOwed: 0, cardsOnFile: 0 };
         return response({ ...list, customers: [row], total: 1, totalPages: 1 });
       }));
-      render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace']}><CustomersPageV2 /></MemoryRouter>);
+      render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
       await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
       fireEvent.click(screen.getAllByRole('button', { name: /^Filter/ })[0]);
       fireEvent.click(within(screen.getByRole('dialog', { name: 'Filter customers' })).getByRole('button', { name: '≤ 30 days' }));
@@ -1071,7 +987,7 @@ describe('CustomersPageV2 workflow state', () => {
       const row = { ...list.customers[0], balanceOwed: 0, cardsOnFile: 0 };
       return response({ ...list, customers: [row], total: 1, totalPages: 1 });
     }));
-    render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     fireEvent.click(screen.getAllByRole('button', { name: /^Filter/ })[0]);
     const dialog = within(screen.getByRole('dialog', { name: 'Filter customers' }));
@@ -1082,60 +998,9 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.queryByText('No customers found')).not.toBeInTheDocument();
   });
 
-  it('keeps legacy Directory page labels aligned with rows after returning from Map', async () => {
-    const requests = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname !== '/api/admin/customers') return response({});
-      requests.push(parsed.searchParams);
-      return response({ ...list, total: 1100, totalPages: 3,
-        customers: [{ ...list.customers[0], firstName: `Page ${parsed.searchParams.get('page')}` }] });
-    }));
-    function MapBookmarkJump() {
-      const navigate = useNavigate();
-      const loc = useLocation();
-      return <button type="button" onClick={() => {
-        const p = new URLSearchParams(loc.search);
-        p.set('view', 'map');
-        navigate(`${loc.pathname}?${p.toString()}`);
-      }}>Jump to Map</button>;
-    }
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=0']}><MapBookmarkJump /><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('button', { name: 'Open Page 1 Customer customer profile' });
-    fireEvent.click(screen.getByRole('button', { name: 'Next →' }));
-    await screen.findByRole('button', { name: 'Open Page 2 Customer customer profile' });
-    fireEvent.click(screen.getByRole('button', { name: 'Jump to Map', exact: true }));
-    // The Map starts at page one and then reads the remaining 500-row pages.
-    await waitFor(() => expect(requests.at(-1).get('page')).toBe('3'));
-    fireEvent.click(screen.getByRole('button', { name: 'Directory', exact: true }));
-    await screen.findByText('Page 1 of 3 (1100 total)');
-    expect(screen.getByRole('button', { name: 'Open Page 1 Customer customer profile' })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Next →' }));
-    await screen.findByRole('button', { name: 'Open Page 2 Customer customer profile' });
-    expect(requests.at(-1).get('page')).toBe('2');
-  });
-
-  it('keeps explicit overlay mode on legacy controls and limit despite the preview query', async () => {
-    const requests = [];
-    vi.stubGlobal('fetch', vi.fn((url) => {
-      const parsed = new URL(String(url), 'http://fixture.invalid');
-      if (parsed.pathname === '/api/admin/customers') requests.push(parsed.searchParams);
-      return response(list);
-    }));
-
-    render(<MemoryRouter initialEntries={['/admin/customers?customer360=overlay&tableControls=1&savedViews=1']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByRole('searchbox', { name: 'Search customers' });
-    expect(requests.at(-1).get('limit')).toBe('500');
-    expect(screen.queryByRole('searchbox', { name: 'Customers search' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Customers rows per page' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Columns' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Customers saved views' })).not.toBeInTheDocument();
-  });
-
   it('clamps and refetches when a refresh removes the current final page', async () => {
     const pageRequests = [];
     let pageTwoReads = 0;
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     vi.stubGlobal('fetch', vi.fn((url, options = {}) => {
       const parsed = new URL(String(url), 'http://fixture.invalid');
       if (options.method === 'DELETE') return response({ success: true });
@@ -1159,17 +1024,17 @@ describe('CustomersPageV2 workflow state', () => {
       });
     }));
 
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=1']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
     await screen.findByRole('button', { name: 'Open Page Two customer profile' });
     fireEvent.click(screen.getByLabelText('Actions for Page Two'));
     fireEvent.click(screen.getByRole('button', { name: 'Delete customer' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: 'Delete customer' })).getByRole('button', { name: 'Delete customer' }));
 
     expect(await screen.findByRole('button', { name: 'Open Reachable Record customer profile' })).toBeInTheDocument();
     expect(pageRequests).toEqual([1, 2, 2, 1]);
     expect(screen.queryByRole('button', { name: 'Next page' })).toBeNull();
-    expect(confirm).toHaveBeenCalled();
   });
 
   it('labels preview pagination totals as exact matches during fuzzy search', async () => {
@@ -1184,7 +1049,7 @@ describe('CustomersPageV2 workflow state', () => {
       return response(parsed.searchParams.get('search') ? suggestions : list);
     }));
 
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=1']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     const searchbox = await screen.findByRole('searchbox', { name: 'Customers search' });
     fireEvent.change(searchbox, { target: { value: 'Orland' } });
     await screen.findByRole('button', { name: 'Open Orlan Stimpf customer profile' });
@@ -1206,7 +1071,7 @@ describe('CustomersPageV2 workflow state', () => {
     }));
 
     render(
-      <MemoryRouter initialEntries={['/admin/customers?tableControls=1&customer360=workspace']}>
+      <MemoryRouter initialEntries={['/admin/customers?savedViews=1']}>
         <RemountableDirectory />
       </MemoryRouter>,
     );
@@ -1227,8 +1092,7 @@ describe('CustomersPageV2 workflow state', () => {
     });
     expect(requests.at(-1).has('search')).toBe(false);
     expect(requests.at(-1).has('tier')).toBe(false);
-    expect(screen.getByTestId('directory-url')).toHaveTextContent('tableControls=1');
-    expect(screen.getByTestId('directory-url')).toHaveTextContent('customer360=workspace');
+    expect(screen.getByTestId('directory-url')).toHaveTextContent('savedViews=1');
   });
 
   it('ignores a stale preview search response after a newer request wins', async () => {
@@ -1251,7 +1115,7 @@ describe('CustomersPageV2 workflow state', () => {
       return response(list);
     }));
 
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=1']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     const searchbox = await screen.findByRole('searchbox', { name: 'Customers search' });
     fireEvent.change(searchbox, { target: { value: 'slow' } });
     await waitFor(() => expect(resolveSlow).toBeTypeOf('function'));
@@ -1264,26 +1128,26 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByRole('button', { name: 'Open Fast Customer customer profile' })).toBeInTheDocument();
   });
 
-  it('preserves the table-controls query while opening and closing a profile', async () => {
+  it('keeps the rest of the address while opening and closing a profile', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     render(
-      <MemoryRouter initialEntries={['/admin/customers?tableControls=1']}>
+      <MemoryRouter initialEntries={['/admin/customers?savedViews=1']}>
         <RemountableDirectory />
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole('button', { name: 'Open Avery Customer customer profile' }));
     expect(await screen.findByTestId('customer-profile')).toHaveTextContent('customer-a');
-    expect(screen.getByTestId('directory-url')).toHaveTextContent('tableControls=1');
+    expect(screen.getByTestId('directory-url')).toHaveTextContent('savedViews=1');
     expect(screen.getByTestId('directory-url')).toHaveTextContent('customerId=customer-a');
     fireEvent.click(screen.getByRole('button', { name: 'All customers', exact: true }));
     await screen.findByRole('searchbox', { name: 'Customers search' });
-    expect(screen.getByTestId('directory-url')).toHaveTextContent('?tableControls=1');
+    expect(screen.getByTestId('directory-url')).toHaveTextContent('?savedViews=1');
     expect(screen.getByTestId('directory-url')).not.toHaveTextContent('customerId');
   });
 
-  it('applies preview column choices to records and the inline editor span', async () => {
+  it('applies column choices to records', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=1']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByRole('button', { name: 'Open Avery Customer customer profile' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Columns' }));
@@ -1295,9 +1159,6 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.queryByRole('columnheader', { name: 'Property' })).not.toBeInTheDocument();
     expect(screen.queryByRole('columnheader', { name: 'Next service' })).not.toBeInTheDocument();
     expect(screen.queryByText('10 Palm Ave, Unit 4, Naples FL 34102')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByLabelText('Actions for Avery Customer'));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit customer' }));
-    expect(screen.getByRole('region', { name: 'Edit customer' }).closest('td')).toHaveAttribute('colspan', '4');
   });
 
   it('preserves server relevance order while a name search is active', async () => {
@@ -1333,7 +1194,7 @@ describe('CustomersPageV2 workflow state', () => {
 
   it.each([null, 0])('opens old health links in the Directory and preserves a recorded score of %s', async (healthScore) => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response({ ...list, customers: [{ ...list.customers[0], healthScore }] }) : response({})));
-    render(<MemoryRouter initialEntries={['/admin/customers?customer360=workspace&view=health']}><CustomersPageV2 /></MemoryRouter>);
+    render(<MemoryRouter initialEntries={['/admin/customers?view=health']}><CustomersPageV2 /></MemoryRouter>);
     expect(await screen.findByRole('img', { name: healthScore == null ? 'Health score not recorded' : 'Health score: 0/100' })).toHaveTextContent(healthScore == null ? '—' : '0');
     expect(screen.getByRole('button', { name: 'Open Avery Customer customer profile' })).toBeInTheDocument();
     expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/health/'))).toBe(false);
@@ -1363,25 +1224,6 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByTestId('profile-active-tab')).toHaveTextContent('overview');
     fireEvent.click(screen.getByRole('button', { name: 'Open SMS notification' }));
     await waitFor(() => expect(screen.getByTestId('profile-active-tab')).toHaveTextContent('comms'));
-  });
-
-  it('names desktop customer inputs and selects using their visible labels', async () => {
-    vi.stubGlobal('fetch', vi.fn((url) => (
-      String(url).includes('/admin/customers?') ? response(list) : response({})
-    )));
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByText('Avery Customer');
-    fireEvent.click(screen.getByRole('button', { name: 'Add Customer' }));
-    const dialog = within(screen.getByRole('dialog'));
-    for (const name of ['First name *', 'Last name', 'Phone *', 'Email', 'Address', 'Address line 2', 'City', 'State', 'ZIP', 'Notes']) {
-      expect(dialog.getByRole('textbox', { name, exact: true })).toBe(dialog.getByLabelText(name, { exact: true }));
-    }
-    for (const name of ['Property label', 'Lead source', 'Pipeline stage', 'Tags']) {
-      expect(dialog.getByRole('combobox', { name, exact: true })).toBe(dialog.getByLabelText(name, { exact: true }));
-    }
-    fireEvent.change(dialog.getByRole('combobox', { name: 'Property label' }), { target: { value: '__custom__' } });
-    expect(dialog.getByRole('textbox', { name: 'Custom property label' })).toBeInTheDocument();
-    expect(dialog.getByRole('textbox', { name: 'Custom tag' })).toBeInTheDocument();
   });
 
   it('clears stale rows and keeps search controls available when refresh fails', async () => {
@@ -1428,7 +1270,8 @@ describe('CustomersPageV2 workflow state', () => {
     });
   });
 
-  it.each(['/admin/customers', '/admin/customers?customer360=workspace'])('returns to the filtered directory when switching customers from %s', async (entry) => {
+  it('returns to the filtered directory when switching customers', async () => {
+    const entry = '/admin/customers';
     const workspaceList = { ...list, customers: [...list.customers, { ...list.customers[0], id: 'customer-b', firstName: 'Blake' }], total: 2 };
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);
@@ -1447,22 +1290,6 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.getByRole('searchbox', { name: 'Customers search' })).toHaveValue('Customer');
     fireEvent.click(await screen.findByRole('button', { name: 'Open Blake Customer customer profile' }));
     expect(within(screen.getByRole('region', { name: 'Customer 360 workspace' })).getByTestId('customer-profile')).toHaveTextContent('customer-b');
-  });
-
-  it('replaces and clears address line 2 from desktop autocomplete selections', async () => {
-    vi.stubGlobal('fetch', vi.fn((url) => (
-      String(url).includes('/admin/customers?') ? response(list) : response({})
-    )));
-
-    render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
-    await screen.findByText('Avery Customer');
-    fireEvent.click(screen.getByRole('button', { name: 'Add Customer' }));
-
-    const line2 = screen.getByPlaceholderText('Unit, suite, apartment');
-    fireEvent.click(screen.getByRole('button', { name: 'Select unit address' }));
-    expect(line2).toHaveValue('Unit 8');
-    fireEvent.click(screen.getByRole('button', { name: 'Select street address' }));
-    expect(line2).toHaveValue('');
   });
 
   it('shows a retryable customer-load error on the Map view', async () => {
@@ -1511,13 +1338,12 @@ describe('CustomersPageV2 workflow state', () => {
 
     render(<MemoryRouter initialEntries={['/admin/customers']}><CustomersPageV2 /></MemoryRouter>);
     await screen.findByText('Avery Customer');
-    fireEvent.click(screen.getByRole('button', { name: 'Add Customer' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New customer' }));
 
-    const dialog = screen.getByRole('dialog');
-    const inputs = within(dialog).getAllByRole('textbox');
-    fireEvent.change(inputs[0], { target: { value: 'Testfirst' } }); // First name
-    fireEvent.change(inputs[2], { target: { value: '5551234567' } }); // Phone
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Submit' }));
+    const dialog = await screen.findByRole('dialog', { name: 'New customer' });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'First name' }), { target: { value: 'Testfirst' } });
+    fireEvent.change(within(dialog).getByRole('textbox', { name: 'Phone number' }), { target: { value: '5551234567' } });
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }));
 
     // The confirm panel names the matched customer + address — no silent create.
     expect(await within(dialog).findByText(/at 10 Palm Ave, Naples FL 34102/)).toBeInTheDocument();
@@ -1534,9 +1360,8 @@ describe('CustomersPageV2 workflow state', () => {
   });
 
   // Browser Back/Forward is same-document navigation for this page's own
-  // ?customerId= — it never fires beforeunload, so it needs its own guard
-  // (CustomersPageV2's popstate listener) fed by the same draft-active
-  // signal the embedded profile already reports for its tab/close guards.
+  // ?customerId= — it never fires beforeunload, so the shared leave guard asks,
+  // fed by the draft-active signal the record already reports.
   // A real BrowserRouter is required here (unlike the MemoryRouter used
   // elsewhere in this file) because MemoryRouter never touches window.history
   // or dispatches a 'popstate' event — see TechFieldShell.test.jsx for the
@@ -1590,8 +1415,7 @@ describe('CustomersPageV2 workflow state', () => {
   });
 
   // In-app link navigation (the AdminLayoutV2 sidebar/tab bar, or any other
-  // <a href>) pushes a new location instead of firing 'popstate' — the
-  // separate guardLink capture-phase listener covers open profile drafts.
+  // <a href>) pushes a new location instead of firing 'popstate'.
   it('confirms before an in-app link push away from a draft-open profile discards the draft', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     window.history.replaceState({}, '', '/admin/customers?customerId=customer-a');
@@ -1616,14 +1440,13 @@ describe('CustomersPageV2 workflow state', () => {
     expect(linkClicks).toHaveBeenCalledOnce();
   });
 
-  it('does not prompt for same-profile links, phone links, downloads, or shift/alt clicks', async () => {
+  it('does not prompt for a place in the same record, phone links, downloads, or shift/alt clicks', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     window.history.replaceState({ idx: 0 }, '', '/admin/customers?customerId=customer-a');
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
     const linkClicks = vi.fn();
 
     render(<MemoryRouter initialEntries={['/admin/customers?customerId=customer-a']}>
-      <a href="/admin/customers?customerId=customer-a" onClick={(e) => { e.preventDefault(); linkClicks(); }}>Same profile</a>
       <a href="/admin/customers?customerId=customer-a#details" onClick={(e) => { e.preventDefault(); linkClicks(); }}>Profile section</a>
       <a href="/admin/communications#notifications" onClick={(e) => { e.preventDefault(); linkClicks(); }}>Notifications</a>
       <a href="tel:+15555550100" onClick={(e) => { e.preventDefault(); linkClicks(); }}>Call</a>
@@ -1631,18 +1454,17 @@ describe('CustomersPageV2 workflow state', () => {
       <CustomersPageV2 />
     </MemoryRouter>);
     fireEvent.click(await screen.findByRole('button', { name: 'Open address draft' }));
-    fireEvent.click(screen.getByRole('link', { name: 'Same profile' }));
     fireEvent.click(screen.getByRole('link', { name: 'Profile section' }));
     fireEvent.click(screen.getByRole('link', { name: 'Call' }));
     fireEvent.click(screen.getByRole('link', { name: 'Export' }));
     fireEvent.click(screen.getByRole('link', { name: 'Notifications' }), { shiftKey: true });
     fireEvent.click(screen.getByRole('link', { name: 'Notifications' }), { altKey: true });
     expect(confirmSpy).not.toHaveBeenCalled();
-    expect(linkClicks).toHaveBeenCalledTimes(6);
+    expect(linkClicks).toHaveBeenCalledTimes(5);
 
     fireEvent.click(screen.getByRole('link', { name: 'Notifications' }));
     expect(confirmSpy).toHaveBeenCalledOnce();
-    expect(linkClicks).toHaveBeenCalledTimes(6);
+    expect(linkClicks).toHaveBeenCalledTimes(5);
   });
 
   it('hides Map and Opportunities header buttons on the Customers directory', async () => {
@@ -1653,7 +1475,7 @@ describe('CustomersPageV2 workflow state', () => {
     expect(screen.queryByRole('button', { name: 'Opportunities' })).not.toBeInTheDocument();
   });
 
-  it('does not prompt when moving between /admin/customers and /admin/customers/new with a profile draft open', async () => {
+  it('asks before the New customer address closes a record with an open draft', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => String(url).includes('/admin/customers?') ? response(list) : response({})));
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false);
 
@@ -1703,7 +1525,7 @@ it('keeps phone search focused during first load and ignores late results while 
     ? new Promise((resolve) => replies.push({ url, init, resolve })) : response({})));
   try {
     render(<MemoryRouter initialEntries={['/admin/customers']}><VerifiedDirectory /></MemoryRouter>);
-    const field = screen.getByRole('searchbox', { name: 'Customers search' });
+    const field = screen.getByRole('searchbox', { name: 'Search' });
     field.focus();
     await act(() => vi.advanceTimersByTimeAsync(1));
     fireEvent.change(field, { target: { value: 'Blake' } });
@@ -1725,7 +1547,7 @@ it('keeps phone search focused during first load and ignores late results while 
     expect(quick).toHaveTextContent('10 Palm Ave');
     expect(quick.querySelectorAll('button')).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: /Blake Customer.*View profile/ }));
-    expect(screen.queryByRole('searchbox', { name: 'Customers search' })).toBeNull();
+    expect(screen.queryByRole('searchbox', { name: 'Search' })).toBeNull();
   } finally {
     cleanup();
     vi.useRealTimers();

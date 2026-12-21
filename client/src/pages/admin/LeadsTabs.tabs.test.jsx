@@ -17,7 +17,7 @@ const lead = {
   service_interest: 'Mosquito', source_name: 'Synthetic source', first_contact_at: new Date().toISOString(),
 };
 const hotClick = {
-  leadId: 'lead-qa', hotClickId: 'click-qa', name: 'QA Prospect', firstName: 'QA', lastName: 'Prospect', phone: '+19415550123',
+  bucket: 'hot_click', leadId: 'lead-qa', hotClickId: 'click-qa', name: 'QA Prospect', firstName: 'QA', lastName: 'Prospect', phone: '+19415550123',
   serviceLabel: 'Mosquito', city: 'Bradenton', ctaKind: 'quote', clickedAt: new Date().toISOString(), suggestedSms: 'Hi QA, this is Waves.',
 };
 let calls;
@@ -86,7 +86,7 @@ describe('Quotes tab row', () => {
 
   it('opens the lead behind a Follow-Up row, and Back returns to Follow-Up', async () => {
     mount('?tab=leads&leadsTab=followup');
-    fireEvent.click(await screen.findByRole('button', { name: 'View' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Open lead' }));
     expect(await screen.findByRole('button', { name: 'QA Prospect' })).toHaveAttribute('aria-expanded', 'true');
     expect(lastRequest().get('id')).toBe('lead-qa');
     fireEvent.click(screen.getByRole('button', { name: 'Browser back' }));

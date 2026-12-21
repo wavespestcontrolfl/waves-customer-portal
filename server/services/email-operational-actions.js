@@ -35,6 +35,7 @@ const { emailCustomerLink, personSentFilter } = require('./email/email-customer-
 const { stripQuotedAndSignature, emailPlainText, ownSubjectsInThreads, settledSql } = require('./email/email-strip');
 const NotificationService = require('./notification-service');
 const { validStructuredFields } = require('./admin-alert-compose');
+const { evaluateObsoleteCommitment, buildObsoleteFulfillment } = require('./commitment-obsolete-check');
 
 const VERSION = `${EXTRACTOR_VERSION}:email`;
 const enabled = () => gateEnvValue('GATE_EMAIL_OPERATIONAL_ACTIONS');
@@ -600,18 +601,77 @@ async function hasEmailBellSpokenFor(trx, { rowId, threadDedupeKey }) {
     ).first('id'));
 }
 
+function hasAgentEvidence(row) {
+  let ev = row?.evidence;
+  if (typeof ev === 'string') {
+    try { ev = JSON.parse(ev); } catch { ev = null; }
+  }
+  return Array.isArray(ev) && ev.some((item) => item?.speaker === 'agent');
+}
+
+// Archived inbound emails drop Gmail's INBOX label during sync, so judge
+// inbound direction from SENT absence + intake classification + non-agent evidence.
+function emailDirection(email, row) {
+  let labels = email?.label_ids;
+  if (typeof labels === 'string') {
+    try { labels = JSON.parse(labels); } catch { labels = null; }
+  }
+  if ((Array.isArray(labels) && labels.includes('SENT')) || hasAgentEvidence(row)) return 'outbound';
+  if (email?.customer_id && CLASSIFICATIONS.includes(email.classification)) return 'inbound';
+  if (Array.isArray(labels) && labels.includes('INBOX')) return 'inbound';
+  return 'unknown';
+}
+
 async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {
-  const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id');
-  const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at');
+  const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
+  const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids', 'classification');
   const live = source && await trx('call_commitments').where({ id: row.id }).forUpdate().first();
   const sameCustomer = !!live && (source.customer_id || live.email_customer_id) === expectedCustomerId;
-  return sameCustomer && enabled() && live.status === 'open' && live.human_state == null ? { live, source } : null;
+  return sameCustomer && enabled() && live.status === 'open' && live.human_state == null ? { live, source, customer } : null;
+}
+
+async function dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now }) {
+  const precheck = await evaluateObsoleteCommitment(conn, {
+    row, customer, customerId, direction: emailDirection(email, row), now,
+  });
+  if (!precheck) return null;
+  let outcome = null;
+  await conn.transaction(async (trx) => {
+    const lockedPair = await lockLiveEmailCommitment(trx, row, customerId);
+    if (!lockedPair) return;
+    const confirmed = await evaluateObsoleteCommitment(trx, {
+      row: lockedPair.live, customer: lockedPair.customer, direction: emailDirection(lockedPair.source, lockedPair.live), now, lockRows: true,
+    });
+    if (!confirmed) return;
+    if (confirmed.deferred) {
+      outcome = { outcome: 'deferred' };
+      return;
+    }
+    const proof = buildObsoleteFulfillment(confirmed, now);
+    await trx('call_commitments').where({ id: row.id }).update({
+      status: 'dismissed',
+      fulfilled_at: null,
+      sms_context: { ...lockedPair.live.sms_context, customer_id: customerId },
+      fulfillment: trx.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify(proof)]),
+      updated_at: now,
+    });
+    await closeEmailCommitmentAlerts(trx, { commitmentId: row.id, emailId: row.email_id, settled: true, now },
+      require('./notification-service')._private.doneColumns({
+        by: 'email-commitments',
+        resolution: confirmed.resolution,
+        at: now,
+        keepExisting: true,
+        conn: trx,
+      }));
+    outcome = { outcome: 'dismissed_obsolete', verdict: { verdict: 'dismissed' }, closed: false, dismissed: true };
+  });
+  return outcome;
 }
 
 // One open row: verify (deadline passed, or an admissible witness already
 // exists), then close or bell — no SMS-style event-page/watermark scan.
 async function refreshEmailCommitment(conn, row, now, verify) {
-  const email = await conn('emails').where({ id: row.email_id }).first('customer_id', 'gmail_thread_id', 'received_at');
+  const email = await conn('emails').where({ id: row.email_id }).first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html', 'label_ids', 'classification');
   if (!email) return { outcome: 'ineligible' };
   // Resolve the customer FRESH, never trusting the join alone (coordinator
   // correction #1, 2026-09-29 — the bug this fixes): an ASK row's
@@ -621,8 +681,10 @@ async function refreshEmailCommitment(conn, row, now, verify) {
   // email_customer_id, stamped at intake and repointed by a customer merge.
   const customerId = email.customer_id || row.email_customer_id;
   if (!customerId) return { outcome: 'ineligible' };
-  const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone');
+  const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone', 'active', 'churned_at');
   if (!customer) return { outcome: 'ineligible' };
+  const obsoleteOutcome = await dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now });
+  if (obsoleteOutcome) return obsoleteOutcome;
   // Stamp the resolved id back into sms_context (the same shape the SMS
   // loop's `current` patch takes) so a merge that moved the customer is
   // reflected the next time this row is read, not just used in-memory here.
@@ -688,6 +750,13 @@ async function refreshEmailCommitment(conn, row, now, verify) {
   return { outcome: 'checked', verdict, closed };
 }
 
+function recordEmailRefreshCounts(counts, result) {
+  if (result.outcome === 'no_witness') counts.skipped_no_witness += 1;
+  if (result.verdict?.verdict === 'uncertain') counts.unverified += 1;
+  if (result.closed) counts.fulfilled += 1;
+  if (result.dismissed) counts.dismissed = (counts.dismissed || 0) + 1;
+}
+
 async function refreshEmailCommitments({ now = new Date(), conn = db, verify = verifySmsFulfillment } = {}) {
   if (!enabled()) return { skipped: 'gate_off' };
   if (!gateEnvTimestamp('GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE')) return { skipped: 'activation_time_required' };
@@ -714,9 +783,7 @@ async function refreshEmailCommitments({ now = new Date(), conn = db, verify = v
     if (!enabled()) return { ...counts, skipped: 'gate_off' };
     counts.scanned += 1;
     const result = await refreshEmailCommitment(conn, row, now, verify);
-    if (result.outcome === 'no_witness') counts.skipped_no_witness += 1;
-    if (result.verdict?.verdict === 'uncertain') counts.unverified += 1;
-    if (result.closed) counts.fulfilled += 1;
+    recordEmailRefreshCounts(counts, result);
   }
   const nextCursor = rows.length === PAGE_REFRESH ? rows[rows.length - 1].id : null;
   await conn('system_settings').insert({ key: cursorKey, value: nextCursor, category: 'email_operations' })

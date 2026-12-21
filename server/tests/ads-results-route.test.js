@@ -43,7 +43,7 @@ test('defaults to 90 days: today and the 89 days before it', async () => {
   const today = etDateString(new Date());
   expect(status).toBe(200);
   expect(body).toEqual({ period: '90d', since: etDateString(addETDays(new Date(), -89)), until: today, rows: [], totals: { spend: 0 } });
-  expect(mockAdResults).toHaveBeenCalledWith({ since: body.since, until: today });
+  expect(mockAdResults).toHaveBeenCalledWith({ since: body.since, until: today, includeResponse: true });
 });
 
 test.each([['30d', 29], ['90d', 89], ['180d', 179]])('period %s covers %i days back plus today', async (period, back) => {

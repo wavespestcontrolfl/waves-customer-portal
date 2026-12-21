@@ -14,7 +14,7 @@ const { findEpaLabel, labelError } = require('./epa-product-label');
 const { freshEpaSourceStatus } = require('./epa-label-check-keep');
 const { WEATHER_FIELDS, labelProductSnapshot, sameLabelProduct, reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
 const {
-  RATE_FACTS_SCHEMA, RATE_SYSTEM, rateProductSnapshot, sameRateProduct, rateFactsError, rateGateOn, reviewedRates, checkReviewedRateSources,
+  RATE_VERSION, selectedRateFacts, rateReviewForDisplay, RATE_FACTS_SCHEMA, RATE_SYSTEM, rateProductSnapshot, sameRateProduct, rateFactsError, rateGateOn, reviewedRates, checkReviewedRateSources,
 } = require('./product-label-rates');
 
 const REVIEW_MAX_AGE_MS = 7 * 86400000;
@@ -91,7 +91,7 @@ const KINDS = {
     },
   }),
   rates: kindOf({
-    column: 'label_rate_review', auditAction: 'product_label_rate', promptVersion: 'epa_rates_v1', system: RATE_SYSTEM,
+    column: 'label_rate_review', auditAction: 'product_label_rate', promptVersion: RATE_VERSION, system: RATE_SYSTEM,
     factsSchema: RATE_FACTS_SCHEMA, factsError: rateFactsError, maxTokens: 16000,
     enabled: rateGateOn,
     snapshot: rateProductSnapshot, same: sameRateProduct,
@@ -126,6 +126,10 @@ async function productById(id, handle = db, lock = false) {
   return product;
 }
 
+function reviewResponse(kind, review) {
+  return { enabled: true, review: kind === 'rates' ? rateReviewForDisplay(review) : review };
+}
+
 async function saveReview(trx, product, review, actorId, action, kind) {
   assertEnabled(kind);
   const spec = kindFor(kind);
@@ -135,7 +139,7 @@ async function saveReview(trx, product, review, actorId, action, kind) {
     resource_type: 'product', resource_id: product.id,
     metadata: { previous: product[spec.column] || null, review }, critical: true, trx,
   });
-  return { enabled: true, review };
+  return reviewResponse(kind, review);
 }
 
 async function getLabelReview(productId, kind = 'weather') {
@@ -143,7 +147,7 @@ async function getLabelReview(productId, kind = 'weather') {
   const spec = kindFor(kind);
   const product = await productById(productId);
   const state = await spec.activeState(product);
-  return { enabled: true, review: product[spec.column] || null, activeCurrent: state?.verified === true, activeReason: state?.reason || null };
+  return { ...reviewResponse(kind, product[spec.column] || null), activeCurrent: state?.verified === true, activeReason: state?.reason || null };
 }
 
 async function extractLabelReview(productId, actorId, kind = 'weather') {
@@ -154,7 +158,7 @@ async function extractLabelReview(productId, actorId, kind = 'weather') {
   const priorRevision = product[spec.column]?.revision || null;
   const existing = product[spec.column]?.draft;
   if (existing && spec.same(product, existing.productSnapshot) && Date.now() - Date.parse(existing.createdAt) < REVIEW_MAX_AGE_MS) {
-    return { enabled: true, review: product[spec.column] };
+    return reviewResponse(kind, product[spec.column]);
   }
   const document = await findEpaLabel(product.epa_reg_number);
   assertEnabled(kind);
@@ -183,7 +187,7 @@ async function extractLabelReview(productId, actorId, kind = 'weather') {
   });
 }
 
-function currentDraft(product, candidateId, decision, spec) {
+function currentDraft(product, { candidateId, decision, selectedDirections }, spec) {
   const draft = product[spec.column]?.draft;
   if (!draft || draft.id !== candidateId) {
     throw labelError('The candidate or product changed. Reload and read the label again.', 409);
@@ -194,16 +198,20 @@ function currentDraft(product, candidateId, decision, spec) {
   if (Date.now() - Date.parse(draft.createdAt) >= REVIEW_MAX_AGE_MS || !Number.isFinite(Date.parse(draft.createdAt))) {
     throw labelError('This candidate is older than seven days. Read the label again.', 409);
   }
-  return draft;
+  if (spec !== KINDS.rates) return draft;
+  const facts = selectedRateFacts(draft, selectedDirections);
+  if (!facts) throw labelError('Select complete passages from a current rate draft.', 400);
+  return { ...draft, facts };
 }
 
-async function decideLabelReview(productId, actorId, { candidateId, decision, identityConfirmed }, kind = 'weather') {
+async function decideLabelReview(productId, actorId, input, kind = 'weather') {
   assertEnabled(kind);
+  const { decision, identityConfirmed } = input;
   const spec = kindFor(kind);
   if (!['approve', 'reject'].includes(decision)) throw labelError('Invalid review decision.', 400);
   if (decision === 'approve' && identityConfirmed !== true) throw labelError('Confirm the product identity and source-page review first.', 400);
   const product = await productById(productId);
-  const draft = currentDraft(product, candidateId, decision, spec);
+  const draft = currentDraft(product, input, spec);
   if (decision === 'approve') {
     const sourceStatus = await freshEpaSourceStatus(draft.source);
     if (sourceStatus === 'unavailable') throw labelError('EPA source is unavailable. Try again later.', 502);
@@ -212,7 +220,7 @@ async function decideLabelReview(productId, actorId, { candidateId, decision, id
   }
   return db.transaction(async (trx) => {
     const locked = await productById(productId, trx, true);
-    const current = currentDraft(locked, candidateId, decision, spec);
+    const current = currentDraft(locked, input, spec);
     const review = { ...locked[spec.column], revision: randomUUID(), draft: null };
     if (decision === 'approve') {
       review.active = { ...current, status: 'approved', reviewedBy: actorId, reviewedAt: new Date().toISOString() };
