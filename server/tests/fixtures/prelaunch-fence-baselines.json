@@ -37,9 +37,6 @@
     "client/src/components/admin/Customer360ProfileV2.jsx": {
       "raw-hex-color": 12
     },
-    "client/src/components/admin/CustomerGeocodeReviewPanel.jsx": {
-      "browser-popup": 1
-    },
     "client/src/components/admin/CustomerHealthGrade.jsx": {
       "raw-hex-color": 5
     },
@@ -334,7 +331,7 @@
       "browser-popup": 1
     },
     "client/src/pages/admin/AdsPage.jsx": {
-      "raw-hex-color": 47
+      "raw-hex-color": 42
     },
     "client/src/pages/admin/AgentOpsPage.jsx": {
       "raw-hex-color": 23
@@ -395,9 +392,6 @@
     "client/src/pages/admin/EquipmentCalibrationPanel.jsx": {
       "raw-hex-color": 32
     },
-    "client/src/pages/admin/EquipmentMaintenancePage.jsx": {
-      "raw-hex-color": 166
-    },
     "client/src/pages/admin/EquipmentPage.jsx": {
       "raw-hex-color": 6
     },
@@ -413,9 +407,6 @@
     },
     "client/src/pages/admin/LawnAssessmentPanel.jsx": {
       "raw-hex-color": 3
-    },
-    "client/src/pages/admin/LeadsTabs.jsx": {
-      "browser-popup": 7
     },
     "client/src/pages/admin/NotificationEventsTabV2.jsx": {
       "browser-popup": 1
@@ -461,9 +452,6 @@
     },
     "client/src/pages/admin/dashboard/EbitdaBridgeCard.jsx": {
       "raw-hex-color": 4
-    },
-    "client/src/pages/admin/dashboard/FunnelBySource.jsx": {
-      "raw-hex-color": 2
     },
     "client/src/pages/admin/dashboard/MrrBridgeCard.jsx": {
       "raw-hex-color": 4

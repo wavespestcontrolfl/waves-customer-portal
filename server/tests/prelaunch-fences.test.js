@@ -99,11 +99,15 @@ describe('scripts/lib/prelaunch-fences (Rules 22–24)', () => {
       const baseline = {
         directVisitStatus: { 'server/services/a.js': { 'direct-status-update': 1 } },
         duplicateStopDurations: {},
-        clientUiHygiene: { 'client/src/pages/tech/A.jsx': { 'browser-popup': 1 } },
+        clientUiHygiene: {
+          'client/src/pages/tech/A.jsx': { 'browser-popup': 1 },
+          'client/src/pages/admin/Bad.jsx': { 'raw-hex-color': 0 },
+        },
       };
       const scanned = emptyScanned();
       expect(reportPrelaunchFenceViolations('server/services/a.js', `await db('scheduled_services').update({ status: 'completed' });`, baseline, scanned)).toBe(0);
       expect(reportPrelaunchFenceViolations('client/src/pages/tech/A.jsx', `window.confirm('1'); window.confirm('2');`, baseline)).toBe(1);
+      // directVisitStatus enforces strict stale caps (1) + clientUiHygiene rejects invalid cap 0 (1), while allowing improved client counts without breaking sibling UI PRs.
       expect(reportStalePrelaunchFenceBaseline(baseline, emptyScanned())).toBe(2);
     } finally {
       spy.mockRestore();

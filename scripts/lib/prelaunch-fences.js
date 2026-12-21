@@ -253,9 +253,9 @@ function checkClientUiHygieneInSource(relPath, src) {
 }
 
 const SECTIONS = [
-  { key: 'directVisitStatus', ruleId: 'no-direct-visit-status', check: checkDirectVisitStatusInSource },
-  { key: 'duplicateStopDurations', ruleId: 'no-duplicate-stop-durations', check: checkDuplicateStopDurationsInSource },
-  { key: 'clientUiHygiene', ruleId: 'client-ui-hygiene', check: checkClientUiHygieneInSource },
+  { key: 'directVisitStatus', ruleId: 'no-direct-visit-status', check: checkDirectVisitStatusInSource, strictStale: true },
+  { key: 'duplicateStopDurations', ruleId: 'no-duplicate-stop-durations', check: checkDuplicateStopDurationsInSource, strictStale: true },
+  { key: 'clientUiHygiene', ruleId: 'client-ui-hygiene', check: checkClientUiHygieneInSource, strictStale: false },
 ];
 
 function emptyScanned() {
@@ -314,16 +314,16 @@ function reportPrelaunchFenceViolations(relPath, src, baseline, scanned = null) 
   return violations;
 }
 
-function checkStaleFileCaps(key, ruleId, file, caps, scannedFile) {
+function checkStaleFileCaps(section, file, caps, scannedFile) {
   let violations = 0;
   for (const [kind, cap] of Object.entries(caps || {})) {
     const actual = scannedFile?.[kind] || 0;
     if (!Number.isInteger(cap) || cap <= 0) {
       violations += 1;
-      console.error(`${PRELAUNCH_BASELINE_REL}  [${ruleId}:invalid-cap]\n    ${key}.${file}.${kind}=${cap} must be a positive integer.\n`);
-    } else if (actual < cap) {
+      console.error(`${PRELAUNCH_BASELINE_REL}  [${section.ruleId}:invalid-cap]\n    ${section.key}.${file}.${kind}=${cap} must be a positive integer.\n`);
+    } else if (section.strictStale && actual < cap) {
       violations += 1;
-      console.error(`${PRELAUNCH_BASELINE_REL}  [${ruleId}:stale-cap]\n    ${key}.${file}.${kind} dropped ${cap} -> ${actual}; shrink ${PRELAUNCH_BASELINE_REL}.\n`);
+      console.error(`${PRELAUNCH_BASELINE_REL}  [${section.ruleId}:stale-cap]\n    ${section.key}.${file}.${kind} dropped ${cap} -> ${actual}; shrink ${PRELAUNCH_BASELINE_REL}.\n`);
     }
   }
   return violations;
@@ -331,9 +331,9 @@ function checkStaleFileCaps(key, ruleId, file, caps, scannedFile) {
 
 function reportStalePrelaunchFenceBaseline(baseline, scanned) {
   let violations = 0;
-  for (const { key, ruleId } of SECTIONS) {
-    for (const [file, caps] of Object.entries(baseline?.[key] || {})) {
-      violations += checkStaleFileCaps(key, ruleId, file, caps, scanned?.[key]?.[file]);
+  for (const section of SECTIONS) {
+    for (const [file, caps] of Object.entries(baseline?.[section.key] || {})) {
+      violations += checkStaleFileCaps(section, file, caps, scanned?.[section.key]?.[file]);
     }
   }
   return violations;
