@@ -1693,62 +1693,25 @@ function WaveGuardForecastTab({
   const counts = forecast?.statusCounts || {};
   const statusLabel = (status) => String(status || "ok").replace(/_/g, " ");
   return (
-    <Card className="p-5 mb-3">
-      <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">WaveGuard inventory forecast</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            Upcoming lawn protocol demand compared against live product stock.
-          </p>
-        </div>
-        <div className="flex gap-[8px] items-center flex-wrap">
-          <Select
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-            className="w-[130px]"
-          >
-            <option value={7}>7 days</option>
-            <option value={14}>14 days</option>
-            <option value={30}>30 days</option>
-            <option value={60}>60 days</option>
-          </Select>
-          <Button onClick={load} disabled={loading} variant="secondary">
-            Refresh
-          </Button>
-        </div>
+    <Card className="p-4 mb-3">
+      <h2 className="inv-detail-title">WaveGuard inventory forecast</h2>
+      {/* A tap on the selected window reads it again. */}
+      <div role="group" aria-label="Forecast window" className="inv-tabs-row u-scroll-strip mb-3">
+        {[7, 14, 30, 60].map((window) => (
+          <CountTab key={window} label={`${window} days`} active={days === window}
+            onClick={() => (days === window ? load() : setDays(window))} />
+        ))}
       </div>
-
       {forecast && (
-        <div className="flex gap-[10px] flex-wrap mb-[14px]">
+        <div className="mb-3 flex flex-wrap gap-x-4 gap-y-1 text-ui-body u-nums">
           {[
-            { label: "Appointments", value: forecast.serviceCount },
-            { label: "Products", value: forecast.productCount },
-            // Main: red when short, green (no kit equivalent) otherwise.
-            { label: "Short", value: counts.short, alarm: "alert" },
-            { label: "Warnings", value: counts.warning, alarm: "warn" },
-            { label: "Unit Review", value: counts.unit_mismatch, alarm: "warn" },
-          ].map(({ label, value = 0, alarm }) => ({ label, value, tone: value > 0 ? alarm : undefined })).map((item) => (
-            <Card
-              key={item.label}
-              className={cn(
-                "min-w-[120px] p-3",
-                item.tone === "alert" && "border-alert-fg",
-                item.tone === "warn" && "border-warn-fg",
-              )}
-            >
-              <div
-                className={cn(
-                  "text-20 font-medium u-nums",
-                  item.tone === "alert" && "text-alert-fg",
-                  item.tone === "warn" && "text-warn-fg",
-                )}
-              >
-                {item.value}
-              </div>
-              <div className="text-ink-secondary text-ui-body">
-                {item.label}
-              </div>
-            </Card>
+            ["Visits", forecast.serviceCount],
+            ["Products", forecast.productCount],
+            ["Short", counts.short, "text-alert-fg font-semibold"],
+            ["Warnings", counts.warning, "text-warn-fg font-semibold"],
+            ["Unit fixes", counts.unit_mismatch, "text-warn-fg font-semibold"],
+          ].map(([label, value, alarm]) => (
+            <span key={label} className={value > 0 && alarm ? alarm : "text-ink-secondary"}>{label} {value || 0}</span>
           ))}
         </div>
       )}
@@ -1762,8 +1725,8 @@ function WaveGuardForecastTab({
           No forecasted WaveGuard product demand in this window.
         </div>
       ) : (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <div>
+          <Table layout="records" aria-label="Forecast products">
             <THead>
               <TR>
                 {[
@@ -1788,40 +1751,40 @@ function WaveGuardForecastTab({
                       {product.category || "Product"}
                     </div>
                   </TD>
-                  <TD nums>
-                    <strong>
-                      {product.committedDemand}{" "}
-                      {product.demandUnit || product.inventoryUnit || ""}
-                    </strong>
-                    <div className="text-ui-body">
-                      {String(
-                        product.conversionConfidence || "exact_unit",
-                      ).replace(/_/g, " ")}
+                  <TD nums data-label="Demand">
+                    <div>
+                      <strong>
+                        {product.committedDemand}{" "}
+                        {unitText(product.demandUnit || product.inventoryUnit)}
+                      </strong>
+                      {product.unconvertedDemand > 0 && (
+                        <div className="text-warn-fg">{product.unconvertedDemand} could not be converted</div>
+                      )}
                     </div>
-                    {product.unconvertedDemand > 0 && (
-                      <div className="text-zinc-900 text-ui-body">
-                        {product.unconvertedDemand} unit review
-                      </div>
-                    )}
                   </TD>
-                  <TD nums>
-                    {product.onHand ?? "—"} {product.inventoryUnit || ""}
-                    {product.lowStockThreshold != null && (
-                      <div className="text-ink-secondary text-ui-body">
-                        Low at {product.lowStockThreshold}
-                      </div>
-                    )}
+                  <TD nums data-label="Stock">
+                    <div>
+                      {product.onHand ?? "—"} {unitText(product.inventoryUnit)}
+                      {product.lowStockThreshold != null && (
+                        <div className="text-ink-secondary text-ui-body">
+                          Low at {product.lowStockThreshold}
+                        </div>
+                      )}
+                    </div>
                   </TD>
-                  <TD nums>
-                    {product.projectedRemaining ?? "—"}{" "}
-                    {product.inventoryUnit || ""}
-                    {product.shortfall > 0 && (
-                      <div className="text-alert-fg text-ui-body">
-                        Short {product.shortfall}
-                      </div>
-                    )}
+                  <TD nums data-label="Projected">
+                    <div>
+                      {product.projectedRemaining ?? "—"}{" "}
+                      {unitText(product.inventoryUnit)}
+                      {product.shortfall > 0 && (
+                        <div className="text-alert-fg text-ui-body">
+                          Short {product.shortfall}
+                        </div>
+                      )}
+                    </div>
                   </TD>
-                  <TD>
+                  <TD data-label="Status">
+                    <div>
                     <Badge
                       tone={
                         product.status === "short"
@@ -1835,25 +1798,27 @@ function WaveGuardForecastTab({
                     </Badge>
                     {product.firstShortDate && (
                       <div className="text-alert-fg text-ui-body mt-[4px]">
-                        Blocks by {product.firstShortDate}
+                        Blocks by {formatETDateOnly(product.firstShortDate)}
                       </div>
                     )}
+                    </div>
                   </TD>
-                  <TD>
+                  <TD data-label="Upcoming">
+                    <div>
                     {(product.appointments || []).slice(0, 3).map((appt) => (
                       <div
                         key={`${product.productId}-${appt.serviceId}`}
                         className="mb-[4px]"
                       >
-                        <strong>{appt.scheduledDate}</strong>
+                        <strong>{formatETDateOnly(appt.scheduledDate)}</strong>
                         {/* A technician's forecast names only the customers on their own visits. */}
                         {appt.customerName ? ` · ${appt.customerName}` : ""}
                         <div className="text-ink-secondary text-ui-body">
-                          {appt.amount} {appt.unit}
+                          {appt.amount} {unitText(appt.unit)}
                           {appt.inventoryAmount != null &&
                           appt.inventoryUnit &&
                           appt.inventoryUnit !== appt.unit
-                            ? ` = ${appt.inventoryAmount} ${appt.inventoryUnit}`
+                            ? ` = ${appt.inventoryAmount} ${unitText(appt.inventoryUnit)}`
                             : ""}
                           {" · "}
                           {appt.protocolWindowTitle || appt.serviceType}
@@ -1865,25 +1830,16 @@ function WaveGuardForecastTab({
                         +{product.appointments.length - 3} more
                       </div>
                     )}
+                    </div>
                   </TD>
                   <TD>
-                    {["short", "warning"].includes(product.status) &&
-                    canAuthor ? (
-                      <Button
-                        onClick={() => createRestock(product)}
-                        disabled={creatingId === product.productId}
-                        variant="primary"
-                      >
-                        Request {product.recommendedOrderQuantity}{" "}
-                        {product.inventoryUnit || product.demandUnit || ""}
+                    {["short", "warning"].includes(product.status) && (canAuthor ? (
+                      <Button onClick={() => createRestock(product)} disabled={creatingId === product.productId} variant="primary" className="w-full">
+                        Request {product.recommendedOrderQuantity} {unitText(product.inventoryUnit || product.demandUnit)}
                       </Button>
                     ) : (
-                      <span className="text-ink-secondary">
-                        {["short", "warning"].includes(product.status)
-                          ? "Owner places requests"
-                          : "No request"}
-                      </span>
-                    )}
+                      <span className="text-ink-secondary">Owner places requests</span>
+                    ))}
                   </TD>
                 </TR>
               ))}
@@ -1902,7 +1858,7 @@ function WaveGuardForecastTab({
               key={err.serviceId}
               className="text-ink-secondary text-ui-body mt-[4px]"
             >
-              {err.scheduledDate}
+              {formatETDateOnly(err.scheduledDate)}
               {err.customerName ? ` · ${err.customerName}` : ""}: {err.message}
             </div>
           ))}
@@ -1956,24 +1912,30 @@ function ReorderLimitRow({ row, saving, onUse }) {
           {row.autoReorder ? " · reorder when low on" : ""}
         </div>
       </TD>
-      <TD nums>
-        {orDash(row.onHand)} {row.unit || ""}
-        {limitIsLow(row) && <div><Badge tone="warn">At or under suggested</Badge></div>}
+      <TD nums data-label="On hand">
+        <div>
+          {orDash(row.onHand)} {unitText(row.unit)}
+          {limitIsLow(row) && <div><Badge tone="warn">At or under suggested</Badge></div>}
+        </div>
       </TD>
-      <TD nums>
-        {orDash(row.dailyUse)}
-        {row.basis && <div className="text-ink-secondary text-ui-body">{row.basis}</div>}
+      <TD nums data-label="Use / day">
+        <div>
+          {orDash(row.dailyUse)}
+          {row.basis && <div className="text-ink-secondary text-ui-body">{row.basis}</div>}
+        </div>
       </TD>
-      <TD nums>
-        {orDash(row.currentThreshold)} → <strong>{orDash(row.suggestedThreshold)}</strong>
+      <TD nums data-label="Threshold">
+        <span>{orDash(row.currentThreshold)} → <strong>{orDash(row.suggestedThreshold)}</strong></span>
       </TD>
-      <TD nums>
-        {orDash(row.currentReorder)} → <strong>{orDash(row.suggestedReorder)}</strong>
-        {row.packs != null && (
-          <div className="text-ink-secondary text-ui-body">
-            {row.packs} × {row.packSize} {row.unit}
-          </div>
-        )}
+      <TD nums data-label="Reorder">
+        <div>
+          {orDash(row.currentReorder)} → <strong>{orDash(row.suggestedReorder)}</strong>
+          {row.packs != null && (
+            <div className="text-ink-secondary text-ui-body">
+              {row.packs} × {row.packSize} {unitText(row.unit)}
+            </div>
+          )}
+        </div>
       </TD>
       <TD>
         {LIMIT_STATUS_LABEL[row.status] && (
@@ -1983,11 +1945,7 @@ function ReorderLimitRow({ row, saving, onUse }) {
       </TD>
       <TD>
         {canUse && (
-          <Button
-            onClick={onUse}
-            disabled={saving || saved}
-            variant="primary"
-          >
+          <Button onClick={onUse} disabled={saving || saved} variant="primary" className="w-full">
             {saved ? "Saved" : "Use"}
           </Button>
         )}
@@ -2060,33 +2018,21 @@ function ReorderLimitsTab({ showToast, onUpdate }) {
   const hidden = (data?.products || []).length - rows.length;
   const o = data?.options;
   return (
-    <Card className="p-5 mb-3">
-      <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <div>
-          <h3 className="m-0 text-zinc-900">Suggested reorder limits</h3>
-          <p className="[margin:4px_0_0] text-ink-secondary text-ui-body">
-            From recorded use and the lawn schedule
-            {o ? ` (${o.leadDays}-day lead time, ${o.bufferDays}-day buffer, ${o.reorderDays}-day reorder, whole packs)` : ""}.
-            Use saves the threshold and reorder amount; it does not turn on
-            reorder when low.
-          </p>
-          {data?.forecastError && (
-            <p className="[margin:4px_0_0] text-warn-fg text-ui-body">
-              Lawn schedule: {data.forecastError}
-            </p>
-          )}
+    <Card className="p-4 mb-3">
+      <h2 className="inv-detail-title">Suggested reorder limits</h2>
+      {o && (
+        <div className="text-ui-body text-ink-secondary">
+          {o.leadDays}-day lead time · {o.bufferDays}-day buffer · {o.reorderDays}-day reorder · whole packs
         </div>
-        <div className="flex gap-[8px] items-start">
-          <Checkbox
-            label={`Show all${hidden ? ` (${hidden} hidden)` : ""}`}
-            checked={showAll}
-            onChange={(e) => setShowAll(e.target.checked)}
-          />
-          <Button onClick={load} disabled={loading || Boolean(savingId)} variant="secondary">
-            Refresh
-          </Button>
-        </div>
-      </div>
+      )}
+      {data?.forecastError && (
+        <div className="text-ui-body text-warn-fg">Lawn schedule: {data.forecastError}</div>
+      )}
+      <Checkbox
+        label={`Show all${hidden ? ` (${hidden} hidden)` : ""}`}
+        checked={showAll}
+        onChange={(e) => setShowAll(e.target.checked)}
+      />
       {loadError ? (
         <LoadRetry what="suggested limits" error={loadError} onRetry={load} />
       ) : loading ? (
@@ -2094,8 +2040,8 @@ function ReorderLimitsTab({ showToast, onUpdate }) {
       ) : rows.length === 0 ? (
         <div className="text-zinc-900 text-ui-body">No products with use to suggest limits for.</div>
       ) : (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <div>
+          <Table layout="records" aria-label="Suggested reorder limits">
             <THead>
               <TR>
                 {["Product", "On hand", "Use / day", "Threshold", "Reorder", "Note", ""].map((h) => (
@@ -2145,9 +2091,9 @@ function UnitReviewTab({ showToast }) {
   useEffect(() => {
     load();
   }, [load]);
-  async function fixUnit(product, unit) {
-    const inventoryUnit =
-      unit || drafts[product.id]?.inventoryUnit || product.suggestedUnit;
+  const setDraft = (id, patch) => setDrafts((prev) => ({ ...prev, [id]: { ...prev[id], ...patch } }));
+  async function fixUnit(product) {
+    const inventoryUnit = drafts[product.id]?.inventoryUnit ?? product.suggestedUnit;
     if (!inventoryUnit) {
       showToast("Choose a unit first");
       return;
@@ -2172,17 +2118,12 @@ function UnitReviewTab({ showToast }) {
   }
   const products = data.products || [];
   const forecastRows = data.forecastRows || [];
-  const unitChoices = ["fl_oz", "gal", "oz", "lb", "g", "kg", "ml", "l"];
   return (
-    <Card className="p-5 mb-3">
-      <div className="flex justify-between gap-[12px] flex-wrap mb-[14px]">
-        <h3 className="m-0 text-zinc-900">Inventory unit review</h3>
-        <Button onClick={load} disabled={loading} variant="secondary">
-          Refresh
-        </Button>
-      </div>
-
-      {data.forecastError && <p className="m-0 mb-[12px] text-warn-fg text-ui-body">Lawn schedule: {data.forecastError}</p>}
+    <Card className="p-4 mb-3">
+      <h2 className="inv-detail-title">Inventory unit review</h2>
+      {data.forecastError && (
+        <div className="mb-3 text-ui-body text-warn-fg">Lawn schedule: {data.forecastError}</div>
+      )}
       {loading ? (
         <ActionFeedback>Loading unit review...</ActionFeedback>
       ) : loadError ? (
@@ -2193,8 +2134,8 @@ function UnitReviewTab({ showToast }) {
         </div>
       ) : (
         <>
-          <div className="overflow-x-auto">
-            <Table className="w-full">
+          <div>
+            <Table layout="records" aria-label="Products to fix">
               <THead>
                 <TR>
                   {["Product", "Current", "Issues", "Fix"].map((h) => (
@@ -2214,14 +2155,13 @@ function UnitReviewTab({ showToast }) {
                           {product.formulation || "unspecified"}
                         </div>
                       </TD>
-                      <TD nums>
-                        {product.inventoryOnHand ?? "—"}{" "}
-                        {product.inventoryUnit || "no unit"}
-                        {product.lowStockThreshold != null && (
-                          <div className="text-ink-secondary text-ui-body">
-                            Low at {product.lowStockThreshold}
-                          </div>
-                        )}
+                      <TD nums data-label="Current">
+                        <div>
+                          {product.inventoryOnHand ?? "—"} {unitText(product.inventoryUnit) || "no unit"}
+                          {product.lowStockThreshold != null && (
+                            <div className="text-ink-secondary">Low at {product.lowStockThreshold}</div>
+                          )}
+                        </div>
                       </TD>
                       <TD>
                         {(product.reasons || []).map((reason) => (
@@ -2237,61 +2177,23 @@ function UnitReviewTab({ showToast }) {
                         ))}
                       </TD>
                       <TD>
-                        <div className="grid gap-[6px] min-w-[260px]">
-                          <div className="flex gap-[6px] flex-wrap">
-                            {unitChoices.map((unit) => (
-                              <Button
-                                key={unit}
-                                onClick={() => fixUnit(product, unit)}
-                                disabled={savingId === product.id}
-                                variant={
-                                  unit === product.suggestedUnit
-                                    ? "primary"
-                                    : "secondary"
-                                }
-                              >
-                                {unit}
-                              </Button>
-                            ))}
-                          </div>
-                          <div className="flex gap-[6px]">
-                            <Input
-                              aria-label={`Custom unit for ${product.name}`}
-                              value={draft.inventoryUnit ?? ""}
-                              onChange={(e) =>
-                                setDrafts((prev) => ({
-                                  ...prev,
-                                  [product.id]: {
-                                    ...(prev[product.id] || {}),
-                                    inventoryUnit: e.target.value,
-                                  },
-                                }))
-                              }
-                              placeholder="custom supported unit"
-                              className="flex-[1]"
+                        <div className="grid grid-cols-2 items-end gap-2 md:min-w-[260px]">
+                          <Field label="Unit">
+                            <UnitSelect
+                              value={draft.inventoryUnit ?? product.suggestedUnit ?? ""}
+                              onChange={(e) => setDraft(product.id, { inventoryUnit: e.target.value })}
                             />
-
-                            <Button
-                              onClick={() => fixUnit(product)}
-                              disabled={savingId === product.id}
-                              variant="primary"
-                            >
-                              Apply
-                            </Button>
+                          </Field>
+                          <Button variant="primary" className="w-full" onClick={() => fixUnit(product)} disabled={savingId === product.id}>
+                            Save unit
+                          </Button>
+                          <div className="col-span-full">
+                            <Checkbox
+                              label="Convert existing stock and low-stock threshold"
+                              checked={draft.convertExistingStock !== false}
+                              onChange={(e) => setDraft(product.id, { convertExistingStock: e.target.checked })}
+                            />
                           </div>
-                          <Checkbox
-                            label="Convert existing stock and low-stock threshold"
-                            checked={draft.convertExistingStock !== false}
-                            onChange={(e) =>
-                              setDrafts((prev) => ({
-                                ...prev,
-                                [product.id]: {
-                                  ...(prev[product.id] || {}),
-                                  convertExistingStock: e.target.checked,
-                                },
-                              }))
-                            }
-                          />
                         </div>
                       </TD>
                     </TR>
@@ -2303,15 +2205,15 @@ function UnitReviewTab({ showToast }) {
 
           {forecastRows.length > 0 && (
             <div className="mt-[16px] border-t border-solid border-zinc-200 pt-[12px]">
-              <h4 className="[margin:0_0_8px] text-zinc-900">Forecast Unit Review</h4>
+              <h3 className="inv-detail-title">Lawn schedule amounts that did not convert</h3>
               {forecastRows.map((row) => (
                 <div
                   key={row.productId}
                   className="text-ink-secondary text-ui-body mb-[8px]"
                 >
                   <strong className="text-zinc-900">{row.productName}</strong>:{" "}
-                  {row.unconvertedDemand} {row.demandUnit || "unknown unit"}{" "}
-                  could not convert to {row.inventoryUnit || "inventory unit"}{" "}
+                  {row.unconvertedDemand} {unitText(row.demandUnit) || "unknown unit"}{" "}
+                  could not convert to {unitText(row.inventoryUnit) || "inventory unit"}{" "}
                   across {row.unitMismatchCount} appointment
                   {row.unitMismatchCount === 1 ? "" : "s"}.
                 </div>
@@ -3161,7 +3063,7 @@ function RestockActionCell({
   const busy = receivingId === request.id;
   return (
     <TD>
-      <div className="grid grid-cols-2 gap-2 min-w-[260px]">
+      <div className="grid grid-cols-2 gap-2 md:min-w-[260px]">
         <Field label="Amount received">
           <Input
             type="number"
