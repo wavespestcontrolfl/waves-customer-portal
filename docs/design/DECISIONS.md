@@ -3675,6 +3675,6 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 
 ## 2026-12-20 — One current staff admin layout reference
 
-The [admin UI contract](admin-ui-consistency-contract.md) governs new work and refreshes. The older Square styling and December 1 typography restrictions remain historical. The [slider rules](admin-ui-consistency-contract.md#sliders) incorporate #9969 and #9974. Section navigation and action rows serve different purposes.
+The [admin UI contract](admin-ui-consistency-contract.md) governs new work and refreshes. The older monochrome styling and December 1 typography restrictions remain historical. The [slider rules](admin-ui-consistency-contract.md#sliders) incorporate #9969 and #9974. Section navigation and action rows serve different purposes.
 
 The contract also records the single mobile title (#9787), create placement (#9967, #9973), search and retained filters (#9920, #9971) and shared dictation mic (#9968). Keep the existing workflow when applying these rules. A list that already handles every filter through search or sections needs no extra Filters button.

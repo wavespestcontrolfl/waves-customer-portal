@@ -1,6 +1,6 @@
 # Waves Portal — UI Redesign Specification
 
-**Historical reference for staff admin.** Follow the [current admin UI contract](admin-ui-consistency-contract.md) for every new, refreshed or audited admin screen. It replaces the old Square palette, type, radius, button, header, search and navigation guidance below. See [sliders](admin-ui-consistency-contract.md#sliders) for the December 20 main and secondary row rules. Retain the original data and role boundaries.
+**Historical reference for staff admin.** Follow the [current admin UI contract](admin-ui-consistency-contract.md) for every new, refreshed or audited admin screen. It replaces the old monochrome palette, type, radius, button, header, search and navigation guidance below. See [sliders](admin-ui-consistency-contract.md#sliders) for the December 20 main and secondary row rules. Retain the original data and role boundaries.
 
 ### Original design brief
 
