@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { EditServiceModal } from './SchedulePage';
 
 const slotCheckState = vi.hoisted(() => ({}));
@@ -680,6 +680,7 @@ it('keeps the failed text notice after a successful cancellation closes the edit
 
 it.each([false, true])('retries only the saved duration after explicit approval (retry %s)', async (retry) => {
   localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
+  onTestFinished(() => localStorage.removeItem('waves_admin_user'));
   let patches = 0;
   fetch.mockImplementation(async (url) => {
     if (url.endsWith('/time-on-site')) {
@@ -691,11 +692,11 @@ it.each([false, true])('retries only the saved duration after explicit approval 
   const onSaved = vi.fn();
   render(<EditServiceModal service={{ ...service, status: 'completed', actualDuration: 47 }}
     technicians={[]} onClose={vi.fn()} onSaved={onSaved} />);
-  localStorage.removeItem('waves_admin_user');
   fireEvent.change(screen.getByPlaceholderText('Not recorded'), { target: { value: '37' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-  const dialog = await screen.findByRole('dialog', { name: 'Refresh job costs?' });
+  await clickSave();
+  await waitFor(() => expect(patches).toBeGreaterThan(0));
   expect(patches).toBe(1);
+  const dialog = await screen.findByRole('dialog', { name: 'Refresh job costs?' });
   expect(onSaved).not.toHaveBeenCalled();
   fireEvent.click(within(dialog).getByRole('button', { name: retry ? 'Retry refresh' : 'Skip' }));
   await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
