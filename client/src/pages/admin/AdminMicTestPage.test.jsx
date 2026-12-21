@@ -153,6 +153,12 @@ describe("AdminMicTestPage", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Try again" })).toBeNull());
 
+    // Clear saved clip prompts for confirmation before deleting.
+    fireEvent.click(screen.getByRole("button", { name: /Clear saved clip/i }));
+    const cancelBtn = await screen.findByRole("button", { name: /^Cancel$/i });
+    fireEvent.click(cancelBtn);
+    expect(global.fetch.mock.calls.filter(([u, o]) => String(u).includes("/clips/") && o?.method === "DELETE")).toHaveLength(0);
+
     // Delete session fails -> old session ID stays, no second POST /sessions call.
     fireEvent.click(screen.getByRole("button", { name: /Delete session/i }));
     const confirmBtns = await screen.findAllByRole("button", { name: /^Delete session$/i });
