@@ -83,7 +83,7 @@ describe('CareersOfferPage — open state', () => {
     expect(screen.getByText(/four 10-hour days, Monday to Thursday/)).toBeInTheDocument();
     expect(screen.getByText('Sam Carter, owner')).toBeInTheDocument();
     expect(screen.getByText('Every Friday, for the week before')).toBeInTheDocument();
-    expect(screen.getByText(/Please don.t give notice at your current job until you have signed this offer\./)).toBeInTheDocument();
+    expect(screen.getByText(/Please don.t give notice at your current job until you have signed this offer with a start date and received written clearance from the owner\./)).toBeInTheDocument();
     expect(screen.getByText('Open until Fri, Dec 18')).toBeInTheDocument();
     expect(screen.queryByText('0')).toBeNull(); // no stray value (a lock's status) renders beside the offer
   });

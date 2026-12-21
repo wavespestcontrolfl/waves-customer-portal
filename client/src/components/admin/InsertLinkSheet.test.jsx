@@ -56,35 +56,22 @@ describe("buildLinkGroups", () => {
   });
 });
 
-describe("InsertLinkSheet channel chooser", () => {
+describe("InsertLinkSheet 1-tap rows", () => {
   afterEach(() => cleanup());
 
   const rows = [
-    { key: "review_request", category: "customer", name: "Review request", url: "", keywords: "rate", dynamic: true, channels: true },
+    { key: "review_request", category: "customer", name: "Review request", url: "", keywords: "rate", dynamic: true },
     { key: "referral", category: "customer", name: "Referral link", url: "", keywords: "refer", dynamic: true },
   ];
 
-  it("is titled Quick Links and a plain row picks immediately", () => {
+  it("is titled Quick Links and picks both Referral link and Review request in one tap with no Email/Both chooser", () => {
     const onPick = vi.fn();
     render(<InsertLinkSheet open onClose={() => {}} links={rows} onPick={onPick} />);
     expect(screen.getByText("Quick Links")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Referral link/ }));
     expect(onPick).toHaveBeenCalledWith(rows[1]);
-  });
-
-  it("a channels row opens Text / Email / Both and passes the choice to onPick", () => {
-    const onPick = vi.fn();
-    render(<InsertLinkSheet open onClose={() => {}} links={rows} onPick={onPick} />);
-    const row = screen.getByRole("button", { name: /Review request/ });
+    fireEvent.click(screen.getByRole("button", { name: /Review request/ }));
+    expect(onPick).toHaveBeenLastCalledWith(rows[0]);
     expect(screen.queryByRole("group", { name: /Send Review request by/ })).not.toBeInTheDocument();
-    fireEvent.click(row);
-    expect(onPick).not.toHaveBeenCalled();
-    expect(row).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(screen.getByRole("button", { name: /^Email/ }));
-    expect(onPick).toHaveBeenCalledWith(rows[0], "email");
-    fireEvent.click(screen.getByRole("button", { name: /^Both/ }));
-    expect(onPick).toHaveBeenLastCalledWith(rows[0], "both");
-    fireEvent.click(screen.getByRole("button", { name: /^Text/ }));
-    expect(onPick).toHaveBeenLastCalledWith(rows[0], "sms");
   });
 });

@@ -1,10 +1,13 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { Button } from "../ui";
 import useSpeechDictation from "../../hooks/useSpeechDictation";
 import { checkServerDictation, refreshServerDictation, tidyDictationText } from "../../hooks/serverDictation";
 import { readToken } from "../../hooks/useServerDictationMode";
 import { setDictationPending } from "../../hooks/dictationPending";
-import { DictationStatusPill, dictationButtonLabel, LiveWordsBubble, MicGlyph } from "../tech/DictationButton";
+import { dictationButtonLabel, MicGlyph } from "../tech/DictationButton";
+import DictationTalkBar, { talkBarPhase } from "../tech/DictationTalkBar";
 import { DictationRetryBar, PendingInsertBar } from "./SmsDictationAssist";
 import { useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
 import { boxFits, canAcceptDictatedText, detectDictationChannel, insertDictatedText, isBoxOpen, isEligibleBox, isSingleLineInput, readSelection, restoreBoxValue } from "../../lib/dictationInsert";
@@ -83,12 +86,20 @@ function spotHasControl(x, y, el) {
   );
 }
 
-/** The mic's fixed position for a box, or null when the box is off screen or too small. */
+/** The mic's fixed position and host box rect, or null when off screen or too small. */
 function placeFor(el) {
   const rect = el.getBoundingClientRect();
   if (!boxFits(rect, el)) return null;
   const viewport = window.visualViewport;
   const viewBottom = viewport ? viewport.offsetTop + viewport.height : window.innerHeight;
+  const box = {
+    boxLeft: rect.left,
+    boxTop: rect.top,
+    boxBottom: Math.min(rect.bottom, viewBottom),
+    boxWidth: rect.width,
+    boxHeight: rect.height,
+    viewBottom,
+  };
   if (isSingleLineInput(el)) {
     const size = 28;
     const top = rect.top + (rect.height - size) / 2;
@@ -97,13 +108,13 @@ function placeFor(el) {
     const outsideLeft = rect.right + 6;
     const canSitOutside = outsideLeft + size <= window.innerWidth - 4 && !spotHasControl(outsideLeft + size / 2, top + size / 2, el);
     const left = canSitOutside ? outsideLeft : rect.right - size - 6;
-    return { top, left, size, room: rect.width };
+    return { top, left, size, room: rect.width, singleLine: true, ...box };
   }
   const size = rect.height >= 96 ? 40 : 32;
   const bottom = Math.min(rect.bottom, viewBottom);
   const top = bottom - size - 6;
   if (top < rect.top || top < 0 || rect.right < 0 || rect.left > window.innerWidth) return null;
-  return { top, left: rect.right - size - HANDLE_CLEARANCE, size, room: rect.width - size - HANDLE_CLEARANCE - 16 };
+  return { top, left: rect.right - size - HANDLE_CLEARANCE, size, room: rect.width - size - HANDLE_CLEARANCE - 16, singleLine: false, ...box };
 }
 
 function isMicNode(node, micRef) {
@@ -154,7 +165,7 @@ function useBoxPlace(el, onGone) {
       frame = 0;
       if (!isBoxOpen(el)) onGoneRef.current?.(el);
       const next = isBoxOpen(el) && isEligibleBox(el) ? placeFor(el) : null;
-      setPlace((prev) => (prev && next && prev.top === next.top && prev.left === next.left && prev.size === next.size && prev.room === next.room ? prev : next));
+      setPlace((prev) => (prev && next && prev.top === next.top && prev.left === next.left && prev.size === next.size && prev.room === next.room && prev.boxLeft === next.boxLeft && prev.boxBottom === next.boxBottom && prev.boxWidth === next.boxWidth ? prev : next));
     };
     const schedule = () => {
       if (!frame) frame = requestAnimationFrame(update);
@@ -247,7 +258,8 @@ function Notice({ message, host }) {
   return createPortal(
     <div
       role="status"
-      className="fixed left-1/2 -translate-x-1/2 max-w-[90vw] rounded-sm border border-zinc-300 bg-white px-3 py-2 text-ui-body text-zinc-900 shadow-sm"
+      data-focused-box-mic="true"
+      className="waves-dictation-card fixed left-1/2 -translate-x-1/2 max-w-[90vw] px-3.5 py-2.5 text-ui-body shadow-md"
       style={{ bottom: "var(--admin-float-bottom, 16px)", zIndex: Z_INDEX }}
     >
       {message}
@@ -279,57 +291,77 @@ function useDictationShortcuts({ canStart, canStop, onTap, onCancel }) {
   }, [canStart, canStop, onTap, onCancel]);
 }
 
+const DOCKED_BAR_H = 54;
+
+function talkBarStyleFor(place, shift) {
+  if (!place) {
+    return { bottom: "var(--admin-float-bottom, 16px)", left: 8, right: 8, maxWidth: 420, margin: "0 auto", zIndex: Z_INDEX };
+  }
+  const viewWidth = typeof window !== "undefined" ? window.innerWidth : 390;
+  const maxWidth = Math.max(200, viewWidth - 16);
+  const width = Math.min(maxWidth, Math.max(220, place.boxWidth));
+  const rawLeft = place.boxLeft + shift.x;
+  const left = Math.max(8, Math.min(viewWidth - width - 8, rawLeft));
+  const rawTop = place.singleLine
+    ? place.boxTop + (place.boxHeight - DOCKED_BAR_H) / 2 + shift.y
+    : place.boxBottom - DOCKED_BAR_H + shift.y;
+  const top = Math.max(8, Math.min(place.viewBottom - DOCKED_BAR_H - 8, rawTop));
+  return { top, left, width, zIndex: Z_INDEX };
+}
+
 function MicButton({ micRef, host, place, starting, listening, uploading, liveText, audioLevel, elapsedSeconds, onTap, onCancel }) {
   const isStarting = Boolean(starting && !listening);
+  const phase = talkBarPhase({ starting: isStarting, recording: listening, uploading });
   const label = dictationButtonLabel({ starting, uploading, listening, title: "Dictate into this box" });
   const size = place?.size || 40;
-  // Pinned to a box that left the screen: the mic stays reachable so a recording can be stopped.
+  // Pinned to a box that left the screen: the bar stays reachable so a recording can be finished or cancelled.
   // A dialog with a transform makes `fixed` relative to itself: measure once per place and shift back.
   const [nudge, setNudge] = useState({ host, x: 0, y: 0 });
   const measuredFor = useRef(null);
   useLayoutEffect(() => {
     if (host === document.body || !place || !micRef.current) return;
-    const key = `${place.left},${place.top}`;
+    const key = `${place.left},${place.top},${phase || "idle"}`;
     if (measuredFor.current?.key === key && measuredFor.current.host === host) return;
     measuredFor.current = { key, host };
     const rect = micRef.current.getBoundingClientRect();
-    const dx = place.left - rect.left;
-    const dy = place.top - rect.top;
+    const targetLeft = phase ? talkBarStyleFor(place, { x: 0, y: 0 }).left : place.left;
+    const targetTop = phase ? talkBarStyleFor(place, { x: 0, y: 0 }).top : place.top;
+    const dx = targetLeft - rect.left;
+    const dy = targetTop - rect.top;
     if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) return;
     setNudge((n) => ({ host, x: (n.host === host ? n.x : 0) + dx, y: (n.host === host ? n.y : 0) + dy }));
-  }, [host, place, micRef]);
+  }, [host, place, micRef, phase]);
   const shift = nudge.host === host ? nudge : { x: 0, y: 0 };
+
+  if (phase) {
+    return createPortal(
+      <div
+        ref={micRef}
+        data-focused-box-mic="true"
+        className="fixed"
+        style={talkBarStyleFor(place, shift)}
+      >
+        <DictationTalkBar
+          phase={phase}
+          size="slim"
+          docked
+          preserveFocus
+          elapsedSeconds={elapsedSeconds}
+          audioLevel={audioLevel}
+          liveText={liveText}
+          onCancel={onCancel}
+          onFinish={onTap}
+        />
+      </div>,
+      host,
+    );
+  }
+
   const style = place
     ? { top: place.top + shift.y, left: place.left + shift.x, "--mic-size": `${size}px` }
     : { bottom: "var(--admin-float-bottom, 16px)", right: 16, "--mic-size": "40px" };
-  // The recording pill (level bars + timer + Cancel) sits just to the left of the mic.
-  const pillStyle = place
-    ? { top: place.top + shift.y + Math.max(0, (size - 26) / 2), left: place.left + shift.x - 6, transform: "translateX(-100%)" }
-    : { bottom: "calc(var(--admin-float-bottom, 16px) + 6px)", right: 64 };
-  // The live preview sits above the mic when recording so it never overlaps the recording pill.
-  const bubbleStyle = place
-    ? { top: Math.max(8, place.top + shift.y - 54), left: place.left + shift.x + size, maxWidth: Math.max(120, Math.min(260, place.room + size)), transform: "translateX(-100%)" }
-    : { bottom: "calc(var(--admin-float-bottom, 16px) + 48px)", right: 16, maxWidth: 224 };
-  const statusPill = (
-    <DictationStatusPill
-      starting={isStarting}
-      recording={listening}
-      elapsedSeconds={elapsedSeconds}
-      audioLevel={audioLevel}
-      onCancel={onCancel}
-    />
-  );
   const iconSize = size <= 28 ? 14 : 16;
   return createPortal(
-    <>
-    {liveText && listening ? (
-      <div className="fixed pointer-events-none" style={{ ...bubbleStyle, zIndex: Z_INDEX }}>
-        <LiveWordsBubble text={liveText} />
-      </div>
-    ) : null}
-    {listening || isStarting ? (
-      <div className="fixed" style={{ ...pillStyle, zIndex: Z_INDEX }}>{statusPill}</div>
-    ) : null}
     <button
       ref={micRef}
       type="button"
@@ -338,17 +370,14 @@ function MicButton({ micRef, host, place, starting, listening, uploading, liveTe
       onPointerDown={(event) => event.preventDefault()}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onTap}
-      disabled={uploading}
-      aria-busy={isStarting || uploading || undefined}
-      aria-pressed={listening}
+      aria-pressed={false}
       aria-label={label}
       title={`${label} (Option+Shift+D)`}
-      className={"ui-mic fixed shadow-sm" + (isStarting || uploading ? " animate-pulse" : "")}
+      className="ui-mic fixed shadow-sm"
       style={{ ...style, zIndex: Z_INDEX }}
     >
       <MicGlyph size={iconSize} />
-    </button>
-    </>,
+    </button>,
     host,
   );
 }
@@ -404,27 +433,28 @@ function UndoToast({ undoEntry, notice, busy, failedClip, pendingInsert, tidyAva
   const toastHost = undoEntry?.el ? hostFor(undoEntry.el) : null;
   if (!toastHost || [notice, failedClip, pendingInsert, busy && !tidying].some(Boolean)) return null;
   const showTidy = Boolean(tidyAvailable && !undoEntry.tidied && undoEntry.snippet);
+  const keepFocus = (e) => e.preventDefault();
   return createPortal(
     <div
-      className="fixed left-1/2 -translate-x-1/2 z-[1200] flex items-center gap-3 rounded-full bg-zinc-900 px-3 py-1.5 text-12 text-white shadow-md"
+      className="waves-dictation-card fixed left-1/2 -translate-x-1/2 z-[1200] flex max-w-[92vw] flex-wrap items-center gap-2 px-3.5 py-2 text-ui-body shadow-md"
       style={{ bottom: "var(--admin-float-bottom, 16px)" }}
       data-testid="focused-mic-undo"
       data-focused-box-mic="true"
     >
-      <span>Dictation inserted</span>
+      <span className="font-medium">Dictation inserted</span>
       {showTidy && (
-        <button type="button" data-testid="focused-mic-tidy" className="font-semibold underline disabled:opacity-50" disabled={tidying} onMouseDown={(e) => e.preventDefault()} onClick={onTidy}>
+        <Button type="button" size="sm" variant="primary" data-testid="focused-mic-tidy" loading={tidying || undefined} disabled={tidying} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onTidy}>
           {tidying ? "Tidying…" : "Tidy"}
-        </button>
+        </Button>
       )}
       {undoEntry.tidied && undoEntry.rawValue && (
-        <button type="button" className="font-semibold underline disabled:opacity-50" disabled={tidying} onMouseDown={(e) => e.preventDefault()} onClick={onUseRaw}>
+        <Button type="button" size="sm" variant="ghost" disabled={tidying} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onUseRaw}>
           Use raw
-        </button>
+        </Button>
       )}
-      <button type="button" className="font-semibold underline disabled:opacity-50" disabled={tidying} onMouseDown={(e) => e.preventDefault()} onClick={onUndo}>
+      <Button type="button" size="sm" variant="ghost" disabled={tidying} onPointerDown={keepFocus} onMouseDown={keepFocus} onClick={onUndo}>
         Undo
-      </button>
+      </Button>
     </div>,
     toastHost,
   );

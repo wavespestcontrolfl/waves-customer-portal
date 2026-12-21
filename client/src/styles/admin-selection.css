@@ -1,0 +1,35 @@
+/* admin-ui-standard: v1 */
+/* Only staff controls use the Waves palette. Field and customer pickers keep
+   their original contrast, including when a field view sits inside admin. */
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog)
+  .ui-scan-tile[aria-selected="true"]:not(.tech-field, .tech-field *) {
+  background-color: var(--waves-ocean);
+  border-color: var(--waves-ocean);
+  color: var(--surface-primary);
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog)
+  .ui-scan-tile[aria-selected="true"]:not(.tech-field, .tech-field *) > span {
+  color: inherit;
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog)
+  .ui-switch:not(.tech-field, .tech-field *) {
+  background-color: var(--border-strong);
+  color: var(--text-secondary);
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog)
+  .ui-switch[aria-checked="true"]:not(.tech-field, .tech-field *) {
+  background-color: var(--waves-ocean);
+  color: var(--surface-primary);
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog)
+  .ui-switch:not(.tech-field, .tech-field *) > span {
+  background-color: currentColor;
+}
+:is(.admin-shell-v2, html.admin-app:has(.admin-shell-v2) .ui-dialog)
+  :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea).ui-control:disabled:not(.tech-field, .tech-field *) {
+  border-radius: 10px;
+  background-color: var(--surface-hover);
+  color: var(--text-tertiary);
+  /* Disabled selects otherwise dim the already muted text a second time. */
+  opacity: 1;
+}

@@ -193,6 +193,9 @@ async function resolveUnknownSenderBellName({ displayNameOverride, From, toPhone
 async function ringTrackingLineTextBell({
   From, To = null, toPhone, MessageSid, source, message, arrivedAtMs: precomputedArrivedAtMs = null, displayNameOverride = null, skipHouseholdLink = false,
 }) {
+  if (From && require('./internal-test-customers').isInternalTestContact({ phone: From })) {
+    return { bellWritten: false, push: null, suppressed: true };
+  }
   const arrivedAtMs = precomputedArrivedAtMs ?? await receivedAtMs(MessageSid);
   const resolvedSource = To ? await resolveUnknownOfficeSource(From, To, source, arrivedAtMs) : source;
   const { triggerNotification } = require('./notification-triggers');
@@ -220,19 +223,25 @@ async function ringTrackingLineTextBell({
 // earlier in POST /sms, so ringUnknownOfficeText skips them to avoid double-ringing.
 const DIRECT_TRACKING_LINE_TYPES = new Set(['domain_tracking', 'van_tracking']);
 
-// The line in plain words for the bell title ("New text from the Parrish (Pest) line").
+// The line in plain words for the bell title ("New text from the Parrish (Pest) line",
+// or "New text from the Waves Main Line" without doubling the word "line").
 function officeLineWords(numberConfig) {
-  if (numberConfig.type === 'gbp_tracking') return `the ${numberConfig.area || numberConfig.label || 'Google profile'} Google profile line`;
-  return `the ${numberConfig.label || 'office'} line`;
+  if (numberConfig.type === 'gbp_tracking') {
+    const base = String(numberConfig.area || numberConfig.label || 'Google profile').trim();
+    return /\bline$/i.test(base) ? `the ${base}` : `the ${base} Google profile line`;
+  }
+  const label = String(numberConfig.label || 'office').trim();
+  return /\bline$/i.test(label) ? `the ${label}` : `the ${label} line`;
 }
 
 // Default-ring unknown senders on every customer-facing office, GBP, or paid-ad line
 // (owner rulings 2026-11-04 "ring new" + 2026-12-06 default-ring minus exclusions).
-// Not rung here: known customers (covered by ringSmsReplyBell), staff senders, reactions,
-// courtesy closers, the AI assistant line, tech lines, internal/unassigned lines,
+// Not rung here: known customers (covered by ringSmsReplyBell), staff senders, internal test/owner phones,
+// reactions, courtesy closers, the AI assistant line, tech lines, internal/unassigned lines,
 // domain/van tracking lines (already rung via ringTrackingLineTextBell), and empty texts.
-function isRingableUnknownText({ customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, message, mediaCount, allowTrackingLines = false }) {
+function isRingableUnknownText({ From, customer, staffSender, smsReaction, courtesyOnly, isAiNumber, numberConfig, To, message, mediaCount, allowTrackingLines = false }) {
   if (customer || staffSender || smsReaction || courtesyOnly || isAiNumber) return false;
+  if (From && require('./internal-test-customers').isInternalTestContact({ phone: From })) return false;
   if (!(message || mediaCount) || (!allowTrackingLines && DIRECT_TRACKING_LINE_TYPES.has(numberConfig?.type))) return false;
   const TWILIO_NUMBERS = require('../config/twilio-numbers');
   return TWILIO_NUMBERS.isCustomerFacingSmsLine(numberConfig, To) && !TWILIO_NUMBERS.isTechLine(To);
@@ -299,19 +308,22 @@ async function resolveUnknownOfficeSource(From, To, fallbackSource, arrivedAtMs 
       .orderBy('created_at', 'desc')
       .first('to_phone', 'created_at', db.raw("metadata->>'location' AS location"));
     const loc = precedingOtherOfficeLocation(call, priorAuto, toLast10);
-    if (loc) return `the ${loc} line`;
+    if (loc) return /\bline$/i.test(loc) ? `the ${loc}` : `the ${loc} line`;
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office source lookup failed', { code: err?.code || err?.name || 'error' });
   }
   return fallbackSource;
 }
 
-// True when the ring landed (a bell row written or refreshed, or a push sent): the caller then skips the quiet row.
-// False when the text is not eligible, or the ring failed (the quiet row stays as the fallback).
+// True when handled (bell/push landed, OR suppressed for an internal test/owner phone
+// so ringInboundNotifications does not fall through to the Activity alert).
+// False when the text is not eligible, or the ring failed (quiet fallback stays).
 // Never throws.
-async function ringUnknownOfficeText({ From, MessageSid, message, mediaCount = 0, displayNameOverride = null, skipHouseholdLink = false, allowTrackingLines = false, ...rest }) {
+async function ringUnknownOfficeText(args) {
+  const { From, MessageSid, message, mediaCount, displayNameOverride, skipHouseholdLink, allowTrackingLines, ...rest } = args;
   try {
-    if (!isRingableUnknownText({ ...rest, message, mediaCount, allowTrackingLines })) return false;
+    if (!rest.customer && From && require('./internal-test-customers').isInternalTestContact({ phone: From })) return true;
+    if (!isRingableUnknownText({ ...rest, From, message, mediaCount, allowTrackingLines })) return false;
     const arrivedAtMs = await receivedAtMs(MessageSid);
     const source = await resolveUnknownOfficeSource(From, rest.To, officeLineWords(rest.numberConfig), arrivedAtMs);
     const stats = await ringTrackingLineTextBell({ From, toPhone: rest.To, MessageSid, source, message, arrivedAtMs, displayNameOverride, skipHouseholdLink });

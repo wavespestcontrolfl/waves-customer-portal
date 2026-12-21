@@ -2,9 +2,9 @@ import React, { useLayoutEffect, useRef } from "react";
 
 // Only move this row. Scrolling the page to the selected tab can pull
 // a deep-linked record or a focused field behind the phone header.
-function revealActiveButton(nav) {
+export function revealRowButton(nav, button) {
   if (nav.scrollWidth <= nav.clientWidth) return;
-  const active = nav.querySelector('[aria-current="page"]');
+  const active = button ?? nav.querySelector('[aria-current="page"]');
   if (!active) return;
   const bounds = nav.getBoundingClientRect();
   const item = active.getBoundingClientRect();
@@ -21,16 +21,16 @@ export default function AdminSectionNav({ active, items, label, className, child
   useLayoutEffect(() => {
     const nav = navRef.current;
     if (!workspace) return undefined;
-    revealActiveButton(nav);
+    revealRowButton(nav);
     if (typeof ResizeObserver === "undefined") return undefined;
-    const observer = new ResizeObserver(() => revealActiveButton(nav));
+    const observer = new ResizeObserver(() => revealRowButton(nav));
     observer.observe(nav);
     for (const button of nav.children) observer.observe(button);
     return () => observer.disconnect();
   }, [workspace, keys]);
 
   useLayoutEffect(() => {
-    revealActiveButton(navRef.current);
+    revealRowButton(navRef.current);
   }, [active]);
 
   const nav = (

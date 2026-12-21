@@ -240,7 +240,7 @@ function weeklyPlanDeliveryDay(now) {
 function latePlanNamesNoPassedDay(plan, now) {
   const legalDays = plan.legalMaxEvents;
   if (legalDays === 0) return true;
-  if (legalDays !== 7) return false;
+  if (plan.unrestricted !== true && legalDays !== 7) return false;
   const daysLeft = Math.round((Date.parse(`${plan.validThrough}T12:00:00Z`) - Date.parse(`${etDateString(now)}T12:00:00Z`)) / DAY_MS) + 1;
   return Number.isInteger(plan.events) && plan.events <= daysLeft;
 }

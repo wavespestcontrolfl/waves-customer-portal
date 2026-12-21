@@ -2,35 +2,42 @@ import React from 'react';
 import { cn } from './cn';
 import { useUiDensity } from './UiSurface';
 
-const BASE =
-  'inline-flex items-center gap-1 px-2 font-medium rounded-xs';
+// A tag is a colour dot and a word: no fill, no box (owner 2026-12-20). The
+// dot takes the text colour, so every theme recolours both together. `active`
+// adds the ring, which runs only while the thing the tag names is happening.
+const BASE = 'ui-tag inline-flex items-center gap-1.5 font-medium';
 
 const TONES = {
-  neutral: 'bg-zinc-100 text-zinc-700',
-  strong: 'bg-zinc-900 text-white',
-  accent: 'rounded-md bg-[var(--waves-ice)] text-[var(--waves-ocean)]',
-  warn: 'bg-warn-bg text-warn-fg',
-  alert: 'bg-alert-bg text-alert-fg',
+  neutral: 'text-zinc-700',
+  strong: 'text-zinc-900 font-semibold',
+  accent: 'text-[var(--waves-ocean)] font-semibold',
+  warn: 'text-warn-fg',
+  alert: 'text-alert-fg',
 };
 
-const DOT_TONES = {
-  neutral: 'bg-zinc-500',
-  strong: 'bg-zinc-900',
-  accent: 'bg-[var(--waves-ocean)]',
-  warn: 'bg-warn-fg',
-  alert: 'bg-alert-fg',
-};
-
-export function Badge({ tone = 'neutral', dot = false, density, className, children, ...rest }) {
+// `dot` is accepted and ignored: every tag now carries the dot.
+export function Badge({ tone = 'neutral', dot: _dot, active = false, density, className, style, children, ...rest }) {
   const resolvedDensity = useUiDensity(density);
   const known = Object.prototype.hasOwnProperty.call(TONES, tone);
   if (!known && import.meta.env.DEV) {
     console.warn(`Badge: unknown tone "${tone}" — rendering neutral`);
   }
   const resolved = known ? tone : 'neutral';
+  const hasLegacyFill = Boolean(style?.backgroundColor && style?.color);
+  let tagStyle = style;
+  let dotStyle;
+  if (hasLegacyFill) {
+    const { backgroundColor, color: _color, ...otherStyle } = style;
+    dotStyle = { color: backgroundColor };
+    tagStyle = Object.keys(otherStyle).length > 0 ? otherStyle : undefined;
+  }
   return (
-    <span className={cn(BASE, resolvedDensity === 'legacy' ? 'h-5 text-11 uppercase tracking-label' : 'min-h-6 text-14 leading-normal', TONES[resolved], className)} {...rest}>
-      {dot && <span className={cn('w-1.5 h-1.5 rounded-full', DOT_TONES[resolved])} />}
+    <span
+      className={cn(BASE, resolvedDensity === 'legacy' ? 'h-5 text-11 uppercase tracking-label' : 'min-h-6 text-14 leading-normal', TONES[resolved], className)}
+      style={tagStyle}
+      {...rest}
+    >
+      <span aria-hidden className={cn('ui-tag-dot', active && 'ui-tag-dot--active')} style={dotStyle} />
       {children}
     </span>
   );

@@ -1,4 +1,4 @@
-import { Send, Sparkles } from "lucide-react";
+// admin-ui-standard: v1
 import { Button } from "../../../components/ui/Button";
 import { Field } from "../../../components/ui/Field";
 import { Textarea } from "../../../components/ui/Textarea";
@@ -28,17 +28,20 @@ export default function EmailReply({ active, sender, mailbox, editor }) {
     {!sending && <EmailSendOutcome attempt={attempt} onResolve={outcome => editor.reconcileSend(attemptKey, outcome)} />}
     {editor.sendFeedback.reply?.messageId === selectedEmail.id && <ActionFeedback error={editor.sendFeedback.reply.error} className="mt-2">{editor.sendFeedback.reply.message}</ActionFeedback>}
     <ScheduleUnconfirmed editor={editor} replyId={selectedEmail.id} className="mt-2" />
-    {draftResult && <ActionFeedback className="mt-2">AI draft loaded — review and edit before sending</ActionFeedback>}
-    <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-      {replyText && <Button variant="ghost" onClick={() => setReplyDraft(selectedEmail.id, "")} disabled={busy} className="mr-auto">Discard reply</Button>}
+    {draftResult && <ActionFeedback className="mt-2">AI draft loaded. Review and edit it before sending.</ActionFeedback>}
+    {/* Tools, then the pair: AI draft beside Send reply, whose schedule arrow opens toward the screen. */}
+    <div className="mt-3 flex items-center gap-2">
       <EmailQuickLinks key={selectedEmail.id} active={active} recipient={effectiveRecipient} disabled={busy}
         onInsert={(link) => setReplyDraft(selectedEmail.id, appendStaticLinkClause(replyText, link))} />
-      <Button variant="secondary" onClick={() => editor.handleAiDraft(selectedEmail, mailbox.isSelected)} loading={drafting === selectedEmail.id} disabled={busy || Boolean(drafting)} className="gap-2">
-        <Sparkles size={16} aria-hidden />AI draft
+      {replyText && <Button variant="ghost" onClick={() => setReplyDraft(selectedEmail.id, "")} disabled={busy} className="ml-auto">Discard reply</Button>}
+    </div>
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      <Button onClick={() => editor.handleAiDraft(selectedEmail, mailbox.isSelected)} loading={drafting === selectedEmail.id} disabled={busy || Boolean(drafting)}>
+        AI draft
       </Button>
-      <div className="flex gap-px">
-        <Button onClick={() => editor.handleReply(selectedEmail, mailbox.loadThread)} loading={busy} disabled={Boolean(attempt) || !replyText.trim() || Boolean(editor.scheduling) || editor.scheduleUnconfirmed(selectedEmail.id)} className="gap-2">
-          <Send size={16} aria-hidden />Send reply
+      <div className="flex min-w-0 gap-px">
+        <Button onClick={() => editor.handleReply(selectedEmail, mailbox.loadThread)} loading={busy} disabled={Boolean(attempt) || !replyText.trim() || Boolean(editor.scheduling) || editor.scheduleUnconfirmed(selectedEmail.id)} className="min-w-0 flex-1">
+          Send reply
         </Button>
         {editor.scheduleEnabled && <ScheduleSendMenu label="Schedule reply options" disabled={sending || Boolean(attempt) || !replyText.trim() || Boolean(editor.scheduling)}
           onSchedule={(sendAt) => editor.handleReplySchedule(selectedEmail, sendAt, editor.onScheduled)} />}

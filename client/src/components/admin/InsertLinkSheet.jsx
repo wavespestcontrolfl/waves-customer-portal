@@ -5,7 +5,6 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideForm';
-import { LINK_CHANNELS } from '../../lib/composerLinks';
 
 // The composers' Quick Links picker: one searchable sheet over links, prep
 // guides and how-to guides. A guide row opens the send form (PrepGuideForm)
@@ -118,8 +117,6 @@ export default function InsertLinkSheet({
 }) {
   const [query, setQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
-  // The `channels` row whose Text / Email / Both chooser is open.
-  const [channelRowKey, setChannelRowKey] = useState(null);
   const [prepGuide, setPrepGuide] = useState(null);
   const [prepSending, setPrepSending] = useState(false);
   const searchRef = useRef(null);
@@ -130,7 +127,6 @@ export default function InsertLinkSheet({
     if (open && !prepGuide) {
       setQuery("");
       setActiveCategory("all");
-      setChannelRowKey(null);
     }
   }, [open]);
 
@@ -233,23 +229,18 @@ export default function InsertLinkSheet({
               )}
               {rows.map((link) => {
                 const busy = busyKey != null && busyKey === link.key;
-                const chooserOpen = link.channels && channelRowKey === link.key;
                 return (
                   <div key={link.key}>
                   <button
                     type="button"
                     onClick={() => (link.pestType || link.steps || link.sendForm
                       ? setPrepGuide(link)
-                      : link.channels
-                      ? setChannelRowKey(chooserOpen ? null : link.key)
                       : onPick(link))}
                     disabled={busyKey != null}
                     title={link.title || link.name}
-                    aria-expanded={link.channels ? chooserOpen : undefined}
                     className={cn(
                       "w-full min-h-11 appearance-none border-0 bg-white flex items-center gap-3 text-left px-5 py-3 text-ui-body u-focus-ring",
                       "hover:bg-zinc-50 disabled:opacity-60",
-                      chooserOpen && "bg-zinc-50",
                     )}
                   >
                     <span className="shrink-0 w-8 h-8 rounded-sm bg-zinc-100 text-zinc-700 grid place-items-center">
@@ -261,25 +252,6 @@ export default function InsertLinkSheet({
                     </span>
                     {rowBadge(link, busy)}
                   </button>
-                  {chooserOpen && (
-                    <div className="px-5 pb-3 pl-16 flex flex-col gap-1.5" role="group" aria-label={`Send ${link.name} by`}>
-                      {LINK_CHANNELS.map(([value, label, hint]) => (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => onPick(link, value)}
-                          disabled={busyKey != null}
-                          className={cn(
-                            "flex min-h-11 items-baseline gap-2 text-left rounded-sm px-3 py-2 border-hairline border-zinc-300 bg-white text-ui-body u-focus-ring",
-                            "hover:bg-zinc-100 disabled:opacity-60",
-                          )}
-                        >
-                          <span className="text-ui-body font-medium text-zinc-900 w-11 shrink-0">{label}</span>
-                          <span className="text-ui-caption text-ink-secondary">{hint}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
                   </div>
                 );
               })}

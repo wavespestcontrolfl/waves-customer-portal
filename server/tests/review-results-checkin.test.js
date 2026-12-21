@@ -111,7 +111,7 @@ describe('GATE_REVIEW_CHECKIN_ONETIME & GATE_REVIEW_CHECKIN_RECURRING_PEST plan 
     expect(out.plan).toBe(OUTREACH.DEFAULT_SEQUENCE_PLAN);
   });
 
-  test('GATE_REVIEW_CHECKIN_ONETIME switches one-time & final multi-visit to Day-3 10 AM check-in -> Day-5 10 AM ask -> Day-8 email', async () => {
+  test('GATE_REVIEW_CHECKIN_ONETIME switches one-time & final multi-visit to Day-3 10 AM check-in -> Day-5 10 AM ask (SMS only, no Day-8 email)', async () => {
     const db = makeMockDb({
       scheduled_services: [{ id: 'v1', customer_id: 'c1', is_recurring: false, service_key: 'bee_wasp_removal', service_type: 'Bee & Wasp Removal' }],
     });
@@ -123,7 +123,6 @@ describe('GATE_REVIEW_CHECKIN_ONETIME & GATE_REVIEW_CHECKIN_RECURRING_PEST plan 
     expect(out.plan).toEqual([
       { day: 3, channel: 'sms', templateKey: 'checkin_bee_wasp', sendHourET: 10 },
       { day: 5, channel: 'sms', templateKey: 'day0_ask', sendHourET: 10 },
-      { day: 8, channel: 'email', templateKey: 'final_nudge' },
     ]);
   });
 
@@ -172,7 +171,7 @@ describe('GATE_REVIEW_CHECKIN_ONETIME & GATE_REVIEW_CHECKIN_RECURRING_PEST plan 
     expect(lawnOut.plan).toBe(OUTREACH.RECURRING_SEQUENCE_PLAN);
   });
 
-  test('email-only customers keep the email-capable plan instead of getting an SMS-only check-in', async () => {
+  test('email-only customers do not get an email-fallback plan bypass (email review requests are off)', async () => {
     const db = makeMockDb({
       customers: [{ id: 'c-email', phone: null, email: 'pat@example.com' }],
       notification_prefs: [{ customer_id: 'c-email', sms_enabled: false, email_enabled: true }],
@@ -183,7 +182,8 @@ describe('GATE_REVIEW_CHECKIN_ONETIME & GATE_REVIEW_CHECKIN_RECURRING_PEST plan 
       db, customerId: 'c-email', scheduledServiceId: 'v1',
       env: { GATE_REVIEW_CHECKIN_ONETIME: 'true' },
     });
-    expect(out.plan).toBe(OUTREACH.DEFAULT_SEQUENCE_PLAN);
+    expect(out.plan.every((step) => step.channel === 'sms')).toBe(true);
+    expect(out.plan).toHaveLength(2);
   });
 
   test('Wrap-up custom overrides, customTimingOverride, and customerRequested bypass automatic check-in replacement', async () => {

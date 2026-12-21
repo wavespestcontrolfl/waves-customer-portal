@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 let CustomerMap;
@@ -100,5 +100,52 @@ describe('CustomerMap', () => {
     render(<CustomerMap customers={[]} total={0} loading onSelect={() => {}} />);
     expect(await screen.findByText('Loading customers…')).toBeInTheDocument();
     await waitFor(() => expect(fetch).not.toHaveBeenCalled());
+  });
+
+  it('opens a pin card with a yellow View and a quiet Close, and View opens that customer', async () => {
+    const onSelect = vi.fn();
+    const rows = [row('a', { lat: 27.5, lng: -82.5, phone: '(941) 555-0100' }), row('b', { lat: 27.6, lng: -82.5 })];
+    render(<CustomerMap customers={rows} total={2} onSelect={onSelect} />);
+    await screen.findByText('2 mapped · 0 not on the map yet · 0 no address');
+    expect(screen.queryByRole('button', { name: 'View' })).not.toBeInTheDocument();
+
+    act(() => markers[0].listeners.click());
+    expect(screen.getByText('Fa La')).toBeInTheDocument();
+    expect(screen.getByText('(941) 555-0100')).toBeInTheDocument();
+    // The address line already holds the city: the card does not repeat it.
+    expect(screen.getByText('10 Palm Ave, Naples, FL')).toBeInTheDocument();
+    expect(screen.queryByText(/Naples, FL Naples/)).not.toBeInTheDocument();
+    expect(screen.getByText('WaveGuard Gold')).toBeInTheDocument();
+    const view = screen.getByRole('button', { name: 'View' });
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(view).toHaveClass('ui-btn-primary');
+    expect(close).not.toHaveClass('ui-btn-primary');
+
+    fireEvent.click(view);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledWith(rows[0]);
+
+    fireEvent.click(close);
+    expect(screen.queryByRole('button', { name: 'View' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Fa La')).not.toBeInTheDocument();
+  });
+
+  it('names the two filters for screen readers and keeps every choice', async () => {
+    render(<CustomerMap customers={[row('a', { lat: 27.5, lng: -82.5 })]} total={1} onSelect={() => {}} />);
+    await screen.findByText('1 mapped · 0 not on the map yet · 0 no address');
+    const names = (label) => Array.from(screen.getByRole('combobox', { name: label }).options).map((o) => o.textContent);
+    expect(names('Tier')).toEqual(['All Tiers', 'Platinum', 'Gold', 'Silver', 'Bronze', 'One-Time', 'No Plan']);
+    expect(names('Stage')).toEqual(['All Stages', 'Active', 'New Lead', 'Estimate Sent', 'At Risk', 'Churned']);
+  });
+
+  it('says the map is unavailable when no map key is set, and points to the Directory', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_GOOGLE_MAPS_API_KEY', '');
+    const { CustomerMap: NoKeyMap } = await import('../../components/admin/CustomerMap');
+    render(<NoKeyMap customers={[row('a', { lat: 27.5, lng: -82.5 })]} total={1} onSelect={() => {}} />);
+    expect(screen.getByText('Map unavailable')).toBeInTheDocument();
+    expect(screen.getByText('Customer addresses are still available in the Directory.')).toBeInTheDocument();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(markers).toHaveLength(0);
   });
 });

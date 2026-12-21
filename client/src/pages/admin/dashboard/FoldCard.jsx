@@ -4,10 +4,10 @@ import { Card, CardTitle, UiSurface } from "../../../components/ui";
 import { ChartCard } from "../../../components/dashboard/chartPrimitives";
 import useIsMobile from "../../../hooks/useIsMobile";
 
-// A card the owner opens when needed: open on a computer, folded to its title on a phone.
-export default function FoldCard({ title, sub, children }) {
+// A card the owner opens when needed: folded to its title on a phone, and on a computer too with `folded`.
+export default function FoldCard({ title, sub, folded = false, children }) {
   const isMobile = useIsMobile();
-  if (!isMobile) return <ChartCard title={title} sub={sub} className="mb-5">{children}</ChartCard>;
+  if (!isMobile && !folded) return <ChartCard title={title} sub={sub} className="mb-5">{children}</ChartCard>;
   return (
     <UiSurface as={Card} density="comfortable" className="mb-3 overflow-hidden">
       <details className="group">

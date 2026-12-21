@@ -180,7 +180,7 @@ describe('LawnVisitReview', () => {
     expect(visitReviewPayload(latest).addedDetails).toEqual([]);
   });
 
-  it('renders null and unavailable runs safely with informative photo state', () => {
+  it('renders null and unavailable runs safely and leaves out a photo quality section with nothing rated', () => {
     const empty = render(<LawnVisitReview visitAssessment={null} value={null} onChange={() => {}} />);
     expect(empty.container).toBeEmptyDOMElement();
     empty.unmount();
@@ -192,7 +192,7 @@ describe('LawnVisitReview', () => {
     />);
     expect(screen.getByText('Visit evidence review unavailable')).toBeInTheDocument();
     expect(screen.getByText('Reason: All providers failed')).toBeInTheDocument();
-    expect(screen.getByText('Photo quality details are unavailable for this analysis.')).toBeInTheDocument();
+    expect(screen.queryByText('Photo quality')).toBeNull();
     expect(screen.getByLabelText('Observation')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Add detail' })).toBeEnabled();
   });

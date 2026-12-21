@@ -158,49 +158,26 @@ describe('QuickActionMenu Quick links (office only)', () => {
     expect(h.onClose).toHaveBeenCalledTimes(1);
   });
 
-  // Review request asks the channel first (owner ruling 2026-09-03: text, email or both, the person's choice).
-  const EMAIL = 'Email Sends the review email now';
-
-  it('Review request asks Text, Email or Both first, and Email says it sends now', () => {
+  // Review requests send by SMS only (owner ruling 2026-12-21): 1-tap mints the SMS link with no Email/Both chooser.
+  it('Review request mints an SMS review link in one tap with no Email or Both sub-chooser', () => {
     const h = renderMenu();
     now += MENU_SETTLE_MS;
     const review = screen.getByRole('button', { name: 'Review request' });
-    expect(review).toHaveAttribute('aria-expanded', 'false');
+    expect(review).not.toHaveAttribute('aria-expanded');
     tap(review);
-    expect(review).toHaveAttribute('aria-expanded', 'true');
-    const group = screen.getByRole('group', { name: 'Quick links' });
-    expect(within(group).getByRole('button', { name: 'Text Puts the link in this message' })).toBeInTheDocument();
-    expect(within(group).getByRole('button', { name: EMAIL })).toBeInTheDocument();
-    expect(within(group).getByRole('button', { name: 'Both Link here, and the email goes out when you send' })).toBeInTheDocument();
-    expect(h.onQuickLink).not.toHaveBeenCalled();
-  });
-
-  it('a channel pressed before its rows settle does nothing; a settled one asks the page with that channel', () => {
-    const h = renderMenu();
-    now += MENU_SETTLE_MS;
-    tap(screen.getByRole('button', { name: 'Review request' }));
-    tap(screen.getByRole('button', { name: EMAIL }));
-    expect(h.onQuickLink).not.toHaveBeenCalled();
-
-    now += MENU_SETTLE_MS;
-    tap(screen.getByRole('button', { name: EMAIL }));
-    expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'review_request', 'email');
-    expect(screen.queryByRole('button', { name: EMAIL })).not.toBeInTheDocument();
+    expect(h.onQuickLink).toHaveBeenCalledWith(STOP, 'review_request', 'sms');
+    expect(screen.queryByRole('button', { name: /^Email/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Both/ })).not.toBeInTheDocument();
     expect(h.onClose).not.toHaveBeenCalled();
   });
 
-  it('while the review email is sent the row says so, and the menu then reports it', () => {
-    const h = renderMenu();
-    now += MENU_SETTLE_MS;
-    tap(screen.getByRole('button', { name: 'Review request' }));
-    now += MENU_SETTLE_MS;
-    tap(screen.getByRole('button', { name: EMAIL }));
-    h.rerender({ linkPending: 'review_request' });
-    expect(screen.getByRole('button', { name: 'Sending review email…' })).toBeDisabled();
+  it('while the review link is being fetched the row says so and locks all Quick links', () => {
+    const h = renderMenu({ linkPending: 'review_request' });
+    expect(screen.getByRole('button', { name: 'Getting review link…' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Pay balance link' })).toBeDisabled();
 
-    h.rerender({ linkNotice: 'Review request emailed to Avery.' });
-    expect(within(screen.getByRole('group', { name: 'Quick links' })).getByRole('status')).toHaveTextContent('Review request emailed to Avery.');
+    h.rerender({ linkPending: null, linkNotice: 'Review request added — personal link for Avery.' });
+    expect(within(screen.getByRole('group', { name: 'Quick links' })).getByRole('status')).toHaveTextContent('Review request added — personal link for Avery.');
   });
 });
 
@@ -271,22 +248,23 @@ describe('QuickActionMenu never acts by itself', () => {
   });
 
   it('office Call closes the menu, and only the Waves-line confirm places the call', async () => {
-    const confirm = vi.fn(() => false);
     const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ success: true }) }));
-    vi.stubGlobal('confirm', confirm);
     vi.stubGlobal('fetch', fetchMock);
     const h = renderMenu();
 
     fireEvent.click(screen.getByRole('button', { name: 'Call' }));
     expect(h.onClose).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
-    expect(confirm.mock.calls[0][0]).toContain('Call Avery Sample at +19415550101?');
+    const question = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(question.textContent).toContain('Call Avery Sample at +19415550101?');
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(question.isConnected).toBe(false));
     expect(fetchMock).not.toHaveBeenCalled();
 
-    confirm.mockReturnValue(true);
     cleanup();
     renderMenu();
     fireEvent.click(screen.getByRole('button', { name: 'Call' }));
+    const approved = await screen.findByRole('dialog', { name: 'Confirmation' });
+    fireEvent.click(within(approved).getByRole('button', { name: 'Call' }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('/api/admin/communications/call');

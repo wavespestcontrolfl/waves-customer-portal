@@ -46,6 +46,9 @@ const MULTI_HOME_DISCOUNT_CATEGORY = 'multi_home_discount_on';
 const CARD_ON_FILE_REMINDER_CATEGORY = 'card_on_file_reminder';
 const IRRIGATION_WEEKLY_CONTACT_CATEGORY = 'irrigation_weekly_contact';
 const ESTIMATE_MULTIHOUR_HOLD_CATEGORY = 'estimate_accepted_multihour_hold';
+// Email review requests are turned off (owner 2026-12-21): never replay a
+// stored queued or bounced review_request copy via retry or bounce recovery.
+const REVIEW_REQUEST_CATEGORY = 'review_request';
 
 // Every category whose stored copy is never re-sent, with the reason a stopped
 // provider retry records.
@@ -58,6 +61,7 @@ const NO_STORED_COPY_REPLAY = new Map([
   [CARD_ON_FILE_REMINDER_CATEGORY, 'Not re-sent from stored copy (the customer may have added a card or lost the visit since).'],
   [IRRIGATION_WEEKLY_CONTACT_CATEGORY, 'Not re-sent from stored copy (contact opt-in and slot authorization are checked by the irrigation sweep).'],
   [ESTIMATE_MULTIHOUR_HOLD_CATEGORY, 'Not re-sent from stored copy (the multi-hour job may already be scheduled or confirmation preferences changed).'],
+  [REVIEW_REQUEST_CATEGORY, 'Not re-sent from stored copy (email review requests are turned off).'],
 ]);
 
 // The stop reason for a message's categories (an array), or null when its stored copy may be re-sent.
@@ -67,6 +71,6 @@ function staleStoredCopyReason(categories) {
 }
 
 module.exports = {
-  ESTIMATE_FOLLOWUP_AVERAGE_CATEGORY, ESTIMATE_FOLLOWUP_CATEGORY, MOVE_NOTICE_CATEGORY, CARBON_COPY_CATEGORY, MULTI_HOME_DISCOUNT_CATEGORY, CARD_ON_FILE_REMINDER_CATEGORY, IRRIGATION_WEEKLY_CONTACT_CATEGORY, ESTIMATE_MULTIHOUR_HOLD_CATEGORY,
+  ESTIMATE_FOLLOWUP_AVERAGE_CATEGORY, ESTIMATE_FOLLOWUP_CATEGORY, MOVE_NOTICE_CATEGORY, CARBON_COPY_CATEGORY, MULTI_HOME_DISCOUNT_CATEGORY, CARD_ON_FILE_REMINDER_CATEGORY, IRRIGATION_WEEKLY_CONTACT_CATEGORY, ESTIMATE_MULTIHOUR_HOLD_CATEGORY, REVIEW_REQUEST_CATEGORY,
   NO_STORED_COPY_REPLAY, staleStoredCopyReason,
 };

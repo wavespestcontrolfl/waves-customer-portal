@@ -413,6 +413,16 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/tech/truck-photo-check/:checkId/retake` | tech-truck-photo-check |
 | GET | `/api/tech/truck-photo-check/status` | tech-truck-photo-check |
 | GET | `/api/tech/visual-moments/clip-week` | visual-service-moments |
+| POST | `/api/tech/walkup-estimates/intakes` | tech-walkup-estimates |
+| GET | `/api/tech/walkup-estimates/intakes/:intakeId` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/calculate-estimate` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/estimates` | tech-walkup-estimates |
+| PUT | `/api/tech/walkup-estimates/intakes/:intakeId/estimates/:estimateId` | tech-walkup-estimates |
+| GET | `/api/tech/walkup-estimates/intakes/:intakeId/estimates/:estimateId/edit-source` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/property-lookup` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/send` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/turf-preview` | tech-walkup-estimates |
+| GET | `/api/tech/walkup-estimates/setup` | tech-walkup-estimates |
 | DELETE | `/api/visual-moments/:momentId` | visual-service-moments |
 | PATCH | `/api/visual-moments/:momentId` | visual-service-moments |
 
@@ -547,7 +557,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/job-forms/templates` | admin-job-forms |
 | PUT | `/api/admin/job-forms/templates/:id` | admin-job-forms |
 | GET | `/api/admin/job-forms/templates/by-service/:serviceType` | admin-job-forms |
-| GET | `/api/admin/kb/tokens/status` | admin-kb |
 | POST | `/api/admin/knowledge-bridge/auto-link` | admin-knowledge-bridge |
 | GET | `/api/admin/knowledge-bridge/enrich/kb/:id` | admin-knowledge-bridge |
 | GET | `/api/admin/knowledge-bridge/enrich/wiki/:id` | admin-knowledge-bridge |
@@ -572,3 +581,4 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/knowledge/queries/:id/file-back` | knowledge |
 | POST | `/api/knowledge/queries/:id/rate` | knowledge |
 | POST | `/api/knowledge/query` | knowledge |
+| GET | `/api/tech/walkup-estimates/pricing-config/:key` | tech-walkup-estimates |
