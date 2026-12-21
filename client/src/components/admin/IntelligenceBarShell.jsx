@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * Intelligence Bar Shell — shared V2 UI consumed by every per-page IB wrapper.
  * client/src/components/admin/IntelligenceBarShell.jsx
@@ -27,7 +28,8 @@
  */
 
 import { useRef } from "react";
-import { cn } from "../ui";
+import { Button, cn } from "../ui";
+import { useAdminPortalShellClass, useFieldPortalClass } from "../tech/fieldPortal";
 import { useIntelligenceBar } from "../../hooks/useIntelligenceBar";
 import PendingActionsCard from "./PendingActionsCard";
 import IntelligenceTaskCard from "./IntelligenceTaskCard";
@@ -125,20 +127,15 @@ export function AttachIcon() {
 
 export function QuickChip({ label, onClick, title, promoted = false }) {
   return (
-    <button
+    <Button variant="primary" density="comfortable"
       onClick={onClick}
       title={title}
       aria-label={title ? `${label} — ${title}` : label}
-      className={cn(
-        "inline-flex items-center h-8 px-3 text-14 font-medium border-hairline rounded-sm u-focus-ring transition-colors whitespace-nowrap",
-        promoted
-          ? "bg-zinc-900 text-white border-zinc-900 hover:bg-zinc-800"
-          : "bg-white text-ink-secondary border-zinc-200 hover:bg-zinc-50 hover:text-ink-primary",
-      )}
+      className="shrink-0 whitespace-nowrap"
     >
-      {promoted && <span className="u-dot u-dot--filled mr-1.5" />}
+      {promoted && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-current" />}
       {label}
-    </button>
+    </Button>
   );
 }
 
@@ -207,6 +204,9 @@ export default function IntelligenceBarShell({
     onAfterSubmit,
   });
 
+  // The job card mounts on document.body, outside both workspace roots.
+  const adminShell = useAdminPortalShellClass();
+  const fieldPortal = useFieldPortalClass();
   const inputRef = useRef(null);
   const fileInputRef = useRef(null);
   const isError = response && response.startsWith("Error:");
@@ -218,60 +218,47 @@ export default function IntelligenceBarShell({
   return (
     <div
       className={cn(
-        "bg-white border-hairline border-zinc-200 rounded-sm mb-4 overflow-hidden",
+        adminShell, fieldPortal, fieldPortal && "tech-field",
+        "bg-white border-hairline border-zinc-200 rounded-xl mb-4 overflow-hidden",
         bodyClassName,
       )}
     >
       {/* Command bar */}
-      <div className="px-4 py-3 flex items-center gap-3 flex-wrap">
-        {" "}
-        <div className="flex-1 min-w-0 sm:min-w-[220px] relative">
-          {" "}
-          <input
-            ref={inputRef}
-            aria-label="Ask Waves AI"
-            value={prompt}
-            onChange={(e) => setPrompt(e.target.value)}
-            onKeyDown={handleKeyDown}
-            onFocus={() => setExpanded(true)}
-            placeholder={placeholder}
-            className="w-full h-11 sm:h-9 pl-3 pr-24 bg-white border-hairline border-zinc-200 rounded-sm text-14 text-ink-primary placeholder-ink-tertiary focus:outline-none focus:border-zinc-900 u-focus-ring"
-          />{" "}
-          <div className="absolute right-1.5 top-1/2 -translate-y-1/2">
-            {loading ? (
-              <span className="text-14 text-ink-secondary px-2 animate-pulse">
-                {loadingLabel}
-              </span>
-            ) : (
-              <button
-                onClick={() => submit()}
-                disabled={!prompt.trim() || attachmentsLoading}
-                className={cn(
-                  "h-8 sm:h-7 px-3 text-14 uppercase tracking-label font-medium rounded-xs u-focus-ring transition-colors",
-                  "bg-zinc-900 text-white hover:bg-zinc-800",
-                  (!prompt.trim() || attachmentsLoading) && "cursor-not-allowed opacity-60",
-                )}
-              >
-                {askLabel}
-              </button>
-            )}
-          </div>{" "}
-        </div>
-        <button
-          type="button"
+      <div className="flex flex-wrap items-center gap-2 px-3 py-3">
+        <input
+          ref={inputRef}
+          aria-label="Ask Waves AI"
+          value={prompt}
+          onChange={(e) => setPrompt(e.target.value)}
+          onKeyDown={handleKeyDown}
+          onFocus={() => setExpanded(true)}
+          placeholder={placeholder}
+          className="min-w-0 basis-full sm:flex-1 sm:min-w-[200px] h-12 px-3 bg-white border-hairline border-zinc-200 rounded-lg text-16 text-ink-primary placeholder-ink-tertiary u-focus-ring"
+        />
+        {loading ? (
+          <span className="text-14 text-ink-secondary px-2 animate-pulse">{loadingLabel}</span>
+        ) : (
+          <Button
+            variant="primary"
+            density="comfortable"
+            className="flex-1 sm:flex-none"
+            onClick={() => submit()}
+            disabled={!prompt.trim() || attachmentsLoading}
+          >
+            {askLabel}
+          </Button>
+        )}
+        <Button
+          variant="primary"
+          density="comfortable"
           onClick={() => fileInputRef.current?.click()}
           disabled={loading || attachmentsLoading}
           title="Attach a photo"
           aria-label="Attach a photo"
-          className={cn(
-            "h-9 w-9 flex items-center justify-center text-ink-secondary border-hairline border-zinc-200 rounded-sm u-focus-ring",
-            loading || attachmentsLoading
-              ? "opacity-40 cursor-not-allowed"
-              : "hover:bg-zinc-50 hover:text-ink-primary",
-          )}
+          className="min-w-12 !px-3"
         >
           <AttachIcon />
-        </button>
+        </Button>
         <input
           ref={fileInputRef}
           type="file"
@@ -285,28 +272,22 @@ export default function IntelligenceBarShell({
         />
         {resolvedHeader}
         {(response || activeTask || pendingActions.length > 0 || conversationHistory.length > 0) && (
-          <button
-            onClick={clear}
-            className="h-8 px-2 text-14 uppercase tracking-label font-medium text-ink-secondary border-hairline border-zinc-200 rounded-xs hover:bg-zinc-50 u-focus-ring"
-          >
+          <Button variant="ghost" density="touch" className="!px-2" onClick={clear}>
             Clear
-          </button>
+          </Button>
         )}
       </div>
-      {/* Below the bar, not on the Ask button: at 14px the words would be
-          wider than the room the input keeps for the button. */}
       {attachmentsLoading && (
         <div role="status" className="px-4 pb-3 text-14 text-ink-secondary">
           Attaching photo…
         </div>
       )}
       {(tasksAvailable || taskHistoryError) && <details className="px-4 pb-3 text-14 text-ink-secondary" onToggle={event => { if (event.currentTarget.open) void loadTasks(); }}>
-        <summary className="min-h-11 flex items-center cursor-pointer u-focus-ring">Saved requests</summary>
+        <summary className="!min-h-12 flex items-center cursor-pointer u-focus-ring">Saved requests</summary>
         <p className="mb-2">Clearing a chat does not cancel actions.</p>
-        {taskHistoryError && <div role="status"><p>{taskHistoryError}</p><button type="button" onClick={() => loadTasks()}
-          className="min-h-11 px-3 border-hairline border-zinc-200 rounded-sm u-focus-ring">Retry saved requests</button></div>}
+        {taskHistoryError && <div role="status"><p>{taskHistoryError}</p><Button variant="primary" density="comfortable" onClick={() => loadTasks()}>Retry saved requests</Button></div>}
         {savedTasks.map(task => <button key={task.id} type="button" disabled={loading}
-          onClick={() => refreshTask(task.id)} className="block w-full min-h-11 p-2 text-left border-hairline border-zinc-200 rounded-sm u-focus-ring">
+          onClick={() => refreshTask(task.id)} className="block w-full !min-h-12 border-0 bg-transparent p-2 text-left text-ink-primary rounded-lg hover:bg-zinc-50 u-focus-ring">
           {task.target?.target?.label || 'Platform request'} · {task.state.replaceAll('_', ' ')}
         </button>)}
         {!savedTasks.length && !taskHistoryError && <p>No saved requests.</p>}
@@ -317,19 +298,19 @@ export default function IntelligenceBarShell({
           {attachments.map((a, i) => (
             <div
               key={i}
-              className="relative w-14 h-14 rounded-sm overflow-hidden border-hairline border-zinc-200"
+              className="inline-flex items-center gap-1"
             >
               <img
                 src={a.previewUrl}
                 alt={a.name}
-                className="w-full h-full object-cover"
+                className="w-14 h-14 rounded-lg object-cover"
               />
               <button
                 type="button"
                 onClick={() => removeAttachment(i)}
                 title="Remove"
                 aria-label={`Remove ${a.name}`}
-                className="absolute top-0.5 right-0.5 w-4 h-4 flex items-center justify-center bg-white/90 text-ink-primary rounded-full text-14 leading-none border-hairline border-zinc-200"
+                className="h-12 w-12 border-0 bg-transparent rounded-lg text-ink-primary text-18 u-focus-ring hover:bg-zinc-50"
               >
                 ×
               </button>
@@ -342,29 +323,29 @@ export default function IntelligenceBarShell({
         <div className="px-4 pb-3">
           {" "}
           <div className="text-14 uppercase tracking-label font-medium text-ink-tertiary mb-1.5">Pinned</div>{" "}
-          <div className="flex flex-wrap gap-2">
+          <div className="flex gap-2 u-mobile-slider md:flex-wrap">
             {favorites.map((p, i) => (
               <div
                 key={i}
-                className="inline-flex items-center border-hairline border-zinc-200 bg-white rounded-sm overflow-hidden"
+                className="inline-flex shrink-0 items-center gap-1"
               >
                 {" "}
-                <button
+                <Button density="comfortable" variant="primary"
                   onClick={() => {
                     setPrompt(p);
                     submit(p);
                   }}
                   title={p}
                   aria-label={p}
-                  className="h-8 px-3 text-14 font-medium text-ink-primary hover:bg-zinc-50 u-focus-ring max-w-[240px] truncate"
+                  className="max-w-[220px]"
                 >
-                  {p}
-                </button>{" "}
+                  <span className="truncate">{p}</span>
+                </Button>{" "}
                 <button
                   onClick={() => toggleFavorite(p)}
                   title="Unpin"
                   aria-label={`Unpin ${p}`}
-                  className="h-8 px-2 text-14 text-ink-primary border-l border-hairline border-zinc-200 hover:bg-zinc-50 u-focus-ring"
+                  className="!min-h-12 min-w-12 border-0 bg-transparent px-2 text-14 text-ink-primary hover:bg-zinc-50 u-focus-ring"
                 >
                   Unpin
                 </button>{" "}
@@ -384,7 +365,7 @@ export default function IntelligenceBarShell({
                   {g.group}
                 </div>
               )}
-              <div className="flex flex-wrap gap-2">
+              <div className="flex gap-2 u-mobile-slider md:flex-wrap">
                 {g.items.map((a) => {
                   const promo = promotions?.[a.id];
                   const title = promo?.reason
@@ -427,16 +408,17 @@ export default function IntelligenceBarShell({
                     setPrompt(p);
                     submit(p);
                   }}
-                  className="flex-1 text-left text-14 text-ink-secondary hover:text-ink-primary truncate u-focus-ring"
+                  className="min-w-0 flex-1 !min-h-12 border-0 bg-transparent text-left text-14 text-ink-secondary hover:text-ink-primary truncate u-focus-ring"
                 >
                   {p}
                 </button>{" "}
                 <button
                   onClick={() => toggleFavorite(p)}
+                  aria-pressed={isFav}
                   title={isFav ? "Unpin" : "Pin"}
                   aria-label={isFav ? `Unpin ${p}` : `Pin ${p}`}
                   className={cn(
-                    "h-6 min-w-8 px-1.5 flex items-center justify-center text-14 rounded-xs u-focus-ring transition-colors",
+                    "h-12 min-w-12 border-0 bg-transparent px-1.5 flex items-center justify-center text-14 rounded-xs u-focus-ring transition-colors",
                     isFav
                       ? "text-ink-primary"
                       : "text-ink-tertiary hover:text-ink-primary",
@@ -498,20 +480,16 @@ export default function IntelligenceBarShell({
               onChange={(e) => setPrompt(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder={followupPlaceholder}
-              className="flex-1 h-8 px-3 bg-white border-hairline border-zinc-200 rounded-sm text-14 text-ink-primary placeholder-ink-tertiary focus:outline-none focus:border-zinc-900 u-focus-ring"
+              className="min-w-0 flex-1 h-12 px-3 bg-white border-hairline border-zinc-200 rounded-lg text-16 text-ink-primary placeholder-ink-tertiary u-focus-ring"
             />{" "}
-            <button
+            <Button
+              variant="primary"
+              density="comfortable"
               onClick={() => submit()}
               disabled={!prompt.trim() || loading}
-              className={cn(
-                "h-8 px-3 text-14 uppercase tracking-label font-medium rounded-sm u-focus-ring transition-colors",
-                prompt.trim()
-                  ? "bg-zinc-900 text-white hover:bg-zinc-800"
-                  : "bg-zinc-100 text-ink-tertiary opacity-40",
-              )}
             >
               Send
-            </button>{" "}
+            </Button>{" "}
           </div>{" "}
         </div>
       )}
