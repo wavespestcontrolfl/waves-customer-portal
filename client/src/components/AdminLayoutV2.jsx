@@ -3,9 +3,15 @@ import { beginTabTiming, useTabTimingSession } from "../hooks/useMobileTabTiming
 import { clearStaffDeviceData, getAdminAuthToken, getStaffDeviceDataEpoch, notifyServerLogout, releaseWebPushOnSignOut } from "../lib/adminAuth";
 import { IntelligenceBarPageDataProvider } from '../hooks/useIntelligenceBarPageData';
 import ScheduleSaveNotice, { clearScheduleSaveNotices } from './schedule/ScheduleSaveNotice';
-// admin-ui-standard: v1
-// AdminLayoutV2 is the shared staff shell. The admin styles use
-// `admin-shell-v2` to scope theme and layout rules to this workspace.
+/*
+ * AdminLayoutV2 — Square Dashboard-inspired light admin shell.
+ *
+ * The default admin shell for all users (V1 AdminLayout + AdminLayoutGate
+ * were deleted in the V1→V2 migration). See DECISIONS.md entry dated
+ * 2026-04-18 for the palette/typography rationale (warm stone, not
+ * clinical zinc). The `admin-shell-v2` className below is kept as a
+ * stable selector for the shared admin theme and layout rules.
+ */
 import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react";
 import { Outlet, useNavigate, useLocation, useNavigationType, Link } from "react-router-dom";
 import { consumeSnapshotOnMount } from "../lib/tapToPayReturn";
