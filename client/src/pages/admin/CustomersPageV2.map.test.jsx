@@ -17,10 +17,9 @@ vi.mock('../../components/admin/CustomerMap', () => ({
   ),
 }));
 vi.mock('../../components/admin/Customer360ProfileV2', () => ({ default: () => null }));
-vi.mock('../../components/admin/MobileNewCustomerSheet', () => ({ default: () => null }));
 vi.mock('../../components/admin/CustomerGeocodeReviewPanel', () => ({
   default: () => null,
-  confirmDiscardDraft: () => true,
+  DISCARD_DRAFT_MESSAGE: '',
 }));
 
 function json(body, status = 200) {
@@ -160,23 +159,22 @@ describe('CustomersPageV2 Map loading', () => {
       const navigate = useNavigate();
       return (
         <>
-          <button type="button" onClick={() => navigate('/admin/customers?view=map&tableControls=0')}>
+          <button type="button" onClick={() => navigate('/admin/customers?view=map')}>
             Open map bookmark
           </button>
           <CustomersPageV2 />
         </>
       );
     }
-    render(<MemoryRouter initialEntries={['/admin/customers?tableControls=0']}><MapBookmarkHarness /></MemoryRouter>);
-    await screen.findByText('Page 1 of 2 (900 total)');
+    render(<MemoryRouter initialEntries={['/admin/customers']}><MapBookmarkHarness /></MemoryRouter>);
+    await screen.findByRole('button', { name: 'Open P1 R0 customer profile' });
     fireEvent.click(screen.getByRole('button', { name: 'Open map bookmark' }));
     await waitFor(() => expect(signals.length).toBe(1));
     expect(signals[0].aborted).toBe(false);
     fireEvent.click(screen.getByRole('button', { name: 'Directory', exact: true }));
     await waitFor(() => expect(signals[0].aborted).toBe(true));
     releasePageTwo();
-    await screen.findByText('Page 1 of 2 (900 total)');
+    expect(await screen.findByRole('button', { name: 'Open P1 R0 customer profile' })).toBeInTheDocument();
     expect(screen.queryByTestId('map-input')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open P1 R0 customer profile' })).toBeInTheDocument();
   });
 });
