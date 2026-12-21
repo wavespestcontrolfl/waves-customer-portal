@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { Badge, Button, Card, cn } from "../../../components/ui";
@@ -10,7 +11,7 @@ import { UNPIN, modelLabel } from "./modelDraft";
 // dialog's copy block.
 
 export const CONTINUITY = {
-  judged: { label: "Judged", tone: "strong", help: "A judge or replay eval scores this lane against human truth, so a switch is checked." },
+  judged: { label: "Judged", tone: "accent", help: "A judge or replay eval scores this lane against human truth, so a switch is checked." },
   verified: { label: "Verified", tone: "neutral", help: "A deterministic checker gates the output; bad output is rejected, not sent." },
   unchecked: { label: "Unchecked", tone: "neutral", help: "Nothing catches a regression after a switch except you." },
 };
@@ -34,7 +35,7 @@ function DisclosureButton({ open, onClick, label }) {
       onClick={onClick}
       aria-expanded={open}
       aria-label={label}
-      className="inline-flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-sm text-ink-secondary hover:bg-zinc-100 hover:text-zinc-900 u-focus-ring"
+      className="inline-flex h-11 w-11 cursor-pointer border-0 bg-transparent flex-shrink-0 items-center justify-center rounded-sm text-ink-secondary hover:bg-zinc-100 hover:text-zinc-900 u-focus-ring"
     >
       {open ? <ChevronUp size={15} strokeWidth={2} /> : <ChevronDown size={15} strokeWidth={2} />}
     </button>
@@ -43,7 +44,7 @@ function DisclosureButton({ open, onClick, label }) {
 
 function DiscardButton({ onClick, label }) {
   return (
-    <button type="button" onClick={onClick} aria-label={label} className="inline-flex h-8 w-8 items-center justify-center rounded-sm text-ink-secondary hover:bg-zinc-100 hover:text-zinc-900 u-focus-ring">
+    <button type="button" onClick={onClick} aria-label={label} className="inline-flex h-11 w-11 cursor-pointer border-0 bg-transparent items-center justify-center rounded-sm text-ink-secondary hover:bg-zinc-100 hover:text-zinc-900 u-focus-ring">
       <X size={14} strokeWidth={2} />
     </button>
   );
@@ -77,7 +78,7 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
     <Card id={`lane-model-${l.id}`} className={cn("flex flex-col gap-2 p-4", changed && "bg-zinc-50")}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex flex-wrap items-center gap-1.5 text-14 font-medium text-zinc-900">
+          <span className="flex flex-wrap items-center gap-1.5 text-16 font-semibold text-zinc-900">
             {l.name}
             {l.lock && <Badge>{l.lock.label}</Badge>}
           </span>
@@ -91,7 +92,7 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
       <div className="flex flex-col gap-0.5 text-14">
         <span className="text-ink-secondary">
           Runs on <ModelChip catalog={catalog} id={primaryNow} />
-          {primaryNow !== l.primary.model && <span className="text-13 text-ink-tertiary"> · was {modelLabel(catalog, l.primary.model)}</span>}
+          {primaryNow !== l.primary.model && <span className="text-14 text-ink-tertiary"> · was {modelLabel(catalog, l.primary.model)}</span>}
         </span>
         <span className="text-ink-secondary">
           {backupLeg ? (
@@ -117,9 +118,9 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
       <div className="mt-auto flex items-center justify-between gap-2 pt-1">
         <span className="inline-flex items-center gap-1">
           {l.lock ? (
-            <span className="text-13 text-ink-tertiary">{l.lock.detail || "not switchable here"}</span>
+            <span className="text-14 text-ink-tertiary">{l.lock.detail || "not switchable here"}</span>
           ) : !primaryEnv ? (
-            <span className="text-13 text-ink-tertiary">fixed in code</span>
+            <span className="text-14 text-ink-tertiary">fixed in code</span>
           ) : primaryDraft ? (
             <>
               <Button size="sm" onClick={() => onPick(l, l.primary, "primary")}>
@@ -138,7 +139,7 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
       </div>
 
       {open && (
-        <div className="flex flex-col gap-3 border-t border-hairline border-zinc-200 pt-3 text-13">
+        <div className="flex flex-col gap-3 border-t border-hairline border-zinc-200 pt-3 text-14">
           {extraLegs.length > 0 && (
             <div className="flex flex-wrap gap-2">
               {extraLegs.map(({ leg, which }) => {
@@ -146,14 +147,14 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
                 const d = env && draft[env];
                 return (
                   <div key={`${which}:${leg.pinEnv || leg.model}`} className="flex items-center gap-2 rounded-sm border-hairline border-zinc-200 bg-white px-3 py-2">
-                    <span className="text-11 uppercase tracking-label text-ink-tertiary">{which}</span>
+                    <span className="text-14 text-ink-tertiary">{which}</span>
                     <ModelChip catalog={catalog} id={effectiveLeg(leg)} />
                     {env && !l.lock ? (
                       <Button size="sm" onClick={() => onPick(l, leg, which)}>
                         {d ? (d === UNPIN ? "Unpinned" : "Changed") : "Change"}
                       </Button>
                     ) : (
-                      <span className="text-11 text-ink-tertiary">fixed</span>
+                      <span className="text-14 text-ink-tertiary">fixed</span>
                     )}
                     {d && <DiscardButton onClick={() => onDiscard(env)} label={`Discard change to ${l.name} ${which}`} />}
                   </div>
@@ -162,19 +163,19 @@ export default function LaneModelCard({ lane, catalog, draft, effectiveLeg, envF
             </div>
           )}
           <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1">
-            <dt className="text-11 uppercase tracking-label text-ink-tertiary">Continuity</dt>
+            <dt className="text-14 text-ink-tertiary">Continuity</dt>
             <dd className="m-0 text-ink-secondary">{cont.help}</dd>
-            <dt className="text-11 uppercase tracking-label text-ink-tertiary">Applies</dt>
+            <dt className="text-14 text-ink-tertiary">Applies</dt>
             <dd className="m-0 text-ink-secondary">{l.applies === "live" ? "next request" : l.applies === "registration" ? "when the agent is next registered with Anthropic — not on restart" : "after the Railway restart"}</dd>
             {l.note && (
               <>
-                <dt className="text-11 uppercase tracking-label text-ink-tertiary">Notes</dt>
+                <dt className="text-14 text-ink-tertiary">Notes</dt>
                 <dd className="m-0 text-ink-secondary">{l.note}</dd>
               </>
             )}
             {l.inbound && (
               <>
-                <dt className="text-11 uppercase tracking-label text-ink-tertiary">Content</dt>
+                <dt className="text-14 text-ink-tertiary">Content</dt>
                 <dd className="m-0 text-ink-secondary">Prompt carries customer or third-party content.</dd>
               </>
             )}

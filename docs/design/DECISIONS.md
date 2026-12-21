@@ -3679,3 +3679,9 @@ Owner 2026-12-01 (Option A after a read-only historical replay of the linked che
 **Removed** The "Corrections" and "Verified" cells (always a dash, "arrives with verification"), the Cost cell while cost tracking is off, the "N lanes · window" summary line, and the separate "Needs attention" list on the attention filter (each card already shows its reason).
 **Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on chips, dash-with-reason for a metric that has nothing behind it (now in the sheet), and red only for attention.
 **Revisit if** the owner wants cost or verification on the card once those phases send data.
+
+## 2026-12-21 — Agents Runs and Models brought to the phone-first standard
+
+**Decision** Runs: the Window, Status and Agent dropdowns are replaced by a blank search (matches title, agent, subtitle and status word), a swipe row of status chips with the server's counts, and three window buttons. Rows read title, badge and one meta line; Review, Open and Done are yellow buttons that fill the row on a phone. Models: 14px text floor, 44px controls, the lane filter uses the same chip row, and the description line under the header is gone. Both share `StatusStrip` and `WindowPresets` with Overview.
+**Retained** Endpoints, the `?focus=` deep link, Done's version check, the picker's provider rules, and the fact that Models never writes.
+**Revisit if** staff miss filtering Runs by one agent with a single tap.
