@@ -285,17 +285,31 @@ postgres('Inventory products (live Postgres)', () => {
       [1, 100.001, '100.0010', '100.00'],
       [32, 100.001, '100.0010', '100.00'],
       [128, 100.00499, '100.0050', '100.01'],
-    ])('fractional cents never make a tax-exempt %i oz pack ship free', async (size, input, stored, landed) => {
+      [128, '100.00495', '100.0050', '100.01'],
+      [32, 100.00476, '100.0048', '100.00', {}],
+    ])('fractional cents never make a %i oz pack ship free at %s', async (size, input, stored, landed, tax = { taxRate: 0 }) => {
       const product = await addProduct({ unit_size_oz: size });
       const quantity = String(size) + ' oz';
       const price = await addPrice(product, {}, { price: 90, quantity });
       const cheaper = await addPrice(product, { name: 'Other Synthetic Supply' }, {
         price: 110, quantity, shipping_cost: 0, approval_status: 'approved',
       });
-      const row = await reprice(product, price.vendor_id, { price: input, taxRate: 0 });
+      const row = await reprice(product, price.vendor_id, { price: input, ...tax });
       expect(row).toMatchObject({ price_amount: stored, landed_cost: landed, is_best_price: false });
       const catalog = await trx('products_catalog').where({ id: product.id }).first();
       expect(catalog.best_vendor_pricing_id).toBe(cheaper.id);
+    });
+
+    test.each([[true], [[1]], ['0x10']])('a malformed manual price cannot replace a real price (%j)', async (price) => {
+      const product = await addProduct();
+      const previous = await addPrice(product, {}, saved);
+      const res = await call('put', '/:productId/pricing', {
+        params: { productId: product.id }, body: { vendorId: previous.vendor_id, price },
+      });
+      expect(res.statusCode).toBe(400);
+      expect(await trx('vendor_pricing').where({ id: previous.id }).first()).toMatchObject({
+        price: '90.00', shipping_cost: '10.00', tax_rate: '0.0500',
+      });
     });
 
     test('a replacement item clears the old link before a later save by link', async () => {
@@ -316,6 +330,17 @@ postgres('Inventory products (live Postgres)', () => {
       expect(second).toMatchObject({ vendor_sku: null, vendor_product_url: url, shipping_cost: '5.00', quantity: '16 oz' });
       const first = await reprice(product, price.vendor_id, { vendorSku: 'A' });
       expect(first).toMatchObject({ vendor_sku: 'A', vendor_product_url: null, shipping_cost: null, tax_rate: null, quantity: '' });
+    });
+
+    test('the weekly buy list rounds the pack with estimated shipping once at a half cent', async () => {
+      const { toPlanProduct } = require('../services/procurement/weekly-buy-list');
+      const product = await addProduct({ unit_size_oz: 32, inventory_unit: 'fl_oz' });
+      const price = await addPrice(product, {}, { price: 90, quantity: '32 fl oz' });
+      const offer = await reprice(product, price.vendor_id, { price: 100.115, taxRate: 0 });
+      const plan = toPlanProduct({
+        row: product, pricing: [{ ...offer, vendor_name: 'Synthetic Audit Supply' }], now: new Date('2026-12-20T12:00:00Z'),
+      });
+      expect(plan).toMatchObject({ packCents: 11512, plusShipping: false });
     });
 
     test('the weekly buy list includes estimated shipping for a manual zero-tax price only with the switch on', async () => {

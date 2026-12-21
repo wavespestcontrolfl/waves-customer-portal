@@ -41,6 +41,7 @@
  * N/P fertilizer is held June 1 - Sept 30 (fertilizer-blackout.js): listed, not bought.
  */
 const db = require('../../models/db');
+const { gateEnvValue } = require('../../config/feature-gates');
 const { etParts, etWeekStart, etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 const { calcLandedCost, parsePackCount } = require('../product-costing');
@@ -245,8 +246,21 @@ function extraDelivery(row) {
   return Number(row.hazmat_fee_estimate) > 0 || (estimate > 0 && !inCost);
 }
 
-function packCostCents(row, price) {
-  if (!row || !(price > 0)) return { cents: null, plusShipping: false };
+// Both the pack price and the shipping rule fit four decimal places. Add
+// those integers and round once, without a trip through the per-ounce price.
+function manualPackWithShipping(row, price, shipping) {
+  if (!shipping || row.source_type !== 'manual' || !gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS')) return null;
+  const total = Math.round(price * 10000) + Math.round(shipping.amount * 10000);
+  return { cents: Math.round(total / 100), plusShipping: false };
+}
+
+function vendorPackPrice(row) {
+  return Number(row?.price_amount ?? row?.price);
+}
+
+function packCostCents(row) {
+  const price = vendorPackPrice(row);
+  if (!(price > 0)) return { cents: null, plusShipping: false };
   const { scoreVendorRows, quantityToOz } = require('../../routes/admin-inventory');
   const oz = quantityToOz(row.quantity);
   // A pack sold by item count ("25 ea"): the comparison ranks it per item. The catalog's own container is this pack, so one
@@ -265,6 +279,8 @@ function packCostCents(row, price) {
   // blank unit is not trusted), so such a row has no delivered cost.
   const unit = String(row.unit_normalized ?? '').trim();
   if (row.landed_unit_price != null && !unit) return { cents: null, plusShipping: false };
+  const manual = manualPackWithShipping(row, price, scored.shipping);
+  if (manual) return manual;
   const carriesDelivery = ['landed_unit_price', 'shipping_estimate', 'hazmat_fee_estimate', 'rebate_estimate'].some((c) => row[c] != null);
   // A count row is resolved when a shipping rule or estimate was added, or it states a landed price per item (valid when its unit
   // is a count unit; equal to the sticker is valid: free delivery). Otherwise the per-item figure is only the sticker.
@@ -424,10 +440,10 @@ function storedLandedPerUnit(row, inventoryUnit) {
 }
 
 function deliveredPerUnitOf(row, unit) {
-  const rawPrice = Number(row.price_amount ?? row.price);
+  const rawPrice = vendorPackPrice(row);
   const packSize = packFor({ row }, unit).pack?.pack;
   if (rawPrice > 0) {
-    const cost = packCostCents(row, rawPrice);
+    const cost = packCostCents(row);
     if (cost.cents > 0 && packSize > 0) {
       return { perUnit: Number((cost.cents / 100 / packSize).toFixed(4)), plusShipping: Boolean(cost.plusShipping) };
     }
@@ -522,8 +538,8 @@ function toPlanProduct({ row, pricing, now, floorKey = null, onOrder = 0, dealEm
 // The pack and the price of ONE picked price row: the pack in stock units, its label, its delivered cost.
 function priceView(picked, unit) {
   const { pack, countOrder } = packFor(picked, unit);
-  const price = Number(picked.row?.price_amount ?? picked.row?.price);
-  const cost = countOrder ? { cents: null, plusShipping: false } : packCostCents(picked.row, price);
+  const price = vendorPackPrice(picked.row);
+  const cost = countOrder ? { cents: null, plusShipping: false } : packCostCents(picked.row);
   return {
     picked, pack, countOrder,
     packLabel: String(picked.row?.quantity || '').trim() || null,

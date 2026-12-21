@@ -2324,9 +2324,28 @@ function priceListing(existing, skuColumn, url, manualCosts) {
   return { columns, previous: priced ? existing : null };
 }
 
+// Match PostgreSQL numeric(12,4). Round decimal ties before converting to
+// binary arithmetic, so 100.00495 becomes 100.0050, not 100.0049.
+const storedPrice = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 4 });
+function manualPriceInput(value) {
+  if (typeof value !== 'number' && typeof value !== 'string') return null;
+  const decimal = String(value).trim();
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal)) return null;
+  const amount = Number(storedPrice.format(decimal));
+  return amount > 0 && amount < 100000000 ? amount : null;
+}
+
+function manualLandedPerOz(manualCosts, sizeOz, perOz, landed, shipping, tax) {
+  if (!sizeOz) return null;
+  // No delivery quote: keep the sticker unit price. Rounding the pack to
+  // cents first could manufacture a difference that suppresses shipping.
+  if (manualCosts && shipping == null && !Number(tax)) return perOz;
+  return Math.round(landed / sizeOz * 10000) / 10000;
+}
+
 // Resolve omissions from the locked offer only. A shipping estimate or old
 // delivered total is not a stated charge. Explicit null/blank still clears it.
-function manualPriceCosts(body, previous, preserveZeroTax) {
+function manualPriceCosts(body, previous, manualCosts) {
   const { price } = body;
   let { shippingCost, taxRate, quantity } = body;
   if (previous) {
@@ -2344,12 +2363,12 @@ function manualPriceCosts(body, previous, preserveZeroTax) {
     quantity,
     shipping_cost: enteredShipping,
     shipping_estimate: enteredShipping,
-    tax_rate: preserveZeroTax && taxRate === 0 ? 0 : taxRate || null,
+    tax_rate: manualCosts && taxRate === 0 ? 0 : taxRate || null,
     landed_cost: landed,
     unit_normalized: sizeOz ? 'oz' : null,
     price_per_oz: perOz,
     normalized_unit_price: perOz,
-    landed_unit_price: sizeOz ? Math.round(landed / sizeOz * 10000) / 10000 : null,
+    landed_unit_price: manualLandedPerOz(manualCosts, sizeOz, perOz, landed, enteredShipping, taxRate),
   };
 }
 
@@ -2398,10 +2417,8 @@ router.put('/:productId/pricing', async (req, res, next) => {
       skuColumn = { vendor_sku: sku };
     }
     const manualCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
-    const priceNum = Number(inputPrice);
-    // Use price_amount's four decimals for every derivative, including the cent-rounded pack total.
-    const price = manualCosts ? Math.round(priceNum * 10000) / 10000 : inputPrice;
-    if (!Number.isFinite(priceNum) || price <= 0) return res.status(400).json({ error: 'price must be greater than 0' });
+    const price = manualCosts ? manualPriceInput(inputPrice) : inputPrice;
+    if (!(numberOrNull(price) > 0)) return res.status(400).json({ error: 'price must be greater than 0' });
     const confidence = numberOrNull(req.body.confidenceScore);
     const branch = req.body.branchLocation || null;
     const offer = {
@@ -3453,13 +3470,11 @@ function manualZeroTax(row) {
   if (!gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS')) return false;
   const sticker = numberOrNull(row.price_amount) ?? numberOrNull(row.price);
   if (sticker == null) return false;
-  // Manual saves round the pack to cents before computing its four-decimal unit cost.
-  const cents = calcLandedCost(sticker, 0, 0);
-  if (row.landed_cost != null && numberOrNull(row.landed_cost) !== cents) return false;
+  if (row.landed_cost != null && numberOrNull(row.landed_cost) !== calcLandedCost(sticker, 0, 0)) return false;
   if (row.landed_unit_price == null) return true;
   const oz = quantityToOz(row.quantity);
   return row.unit_normalized === 'oz' && oz > 0
-    && numberOrNull(row.landed_unit_price) === Math.round(cents / oz * 10000) / 10000;
+    && numberOrNull(row.landed_unit_price) === Math.round(sticker / oz * 10000) / 10000;
 }
 function deliveryShape(row) {
   if (OTHER_DELIVERY_COLUMNS.some((column) => row[column] != null)) return 'stated';
