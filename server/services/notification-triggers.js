@@ -60,7 +60,11 @@ const UNIT_TAIL_PART = '(?:(?:,\\s*|\\s+)(?:(?:(?:Apt|APT|apt|Apartment|APARTMEN
 // while prose before an address ("2 dogs please do not spray at 123 Example Loop")
 // cannot bridge into the street match.
 const STREET_SUFFIXES = 'Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr';
-const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?!\\d{1,6}\\s)(?:[A-Za-z0-9'.-]+(?:\\s+(?!\\d{1,6}\\s+[A-Za-z])[A-Za-z0-9'.-]+){0,4})\\s(?:${STREET_SUFFIXES})\\b(?:\\s+(?:N|S|E|W|NE|NW|SE|SW)\\b)?${UNIT_TAIL_PART}`, 'gi');
+const DIR_TOKEN = '(?:North|South|East|West|N|S|E|W|NE|NW|SE|SW)';
+// Lazy 1-5 token street body allows numbered streets ("123 45 St W", "123 NW 42 Street")
+// and stops at the first suffix so instructions ("123 Main St do not place bait") survive,
+// while an optional bounded compound-suffix extension handles "123 Oak Ridge West Blvd".
+const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+[A-Za-z0-9'.-]+(?:\\s+[A-Za-z0-9'.-]+){0,4}?\\s(?:${STREET_SUFFIXES})\\b(?:(?:\\s+${DIR_TOKEN})?\\s+(?:${STREET_SUFFIXES})\\b)?(?:\\s+${DIR_TOKEN}\\b)?${UNIT_TAIL_PART}`, 'gi');
 // Prefix streets take one name token (plus optional Spanish connector) so
 // trailing customer instructions ("123 Via Roma Cancel Visit, thanks" /
 // "123 Via Roma Do Not Spray") always survive intact. Unambiguous Spanish
@@ -68,7 +72,7 @@ const STREET_ADDRESS_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.
 // prose ("sent 2 via email") is never touched.
 const SPANISH_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Avenida|Calle|Camino|Paseo)\\s+(?:(?:de|del|la|las|los)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'gi');
 const VIA_PREFIX_STREET_RE = new RegExp(`\\b(?<!\\d)(?<!\\d:)\\d{1,6}(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))\\s+(?:Via|VIA)\\s+(?:(?:de|del|la|las|los|DE|DEL|LA|LAS|LOS)\\s+)?[A-Za-z][A-Za-z0-9'-]+\\b${UNIT_TAIL_PART}`, 'g');
-const UNIT_SHAPED_CITY_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|fl|floor|rm|room)\b/i;
+const UNIT_SHAPED_CITY_RE = /^(?:apt|apartment|unit|suite|ste|bldg|building|space|spc|lot|fl|floor|rm|room)\b|\b(?:gate|code|access|pin|key|lockbox)\b/i;
 // Explicit state check applies ONLY to the trailing locality segment after a
 // comma (case-sensitive 2-letter US code or Florida) so street suffixes like
 // "123 Sample Ct, gate code is mango" are never mistaken for Connecticut.
@@ -137,9 +141,8 @@ function redactStructuredAddress(value, fallback = null) {
   if (value && typeof value === 'object') return formatRedactedLocality(value, fallback ?? '[address]');
   const trimmed = String(value || '').trim();
   if (!trimmed) return fallback;
+  if (!TRAILING_STATE_TAIL_RE.test(trimmed)) return '[address]';
   const parsed = require('../utils/address-normalizer').normalizeLeadAddress({ address: trimmed });
-  const zip = cleanRedactedZip(parsed?.zip);
-  if (!zip && !TRAILING_STATE_TAIL_RE.test(trimmed)) return '[address]';
   return formatRedactedLocality(parsed, '[address]');
 }
 
