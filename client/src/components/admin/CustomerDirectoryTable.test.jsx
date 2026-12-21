@@ -5,7 +5,16 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import CustomerDirectoryTable from "./CustomerDirectoryTable";
 
-afterEach(cleanup);
+const openSms = vi.hoisted(() => vi.fn());
+vi.mock("./customer360/CustomerSmsPanel", async (original) => ({ ...(await original()), useCustomerSms: () => openSms }));
+const callLink = vi.hoisted(() => vi.fn());
+vi.mock("./CallBridgeLink", () => ({
+  default: ({ children, phone, customerName, customerIdHint, styledButton, stopPropagation, ...rest }) => (
+    <button type="button" onClick={(event) => { if (stopPropagation) event.stopPropagation(); callLink({ phone, customerName, customerIdHint }); }} {...rest}>{children}</button>
+  ),
+}));
+
+afterEach(() => { cleanup(); openSms.mockReset(); callLink.mockReset(); });
 
 function directory() {
   const customer = { id: "fixture-a", firstName: "Avery", lastName: "Sample" };
@@ -85,17 +94,17 @@ it("dismisses with Escape and returns focus to the row actions trigger", () => {
   expect(trigger).toHaveFocus();
 });
 
-// The call bridge is owner-only: the page passes onCall only for an admin, so a
-// technician's row menu has no "Call via Waves" item but keeps Messages.
-it("offers Call via Waves only when the page supplies a call handler", () => {
+it("calls through the bridge with the customer's id, for the office only", () => {
   const customer = { id: "fixture-c", firstName: "Casey", lastName: "Sample", phone: "+15555550101" };
-  const onCall = vi.fn();
-  const first = render(<CustomerDirectoryTable customers={[customer]} onCall={onCall} />);
-  fireEvent.click(screen.getByRole("button", { name: "Call via Waves" }));
-  expect(onCall).toHaveBeenCalledWith(expect.objectContaining({ id: "fixture-c" }));
-  first.unmount();
+  const office = render(<CustomerDirectoryTable customers={[customer]} canEdit />);
+  const menu = screen.getByLabelText("Actions for Casey Sample").closest("details");
+  menu.open = true;
+  fireEvent.click(screen.getByRole("button", { name: "Call Casey Sample via Waves" }));
+  expect(callLink).toHaveBeenCalledWith({ phone: "+15555550101", customerName: "Casey Sample", customerIdHint: "fixture-c" });
+  expect(menu.open).toBe(false);
+  office.unmount();
   render(<CustomerDirectoryTable customers={[customer]} />);
-  expect(screen.queryByRole("button", { name: "Call via Waves" })).not.toBeInTheDocument();
+  expect(screen.queryByText("Call via Waves")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
 });
 
@@ -131,23 +140,18 @@ it("omits hidden record columns and spans inline rows across the visible columns
   expect(screen.getByTestId("did-you-mean").closest("td")).toHaveAttribute("colspan", "3");
 });
 
-// Messages opens the in-place panel via onMessage; hides without phone or for a non-admin without a customer id.
-it("triggers onMessage in place and preserves technician eligibility on Messages", () => {
+it("opens the message panel in place and hides Messages when it cannot open", () => {
   const customer = { id: "fixture-d", firstName: "Drew", lastName: "Sample", phone: "+15555550102" };
-  const onMessage = vi.fn();
-  const tech = render(<CustomerDirectoryTable customers={[customer]} onMessage={onMessage} />);
+  const noId = { ...customer, id: "", firstName: "NoId" };
+  const tech = render(<CustomerDirectoryTable customers={[customer]} />);
   const menu = screen.getByLabelText("Actions for Drew Sample").closest("details");
   menu.open = true;
   fireEvent.click(screen.getByRole("button", { name: /Messages/ }));
-  expect(onMessage).toHaveBeenCalledWith(expect.objectContaining({ id: "fixture-d", phone: "+15555550102" }));
+  expect(openSms).toHaveBeenCalledWith(expect.objectContaining({ id: "fixture-d", phone: "+15555550102" }), { layout: "sheet" });
   expect(menu.open).toBe(false);
-  tech.unmount();
-
-  const noId = render(<CustomerDirectoryTable customers={[{ id: "", firstName: "NoId", lastName: "Sample", phone: "+15555550102" }]} onMessage={onMessage} />);
+  tech.rerender(<CustomerDirectoryTable customers={[noId]} />);
   expect(screen.queryByRole("button", { name: /Messages/ })).not.toBeInTheDocument();
-  noId.unmount();
-
-  render(<CustomerDirectoryTable customers={[{ id: "", firstName: "NoId", lastName: "Sample", phone: "+15555550102" }]} canEdit onMessage={onMessage} />);
+  tech.rerender(<CustomerDirectoryTable customers={[noId]} canEdit />);
   expect(screen.getByRole("button", { name: /Messages/ })).toBeInTheDocument();
 });
 

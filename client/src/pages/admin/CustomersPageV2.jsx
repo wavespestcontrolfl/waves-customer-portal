@@ -1,12 +1,12 @@
+// admin-ui-standard: v1
 import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { usePublishIntelligenceBarPageData } from '../../hooks/useIntelligenceBarPageData';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
-// The Customers page: the directory, the open record, and the hidden pipeline, map and signals views.
-// Reads GET /admin/customers (the server searches, filters, sorts and pages) and
-// GET /admin/customers/pipeline/view; deletes with DELETE /admin/customers/:id.
+// The Customers page: the directory, the open record, and the hidden map and signals views.
+// Reads GET /admin/customers (the server searches, filters, sorts and pages); deletes with DELETE /admin/customers/:id.
 import { Suspense, useState, useEffect, useRef, useId } from "react";
-import { useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
+import { Link, useLocation, useSearchParams, useNavigate, useOutletContext } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
@@ -17,14 +17,12 @@ import {
   Filter,
   MapPinned,
   Plus,
-  Search,
   Sparkles,
   UserPlus,
   Users,
 } from "lucide-react";
 import Customer360Workspace from "../../components/admin/Customer360Workspace";
 import CustomerDirectoryTable from "../../components/admin/CustomerDirectoryTable";
-import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
 import { DISCARD_DRAFT_MESSAGE } from "../../components/admin/CustomerGeocodeReviewPanel";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -34,13 +32,11 @@ const NewCustomerDialog = lazyPanel(
   { dialog: "New customer" },
 );
 import useIsMobile from "../../hooks/useIsMobile";
-import CustomerHealthGrade from "../../components/admin/CustomerHealthGrade";
 import CustomerHealthFilters from "../../components/admin/CustomerHealthFilters";
 import { splitApproximate } from "../../components/admin/DidYouMean";
 import {
   Select,
   Button,
-  Badge,
   Card,
   CardBody,
   Field,
@@ -49,7 +45,10 @@ import {
   DialogTitle,
   DialogBody,
   DialogFooter,
-  Input,
+  SearchInput,
+  ActionFeedback,
+  buttonStyles,
+  useConfirmDialog,
   TableColumnPicker,
   TablePagination,
   TableSavedViews,
@@ -62,7 +61,7 @@ import {
   cn,
 } from "../../components/ui";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
-import { ARCHIVE_BILLING_NOTE, archiveConfirmMessage } from "../../lib/customerArchiveCopy";
+import { archiveConfirmMessage } from "../../lib/customerArchiveCopy";
 import {
   CUSTOMER_SECTIONS,
   CUSTOMER_TABLE_COLUMNS,
@@ -86,22 +85,6 @@ const STAGES = [
   { key: "past_customer", label: "Past Customer" },
   { key: "lost", label: "Lost" },
   { key: "dormant", label: "Dormant" },
-];
-
-const STAGE_MAP = {};
-STAGES.forEach((stage) => {
-  STAGE_MAP[stage.key] = stage;
-});
-
-const KANBAN_STAGES = [
-  "new_lead",
-  "contacted",
-  "estimate_sent",
-  "estimate_viewed",
-  "follow_up",
-  "won",
-  "active_customer",
-  "at_risk",
 ];
 
 // The Map plots every row matching the directory's current search and
@@ -199,14 +182,6 @@ function LegacyCustomersPanel({ exportName, props = {} }) {
   return <Component {...props} />;
 }
 
-// Tier badge tone mapping. V2 drops all colored tier palette — all tiers
-// render neutral. No-plan ("Bronze" default with no services) renders as
-// plain text to de-emphasize.
-function TierBadgeV2({ tier }) {
-  if (!tier) return <span className="text-ui-caption text-ink-tertiary">—</span>;
-  return <Badge tone="neutral">{tier}</Badge>;
-}
-
 function formatCustomerAddress(address) {
   if (!address) return "";
   if (typeof address === "string")
@@ -229,175 +204,6 @@ function directoryAddress(customer) {
   return formatCustomerAddress(customer.matchedHomeAddress || customer.address);
 }
 
-// --- Pipeline card (V2) ---
-// Monochrome card. alert-fg is reserved for the delete-confirm state.
-function PipelineCardV2({ customer, onDelete, canDelete = false }) {
-  const [confirming, setConfirming] = useState(false);
-  const daysInStage = customer.stageEnteredAt
-    ? Math.floor((Date.now() - new Date(customer.stageEnteredAt)) / 86400000)
-    : null;
-  const addressLine =
-    formatCustomerAddress(customer.address).split(",")[0] || "";
-  const tier =
-    customer.tier && customer.tier !== "Bronze" ? customer.tier : null;
-
-  return (
-    <div className="bg-white border border-hairline border-zinc-200 rounded-md p-3 mb-2 last:mb-0">
-      {" "}
-      <div className="flex justify-between items-start mb-1">
-        {" "}
-        <div className="text-ui-body font-medium text-ink-primary tracking-tight">
-          {customer.firstName} {customer.lastName}
-        </div>
-        {canDelete && (
-          <button data-ui-text-action
-            onClick={(e) => {
-              e.stopPropagation();
-              setConfirming(!confirming);
-            }}
-            className="text-ink-tertiary hover:text-ink-primary text-14 leading-none u-focus-ring px-1"
-            aria-label="Remove"
-          >
-            ×
-          </button>
-        )}
-      </div>
-      {confirming && (
-        <div className="bg-alert-bg border border-hairline border-alert-fg/30 rounded p-2 mb-2">
-          {" "}
-          <div className="text-ui-label text-alert-fg mb-2">
-            Delete {customer.firstName} {customer.lastName}?
-          </div>
-          <div className="text-ui-caption text-ink-secondary mb-2">{ARCHIVE_BILLING_NOTE}</div>{" "}
-          <div className="flex gap-1.5">
-            {" "}
-            <Button
-              variant="danger"
-              size="sm"
-              onClick={async () => {
-                try {
-                  const r = await fetch(
-                    `${API_BASE}/admin/customers/${customer.id}`,
-                    {
-                      method: "DELETE",
-                      headers: {
-                        Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-                      },
-                    },
-                  );
-                  if (!r.ok) {
-                    const err = await r.json().catch(() => ({}));
-                    throw new Error(err.message || err.error || `HTTP ${r.status}`);
-                  }
-                  onDelete?.(customer.id);
-                } catch (e) {
-                  alert("Delete failed: " + e.message);
-                }
-              }}
-            >
-              Delete
-            </Button>{" "}
-            <Button
-              variant="secondary"
-              size="sm"
-              onClick={() => setConfirming(false)}
-            >
-              Cancel
-            </Button>{" "}
-          </div>{" "}
-        </div>
-      )}
-      {addressLine && (
-        <div className="text-ui-label text-ink-tertiary mb-2 truncate">
-          {addressLine}
-        </div>
-      )}
-      <div className="flex items-center gap-2 flex-wrap">
-        {" "}
-        <CustomerHealthGrade score={customer.leadScore} label="Lead score" />
-        {tier && <TierBadgeV2 tier={tier} />}
-        {customer.monthlyRate > 0 && (
-          <span className="font-mono u-nums text-ui-label text-ink-primary">
-            ${customer.monthlyRate}/mo
-          </span>
-        )}
-      </div>
-      {daysInStage != null && (
-        <div className="text-ui-caption text-ink-tertiary ui-label mt-1.5">
-          {daysInStage === 0 ? "Today" : `${daysInStage}d in stage`}
-        </div>
-      )}
-    </div>
-  );
-}
-
-// --- Pipeline column (V2) ---
-function PipelineColumnV2({
-  stage,
-  customers,
-  onDeleteCustomer,
-  fullWidth = false,
-  canDelete = false,
-}) {
-  const monthlyTotal = customers.reduce(
-    (sum, c) => sum + (c.monthlyRate || 0),
-    0,
-  );
-  const isAlertStage = stage.key === "at_risk" || stage.key === "churned";
-  return (
-    <div
-      className={cn(
-        "bg-white border border-hairline border-zinc-200 rounded-md flex flex-col",
-        fullWidth ? "w-full" : "flex-shrink-0 w-[260px]",
-      )}
-      style={{ maxHeight: "calc(100vh - 220px)" }}
-    >
-      {" "}
-      <div className="px-3.5 py-3 border-b border-hairline border-zinc-200 flex justify-between items-center">
-        {" "}
-        <div>
-          {" "}
-          <div className="flex items-center gap-2">
-            {" "}
-            <span className="text-ui-body font-medium text-ink-primary">
-              {stage.label}
-            </span>
-            {isAlertStage && (
-              <span className="inline-block w-1.5 h-1.5 rounded-full bg-alert-fg" />
-            )}
-          </div>{" "}
-          <div className="text-ui-caption font-mono u-nums text-ink-tertiary mt-0.5">
-            {customers.length}{" "}
-            {customers.length === 1 ? "customer" : "customers"}
-          </div>{" "}
-        </div>
-        {monthlyTotal > 0 && (
-          <span className="font-mono u-nums text-ui-label text-ink-primary font-medium">
-            ${monthlyTotal.toLocaleString()}/mo
-          </span>
-        )}
-      </div>{" "}
-      <div className="p-2 overflow-y-auto flex-1">
-        {customers.length === 0 ? (
-          <div className="text-ink-tertiary text-ui-label text-center py-5">
-            No customers
-          </div>
-        ) : (
-          customers.map((c) => (
-            <PipelineCardV2
-              key={c.id}
-              customer={c}
-              onDelete={onDeleteCustomer}
-              canDelete={canDelete}
-            />
-          ))
-        )}
-      </div>{" "}
-    </div>
-  );
-}
-
-// --- Quick Add Modal (V2) ---
 function quickAddPresetFromSearchParams(searchParams) {
   const preset = {};
   for (const key of [
@@ -416,7 +222,6 @@ function quickAddPresetFromSearchParams(searchParams) {
   return preset;
 }
 
-// Sortable header cell
 const VIEWS = [
   { key: "directory", label: "Directory", Icon: Users },
   { key: "map", label: "Map", Icon: MapPinned },
@@ -447,7 +252,7 @@ function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, co
       action={
         isAdmin
           ? {
-              label: "Add Customer",
+              label: "New customer",
               icon: UserPlus,
               onClick: onAddCustomer,
             }
@@ -472,34 +277,27 @@ function PhoneDirectoryControls({
   return (
     <section aria-label="Customers controls" className="directory-phone-controls">
       {onAdd && (
-        <Button
-          density="comfortable"
-          variant="primary"
-          onClick={onAdd}
-          className="ui-command-action w-full"
-        >
-          <Plus size={15} strokeWidth={1.9} aria-hidden />
-          <span>New Customer</span>
+        <Button onClick={onAdd} className="w-full gap-2">
+          <Plus size={16} aria-hidden />
+          New customer
         </Button>
       )}
       <div className="flex items-center gap-2">
-        <label className="c360-search-field min-w-0 flex-1">
-          <Search size={18} aria-hidden />
-          <Input type="search" aria-label="Customers search"
-            value={search} onChange={(event) => onSearchChange(event.target.value)} />
-        </label>
+        <SearchInput className="flex-1" value={search} onChange={(event) => onSearchChange(event.target.value)} />
         {filterButton}
       </div>
-      {(count || onClearFilters) && (
-        <div className="flex items-center justify-between gap-2">
-          {count ? <span className="u-nums">{count}</span> : <span />}
-          {onClearFilters && (
-            <Button variant="secondary" onClick={onClearFilters}>Clear filters</Button>
-          )}
-        </div>
-      )}
+      <div className="flex items-center justify-between gap-2">
+        <span className="u-nums">{count}</span>
+        {onClearFilters && <Button variant="primary" onClick={onClearFilters}>Clear filters</Button>}
+        {onAdd && <DuplicatesLink />}
+      </div>
     </section>
   );
+}
+
+// The dashboard names this page only while a pair waits for review. Undo merge has to stay within reach.
+function DuplicatesLink() {
+  return <Link to="/admin/customers/duplicates" className={buttonStyles({ variant: "ghost", density: "comfortable" })}>Duplicates</Link>;
 }
 
 function DirectoryListOptions({
@@ -537,13 +335,13 @@ function DirectoryListOptions({
 
 function CustomerDirectoryToolbar({
   view, isMobile, compact, count, onAdd,
-  search, onSearchChange, activeFilterCount, onFilter, onReset, onClearFilters,
+  search, onSearchChange, activeFilterCount, filtersOpen, onFilter, onReset, onClearFilters,
   ...listOptions
 }) {
   if (view !== "directory") return null;
   const filterButton = (
     <Button
-      variant="secondary"
+      aria-expanded={filtersOpen}
       onClick={onFilter}
       aria-label="Filter customers"
       className="shrink-0 gap-2"
@@ -552,7 +350,7 @@ function CustomerDirectoryToolbar({
       <Filter size={16} strokeWidth={1.75} />
       {compact ? "Filters" : "Filter"}
       {activeFilterCount > 0 && (
-        <span className="customer-filter-count inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full font-mono text-14 font-semibold">
+        <span className="customer-filter-count u-nums inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1 text-14 font-semibold">
           {activeFilterCount}
         </span>
       )}
@@ -579,56 +377,14 @@ function CustomerDirectoryToolbar({
         label="Customers"
         search={search}
         onSearchChange={onSearchChange}
-        searchPlaceholder="Search customers..."
         onReset={onReset}
         canReset={canReset}
       >
         {filterButton}
         {isMobile ? <PhoneListOptions>{options}</PhoneListOptions> : options}
+        {onAdd && <DuplicatesLink />}
       </TableToolbar>
     </div>
-  );
-}
-
-// --- Filter pill ---
-function FilterPill({ active, onClick, children }) {
-  return (
-    <button data-ui-text-action
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className="u-focus-ring shrink-0 text-14 px-3 min-h-11 rounded-[10px] border-hairline whitespace-nowrap transition-colors ui-btn-secondary"
-    >
-      {children}
-    </button>
-  );
-}
-
-function pipelineCustomersFrom(data) {
-  if (Array.isArray(data?.customers)) return data.customers;
-  if (!data?.pipeline) return [];
-  return Object.entries(data.pipeline).flatMap(([stage, group]) =>
-    (group?.customers || []).map((customer) => {
-      const nameParts = (customer.name || "")
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean);
-      return {
-        ...customer,
-        firstName:
-          customer.firstName || customer.first_name || nameParts[0] || "",
-        lastName:
-          customer.lastName ||
-          customer.last_name ||
-          nameParts.slice(1).join(" "),
-        pipelineStage:
-          customer.pipelineStage || customer.pipeline_stage || stage,
-        stageEnteredAt:
-          customer.stageEnteredAt ||
-          customer.pipelineStageChangedAt ||
-          customer.pipeline_stage_changed_at,
-      };
-    }),
   );
 }
 
@@ -637,24 +393,9 @@ function pipelineCustomersFrom(data) {
 // panel, so there is no leaf to report).
 const CUSTOMER_VIEW_KEYS = new Set([
   "directory",
-  "pipeline",
   "map",
   "intelligence",
 ]);
-
-// Same call action as the existing directory. Its confirmation, endpoint,
-// and request body remain unchanged when the action moves into the menu.
-async function callCustomer(customer) {
-  if (!window.confirm(`Call ${customer.firstName || ""} ${customer.lastName || ""} at ${customer.phone}?\n\nWaves will call your phone first — press 1 to connect.`)) return;
-  try {
-    const result = await adminFetch("/admin/communications/call", {
-      method: "POST", body: JSON.stringify({ to: customer.phone, customerIdHint: customer.id }),
-    });
-    if (!result?.success) window.alert("Call failed: " + (result?.error || "unknown error"));
-  } catch (err) {
-    window.alert("Call failed: " + err.message);
-  }
-}
 
 const NAME_SORT_KEYS = new Set(["name", "lastName", "firstName"]);
 const NUMBER_SORT_KEYS = new Set([
@@ -676,7 +417,7 @@ function customerTableMode(searchParams, { view, isAdmin, isMobile }) {
   return {
     compactDirectory: directory && isMobile && isAdmin,
     savedViewsEnabled: searchParams.get("savedViews") === "1",
-    showSections: isAdmin && view !== "pipeline",
+    showSections: isAdmin,
     linkedSection: isAdmin ? customerSectionFromLink(searchParams) : null,
   };
 }
@@ -748,7 +489,7 @@ function DirectoryPreview({ place, customers, search, onOpen }) {
           <span className="block text-16 font-medium text-ink-primary">{[c.firstName, c.lastName].join(" ").trim() || c.companyName || "Customer"}</span>
           <span className="block text-14 text-ink-secondary">{directoryAddress(c) || c.phone}</span>
         </span>
-        <span className="shrink-0 rounded-full bg-[#ffd700] px-3 py-2 text-14 font-medium text-[#04395e]">View profile</span>
+        <span className="shrink-0 text-14 font-medium text-[color:var(--waves-ocean)]">View profile</span>
       </button>
     ))}
   </section>;
@@ -788,13 +529,6 @@ function CustomerDirectoryView({
   loading,
   searchActive,
 }) {
-  const openMessages = useCustomerSms();
-  const openCustomerMessages = (customer) => {
-    openMessages?.(
-      { id: customer.id, firstName: customer.firstName, lastName: customer.lastName, phone: customer.phone },
-      { layout: "sheet" },
-    );
-  };
   return (
     view === "directory" && (
       <>
@@ -843,9 +577,6 @@ function CustomerDirectoryView({
             }))}
             onOpen={onOpenCustomerProfile}
             onDelete={handleDeleteCustomer}
-            // The call bridge is owner-only: no "Call via Waves" menu item for a technician.
-            onCall={isAdmin ? callCustomer : undefined}
-            onMessage={openCustomerMessages}
             canEdit={isAdmin}
             sortBy={sortBy}
             sortDir={sortDir}
@@ -936,82 +667,6 @@ function CustomerMapView({
   );
 }
 
-function CustomerPipelineView({
-  view,
-  pipelineLoading,
-  pipelineError,
-  loadPipeline,
-  pipelineStageMobile,
-  pipelineGroups,
-  loadCustomers,
-  isAdmin,
-}) {
-  return (
-    view === "pipeline" && (
-      <>
-        {pipelineLoading && (
-          <div className="p-6 text-center text-ui-body text-ink-secondary">
-            Loading pipeline…
-          </div>
-        )}
-        {pipelineError && !pipelineLoading && (
-          <div className="p-6 text-center">
-            {" "}
-            <div className="text-14 text-alert-fg mb-3">
-              Failed to load pipeline
-            </div>{" "}
-            <div className="text-ui-body text-ink-tertiary mb-4">
-              {pipelineError.message || String(pipelineError)}
-            </div>{" "}
-            <Button variant="primary" onClick={() => loadPipeline()}>
-              Retry
-            </Button>{" "}
-          </div>
-        )}
-        {/* Mobile: single selected stage, full-width */}
-        {!pipelineError && (
-          <div className="sm:hidden mt-4">
-            {" "}
-            <PipelineColumnV2
-              stage={STAGE_MAP[pipelineStageMobile]}
-              customers={pipelineGroups[pipelineStageMobile] || []}
-              onDeleteCustomer={() => {
-                loadPipeline();
-                loadCustomers();
-              }}
-              canDelete={isAdmin}
-              fullWidth
-            />{" "}
-          </div>
-        )}
-        {/* Desktop: horizontal scrolling board */}
-        {!pipelineError && (
-          <div
-            className="hidden sm:flex gap-3 overflow-x-auto pb-3 mt-4"
-            style={{ WebkitOverflowScrolling: "touch" }}
-          >
-            {KANBAN_STAGES.map((key) => {
-              const stage = STAGE_MAP[key];
-              return (
-                <PipelineColumnV2
-                  key={key}
-                  stage={stage}
-                  customers={pipelineGroups[key] || []}
-                  onDeleteCustomer={() => {
-                    loadPipeline();
-                    loadCustomers();
-                  }}
-                  canDelete={isAdmin}
-                />
-              );
-            })}
-          </div>
-        )}
-      </>
-    )
-  );
-}
-
 function FiltersViewSection({ compact, viewOptions }) {
   const [open, setOpen] = useState(false);
   const sectionId = useId();
@@ -1036,6 +691,23 @@ function FiltersViewSection({ compact, viewOptions }) {
         <div className="directory-phone-options flex flex-wrap items-end gap-2">
           <DirectoryListOptions {...viewOptions} />
         </div>
+      </div>
+    </div>
+  );
+}
+
+const VISITED_CHOICES = [["all", "Any"], ["30", "≤ 30 days"], ["90", "≤ 90 days"], ["180", "≤ 180 days"], ["never", "Never"]];
+const CARD_CHOICES = [["all", "Any"], ["has", "Has card"], ["none", "No card"]];
+const TIER_CHOICES = [["all", "Any"], ["Platinum", "Platinum"], ["Gold", "Gold"], ["Silver", "Silver"], ["Bronze", "Bronze"], ["One-Time", "One-Time"], ["none", "No plan"]];
+
+function FilterChoices({ label, choices, value, onChange }) {
+  return (
+    <div>
+      <div className="mb-2 text-14 font-medium text-ink-secondary">{label}</div>
+      <div className="u-mobile-slider flex gap-2 md:flex-wrap" role="group" aria-label={label}>
+        {choices.map(([key, name]) => (
+          <Button key={key} className="shrink-0" aria-pressed={value === key} onClick={() => onChange(key)}>{name}</Button>
+        ))}
       </div>
     </div>
   );
@@ -1071,85 +743,17 @@ function CustomerFiltersDialog({
             onChange={setHealthFilters}
           />
         )}
-        <div className="mb-4">
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            Last visited
-          </div>{" "}
-          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
-            {[
-              { v: "all", l: "Any" },
-              { v: "30", l: "≤ 30 days" },
-              { v: "90", l: "≤ 90 days" },
-              { v: "180", l: "≤ 180 days" },
-              { v: "never", l: "Never" },
-            ].map((o) => (
-              <FilterPill
-                key={o.v}
-                active={filterLastVisited === o.v}
-                onClick={() => setFilterLastVisited(o.v)}
-              >
-                {o.l}
-              </FilterPill>
-            ))}
-          </div>{" "}
-        </div>{" "}
-        {/* Cards on file reads a field the server withholds from a technician: it would count as active and change nothing. */}
-        {isAdmin && (
-          <>
-        <div className="mb-4">
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            Cards on file
-          </div>{" "}
-          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
-            {[
-              { v: "all", l: "Any" },
-              { v: "has", l: "Has card" },
-              { v: "none", l: "No card" },
-            ].map((o) => (
-              <FilterPill
-                key={o.v}
-                active={filterCards === o.v}
-                onClick={() => setFilterCards(o.v)}
-              >
-                {o.l}
-              </FilterPill>
-            ))}
-          </div>{" "}
-        </div>{" "}
-          </>
-        )}
-        <div>
-          {" "}
-          <div className="text-14 font-medium text-ink-secondary mb-1.5">
-            Tier
-          </div>{" "}
-          <div className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-1 sm:flex-wrap">
-            {[
-              { v: "all", l: "All Tiers" },
-              { v: "Platinum", l: "Platinum" },
-              { v: "Gold", l: "Gold" },
-              { v: "Silver", l: "Silver" },
-              { v: "Bronze", l: "Bronze" },
-              { v: "One-Time", l: "One-Time" },
-              { v: "none", l: "No Plan" },
-            ].map((t) => (
-              <FilterPill
-                key={t.v}
-                active={filterTier === t.v}
-                onClick={() => setFilterTier(t.v)}
-              >
-                {t.l}
-              </FilterPill>
-            ))}
-          </div>{" "}
-        </div>{" "}
+        <div className="grid grid-cols-1 gap-4">
+          <FilterChoices label="Last visited" choices={VISITED_CHOICES} value={filterLastVisited} onChange={setFilterLastVisited} />
+          {/* Cards on file reads a field the server withholds from a technician: it would count as active and change nothing. */}
+          {isAdmin && <FilterChoices label="Cards on file" choices={CARD_CHOICES} value={filterCards} onChange={setFilterCards} />}
+          <FilterChoices label="Tier" choices={TIER_CHOICES} value={filterTier} onChange={setFilterTier} />
+        </div>
         <FiltersViewSection compact={compact} viewOptions={viewOptions} />
       </DialogBody>{" "}
       <DialogFooter>
         {" "}
-        <Button variant="secondary" onClick={onClearFilters}>
+        <Button variant="primary" onClick={onClearFilters}>
           Clear all
         </Button>{" "}
         <Button variant="primary" onClick={() => setShowFilters(false)}>
@@ -1200,7 +804,7 @@ function customerRouteSignature(searchParams, isAdmin) {
   const rawView = searchParams.get("view");
   const view = new Map([
     ["health", "directory"],
-    ["pipeline", isAdmin ? "pipeline" : "directory"],
+    ["pipeline", "directory"],
     ["intelligence", isAdmin ? "intelligence" : "directory"],
     ["map", isAdmin ? "map" : "directory"],
   ]).get(rawView) || rawView || "directory";
@@ -1215,15 +819,11 @@ function customerRouteSignature(searchParams, isAdmin) {
 
 function useDirectoryState(options, {
   outlet, savedList, tableState, query, settledQuery, view, loading, customers, onOpen,
-  isMobile, loadCustomers, loadPipeline, page, loadAbortRef, loadSeqRef,
+  isMobile, loadCustomers, page, loadAbortRef, loadSeqRef,
 }) {
   // Start the first Directory read next tick. StrictMode can cancel the
   // throwaway mount, and search and filter edits still share one debounce.
   useEffect(() => {
-    if (view === "pipeline") {
-      loadPipeline();
-      return undefined;
-    }
     const t = setTimeout(() => {
       // Restored Directory state owns its first requested page. Non-directory
       // views keep their existing single-batch page-one contract.
@@ -1247,7 +847,7 @@ function useDirectoryState(options, {
   const place = savedList?.options.query === query ? savedList : null;
   usePhoneListPosition(outlet, "customers", place, options.active && ready, { query, tableState });
   return {
-    initialLoad: !pending && view !== "pipeline" && loading,
+    initialLoad: !pending && loading,
     preview: pending && <DirectoryPreview place={place} onOpen={onOpen}
       customers={sameDirectory(settledQuery, query) ? customers : []} search={tableState.search} />,
   };
@@ -1276,9 +876,6 @@ export default function CustomersPageV2() {
   const location = useLocation();
   const isAdmin = useIsStaffAdmin();
   const [customers, setCustomers] = useState([]);
-  const [pipelineData, setPipelineData] = useState(null);
-  const [pipelineLoading, setPipelineLoading] = useState(false);
-  const [pipelineError, setPipelineError] = useState(null);
   const [loading, setLoading] = useState(true);
   const [settledQuery, setSettledQuery] = useState(null);
   const [error, setError] = useState(null);
@@ -1314,8 +911,9 @@ export default function CustomersPageV2() {
   const [quickAddPreset, setQuickAddPreset] = useState(() =>
     isNewCustomerRoute ? quickAddPresetFromSearchParams(searchParams) : null,
   );
-  const [pipelineStageMobile, setPipelineStageMobile] = useState("new_lead");
   const [showFilters, setShowFilters] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const [actionError, setActionError] = useState("");
   const [savedViewApplication, setSavedViewApplication] = useState(0);
   const {
     compactDirectory,
@@ -1428,7 +1026,6 @@ export default function CustomersPageV2() {
   useEffect(() => () => clearTimeout(attachNoticeTimerRef.current), []);
   const handleQuickAddCreated = (customer) => {
     loadCustomers();
-    if (view === "pipeline") loadPipeline();
     if (customer?.attachedToExistingAccount) {
       setAttachNotice(
         customer.existingCustomerName
@@ -1540,20 +1137,6 @@ export default function CustomersPageV2() {
       });
   }
 
-  function loadPipeline() {
-    setPipelineLoading(true);
-    setPipelineError(null);
-    adminFetch("/admin/customers/pipeline/view")
-      .then((data) => {
-        setPipelineData(data);
-        setPipelineLoading(false);
-      })
-      .catch((e) => {
-        setPipelineError(e);
-        setPipelineLoading(false);
-      });
-  }
-
   useEffect(
     () => () => {
       if (loadAbortRef.current) loadAbortRef.current.abort();
@@ -1616,14 +1199,15 @@ export default function CustomersPageV2() {
     resetKey: JSON.stringify([customerQueryKey, page]),
   }, {
     outlet, savedList, tableState, query: customerQueryKey, view, customers, onOpen: selectCustomer,
-    isMobile, settledQuery, loadCustomers, loadPipeline, page, loadAbortRef, loadSeqRef,
+    isMobile, settledQuery, loadCustomers, page, loadAbortRef, loadSeqRef,
     loading: loading && !hasLoadedRef.current,
   });
 
   const counts = directoryCounts(totalCustomers, approximateCount, compactDirectory, directory.preview, error);
 
   const handleDeleteCustomer = async (customerId, customerName) => {
-    if (!window.confirm(archiveConfirmMessage(customerName))) return;
+    if (!(await confirm(archiveConfirmMessage(customerName), { title: "Delete customer", confirmLabel: "Delete customer" }))) return;
+    setActionError("");
     try {
       const r = await fetch(`${API_BASE}/admin/customers/${customerId}`, {
         method: "DELETE",
@@ -1637,7 +1221,7 @@ export default function CustomersPageV2() {
       }
       loadCustomers();
     } catch (e) {
-      window.alert("Delete failed: " + e.message);
+      setActionError(`Delete failed: ${e.message}`);
     }
   };
 
@@ -1662,19 +1246,6 @@ export default function CustomersPageV2() {
   // The server applies every filter (balance, cards, last visited) before it
   // counts and pages, so the sorted page is exactly what the count describes.
   const filteredSorted = sorted;
-
-  // Pipeline groups (for rendering V1 PipelineColumn)
-  const pipelineGroups = {};
-  KANBAN_STAGES.forEach((k) => {
-    pipelineGroups[k] = [];
-  });
-  if (view === "pipeline") {
-    const pipelineCustomers = pipelineCustomersFrom(pipelineData);
-    (pipelineData ? pipelineCustomers : customers).forEach((c) => {
-      const key = c.pipelineStage || "new_lead";
-      if (pipelineGroups[key]) pipelineGroups[key].push(c);
-    });
-  }
 
   if (directory.initialLoad) {
     return (
@@ -1722,6 +1293,7 @@ export default function CustomersPageV2() {
       tabKey={customerProfileRoute.tabKey}
       overlays={
         <>
+          {confirmDialog}
           {/* Filters dialog */}
           <CustomerFiltersDialog
             showFilters={showFilters}
@@ -1753,7 +1325,7 @@ export default function CustomersPageV2() {
           {attachNotice && (
             <div
               role="status"
-              className="fixed left-1/2 -translate-x-1/2 z-[130] rounded-sm bg-zinc-900 text-white text-ui-body px-4 py-2 shadow-lg" style={{ bottom: "var(--admin-float-bottom, 16px)" }}
+              className="admin-waves-panel fixed left-1/2 z-[130] w-max max-w-[calc(100vw-32px)] -translate-x-1/2 px-4 py-3 text-14 text-ink-primary" style={{ bottom: "var(--admin-float-bottom, 16px)" }}
             >
               {attachNotice}
             </div>
@@ -1772,52 +1344,21 @@ export default function CustomersPageV2() {
       <CustomerDirectoryToolbar
         view={view}
         compact={compactDirectory}
-        onAdd={openAddCustomer}
+        onAdd={isAdmin ? openAddCustomer : null}
         count={counts.toolbar}
         isMobile={isMobile}
         search={search}
         onSearchChange={setSearch}
         activeFilterCount={activeFilterCount}
+        filtersOpen={showFilters}
         onFilter={() => setShowFilters(true)}
         {...directoryOptions}
         onReset={resetTableFilters}
         onClearFilters={clearDirectoryFilters}
       />
+      {actionError && <ActionFeedback error className="mb-3">{actionError}</ActionFeedback>}
       {showSections && <CustomerSections value={section} onChange={chooseSection} />}
 
-      {/* Context-specific mobile stage picker */}
-      <div className="sm:hidden">
-        {view === "pipeline" && (
-          <>
-            {" "}
-            <h2 className="text-ui-label font-medium text-ink-primary mb-1.5">
-              Stage
-            </h2>{" "}
-            <div className="customer-stage-strip flex items-center gap-2 overflow-x-auto pb-1">
-              {KANBAN_STAGES.map((key) => {
-                const stage = STAGE_MAP[key];
-                const count = (pipelineGroups[key] || []).length;
-                const active = pipelineStageMobile === key;
-                return (
-                  <button data-ui-text-action
-                    key={key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setPipelineStageMobile(key)}
-                    className="ui-btn-secondary inline-flex shrink-0 items-center gap-2 text-14 font-medium px-3.5 min-h-11 border-hairline whitespace-nowrap transition-colors u-focus-ring"
-                  >
-                    {" "}
-                    <span>{stage.label}</span>{" "}
-                    <span className="u-nums text-14">
-                      {count}
-                    </span>{" "}
-                  </button>
-                );
-              })}
-            </div>{" "}
-          </>
-        )}
-      </div>
       {/* ======================= DIRECTORY ======================= */}
       <CustomerDirectoryView
         compact={compactDirectory}
@@ -1854,18 +1395,6 @@ export default function CustomersPageV2() {
         loading={loading}
         partialError={mapPartialError}
         openCustomerProfile={selectCustomer}
-      />
-
-      {/* ======================= PIPELINE (V2 monochrome) ======================= */}
-      <CustomerPipelineView
-        view={view}
-        pipelineLoading={pipelineLoading}
-        pipelineError={pipelineError}
-        loadPipeline={loadPipeline}
-        pipelineStageMobile={pipelineStageMobile}
-        pipelineGroups={pipelineGroups}
-        loadCustomers={loadCustomers}
-        isAdmin={isAdmin}
       />
 
       {/* ======================= AI ADVISOR ======================= */}
