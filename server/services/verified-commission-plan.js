@@ -55,8 +55,7 @@ function commissionWindowEnd(acceptedOn) {
   const [y, m, d] = acceptedOn.split('-').map(Number);
   const nextYear = new Date(Date.UTC(y + 1, m - 1, d, 12, 0, 0));
   if (nextYear.getUTCMonth() !== m - 1) nextYear.setUTCDate(0);
-  nextYear.setUTCDate(nextYear.getUTCDate() - 1);
-  return nextYear.toISOString().slice(0, 10);
+  return addStaffWorkDays(nextYear.toISOString().slice(0, 10), -1);
 }
 
 function checkDay180Order(row) {
