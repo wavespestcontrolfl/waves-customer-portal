@@ -601,27 +601,48 @@ async function hasEmailBellSpokenFor(trx, { rowId, threadDedupeKey }) {
     ).first('id'));
 }
 
+function emailDirection(email) {
+  let labels = email?.label_ids;
+  if (typeof labels === 'string') {
+    try { labels = JSON.parse(labels); } catch { labels = []; }
+  }
+  return Array.isArray(labels) && labels.includes('SENT') ? 'outbound' : 'inbound';
+}
+
 async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {
   const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
-  const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html');
+  const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'subject', 'body_text', 'body_html', 'label_ids');
   const live = source && await trx('call_commitments').where({ id: row.id }).forUpdate().first();
   const sameCustomer = !!live && (source.customer_id || live.email_customer_id) === expectedCustomerId;
   return sameCustomer && enabled() && live.status === 'open' && live.human_state == null ? { live, source, customer } : null;
 }
 
 async function dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now }) {
-  const sourceText = stripQuotedAndSignature(emailPlainText(email));
+  const ownEmail = await withOwnSubject(conn, email);
   const precheck = await evaluateObsoleteCommitment(conn, {
-    row, customer, customerId, sourceText, channel: 'email', now,
+    row,
+    customer,
+    customerId,
+    sourceText: stripQuotedAndSignature(emailPlainText(email)),
+    ownSubject: subjectOf(ownEmail),
+    channel: 'email',
+    direction: emailDirection(email),
+    now,
   });
   if (!precheck) return false;
   let dismissed = false;
   await conn.transaction(async (trx) => {
     const lockedPair = await lockLiveEmailCommitment(trx, row, customerId);
     if (!lockedPair) return;
-    const lockedText = stripQuotedAndSignature(emailPlainText(lockedPair.source));
+    const lockedOwn = await withOwnSubject(trx, lockedPair.source);
     const confirmed = await evaluateObsoleteCommitment(trx, {
-      row: lockedPair.live, customer: lockedPair.customer, sourceText: lockedText, channel: 'email', now,
+      row: lockedPair.live,
+      customer: lockedPair.customer,
+      sourceText: stripQuotedAndSignature(emailPlainText(lockedPair.source)),
+      ownSubject: subjectOf(lockedOwn),
+      channel: 'email',
+      direction: emailDirection(lockedPair.source),
+      now,
     });
     if (!confirmed) return;
     const proof = buildObsoleteFulfillment(confirmed, now);
@@ -647,7 +668,7 @@ async function dismissObsoleteEmailCommitment(conn, { row, email, customer, cust
 // One open row: verify (deadline passed, or an admissible witness already
 // exists), then close or bell — no SMS-style event-page/watermark scan.
 async function refreshEmailCommitment(conn, row, now, verify) {
-  const email = await conn('emails').where({ id: row.email_id }).first('customer_id', 'gmail_thread_id', 'received_at', 'body_text', 'body_html');
+  const email = await conn('emails').where({ id: row.email_id }).first('id', 'customer_id', 'gmail_thread_id', 'received_at', 'subject', 'body_text', 'body_html', 'label_ids');
   if (!email) return { outcome: 'ineligible' };
   // Resolve the customer FRESH, never trusting the join alone (coordinator
   // correction #1, 2026-09-29 — the bug this fixes): an ASK row's

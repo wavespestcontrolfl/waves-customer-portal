@@ -311,7 +311,7 @@ const sourceLength = (message, channel) => String(message.message_body || '').le
 
 function isDroppedBareAckObligation(item, sourceText) {
   if (item.party !== 'waves' || item.kind !== 'other') return false;
-  return isBareAcknowledgment(sourceText) || (isBareAcknowledgment(item.description) && isBareAcknowledgment(item.quote));
+  return isBareAcknowledgment(sourceText);
 }
 
 function groundExtraction(parsed, { message, properties = [], captureCommitments = true, captureAdditionalProperties = false, channel = 'sms' }) {

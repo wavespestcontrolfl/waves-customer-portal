@@ -1127,7 +1127,7 @@ async function lockLiveCommitment(trx, row, message) {
 
 async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
   const precheck = await evaluateObsoleteCommitment(conn, {
-    row, customerId: message.customer_id, sourceText: message.message_body, channel: 'sms', now,
+    row, customerId: message.customer_id, sourceText: message.message_body, channel: 'sms', direction: message.direction, now,
   });
   if (!precheck) return false;
   let dismissed = false;
@@ -1135,7 +1135,7 @@ async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
     const locked = await lockLiveCommitment(trx, row, message);
     if (!locked) return;
     const confirmed = await evaluateObsoleteCommitment(trx, {
-      row: locked.live, customer: locked.customer, sourceText: locked.source.message_body, channel: 'sms', now,
+      row: locked.live, customer: locked.customer, sourceText: locked.source.message_body, channel: 'sms', direction: locked.source.direction, now,
     });
     if (!confirmed) return;
     const proof = buildObsoleteFulfillment(confirmed, now);

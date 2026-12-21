@@ -4,16 +4,17 @@
 // auto-dismiss them cleanly (closing their open bell) instead of re-ringing
 // indefinitely on:
 //   1. Bare single-word/courtesy acknowledgments ("Yes", "Ok", "Sounds good")
-//      captured as kind='other'.
+//      where the ENTIRE inbound source (subject + body) is an acknowledgment
+//      (never staff promises or outbound messages).
 //   2. Inbound visit-scheduling requests for an inactive/cancelled customer
-//      with post-commitment churn/cancellation proof and zero upcoming visits
-//      (never dismisses send_estimate, staff promises, billing/refund, or asks
-//      arriving after churn).
+//      with post-commitment churn DATE or visit cancelled_at proof and zero
+//      active/rescheduled upcoming visits.
 //   3. Whole-reply estimate declines (classified by estimate-reply-decline.js
-//      on the full source message) where EVERY unarchived estimate is terminal,
-//      a matching estimate was declined/archived on or after the message, and
-//      the customer has no active upcoming recurring service.
+//      on the full inbound subject + body) where EVERY unarchived estimate is
+//      terminal, a matching estimate was declined_at/archived_at on or after
+//      the message, and the customer has no active/rescheduled recurring visits.
 const { etDateString } = require('../utils/datetime-et');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { isBareAcknowledgment } = require('./sms-operational-extractor');
 const { classifyEstimateReplyDecline } = require('./estimate-reply-decline');
 
@@ -23,7 +24,8 @@ const INACTIVE_OBSOLETE_KINDS = new Set([
   'send_reschedule_link',
   'technician_follow_up',
 ]);
-const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'completed', 'no_show', 'skipped', 'rescheduled'];
+// 'rescheduled' is a pending rebooking request in Waves — never terminal.
+const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'completed', 'no_show', 'skipped'];
 const CANCELLED_VISIT_STATUSES = ['cancelled', 'canceled'];
 const TERMINAL_ESTIMATE_STATUSES = ['declined', 'expired', 'accepted', 'cancelled', 'canceled', 'superseded', 'void'];
 const SERVICE_OR_MONEY_GUARD_RE = /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|visit|visits|spray|treatment)\b/i;
@@ -46,21 +48,33 @@ function sourceDateOf(row) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
-function isBareAckCommitment(row) {
-  if (!row || row.kind !== 'other') return false;
+function isInboundRequestRow(row, direction) {
+  if (!row || row.sms_context?.basis === 'promise') return false;
+  return direction !== 'outbound';
+}
+
+function combinedSourceText({ sourceText = null, ownSubject = null } = {}) {
+  return [String(ownSubject || '').trim(), String(sourceText || '').trim()].filter(Boolean).join('\n');
+}
+
+function isBareAckCommitment(row, { sourceText = null, ownSubject = null, direction = 'inbound' } = {}) {
+  if (!isInboundRequestRow(row, direction) || row.kind !== 'other') return false;
+  const fullText = combinedSourceText({ sourceText, ownSubject });
+  if (!fullText || !isBareAcknowledgment(fullText)) return false;
   if (!isBareAcknowledgment(row.description)) return false;
   const quotes = parseEvidenceQuotes(row.evidence);
   return quotes.length === 0 || quotes.every((q) => isBareAcknowledgment(q));
 }
 
-function matchesWholeReplyEstimateDecline(row, { sourceText = null, channel = 'email' } = {}) {
-  if (!row || (row.kind !== 'other' && row.kind !== 'send_estimate')) return false;
-  if (row.sms_context?.basis === 'promise') return false;
-  const fullText = String(sourceText || '').trim();
+function matchesWholeReplyEstimateDecline(row, { sourceText = null, ownSubject = null, channel = 'email', direction = 'inbound' } = {}) {
+  if (!isInboundRequestRow(row, direction)) return false;
+  if (row.kind !== 'other' && row.kind !== 'send_estimate') return false;
+  const fullText = combinedSourceText({ sourceText, ownSubject });
   if (!fullText || SERVICE_OR_MONEY_GUARD_RE.test(fullText)) return false;
   const verdict = classifyEstimateReplyDecline({
     channel: channel === 'sms' ? 'sms' : 'email',
     bodyText: fullText,
+    subject: ownSubject || '',
     authOk: true,
   });
   return Boolean(verdict && verdict.disposition);
@@ -80,16 +94,17 @@ async function hasUpcomingVisits(conn, customerId, today, { recurringOnly = fals
 
 async function hasPostCommitmentCancellation(conn, customerId, customer, sourceDate) {
   if (!sourceDate) return false;
-  if (customer?.churned_at && new Date(customer.churned_at) > sourceDate) return true;
+  const churnDay = dateOnlyString(customer?.churned_at);
+  if (validDateOnly(churnDay) && churnDay > etDateString(sourceDate)) return true;
   const cancelled = await conn('scheduled_services')
     .where({ customer_id: customerId })
     .whereIn('status', CANCELLED_VISIT_STATUSES)
-    .where('updated_at', '>', sourceDate)
+    .where('cancelled_at', '>', sourceDate)
     .first('id');
   return Boolean(cancelled);
 }
 
-async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate) {
+async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, propertyId = null) {
   if (!sourceDate) return false;
   // Fail closed: any unarchived estimate whose status is not provably terminal
   // (including draft, sent, viewed, scheduled, sending, send_failed) blocks dismissal.
@@ -100,13 +115,15 @@ async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate) {
     .first('id');
   if (openEstimate) return false;
 
-  // Require an estimate that already existed at/before the customer's reply and
-  // was explicitly declined or archived on or after the reply.
+  // Require an estimate that existed at/before the reply and was explicitly
+  // declined (declined_at) or archived (archived_at) on or after the reply.
   const settledEstimate = await conn('estimates')
     .where({ customer_id: customerId })
+    .modify((q) => { if (propertyId) q.where({ property_id: propertyId }); })
     .where('created_at', '<=', sourceDate)
-    .where((q) => q.where({ status: 'declined' }).orWhereNotNull('archived_at'))
-    .whereRaw('COALESCE(archived_at, updated_at) >= ?', [sourceDate])
+    .where((q) => q
+      .where((dq) => dq.where({ status: 'declined' }).where('declined_at', '>=', sourceDate))
+      .orWhere('archived_at', '>=', sourceDate))
     .first('id');
   if (!settledEstimate) return false;
 
@@ -130,8 +147,8 @@ function isInactiveCustomer(cust) {
   return Boolean(cust && (cust.active === false || cust.churned_at));
 }
 
-async function checkInactiveCustomerObsolete(conn, row, customer, cid, today, sourceDate) {
-  if (!INACTIVE_OBSOLETE_KINDS.has(row.kind) || row.sms_context?.basis === 'promise') return null;
+async function checkInactiveCustomerObsolete(conn, row, customer, cid, today, sourceDate, direction) {
+  if (!isInboundRequestRow(row, direction) || !INACTIVE_OBSOLETE_KINDS.has(row.kind)) return null;
   const cust = await loadCustomerActivity(conn, customer, cid);
   if (!isInactiveCustomer(cust)) return null;
   if (!(await hasPostCommitmentCancellation(conn, cid, cust, sourceDate))) return null;
@@ -143,9 +160,9 @@ async function checkInactiveCustomerObsolete(conn, row, customer, cid, today, so
   };
 }
 
-async function checkDeclinedEstimateObsolete(conn, row, cid, today, sourceDate, { sourceText, channel }) {
-  if (!matchesWholeReplyEstimateDecline(row, { sourceText, channel })) return null;
-  if (!(await isDeclinedEstimateSettled(conn, cid, today, sourceDate))) return null;
+async function checkDeclinedEstimateObsolete(conn, row, cid, today, sourceDate, opts) {
+  if (!matchesWholeReplyEstimateDecline(row, opts)) return null;
+  if (!(await isDeclinedEstimateSettled(conn, cid, today, sourceDate, row.sms_context?.property_id || null))) return null;
   return {
     kind: 'obsolete_estimate_declined',
     basis: 'estimate_already_declined',
@@ -157,9 +174,11 @@ function resolveCommitmentCustomerId(row, customer, customerId) {
   return customer?.id || customerId || row.email_customer_id || row.sms_context?.customer_id || null;
 }
 
-async function evaluateObsoleteCommitment(conn, { row, customer = null, customerId = null, sourceText = null, channel = 'email', now = new Date() } = {}) {
-  if (!isOpenUnreviewedWaves(row)) return null;
-  if (isBareAckCommitment(row)) {
+async function evaluateObsoleteCommitment(conn, {
+  row, customer = null, customerId = null, sourceText = null, ownSubject = null, channel = 'email', direction = 'inbound', now = new Date(),
+} = {}) {
+  if (!isOpenUnreviewedWaves(row) || !isInboundRequestRow(row, direction)) return null;
+  if (isBareAckCommitment(row, { sourceText, ownSubject, direction })) {
     return {
       kind: 'obsolete_bare_ack',
       basis: 'bare_acknowledgment',
@@ -170,8 +189,8 @@ async function evaluateObsoleteCommitment(conn, { row, customer = null, customer
   if (!cid || typeof conn !== 'function') return null;
   const today = etDateString(now);
   const sourceDate = sourceDateOf(row);
-  return (await checkInactiveCustomerObsolete(conn, row, customer, cid, today, sourceDate))
-    || checkDeclinedEstimateObsolete(conn, row, cid, today, sourceDate, { sourceText, channel });
+  return (await checkInactiveCustomerObsolete(conn, row, customer, cid, today, sourceDate, direction))
+    || checkDeclinedEstimateObsolete(conn, row, cid, today, sourceDate, { sourceText, ownSubject, channel, direction });
 }
 
 function buildObsoleteFulfillment(reason, now) {
@@ -185,6 +204,7 @@ function buildObsoleteFulfillment(reason, now) {
 
 module.exports = {
   INACTIVE_OBSOLETE_KINDS,
+  TERMINAL_VISIT_STATUSES,
   TERMINAL_ESTIMATE_STATUSES,
   isBareAckCommitment,
   matchesWholeReplyEstimateDecline,
