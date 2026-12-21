@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest';
 import React, { useCallback, useRef, useState } from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
-import SmsDictationAssist, { replaceSuggestionWord, SmsMicButton, useSmsComposerDictation } from './SmsDictationAssist';
+import SmsDictationAssist, { replaceSuggestionWord, SmsMicButton, SmsTalkBarOverlay, useSmsComposerDictation } from './SmsDictationAssist';
 import useSmsDraft from '../../hooks/useSmsDraft';
 
 let lastTranscriptCallback = null;
@@ -74,6 +74,7 @@ function ComposerHarness() {
       />
       <button type="button" onClick={dict.dictation.toggle}>Mic</button>
       <button type="button" onClick={dict.insertParagraphBreak}>Paragraph</button>
+      <SmsTalkBarOverlay dict={dict} hasDraft={Boolean(msgBody.trim())} />
       <SmsDictationAssist dict={dict} />
     </div>
   );
@@ -98,7 +99,7 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     expect(setSelectionRange).toHaveBeenCalledWith(7, 7);
   });
 
-  test('renders anchored full-width live preview and recording pill without mutating msgBody, and Esc cancels recording', () => {
+  test('renders talk bar docked over a non-empty draft without mutating msgBody, and Esc cancels recording', () => {
     const abandon = vi.fn();
     mockDictationState = {
       ...mockDictationState,
@@ -112,11 +113,32 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
 
     render(<ComposerHarness />);
     expect(screen.getByLabelText('SMS body')).toHaveValue('Hello world');
-    expect(screen.getByTestId('sms-dictation-recording-bar')).toBeInTheDocument();
-    expect(screen.getByTestId('sms-dictation-live-strip')).toHaveTextContent('On my way to Lakewood Ranch now');
+    const overlay = screen.getByTestId('sms-talk-bar-overlay');
+    expect(overlay).toHaveAttribute('data-docked', 'true');
+    expect(screen.getByTestId('dictation-recording-status')).toHaveTextContent('0:07');
+    expect(screen.getByTestId('dictation-live-words')).toHaveTextContent('On my way to Lakewood Ranch now');
 
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(abandon).toHaveBeenCalledTimes(1);
+  });
+
+  test('uses speech cancel handler on Escape and Cancel click when mode is speech', () => {
+    const cancel = vi.fn();
+    const abandon = vi.fn();
+    mockDictationState = {
+      ...mockDictationState,
+      mode: 'speech',
+      listening: true,
+      recording: false,
+      cancel,
+      abandon,
+    };
+
+    render(<ComposerHarness />);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }));
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(abandon).not.toHaveBeenCalled();
   });
 
   test('supports optional 1-tap Tidy with Use raw text and Undo, ignores stale Tidy after manual edit, and renders no Send Now confirm', async () => {
@@ -495,12 +517,13 @@ describe('useSmsComposerDictation & SmsDictationAssist', () => {
     const { container } = render(
       <form onSubmit={onSubmit}>
         <SmsMicButton dictation={dict.dictation} listening={false} disabled={false} onClick={vi.fn()} />
+        <SmsTalkBarOverlay dict={dict} hasDraft={false} onFinish={vi.fn()} />
         <SmsDictationAssist dict={dict} />
       </form>,
     );
 
     const buttons = Array.from(container.querySelectorAll('button'));
-    expect(buttons.length).toBeGreaterThanOrEqual(11);
+    expect(buttons.length).toBeGreaterThanOrEqual(12);
     for (const btn of buttons) {
       expect(btn.getAttribute('type')).toBe('button');
       fireEvent.click(btn);

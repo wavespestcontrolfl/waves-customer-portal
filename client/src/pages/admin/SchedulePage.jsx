@@ -872,6 +872,18 @@ function adminFetch(path, options = {}) {
   });
 }
 
+const extractedOfficeText = (v) => (typeof v === "string" ? v.trim() : "");
+const extractedOfficeBodyField = (v) => (extractedOfficeText(v) ? { extractedOfficeNote: extractedOfficeText(v) } : {});
+function mergeExtractedOfficeNotes(prev, next) {
+  const lines = extractedOfficeText(prev).split("\n").map((l) => l.trim()).filter(Boolean);
+  const seen = new Set(lines.map((l) => l.toLowerCase()));
+  for (const line of extractedOfficeText(next).split("\n").map((l) => l.trim()).filter(Boolean)) {
+    const key = line.toLowerCase();
+    if (!seen.has(key)) { seen.add(key); lines.push(line); }
+  }
+  return lines.join("\n");
+}
+
 async function generateAiReport(payload) {
   const r = await fetch(`${API_BASE}/admin/schedule/generate-report`, {
     method: "POST",
@@ -13328,7 +13340,7 @@ export function CompletionPanel({
   // ground in these, not in the previously installed AI prose (feeding a
   // draft back as "technician-confirmed" serviceNotes would entrench the
   // first model's claims — codex r43).
-  const preGenerationNotesRef = useRef(null);
+  const preGenerationNotesRef = useRef(null); const extractedOfficeNoteRef = useRef("");
   // The chip-line ownership state that goes WITH those notes: restoring
   // marker-bearing notes while the labels stay detached would let
   // completion submit an action the tech deleted from the restored notes
@@ -15784,7 +15796,7 @@ export function CompletionPanel({
         // prose generated from the old scores (codex r82).
         generationLawnAssessmentId: lawnAssessmentId ?? null,
         generationLawnAssessmentRevision: lawnAssessmentRevision ?? null,
-        preGenerationNotes: preGenerationNotesRef.current,
+        preGenerationNotes: preGenerationNotesRef.current, extractedOfficeNote: extractedOfficeNoteRef.current,
         // ... and the chip-ownership state those notes carry (codex r77).
         preGenerationChipDetached: preGenerationChipDetachedRef.current,
         // The station auto-count baseline restores with it — otherwise the
@@ -16224,7 +16236,7 @@ export function CompletionPanel({
     preGenerationNotesRef.current = typeof savedDraft.preGenerationNotes === "string"
       ? savedDraft.preGenerationNotes
       : null;
-    preGenerationChipDetachedRef.current = savedDraft.preGenerationChipDetached === true;
+    preGenerationChipDetachedRef.current = savedDraft.preGenerationChipDetached === true; extractedOfficeNoteRef.current = extractedOfficeText(savedDraft.extractedOfficeNote);
     stationAutoCountsRef.current = savedDraft.stationAutoCounts
       && typeof savedDraft.stationAutoCounts === "object"
       ? { ...savedDraft.stationAutoCounts }
@@ -16414,7 +16426,7 @@ export function CompletionPanel({
         // Detachment restores with the notes (codex r77) — same contract
         // as the invalidation path.
         setChipLinesDetached(preGenerationChipDetachedRef.current === true);
-        preGenerationNotesRef.current = null;
+        preGenerationNotesRef.current = null; extractedOfficeNoteRef.current = "";
         preGenerationChipDetachedRef.current = false;
         installedReportDraftRef.current = null;
         setGeneratedReportCleared(true);
@@ -16660,7 +16672,7 @@ export function CompletionPanel({
   // record (and interior-treatment safety scopes) survive drafting, and the
   // pills UI takes over as the deselect handle. (notes still holds the
   // pre-draft text here; setNotes(report) hasn't applied yet.)
-  function applyGeneratedReport(reportText, { deterministic = false, photoGroundingUsed = false } = {}) {
+  function applyGeneratedReport(reportText, { deterministic = false, photoGroundingUsed = false, extractedOfficeNote = "" } = {}) {
     // Telemetry (specialty completion contract): an installed AI report is
     // an AI-assisted completion — persisted as ai_draft_used (codex r14).
     // A double-provider miss returns deterministic template copy, which is
@@ -16689,7 +16701,7 @@ export function CompletionPanel({
       preGenerationNotesRef.current = notes;
       preGenerationChipDetachedRef.current = chipLinesDetached;
     }
-    generatedReportTextRef.current = String(reportText || "").trim();
+    generatedReportTextRef.current = String(reportText || "").trim(); extractedOfficeNoteRef.current = mergeExtractedOfficeNotes(extractedOfficeNoteRef.current, extractedOfficeNote);
     installedReportDraftRef.current = generatedReportTextRef.current || null;
     setGeneratedReportCleared(false);
     if (!chipLinesDetached) {
@@ -17023,7 +17035,7 @@ export function CompletionPanel({
     setGenerating(true);
     try {
       const r = await generateAiReport(payload);
-      if (r.report) applyGeneratedReport(r.report, { deterministic: r.deterministic === true, photoGroundingUsed: r.photoGroundingUsed === true });
+      if (r.report) applyGeneratedReport(r.report, { deterministic: r.deterministic === true, photoGroundingUsed: r.photoGroundingUsed === true, extractedOfficeNote: r.extractedOfficeNote || "" });
     } catch (e) {
       await inform("AI report failed: " + e.message);
     }
@@ -18784,7 +18796,7 @@ export function CompletionPanel({
       const body = {
         ...(reviewedPricing ? { pricingReview: reviewedPricing.review } : {}),
         idempotencyKey: completionIdempotencyKeyRef.current,
-        technicianNotes: reportTechnicianNotes,
+        technicianNotes: reportTechnicianNotes, ...extractedOfficeBodyField(extractedOfficeNoteRef.current),
         ...(currentPropertyAreas && propertyAreaKey && propertyTreatedArea !== "" && propertyTreatedArea != null
           ? { propertyServiceArea: { propertyId: currentPropertyAreas.propertyId, version: currentPropertyAreas.version, kind: propertyAreaKey, treatedSqft: Number(propertyTreatedArea),
             // The tech set this visit's coverage; absent means the reviewed property default.
@@ -19658,7 +19670,7 @@ export function CompletionPanel({
       // described (codex r77).
       const restoredDetached = preGenerationChipDetachedRef.current === true;
       setChipLinesDetached(restoredDetached);
-      preGenerationNotesRef.current = null;
+      preGenerationNotesRef.current = null; extractedOfficeNoteRef.current = "";
       preGenerationChipDetachedRef.current = false;
       installedReportDraftRef.current = null;
       setAiReportUsed(false);
