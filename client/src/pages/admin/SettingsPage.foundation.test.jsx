@@ -878,19 +878,15 @@ describe("Settings hardening (Track 3)", () => {
   });
 
   it("blocks tab switch when Operating Costs has unsaved changes and user cancels confirmation", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
-    try {
-      mount("operating-costs");
-      fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1999" } });
-      fireEvent.click(screen.getByRole("button", { name: "General" }));
-      expect(confirmSpy).toHaveBeenCalledTimes(1);
-      expect(screen.getByText("Operating costs", { exact: true })).toBeInTheDocument();
-      confirmSpy.mockReturnValue(true);
-      fireEvent.click(screen.getByRole("button", { name: "General" }));
-      expect(await screen.findByText("Company info")).toBeInTheDocument();
-    } finally {
-      confirmSpy.mockRestore();
-    }
+    mount("operating-costs");
+    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "1999" } });
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText("Operating costs", { exact: true })).toBeInTheDocument();
+    expect(screen.getByLabelText("Office payroll")).toHaveValue(1999);
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
+    expect(await screen.findByText("Company info")).toBeInTheDocument();
   });
 
   it("shows GBP OAuth error banner and strips OAuth query params via history.replaceState", async () => {

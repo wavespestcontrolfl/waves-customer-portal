@@ -629,6 +629,21 @@ describe('PortalUpdateBar', () => {
 });
 
 describe('PortalReloadPrompt', () => {
+  test('the update bar and missing panel use touch-sized primary actions outside the admin layout', () => {
+    render(
+      <MemoryRouter initialEntries={['/admin/dashboard']}>
+        <PortalUpdateBar />
+        <PortalReloadPrompt message="This panel did not load." />
+      </MemoryRouter>,
+    );
+    goLive('bbb222bbb222');
+    const actions = screen.getAllByRole('button', { name: 'Reload' });
+    expect(actions).toHaveLength(2);
+    for (const action of actions) {
+      expect(action.matches('.ui-btn-primary.ui-control-touch')).toBe(true);
+    }
+  });
+
   // A click can reach a Reload prompt before React runs the effects of the
   // render that showed it, as on a busy device. Here a layout effect clicks it
   // in that render.

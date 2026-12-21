@@ -196,6 +196,23 @@ function buildInsertUndo(opts, { base, nextBody, snippet, start, end, baseMoney,
   return { prevBody: base, afterBody: nextBody, snippet, start, end, rawBody, tidied: false, prevMoney: baseMoney, prevSuggestions: baseSuggestions, undoMoney: prevMoney, undoSuggestions: prevSuggestions };
 }
 
+function useTrackExternalAutomation(outcome, threadKey, msgBody) {
+  const ref = useRef({ key: threadKey, body: String(msgBody || ""), human: false });
+  useEffect(() => {
+    const curr = String(msgBody || "");
+    if (ref.current.key !== threadKey) { ref.current = { key: threadKey, body: curr, human: false }; return; }
+    if (curr === ref.current.body) { ref.current.human = false; return; }
+    const { body: prev, human } = ref.current;
+    ref.current.body = curr;
+    ref.current.human = false;
+    if (!human && outcome.isActive()) outcome.onMachineWrite(prev, curr, "machine");
+  }, [outcome, threadKey, msgBody]);
+  return {
+    markHumanEdit: useCallback(() => { ref.current.human = true; }, []),
+    syncBody: useCallback((nextBody) => { ref.current.body = String(nextBody || ""); ref.current.human = false; }, []),
+  };
+}
+
 /** Encapsulates SMS dictation, cursor/draft-revision locking, inline retry, paragraph breaks, optional 1-tap Tidy, Undo, money warnings, and tap-to-fix chips. */
 export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody, smsComposerRef, setMsgBody, disabled = false }) {
   const [undo, setUndo] = useState(null);
@@ -206,6 +223,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   const suggestionsRef = useRef(suggestions); suggestionsRef.current = suggestions;
   const threadKey = `${selectedCustomerId || ""}|${toNumber || ""}`;
   const outcome = useDictationOutcome("sms", { key: threadKey, text: msgBody });
+  const autoTrack = useTrackExternalAutomation(outcome, threadKey, msgBody);
 
   const insertAtCursor = useCallback((snippet, opts = {}) => {
     if (!snippet) return;
@@ -213,7 +231,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const { start, end } = computeInsertRange(el, opts);
     const base = el ? el.value : msgBodyRef.current;
     const { text: nextBody, caret } = spliceComposerWithCaret(base, start, end, snippet);
-    msgBodyRef.current = nextBody;
+    msgBodyRef.current = nextBody; autoTrack.syncBody(nextBody);
     if (opts.preserveUndo) outcome.onDictationInsert(base, nextBody, snippet.length);
     else outcome.onMachineWrite(base, nextBody, "machine");
     const untouched = unchangedContextOf({ prevBody: base, start, end });
@@ -221,10 +239,8 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     const baseSuggestions = untouched === base ? suggestionsRef.current : suggestionsRef.current.filter((s) => untouched.includes(s.found));
     if (untouched !== base) { setMoney(baseMoney); setSuggestions(baseSuggestions); }
     setUndo(buildInsertUndo(opts, { base, nextBody, snippet, start, end, baseMoney, baseSuggestions, prevMoney: moneyRef.current, prevSuggestions: suggestionsRef.current }));
-    setMsgBody(nextBody);
-    if (opts.moveCaret) restoreCaret(el, caret);
-  }, [outcome, setMsgBody, smsComposerRef]);
-
+    setMsgBody(nextBody); if (opts.moveCaret) restoreCaret(el, caret);
+  }, [autoTrack, outcome, setMsgBody, smsComposerRef]);
   const applyDictationPayload = useCallback((text, meta, snap) => {
     if (text) insertAtCursor(text, { rawSnippet: meta?.rawText || null, preserveUndo: true, start: snap?.start, end: snap?.end });
     if (meta?.money) setMoney((prev) => mergeMoneyWarnings(prev, meta.money));
@@ -232,7 +248,7 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
   }, [insertAtCursor]);
   const lock = useSmsDraftLock({ threadKey, msgBodyRef, smsComposerRef, onInsert: applyDictationPayload });
   const insertParagraphBreak = useCallback(() => { if (!disabled) { lock.markEdited(); insertAtCursor("\n\n", { moveCaret: true }); } }, [disabled, insertAtCursor, lock]);
-  const clearTransient = useCallback(() => { lock.markEdited(); setUndo(null); }, [lock]);
+  const clearTransient = useCallback(() => { autoTrack.markHumanEdit(); lock.markEdited(); setUndo(null); }, [autoTrack, lock]);
   useEffect(() => { setUndo(null); setMoney(null); setSuggestions([]); }, [threadKey]);
   useEffect(() => {
     if (!String(msgBody || "").trim()) { setUndo(null); setMoney(null); setSuggestions([]); }
@@ -247,29 +263,29 @@ export function useSmsComposerDictation({ selectedCustomerId, toNumber, msgBody,
     abandon: useCallback(() => { lock.clearSnapshot(); rawDictation.abandon(); }, [lock, rawDictation]),
   };
   const handleTidied = useCallback((nextBody, res, targetUndo) => {
-    outcome.onMachineWrite(targetUndo?.afterBody || "", nextBody, "tidy");
+    autoTrack.syncBody(nextBody); outcome.onMachineWrite(targetUndo?.afterBody || "", nextBody, "tidy");
     const untouched = unchangedContextOf(targetUndo);
     setMoney(mergeMoneyWarnings(pruneMoneyForBody(targetUndo?.prevMoney, untouched), res?.money));
     setSuggestions(mergeSuggestions((targetUndo?.prevSuggestions || []).filter((s) => untouched.includes(s.found)), res?.suggestions));
     return { rawMoney: moneyRef.current, rawSuggestions: suggestionsRef.current };
-  }, [outcome]);
+  }, [autoTrack, outcome]);
   const { tidying, tidyLast } = useSmsTidy({ undo, setUndo, selectedCustomerId, toNumber, msgBodyRef, setMsgBody, onTidied: handleTidied });
   const busy = Boolean(dictation.uploading || tidying);
   const restoreBody = (body, snapMoney, snapSuggestions, kind) => {
-    outcome.onMachineWrite(msgBodyRef.current, body, kind); setMsgBody(body);
+    autoTrack.syncBody(body); outcome.onMachineWrite(msgBodyRef.current, body, kind); setMsgBody(body);
     setMoney((prev) => (snapMoney !== undefined ? snapMoney : pruneMoneyForBody(prev, body)));
     setSuggestions((prev) => (snapSuggestions !== undefined ? snapSuggestions : prev.filter((s) => body.includes(s.found))));
   };
   const applyTrackedEdit = (fn, clear) => {
     const before = msgBodyRef.current; const after = fn(before);
     if (after === before) return;
-    outcome.onMachineWrite(before, after, "machine"); lock.markEdited(); setUndo(null); setMsgBody((prev) => fn(String(prev || ""))); clear();
+    autoTrack.syncBody(after); outcome.onMachineWrite(before, after, "machine"); lock.markEdited(); setUndo(null); setMsgBody((prev) => fn(String(prev || ""))); clear();
   };
   return {
     dictation, undo, tidying, busy, hearing: Boolean(dictation.listening || dictation.starting || busy), pendingInsert: lock.pendingInsert, money, suggestions,
     insertParagraphBreak, breakDisabled: Boolean(disabled || tidying), clearTransient, tidyLast,
     applyPendingInsert: lock.applyPendingInsert, discardPendingInsert: lock.discardPendingInsert,
-    markSubmitted: outcome.markSubmitted, markDiscarded: outcome.markDiscarded, recordMachineWrite: (b, a) => outcome.onMachineWrite(b, a, "machine"),
+    markSubmitted: outcome.markSubmitted, markDiscarded: outcome.markDiscarded, recordMachineWrite: (b, a) => { autoTrack.syncBody(a); outcome.onMachineWrite(b, a, "machine"); },
     dismissMoney: () => setMoney(null),
     applyMoneyChange: (c) => applyTrackedEdit((s) => replaceMoneyPhrase(s, c.from, c.to), () => setMoney((prev) => dropMoneyChange(prev, c))),
     applySuggestion: (item, opt) => applyTrackedEdit((s) => replaceSuggestionWord(s, item.found, opt), () => setSuggestions((prev) => prev.filter((s) => s.found !== item.found))),

@@ -1392,7 +1392,7 @@ function PayoutModal({
     try {
       if (!amount || parsedAmount <= 0) return;
       if (parsedAmount > methodLimit) {
-        alert(
+        setActionError(
           isInstant
             ? `Payout amount exceeds instant-available balance ($${methodLimit.toFixed(2)}). Instant payouts draw from a smaller Stripe balance than standard payouts.`
             : "Payout amount exceeds available balance.",

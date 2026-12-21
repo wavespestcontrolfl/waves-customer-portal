@@ -2823,7 +2823,7 @@ export function SmsTab({
     approvalDraftRequestRef.current += 1;
     const { cleared, persisted } = clearDraft(draftRevision);
     if (!cleared) return;
-    for (const attachment of attachments) {
+    smsDict.markDiscarded(msgBody); for (const attachment of attachments) {
       if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
     }
     const url = new URL(window.location.href);
@@ -3632,7 +3632,7 @@ export function SmsTab({
           ) {
             return current;
           }
-          return current.trim() === cleanBody ? (smsDict.recordMachineWrite(current, d.body), d.body) : current;
+          return current.trim() === cleanBody ? d.body : current;
         });
       }
     } catch (e) {
