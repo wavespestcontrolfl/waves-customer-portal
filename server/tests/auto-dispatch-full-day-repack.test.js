@@ -1432,7 +1432,9 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
   test('day-replan assertNoClash enforces returnByMin on non-overlapping days when verifyReturnCutoff is true', async () => {
     const dayReplanApply = require('../services/day-replan/apply');
     const prev = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
+    const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
     process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
+    process.env.GATE_SCHEDULING_CAPACITY = 'plan';
     try {
       const farLateStop = {
         id: 'late-1',
@@ -1444,8 +1446,8 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
         status: 'confirmed',
         service_type: 'Quarterly Pest Control Service',
         estimated_duration_minutes: 60,
-        lat: 27.35,
-        lng: -82.55,
+        lat: 27.15,
+        lng: -82.45,
       };
       const deps = {
         occupancyExcludeStatuses: ['cancelled', 'completed'],
@@ -1478,6 +1480,8 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
     } finally {
       if (prev === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prev;
+      if (prevCap === undefined) delete process.env.GATE_SCHEDULING_CAPACITY;
+      else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
     }
   });
 
@@ -1548,55 +1552,68 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
 
   test('loadLiveDestMeta reloads live role, shift, departureMin, and origin inside trx and fails closed when unreadable', async () => {
     const techElig = require('../services/technician-eligibility');
-    const depTime = require('../services/scheduling/departure-time');
     const techStart = require('../services/scheduling/tech-start-point');
+    const prevRules = process.env.GATE_AUTO_DISPATCH_DAY_RULES;
+    process.env.GATE_AUTO_DISPATCH_DAY_RULES = 'true';
     const shiftSpy = jest.spyOn(techElig, 'loadTechShifts').mockResolvedValue(() => ({ startMin: 8 * 60, endMin: 15 * 60 }));
-    const depSpy = jest.spyOn(depTime, 'dayDepartureMinutes').mockResolvedValue(8 * 60 + 30);
     const homeSpy = jest.spyOn(techStart, 'loadTechStartPoints').mockResolvedValue(new Map([['t1', { lat: 27.36, lng: -82.51 }]]));
-    const makeRoleTrx = (row) => () => ({ where: () => ({ first: async () => row }) });
-
-    // Even an admin with a shortened 15:00 shift and updated 08:30 departure gets fresh live settings
-    await expect(A.loadLiveDestMeta(makeRoleTrx({ role: 'admin' }), {}, {
-      techId: 't1', destDate: '2026-12-26', fallbackOrigin: { lat: 27.35, lng: -82.5 },
-    })).resolves.toEqual({
-      origin: { lat: 27.36, lng: -82.51 },
-      departureMin: 8 * 60 + 30,
-      returnByMin: 15 * 60,
-      shift: { startMin: 8 * 60, endMin: 15 * 60 },
+    const makeTrx = (techRow, settingResult) => (table) => ({
+      where: () => ({
+        first: async () => {
+          if (table === 'technicians') return techRow;
+          if (table === 'system_settings') {
+            if (settingResult instanceof Error) throw settingResult;
+            return settingResult;
+          }
+          return null;
+        },
+      }),
     });
-    // Live shift start/end guard rejects a shifted neighbor landing before a later live shift start
-    expect(() => A.assertNeighborsInsideLiveShift(
-      { startMin: 10 * 60, endMin: 18 * 60 },
-      [{ id: 'n1', start: '08:00', end: '09:00' }],
-      [{ id: 'n1', estimated_duration_minutes: 60 }],
-    )).toThrow(/live shift/);
-    expect(() => A.assertNeighborsInsideLiveShift(
-      { startMin: 10 * 60, endMin: 18 * 60 },
-      [{ id: 'n1', start: '10:00', end: '11:00' }],
-      [{ id: 'n1', estimated_duration_minutes: 60 }],
-    )).not.toThrow();
-    expect(shiftSpy).toHaveBeenCalledWith(expect.any(Function), { technicianIds: ['t1'] });
-    expect(depSpy).toHaveBeenCalledWith(expect.any(Function));
-    expect(homeSpy).toHaveBeenCalledWith(expect.any(Function), ['t1']);
 
-    // Missing technician fails closed with SLOT_TAKEN
-    await expect(A.loadLiveDestMeta(makeRoleTrx(null), {}, {
-      techId: 't-missing', destDate: '2026-12-26',
-    })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+    try {
+      // Even an admin with a shortened 15:00 shift and saved 07:15 departure gets fresh live settings
+      await expect(A.loadLiveDestMeta(makeTrx({ role: 'admin' }, { value: '"07:15"' }), {}, {
+        techId: 't1', destDate: '2026-12-26', fallbackOrigin: { lat: 27.35, lng: -82.5 },
+      })).resolves.toEqual({
+        origin: { lat: 27.36, lng: -82.51 },
+        departureMin: 7 * 60 + 15,
+        returnByMin: 15 * 60,
+        shift: { startMin: 8 * 60, endMin: 15 * 60 },
+      });
+      // Live shift start/end guard rejects a shifted neighbor landing before a later live shift start
+      expect(() => A.assertNeighborsInsideLiveShift(
+        { startMin: 10 * 60, endMin: 18 * 60 },
+        [{ id: 'n1', start: '08:00', end: '09:00' }],
+        [{ id: 'n1', estimated_duration_minutes: 60 }],
+      )).toThrow(/live shift/);
+      expect(() => A.assertNeighborsInsideLiveShift(
+        { startMin: 10 * 60, endMin: 18 * 60 },
+        [{ id: 'n1', start: '10:00', end: '11:00' }],
+        [{ id: 'n1', estimated_duration_minutes: 60 }],
+      )).not.toThrow();
+      expect(shiftSpy).toHaveBeenCalledWith(expect.any(Function), { technicianIds: ['t1'] });
+      expect(homeSpy).toHaveBeenCalledWith(expect.any(Function), ['t1']);
 
-    // Shift or departure query failure fails closed with SLOT_TAKEN
-    shiftSpy.mockRejectedValueOnce(new Error('db timeout'));
-    await expect(A.loadLiveDestMeta(makeRoleTrx({ role: 'technician' }), {}, {
-      techId: 't1', destDate: '2026-12-26',
-    })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+      // Missing technician fails closed with SLOT_TAKEN
+      await expect(A.loadLiveDestMeta(makeTrx(null, { value: '"07:30"' }), {}, {
+        techId: 't-missing', destDate: '2026-12-26',
+      })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
 
-    depSpy.mockRejectedValueOnce(new Error('settings timeout'));
-    await expect(A.loadLiveDestMeta(makeRoleTrx({ role: 'technician' }), {}, {
-      techId: 't1', destDate: '2026-12-26',
-    })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+      // Shift query failure fails closed with SLOT_TAKEN
+      shiftSpy.mockRejectedValueOnce(new Error('db timeout'));
+      await expect(A.loadLiveDestMeta(makeTrx({ role: 'technician' }, { value: '"07:30"' }), {}, {
+        techId: 't1', destDate: '2026-12-26',
+      })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
 
-    shiftSpy.mockRestore();
-    depSpy.mockRestore();
-    homeSpy.mockRestore();
+      // Underlying system_settings DB failure fails closed with SLOT_TAKEN (never falls back to 08:00)
+      await expect(A.loadLiveDestMeta(makeTrx({ role: 'technician' }, new Error('settings timeout')), {}, {
+        techId: 't1', destDate: '2026-12-26',
+      })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+    } finally {
+      shiftSpy.mockRestore();
+      homeSpy.mockRestore();
+      if (prevRules === undefined) delete process.env.GATE_AUTO_DISPATCH_DAY_RULES;
+      else process.env.GATE_AUTO_DISPATCH_DAY_RULES = prevRules;
+    }
   });
 });

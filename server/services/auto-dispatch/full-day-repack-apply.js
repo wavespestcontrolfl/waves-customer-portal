@@ -42,6 +42,7 @@ const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy')
 const { packingPolicyForTech } = require('../scheduling/shared-arrival-windows');
 const techStartPoint = require('../scheduling/tech-start-point');
 const departureTime = require('../scheduling/departure-time');
+const { autoDispatchDayRulesLive } = require('../../config/feature-gates');
 const techEligibility = require('../technician-eligibility');
 
 const REPACK_INITIATOR = 'day_replan';
@@ -200,7 +201,9 @@ async function loadLiveDestMeta(trx, deps, { techId, destDate, fallbackOrigin = 
     if (!techRow) throw new Error(`technician ${techId} not found`);
     const shiftOf = await techEligibility.loadTechShifts(trx, { technicianIds: [techId] });
     const shift = shiftOf(techId, destDate);
-    const departureMin = await departureTime.dayDepartureMinutes(trx);
+    const departureMin = autoDispatchDayRulesLive()
+      ? departureTime.effectiveDepartureMinutes(await departureTime.readDepartureSetting(trx))
+      : departureTime.LEGACY_DEPARTURE_MINUTES;
     const techHomes = await techStartPoint.loadTechStartPoints(trx, [techId]);
     return {
       origin: techStartPoint.homeFromMap(techHomes, techId) || fallbackOrigin,
