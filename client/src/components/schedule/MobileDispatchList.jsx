@@ -12,7 +12,7 @@
 // against America/New_York — the business is in SW Florida. No UTC.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, ChevronDown, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
+import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles } from '../ui';
@@ -241,7 +241,6 @@ function MessageStopButton({ compact, service, onMessage, requireCustomerId, cla
       title="Message customer"
       aria-label={label ? `Message ${label}` : 'Message customer'}
     >
-      {compact && <MessageCircle size={16} aria-hidden />}
       <ButtonLabel>Message</ButtonLabel>
     </button>
   );
@@ -260,7 +259,6 @@ function MapStopButton({ compact, service, className, style }) {
       title="Open in Google Maps"
       aria-label={`Open ${service.address} in Google Maps`}
     >
-      {compact && <MapPin size={16} aria-hidden />}
       <ButtonLabel>Map</ButtonLabel>
     </a>
   );
@@ -291,7 +289,6 @@ function MoveStopButton({ compact, service, canAssign, onReschedule, className, 
   return (
     <button type="button" className={className} style={style}
       aria-label={`Reschedule ${service.customerName || 'visit'}`} onClick={() => onReschedule(service)}>
-      {compact && <CalendarClock size={16} aria-hidden />}
       <ButtonLabel>Move</ButtonLabel>
     </button>
   );
@@ -318,6 +315,21 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
   );
 }
 
+// Rain at the stop, drawn at the two lines the figure already uses: an outline
+// cloud that drifts from 40% ("in the forecast"), a filled cloud with falling
+// drops from 50% ("coming"). Under 40% the figure stands alone.
+function RainCloud({ rain }) {
+  if (!(rain >= 40)) return null;
+  const coming = rain >= 50;
+  return (
+    <svg className={`rain-cloud ${coming ? 'rain-cloud--coming text-alert-fg' : 'rain-cloud--forecast'}`} viewBox="0 0 26 22" width="20" height="17"
+      role="img" aria-label={coming ? 'Rain coming' : 'Rain in the forecast'}>
+      <path className="rain-cloud__body" d="M7 12a4 4 0 0 1 1-8 6 6 0 0 1 11 2 3.5 3.5 0 0 1 0 6z" />
+      {coming && [9, 13, 17].map((x) => <path key={x} className="rain-cloud__drop" d={`M${x} 15v3`} />)}
+    </svg>
+  );
+}
+
 function VisitSummary({ service, compact }) {
   const label = compact ? [serviceDisplayName(service), service.technicianName].filter(Boolean).join(' · ') : serviceDisplayName(service);
   const rain = service.rainAtStop;
@@ -334,6 +346,7 @@ function VisitSummary({ service, compact }) {
               {`${compact ? '' : ' · '}${rain}% rain`}
             </span>
           )}
+          <RainCloud rain={rain} />
         </span>
       )}
     </>
@@ -392,7 +405,6 @@ function EnRouteStopButton({ service, compact, showEnRoute, onEnRoute, className
       title="Tech En Route"
       aria-label="Tech En Route"
     >
-      {compact && <Navigation size={16} aria-hidden />}
       <ButtonLabel>En route</ButtonLabel>
     </button>
   );
@@ -407,14 +419,13 @@ function ReviewVisitButton({ service, inlineVisit, compact, onEdit, className, b
       style={btnStyle}
       onClick={(e) => { e.stopPropagation(); onEdit(service); }}
     >
-      <ClipboardCheck size={16} aria-hidden />
       <ButtonLabel>Review visit</ButtonLabel>
     </button>
   );
 }
 
 const STOP_ACTION_BTN_CLASS = buttonStyles({
-  variant: 'primary', density: 'comfortable', className: 'flex-col shrink-0 min-h-12',
+  variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12',
 });
 
 function stopActionFlags({ service, inlineVisit, compact, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
@@ -511,18 +522,19 @@ function AppointmentRowBadges({ service, done, owesCompletion }) {
   return (
     <>
       {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
-      {!done && service.status === 'on_site' && <Badge tone="strong">On site</Badge>}
-      {!done && service.status === 'en_route' && <Badge tone="neutral">En route</Badge>}
+      {!done && service.status === 'on_site' && <Badge tone="strong" active>On site</Badge>}
+      {!done && service.status === 'en_route' && <Badge tone="accent" active>En route</Badge>}
       {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
-      {owesCompletion?.(service) && <Badge tone="alert">Closeout owed</Badge>}
-      {paidReportNotSent(service) && <Badge tone="warn">Paid, report not sent</Badge>}
+      {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
+      {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}
       {hasPrepaid && (
         done ? (
           <span
-            className="inline-flex items-center rounded-xs font-bold"
-            style={{ minHeight: 24, padding: '2px 8px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
+            className="ui-tag inline-flex items-center gap-1.5 font-bold"
+            style={{ minHeight: 24, color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
             title={prepaidBadgeTitle(service, false)}
           >
+            <span aria-hidden className="ui-tag-dot" />
             Paid
           </span>
         ) : (

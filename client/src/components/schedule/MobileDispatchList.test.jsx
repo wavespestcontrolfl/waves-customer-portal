@@ -517,6 +517,15 @@ describe('MobileDispatchList drive legs', () => {
     expect(screen.getByText('· 45% rain', { exact: false })).not.toHaveClass('text-alert-fg');
     expect(screen.getByText('· 60% rain', { exact: false })).toHaveClass('text-alert-fg');
     expect(screen.getByText('1:00–2:00 PM', { exact: false })).toBeInTheDocument();
+    // Owner 2026-12-20: a drifting cloud from 40%, a raining cloud from 50%,
+    // and no cloud below 40%. The figure itself stays on every stop.
+    expect(low.parentElement.querySelector('.rain-cloud')).toBeNull();
+    const forecast = screen.getByRole('img', { name: 'Rain in the forecast' });
+    expect(forecast).toHaveClass('rain-cloud--forecast');
+    expect(forecast.querySelectorAll('.rain-cloud__drop')).toHaveLength(0);
+    const coming = screen.getByRole('img', { name: 'Rain coming' });
+    expect(coming).toHaveClass('rain-cloud--coming');
+    expect(coming.querySelectorAll('.rain-cloud__drop')).toHaveLength(3);
   });
 
   it('hides the day total when a leg could not be measured', () => {
@@ -1017,11 +1026,11 @@ it('renders consistent icons across compact Next Visit buttons and uniform weigh
     const tickerItems = header.querySelectorAll('[data-ticker-primary="true"] .schedule-status-item');
     expect(tickerItems.length).toBeGreaterThanOrEqual(2);
     tickerItems.forEach((item) => expect(item.querySelector('svg')).not.toBeNull());
-    expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).not.toBeNull();
-    expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).not.toBeNull();
+    expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Message Pat Sample' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Reschedule Pat Sample' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Review visit' }).querySelector('svg')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Tech En Route' }).querySelector('svg')).toBeNull();
 
     // Single-row horizontal slider: Map and En route show first; remaining actions scroll horizontally.
     const actionsRow = container.querySelector('.phone-stop-actions');
