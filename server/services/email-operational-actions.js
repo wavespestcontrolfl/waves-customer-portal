@@ -35,6 +35,7 @@ const { emailCustomerLink, personSentFilter } = require('./email/email-customer-
 const { stripQuotedAndSignature, emailPlainText, ownSubjectsInThreads, settledSql } = require('./email/email-strip');
 const NotificationService = require('./notification-service');
 const { validStructuredFields } = require('./admin-alert-compose');
+const { evaluateObsoleteCommitment, buildObsoleteFulfillment } = require('./commitment-obsolete-check');
 
 const VERSION = `${EXTRACTOR_VERSION}:email`;
 const enabled = () => gateEnvValue('GATE_EMAIL_OPERATIONAL_ACTIONS');
@@ -601,11 +602,40 @@ async function hasEmailBellSpokenFor(trx, { rowId, threadDedupeKey }) {
 }
 
 async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {
-  const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id');
+  const customer = expectedCustomerId && await trx('customers').where({ id: expectedCustomerId }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
   const source = customer && await trx('emails').where({ id: row.email_id }).forUpdate().first('id', 'customer_id', 'gmail_thread_id', 'received_at');
   const live = source && await trx('call_commitments').where({ id: row.id }).forUpdate().first();
   const sameCustomer = !!live && (source.customer_id || live.email_customer_id) === expectedCustomerId;
-  return sameCustomer && enabled() && live.status === 'open' && live.human_state == null ? { live, source } : null;
+  return sameCustomer && enabled() && live.status === 'open' && live.human_state == null ? { live, source, customer } : null;
+}
+
+async function dismissObsoleteEmailCommitment(conn, { row, customer, customerId, now }) {
+  const precheck = await evaluateObsoleteCommitment(conn, { row, customer, customerId, now });
+  if (!precheck) return false;
+  let closed = false;
+  await conn.transaction(async (trx) => {
+    const lockedPair = await lockLiveEmailCommitment(trx, row, customerId);
+    if (!lockedPair) return;
+    const confirmed = await evaluateObsoleteCommitment(trx, { row: lockedPair.live, customer: lockedPair.customer, now });
+    if (!confirmed) return;
+    const proof = buildObsoleteFulfillment(confirmed, now);
+    await trx('call_commitments').where({ id: row.id }).update({
+      status: 'dismissed',
+      fulfilled_at: null,
+      fulfillment: trx.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify(proof)]),
+      updated_at: now,
+    });
+    await closeEmailCommitmentAlerts(trx, { commitmentId: row.id, emailId: row.email_id, settled: true, now },
+      require('./notification-service')._private.doneColumns({
+        by: 'email-commitments',
+        resolution: confirmed.resolution,
+        at: now,
+        keepExisting: true,
+        conn: trx,
+      }));
+    closed = true;
+  });
+  return closed;
 }
 
 // One open row: verify (deadline passed, or an admissible witness already
@@ -621,8 +651,11 @@ async function refreshEmailCommitment(conn, row, now, verify) {
   // email_customer_id, stamped at intake and repointed by a customer merge.
   const customerId = email.customer_id || row.email_customer_id;
   if (!customerId) return { outcome: 'ineligible' };
-  const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone');
+  const customer = await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id', 'phone', 'active', 'churned_at');
   if (!customer) return { outcome: 'ineligible' };
+  if (await dismissObsoleteEmailCommitment(conn, { row, customer, customerId, now })) {
+    return { outcome: 'dismissed_obsolete', verdict: { verdict: 'dismissed' }, closed: true };
+  }
   // Stamp the resolved id back into sms_context (the same shape the SMS
   // loop's `current` patch takes) so a merge that moved the customer is
   // reflected the next time this row is read, not just used in-memory here.

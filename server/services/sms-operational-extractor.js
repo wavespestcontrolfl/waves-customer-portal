@@ -71,6 +71,11 @@ const SCHEMA = {
 };
 const validate = new Ajv({ strict: false, allErrors: true }).compile(SCHEMA);
 const normalize = (v) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+const BARE_ACK_RE = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|great|fine|good|sounds good|got it|perfect|alright|all right|thanks|thank you|ty|thx|np|no problem|understood|acknowledged|confirmed|cool|awesome)[.!?\s]*$/i;
+function isBareAcknowledgment(text) {
+  const clean = normalize(text).replace(/^[\u201c\u201d"'\s]+|[\u201c\u201d"'\s]+$/g, '');
+  return Boolean(clean) && BARE_ACK_RE.test(clean);
+}
 // Unlike the call extractor's loose quoteExpressesAction association
 // check, automatic SMS obligations require their typed deliverable in the
 // literal description. Generic "send" cannot establish a report or a call.
@@ -223,7 +228,7 @@ Obligations (capture enabled: see the user message; when false return obligation
 - Never extract a status update or arrival estimate ("about 30 minutes out", "swinging by now", "on my way", "fixing now"): it reports what is happening, not a promise to track.
 - Separate distinct deliverables, recipients, services and properties: a report to a realtor and a payment link are two obligations. Use kind=other for invoice questions, payment support, incomplete work, cancellations, missing materials or requests the enumerated kinds do not represent.
 - description MUST be a verbatim phrase from quote naming that specific action/deliverable. Never add a report subtype, service, recipient, or other detail that the quote does not say. For two reports in one quote, use their distinct quoted names; a generic "the report" never becomes two more-specific reports. If the quote does not support an enumerated kind, use other with the quoted wording.
-- Preserve exclusions, partial approvals, dependencies, reported product failures and whether the customer only wants advice. A bare thanks, reaction, spam, or acknowledgment creates no new work.
+- Preserve exclusions, partial approvals, dependencies, reported product failures and whether the customer only wants advice. A bare thanks, reaction, spam, bare affirmation ("Yes", "Ok", "Sounds good"), or prospect declining an estimate ("went with another company", "close my estimate" when not cancelling an active service) creates no new work.
 - Do not call a reply fulfillment. "I'll send the estimate" still means an estimate is owed.
 - answered_by_payment is true only when the customer's own payment arriving (going through, being received, posting, clearing, being charged) would answer the obligation: "did my payment go through?", "did you get my check?". It is false for money going back to the customer however it is worded (a refund, reversal, void, reimbursement, chargeback, "my money back"), a disputed or wrong charge, a change of how the customer pays (a new card, autopay, splitting charges), a billing explanation, a receipt or other document, and every obligation that is not about a payment arriving. Judge the obligation itself: a refund the customer only mentions or declines beside a payment question does not make that question false.
 - due_text must quote the timing actually stated in the current message. due_at is an ISO timestamp ONLY for an explicitly stated date AND clock time, resolved from that message's timestamp in America/New_York. For tomorrow/afternoon/end of day without a clock time, keep due_at=null. Never invent a default deadline.
@@ -304,6 +309,11 @@ function promiseDueDate(dueText, value, sentAt) {
 const sourceLength = (message, channel) => String(message.message_body || '').length
   + (channel === 'email' ? String(message.subject || '').length : 0);
 
+function isDroppedBareAckObligation(item, sourceText) {
+  if (item.party !== 'waves' || item.kind !== 'other') return false;
+  return isBareAcknowledgment(sourceText) || (isBareAcknowledgment(item.description) && isBareAcknowledgment(item.quote));
+}
+
 function groundExtraction(parsed, { message, properties = [], captureCommitments = true, captureAdditionalProperties = false, channel = 'sms' }) {
   if (!validate(parsed)) throw new Error('sms_operations_invalid_schema');
   if (stringifySmsEvidence(parsed) !== JSON.stringify(parsed)) throw new Error('sms_operations_sensitive_output');
@@ -354,7 +364,7 @@ function groundExtraction(parsed, { message, properties = [], captureCommitments
     // Mixed/negated instructions need a human reading of scope; a keyword
     // in an affirmative substring cannot authorize the opposite action.
     if (/\b(?:not|never|no|cannot|unable|instead|unless|rather|but|if|when|after|once|until|provided|assuming|only)\b|n['’]t/i.test(instruction)) return false;
-    if (!kindEvident(item)) return false;
+    if (!kindEvident(item) || isDroppedBareAckObligation(item, source.text)) return false;
     return item.basis === 'request' ? item.party === 'waves' : item.party === 'customer';
   }).map((item) => {
     const body = source.text;
@@ -444,4 +454,4 @@ async function extractSmsOperations(context) {
   return groundExtraction(result.json, context);
 }
 
-module.exports = { VERSION, FACT_FIELDS, SCHEMA, buildPrompt, groundExtraction, statesClock, explicitContactPreference, matchesExplicitAccessCode, matchesAccessCode, matchesNaturalAccessCode, stringifySmsEvidence, extractSmsOperations };
+module.exports = { VERSION, FACT_FIELDS, SCHEMA, buildPrompt, groundExtraction, statesClock, explicitContactPreference, matchesExplicitAccessCode, matchesAccessCode, matchesNaturalAccessCode, stringifySmsEvidence, extractSmsOperations, isBareAcknowledgment };

@@ -24,6 +24,7 @@ const { parseETDateTime, etDateString, addETDays } = require('../utils/datetime-
 const { verifyThreadCompletion, BASIS: THREAD_BASIS } = require('./sms-commitment-thread-close');
 const { loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, replyFulfillment, withExtendedEvidence, fulfillmentFingerprint, SYSTEM_EVENT_TYPES, PROVIDER_RETRY_MS, WITNESS_TRANSITION_STATUSES, LOGGED_MOVE_SQL, PAYMENT_WITNESS_KINDS, paymentEvidenceRow } = require('./sms-commitment-fulfillment');
 const { witnessChangeSignature, recordHardProofShadow } = require('./sms-hard-proof-shadow');
+const { evaluateObsoleteCommitment, buildObsoleteFulfillment } = require('./commitment-obsolete-check');
 
 const { hashSensitiveValue } = require('./data-hygiene/sensitive-vault');
 const REPLAY_VERSION = `${VERSION}:replay`;
@@ -1116,12 +1117,41 @@ const UNSEEN_EVENT_ACTIVITY = `(SELECT MAX(a.at) FROM (
 // closed while verification ran all return null, so the verdict is retried
 // against the current state.
 async function lockLiveCommitment(trx, row, message) {
-  const customer = await trx('customers').where({ id: message.customer_id }).whereNull('deleted_at').forUpdate().first('id');
+  const customer = await trx('customers').where({ id: message.customer_id }).whereNull('deleted_at').forUpdate().first('id', 'active', 'churned_at');
   const source = customer && await scheduledSourceMessage(trx, await trx('sms_log').where({ id: message.id }).forUpdate().first());
   const sameSource = !!source && eligibleMessage(source, { captured: true })
     && source.customer_id === message.customer_id && source.message_body === message.message_body;
   const live = sameSource && await trx('call_commitments').where({ id: row.id }).forUpdate().first();
-  return live && smsCommitmentsEnabled() && live.status === 'open' && live.human_state == null ? { source, live } : null;
+  return live && smsCommitmentsEnabled() && live.status === 'open' && live.human_state == null ? { source, live, customer } : null;
+}
+
+async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
+  const precheck = await evaluateObsoleteCommitment(conn, { row, customerId: message.customer_id, now });
+  if (!precheck) return false;
+  let closed = false;
+  await conn.transaction(async (trx) => {
+    const locked = await lockLiveCommitment(trx, row, message);
+    if (!locked) return;
+    const confirmed = await evaluateObsoleteCommitment(trx, { row: locked.live, customer: locked.customer, now });
+    if (!confirmed) return;
+    const proof = buildObsoleteFulfillment(confirmed, now);
+    await trx('call_commitments').where({ id: row.id }).update({
+      status: 'dismissed',
+      fulfilled_at: null,
+      fulfillment: trx.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify(proof)]),
+      updated_at: now,
+    });
+    await closeSmsCommitmentAlerts(trx, { commitmentId: row.id, smsLogId: locked.source.id, now },
+      require('./notification-service')._private.doneColumns({
+        by: 'sms-commitments',
+        resolution: confirmed.resolution,
+        at: now,
+        keepExisting: true,
+        conn: trx,
+      }));
+    closed = true;
+  });
+  return closed;
 }
 
 // The explanation behind the bell, kept in `detail` (the why carries the customer's
@@ -1858,16 +1888,26 @@ async function resolveFulfillmentVerdict({ current, evidence, threadOnly, inWind
   return { checked, witnessSig };
 }
 
-// One open row: skip, verify, and close or bell. Returns what happened so
-// the caller can count it.
-async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verifyThreadCompletion, shadowBudget = { left: SHADOW_MODEL_CALLS_PER_RUN }) {
+async function prepareSmsCommitmentForRefresh(conn, row, now) {
   const message = await scheduledSourceMessage(conn, await conn('sms_log').where({ id: row.sms_log_id }).first(...SOURCE_COLUMNS));
   // A later delivery failure cannot erase already-recorded staff work.
   // Intake still refuses failed sources; captured promises stay actionable.
-  if (!message || !eligibleMessage(message, { captured: true })) return { outcome: 'ineligible' };
+  if (!message || !eligibleMessage(message, { captured: true })) return { early: { outcome: 'ineligible' } };
   // The SMS foreign key follows merges and merge undo. Embedded context
   // is only a snapshot; never let its former owner strand the obligation.
   const current = { ...row, sms_context: { ...row.sms_context, customer_id: message.customer_id } };
+  if (await dismissObsoleteSmsCommitment(conn, { row: current, message, now })) {
+    return { early: { outcome: 'dismissed_obsolete', verdict: { verdict: 'dismissed' }, closed: true } };
+  }
+  return { message, current };
+}
+
+// One open row: skip, verify, and close or bell. Returns what happened so
+// the caller can count it.
+async function refreshSmsCommitment(conn, row, now, verify, verifyThread = verifyThreadCompletion, shadowBudget = { left: SHADOW_MODEL_CALLS_PER_RUN }) {
+  const prep = await prepareSmsCommitmentForRefresh(conn, row, now);
+  if (prep.early) return prep.early;
+  const { message, current } = prep;
   const evidence = await loadSmsFulfillmentEvidence(conn, current, message, now);
   // An outcome reached while a source query failed outright (truncation is
   // persistent, so it does not count) is retried: the missing source may hold

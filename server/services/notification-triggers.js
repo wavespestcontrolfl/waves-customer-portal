@@ -49,7 +49,11 @@ const ISO_DATE_SPLIT_RE = /((?:^|(?<=\())(?:19|20)\d{2}-(?:0[1-9]|1[0-2])-(?:0[1
 const URL_ENCODED_PHONE_RE = /%2B(\d{7,15})(?![A-Za-z0-9])/gi;
 // The house number is not the minutes of a clock time (a digit then a colon; "Address:421 Spring Ave" still redacts) ("8:00 AM at 421 Spring Ave" kept "8:[address]") and not an
 // hour followed by AM/PM ("8 AM at ..."): those numbers start no address.
-const STREET_ADDRESS_RE = /\b(?<!\d)(?<!\d:)\d{1,6}(?!\s*(?:a\.?m\b|p\.?m\b))\s+[A-Za-z0-9 .'-]+?\s(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way)\b/gi;
+// Includes common Florida subdivision suffixes (Loop, Trace, Pointe, Landing, Crossing, Bend, Cove, Plaza, Ridge, Causeway, Highway, Alley, Grove, Manor)
+// plus Spanish/Florida prefix streets (Avenida, Calle, Camino, Paseo, and capitalized Via).
+const STREET_ADDRESS_RE = /\b(?<!\d)(?<!\d:)\d{1,6}(?!\s*(?:a\.?m\b|p\.?m\b))\s+[A-Za-z0-9 .'-]+?\s(?:Street|St|Avenue|Ave|Road|Rd|Drive|Dr|Lane|Ln|Court|Ct|Circle|Cir|Boulevard|Blvd|Trail|Trl|Terrace|Ter|Place|Pl|Parkway|Pkwy|Way|Loop|Trace|Trce|Pointe|Landing|Lndg|Crossing|Xing|Bend|Bnd|Cove|Cv|Plaza|Plz|Ridge|Rdg|Causeway|Cswy|Highway|Hwy|Alley|Aly|Grove|Grv|Manor|Mnr)\b/gi;
+const PREFIX_STREET_ADDRESS_RE = /\b(?<!\d)(?<!\d:)\d{1,6}(?!\s*(?:a\.?m\b|p\.?m\b))\s+(?:Avenida|Calle|Camino|Paseo)\s+[A-Za-z0-9'-]+(?:\s+[A-Za-z0-9'-]+){0,3}\b/gi;
+const VIA_STREET_ADDRESS_RE = /\b(?<!\d)(?<!\d:)\d{1,6}\s+Via\s+[A-Z][A-Za-z'-]+(?:\s+(?:de|del|la|las|los|[A-Z][A-Za-z'-]+)){0,3}\b/g;
 const SENSITIVE_TEXT_KEY_RE = /(message|body|note|reason|summary|text|description|title)/i;
 
 function maskPhone(value) {
@@ -81,6 +85,8 @@ function redactSensitiveText(value) {
   return String(value)
     .replace(EMAIL_RE, (match) => maskEmail(match))
     .replace(STREET_ADDRESS_RE, '[address]')
+    .replace(PREFIX_STREET_ADDRESS_RE, '[address]')
+    .replace(VIA_STREET_ADDRESS_RE, '[address]')
     .replace(URL_ENCODED_PHONE_RE, (match, digits) => maskPhone(digits))
     .replace(PHONE_CANDIDATE_RE, redactPhoneCandidate);
 }

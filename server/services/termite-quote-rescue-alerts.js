@@ -326,6 +326,43 @@ function partitionCandidates(rows, staleCutoffMs, nowMs) {
   return { staleDrafts, hotCandidates };
 }
 
+const HOT_VIEW_KEY_PREFIX = 'estimate_hot_view:';
+
+async function supersedeOpenHotViewAlert(conn, estimateId, now) {
+  try {
+    const q = typeof conn === 'function' ? conn('notifications') : null;
+    if (!q || typeof q.where !== 'function' || typeof q.whereRaw !== 'function') return 0;
+    const { doneColumns, openToCloser } = require('./notification-service')._private;
+    const target = q
+      .where({ recipient_type: 'admin', category: 'estimate_hot_view' })
+      .whereRaw("metadata->>'dedupeKey' = ?", [`${HOT_VIEW_KEY_PREFIX}${estimateId}`]);
+    if (typeof target.whereNull !== 'function') return 0;
+    return await openToCloser(target, 'supersede').update(
+      doneColumns({ by: 'supersede', resolution: 'Covered by viewed quote follow-up alert', at: now, keepExisting: true, conn }),
+    );
+  } catch {
+    return 0;
+  }
+}
+
+async function dispatchRescueAlert({ conn, row, prefix, kind, openHotViewSet, now, notifyFn }) {
+  const c = rowContact(row);
+  const dedupeKey = `${prefix}${row.id}`;
+  const res = await notifyFn(ALERT_CATEGORY, buildRescueAlertBody(row, kind), {
+    bellDefault: true, dedupeOpenOnly: true, dedupeKey,
+    metadata: {
+      dedupeKey, estimateId: String(row.id), kind,
+      ...(c.customerId ? { customerId: c.customerId } : {}),
+      ...(c.phone ? { phone: c.phone } : {}),
+    },
+  });
+  if (!res || res.suppressed) return 0;
+  if (kind === 'viewed_no_followup' && openHotViewSet.has(`${HOT_VIEW_KEY_PREFIX}${row.id}`)) {
+    await supersedeOpenHotViewAlert(conn, row.id, now);
+  }
+  return res.deduped !== true ? 1 : 0;
+}
+
 async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), notifyFn = raiseAdminAlert } = {}) {
   const nowMs = now.getTime();
   const since = new Date(nowMs - LOOKBACK_DAYS * 24 * 3600 * 1000);
@@ -338,10 +375,12 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
 
   const activeDraftKeys = new Set(staleDrafts.map((r) => `${STALE_DRAFT_PREFIX}${r.id}`));
   const activeHotKeys = new Set(unfollowedHot.map((r) => `${HOT_UNFOLLOWED_PREFIX}${r.id}`));
-  const [openDraftKeys, openHotKeys] = await Promise.all([
+  const [openDraftKeys, openHotKeys, openHotViewKeys] = await Promise.all([
     openAdminAlertKeys(conn, STALE_DRAFT_PREFIX),
     openAdminAlertKeys(conn, HOT_UNFOLLOWED_PREFIX),
+    openAdminAlertKeys(conn, HOT_VIEW_KEY_PREFIX),
   ]);
+  const openHotViewSet = new Set(openHotViewKeys || []);
   const [draftKeysToClose, hotKeysToClose] = await Promise.all([
     resolveExpiredOpenDraftKeys(conn, openDraftKeys, activeDraftKeys, staleCutoffMs, nowMs),
     resolveExpiredOpenHotKeys(conn, openHotKeys, activeHotKeys, contactBundles, nowMs),
@@ -354,17 +393,7 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
   let raised = 0;
   for (const [list, prefix, kind] of [[staleDrafts, STALE_DRAFT_PREFIX, 'stale_draft'], [unfollowedHot, HOT_UNFOLLOWED_PREFIX, 'viewed_no_followup']]) {
     for (const row of list) {
-      const c = rowContact(row);
-      const dedupeKey = `${prefix}${row.id}`;
-      const res = await notifyFn(ALERT_CATEGORY, buildRescueAlertBody(row, kind), {
-        bellDefault: true, dedupeOpenOnly: true, dedupeKey,
-        metadata: {
-          dedupeKey, estimateId: String(row.id), kind,
-          ...(c.customerId ? { customerId: c.customerId } : {}),
-          ...(c.phone ? { phone: c.phone } : {}),
-        },
-      });
-      if (res && !res.suppressed && res.deduped !== true) raised += 1;
+      raised += await dispatchRescueAlert({ conn, row, prefix, kind, openHotViewSet, now, notifyFn });
     }
   }
   return { staleDrafts: staleDrafts.length, unfollowedHot: unfollowedHot.length, raised };

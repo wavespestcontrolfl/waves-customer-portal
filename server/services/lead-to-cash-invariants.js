@@ -464,7 +464,41 @@ async function runDetectors({ now = new Date(), detectors = DETECTORS } = {}) {
   return results;
 }
 
-function composeReport(results, { now = new Date(), title = 'lead-to-cash invariants', note = null } = {}) {
+const STANDING_SAMPLE_REFS = 5;
+const BARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function compactRef(id) {
+  const s = String(id || '').trim();
+  return BARE_UUID_RE.test(s) ? s.slice(0, 8) : s;
+}
+
+function formatStandingCheckLines(r) {
+  if (r.ok) return [];
+  if (r.unavailable) return [`??   ${r.key} — could not run (${r.error}); see server log`];
+  const out = [`- ${r.label}: ${r.count}`];
+  if (r.detail && Object.keys(r.detail).length) {
+    out.push(`  Breakdown: ${Object.entries(r.detail).map(([k, v]) => `${k.replace(/_/g, ' ')}=${v}`).join(', ')}`);
+  }
+  if (r.sample.length) {
+    const shown = r.sample.slice(0, STANDING_SAMPLE_REFS).map(compactRef);
+    const remaining = Math.max(0, r.count - shown.length);
+    out.push(`  Sample refs: ${shown.join(', ')}${remaining > 0 ? ` (+${remaining} more)` : ''}`);
+  }
+  out.push(`  Open: ${r.href}`);
+  return out;
+}
+
+function formatStandardCheckLines(r) {
+  if (r.ok) return [`OK   ${r.key}`];
+  if (r.unavailable) return [`??   ${r.key} — could not run (${r.error}); see server log`];
+  const out = [`FAIL ${r.key} — ${r.count}: ${r.label}`];
+  if (r.detail) out.push(`     ${Object.entries(r.detail).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+  if (r.sample.length) out.push(`     ${r.sample.join(', ')}${r.truncated ? ` … +${r.count - r.sample.length} more` : ''}`);
+  out.push(`     ${r.href}`);
+  return out;
+}
+
+function composeReport(results, { now = new Date(), title = 'lead-to-cash invariants', note = null, compactStanding = false } = {}) {
   const violated = results.filter((r) => !r.ok && !r.unavailable);
   const unavailable = results.filter((r) => r.unavailable);
   const total = violated.reduce((s, r) => s + r.count, 0);
@@ -473,15 +507,8 @@ function composeReport(results, { now = new Date(), title = 'lead-to-cash invari
   if (unavailable.length) parts.push(`${unavailable.length} check${unavailable.length === 1 ? '' : 's'} could not run`);
   const subject = `FIX: ${title} — ${parts.join('; ')} (${etDateString(now)})`;
 
-  const lines = [];
-  for (const r of results) {
-    if (r.ok) { lines.push(`OK   ${r.key}`); continue; }
-    if (r.unavailable) { lines.push(`??   ${r.key} — could not run (${r.error}); see server log`); continue; }
-    lines.push(`FAIL ${r.key} — ${r.count}: ${r.label}`);
-    if (r.detail) lines.push(`     ${Object.entries(r.detail).map(([k, v]) => `${k}=${v}`).join(' ')}`);
-    if (r.sample.length) lines.push(`     ${r.sample.join(', ')}${r.truncated ? ` … +${r.count - r.sample.length} more` : ''}`);
-    lines.push(`     ${r.href}`);
-  }
+  const formatter = compactStanding ? formatStandingCheckLines : formatStandardCheckLines;
+  const lines = results.flatMap(formatter);
   lines.push('', ...(note ? [note] : []), 'Read-only sweep; nothing was changed. Registry: server/services/lead-to-cash-invariants.js');
   const text = lines.join('\n');
   const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
@@ -754,6 +781,7 @@ async function postStandingList(standing, state, { now, mailer, to, marked }) {
     now,
     title: 'lead-to-cash standing list',
     note: 'Standing list: one open alert. A new one replaces it when a check newly fails, or after a week. A clean run closes it.',
+    compactStanding: true,
   });
   const { headline, summary } = standingBellCopy(standing, report);
   // nothingNew() already throttled unchanged runs; pass newCount >= 1 so
