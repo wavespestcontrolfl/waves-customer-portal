@@ -42,7 +42,7 @@ function Funnel() {
 
 describe("FunnelBySource views", () => {
   afterEach(cleanup);
-  const view = (name) => fireEvent.click(screen.getByRole("button", { name }));
+  const view = (name) => fireEvent.click(screen.getByRole("tab", { name }));
 
   test("the chosen view stays while the card loads another period", () => {
     const growth = (leadFunnel, loading = false) => (
@@ -82,7 +82,7 @@ describe("FunnelBySource views", () => {
   test("quiz leads are their own view, apart from the source", () => {
     render(<Funnel />);
     view("Quiz");
-    expect(screen.getByRole("button", { name: "Quiz" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("tab", { name: "Quiz" })).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("Pest Quiz")).toBeInTheDocument();
     expect(screen.getByText("Not a quiz lead")).toBeInTheDocument();
     expect(screen.queryByText("Organic")).not.toBeInTheDocument();

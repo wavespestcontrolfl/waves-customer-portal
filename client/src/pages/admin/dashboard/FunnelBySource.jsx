@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { Badge, Button, UiSurface } from "../../../components/ui";
+import { Badge, Tab, TabList, Tabs, UiSurface } from "../../../components/ui";
 import { CHART_PRIMARY, CHART_SUCCESS, EmptyState, fmtInt, fmtMoneyCompact } from "../../../components/dashboard/charts";
 import Verdict from "./Verdict";
 import { leadFunnelVerdict } from "./scorecard-metrics";
@@ -85,11 +85,11 @@ export default function FunnelBySource({ data, view, onView }) {
       <div className="mb-3 u-nums text-14 text-ink-secondary">
         paid {fmtInt(data.paid?.leads || 0)} · organic {fmtInt(data.organic?.leads || 0)}
       </div>
-      <div role="group" aria-label="View by" className="u-scroll-strip mb-4 flex gap-2">
-        {VIEWS.map((v) => (
-          <Button key={v.key} aria-pressed={view === v.key} className="shrink-0" onClick={() => onView(v.key)}>{v.label}</Button>
-        ))}
-      </div>
+      <Tabs value={view} onValueChange={onView} variant="section" className="mb-4">
+        <TabList scrollable aria-label="View by">
+          {VIEWS.map((v) => <Tab key={v.key} value={v.key}>{v.label}</Tab>)}
+        </TabList>
+      </Tabs>
       {rows.length === 0 && <EmptyState>No leads in this view</EmptyState>}
       <ul className="m-0 list-none space-y-4 p-0">
         {rows.slice(0, TOP_N).map((s) => <FunnelRow key={s.sourceKey} s={s} stages={stages} />)}
