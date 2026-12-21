@@ -72,6 +72,7 @@ import {
   Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, RecoveryOnlyView, SavedView, SheetHeader, VisitNote, useFastCompleteCloseGuard,
   refusalWithoutContext, submissionHolds, toggleInSet, usePhotoManager,
 } from './FastCompleteParts';
+import { VisitCustomerMessages } from './CustomerMessages';
 import TechServicePhotosModal from './TechServicePhotosModal';
 import { ActionFeedback, Field, Input } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -339,15 +340,13 @@ function AssessmentForm({ service, request, row, submission, locked, photos, dic
     <div className="tech-visit-form-area">
       <div className="tech-visit-body">
         <fieldset className="tech-visit-form" disabled={locked}>
+          <VisitCustomerMessages serviceId={service?.id} request={request} />
           <VisitNote note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked} micInside />
           <PhotoStripSection photos={visitPhotos.photos} locked={formLocked} onOpen={photos.open} />
           {locksOutcome ? (
-            <section className="tech-visit-choice-section">
-              <div className="tech-visit-section-head">
-                <h3 className="tech-visit-section-title">How did it go</h3>
-              </div>
+            <ChoiceSection title="How did it go" columns={1}>
               <p className="tech-visit-muted" role="status">{locksOutcome}</p>
-            </section>
+            </ChoiceSection>
           ) : (
             <>
               <ChoiceSection title="How did it go" columns={3}>

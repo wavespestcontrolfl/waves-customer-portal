@@ -13,7 +13,7 @@ const reply = (body, ok = true, status = ok ? 200 : 400) => Promise.resolve({ ok
 
 const BOARD_V2 = {
   version: 2,
-  leanV3: { fieldPaused: false, dailyRings: { clockStatus: 'clocked_in', drivingNow: false } },
+  leanV3: { fieldPaused: false, dailyRings: { clockStatus: 'clocked_in' } },
   technician: { id: 'tech-1', name: 'Sample Alpha' },
   asOf: '2027-07-20',
   month: '2027-07',
@@ -214,8 +214,8 @@ describe('Personal scoreboard', () => {
     expect(document.body.textContent).not.toMatch(/\$|Gold/);
   });
 
-  it('fails closed while driving and when the activity check is missing', async () => {
-    await showBoard({ ...BOARD_V2, leanV3: { dailyRings: { drivingNow: true } } });
+  it('fails closed during field activity and when the activity check is missing', async () => {
+    await showBoard({ ...BOARD_V2, leanV3: { ...BOARD_V2.leanV3, fieldPaused: undefined } });
     expect(screen.getByText(/Scoreboard paused/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Earnings' })).toBeNull();
     cleanup();

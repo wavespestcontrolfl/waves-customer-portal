@@ -6,7 +6,9 @@
  * banner via the shared reminder sweep (lead-reminder-sweep.js). A row marked
  * Done / Called back, or whose caller has been reached (outbound call back,
  * answered inbound call, outbound text, Gmail reply, booked visit, or visit
- * underway), sends nothing. Sends nothing to a lead or customer. Never throws
+ * underway), sends nothing. So does whatever the Communications Voicemail tab
+ * counts as done (owner 2026-12-21): Mark done on the voicemail's call, or a
+ * later call from the caller that the AI answered. Sends nothing to a lead or customer. Never throws
  * into the sweep.
  */
 
@@ -50,6 +52,8 @@ function voiceRefsFromMeta(meta, parseMeta) {
     callLogId: uuidOrNull(payload.callLogId),
     customerId: uuidOrNull(payload.customerId),
     phone: String(payload.phone || '').trim() || null,
+    // A hold voicemail bell's call (call-hold.js puts it in metadata only): its Voicemail-tab stamps count.
+    holdCallLogId: uuidOrNull(meta.callLogId),
   };
 }
 
@@ -73,9 +77,12 @@ function dueItems(rows, now) {
   return items;
 }
 
-const reached = (bundle, emailReplyAt = null) => Boolean(bundle.quote) || [
+// bundle.voicemailDoneAt / aiInAt: the Voicemail tab's Mark done and an AI-answered call (admin-alert-relevance.js
+// voicemailTabDone reads the same two for the bell).
+const reached = (bundle, emailReplyAt = null) => Boolean(bundle.quote) || Boolean(bundle.voicemailDoneAt) || [
   bundle.backAt,
   bundle.inAt,
+  bundle.aiInAt,
   bundle.textAt,
   bundle.replyAt,
   bundle.visitAt,

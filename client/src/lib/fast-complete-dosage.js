@@ -429,10 +429,11 @@ export function productSizingBadge({
     const tier = pestTankTierForProperty(dosageHints);
     if (!tier.known) return { text: 'Default · size unknown', unknown: true };
     const sizeText = pestSizeParts(tier);
+    const size = sizeText.replace(' · ', ', ');
     const currentGal = detectCurrentPestTankGal(rows);
     return currentGal
-      ? { text: `Auto · ${currentGal} gal · ${sizeText}`, unknown: false }
-      : { text: `Custom · ${sizeText}`, unknown: false };
+      ? { text: `Auto · ${currentGal} gal · ${sizeText}`, tank: `${currentGal} gal`, size, unknown: false }
+      : { text: `Custom · ${sizeText}`, tank: 'Custom', size, unknown: false };
   }
   return specialtySizingBadge({ rows, programKey, visitReason, dosageHints, topchoiceYearly });
 }

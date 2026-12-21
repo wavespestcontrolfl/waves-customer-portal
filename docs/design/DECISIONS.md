@@ -3726,3 +3726,10 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Why** Prepaid shared the name line and pushed the time out of its corner, so times did not line up from card to card. On the blue card the dark tag text could not be read. The owner picked this over one tag line under the name.
 **Retained** Tag words, tones and the live ring, each card's buttons, the folded finished visit, and the week list.
 **Revisit if** the owner wants the name first on a visit in progress, or the week list to match.
+
+## 2026-12-21 — Complete service sheets read at a glance
+
+**Decision** The top of every complete sheet lists what the customer reported, one pest per line with the place on the right, then their texts and emails, one line each, opened in full with a tap (`CustomerMessages`). The call button says `Call`. The Products section always shows its search; picking a product opens it on the amount. Products are one per line with the amount on the right, and a yearly Taurus limit is a highlighted `Skip Taurus` line. Suggested products are no longer struck through.
+**Why** The owner uses the sheet in the field: "look at it and know what we need to do. Not have like a paragraph of verbiage."
+**Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
+**Revisit if** the messages push the visit note too far down on a phone.

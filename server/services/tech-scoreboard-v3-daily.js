@@ -64,15 +64,14 @@ function groupRouteRows(rows) {
 }
 
 function summarizeRouteStops(rows, cutoffMs = null) {
-  let eligible = 0; let completed = 0; let cancelledExempt = 0; let activeEnRoute = false;
+  let eligible = 0; let completed = 0; let cancelledExempt = 0;
   for (const { members } of groupRouteRows(rows)) {
     const active = members.map((r) => effectiveRowStatusAt(r, cutoffMs)).filter((s) => !EXEMPT_CANCEL_STATUSES.has(s));
     if (!active.length) { cancelledExempt += 1; continue; }
     eligible += 1;
     if (active.every((s) => s === 'completed')) completed += 1;
-    if (active.includes('en_route')) activeEnRoute = true;
   }
-  return { eligible, completed, cancelledExempt, activeEnRoute };
+  return { eligible, completed, cancelledExempt };
 }
 
 function resolveClockState(shiftRows) {
@@ -117,7 +116,7 @@ async function readDailyRings(conn, technicianId, today) {
   const quality = buildQualityRing(arrival);
   const care = buildCareRing(closeout);
   const perfectDay = isPerfectDay(route, quality, care);
-  return { date: today, clockStatus, pausedAtClockOut: clockStatus === 'paused_clocked_out', pausedAt, drivingNow: stops.activeEnRoute, perfectDay, route, quality, care };
+  return { date: today, clockStatus, pausedAtClockOut: clockStatus === 'paused_clocked_out', pausedAt, perfectDay, route, quality, care };
 }
 
 function paceBandOf(summary, pacePct) {

@@ -12,6 +12,10 @@ const SEND_HINT = 'Moves it out of your bell. A Claude tab opens on the Mac with
 // behavior with Done (server/services/admin-alert-buttons.js CLOSE_NOTES).
 const CLOSE_ACTION_IDS = new Set(['handled', 'called_back']);
 
+// Short bell labels for server buttons whose stored label is long (rows raised before keep the old label).
+const SHORT_LABELS = { save: 'Save', one_visit: 'One visit' };
+const BTN = 'admin-bell-btn admin-bell-btn--primary waves-focus-ring';
+
 export function partitionAdminRowActions(actions = []) {
   const mainActions = [];
   let closeAction = null;
@@ -73,7 +77,7 @@ function ClaudeComposer({ n, copy, onSend, onClose }) {
 }
 
 function MoreMenuPanel({
-  n, fullText, detailOpen, onToggleDetail, reportLink, onOpenReport,
+  n, detailOpen, onToggleDetail, reportLink, onOpenReport,
   canSendToClaude, canCopyToClaude, onSendToClaude, onSendCopyToClaude,
   claudeOpen, setClaudeOpen, onCloseAll,
 }) {
@@ -98,16 +102,15 @@ function MoreMenuPanel({
         />
       ) : (
         <div className="admin-bell-more-actions">
-          {fullText && (
-            <button
-              type="button"
-              aria-expanded={detailOpen}
-              className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring"
-              onClick={onToggleDetail}
-            >
-              {detailOpen ? 'Hide full text' : 'Show full text'}
-            </button>
-          )}
+          {/* Every card clamps its title, quote and body, so every row can show its full text. */}
+          <button
+            type="button"
+            aria-expanded={detailOpen}
+            className="admin-bell-btn admin-bell-btn--ghost waves-focus-ring"
+            onClick={onToggleDetail}
+          >
+            {detailOpen ? 'Hide full text' : 'Show full text'}
+          </button>
           {reportLink && (
             <button
               type="button"
@@ -194,42 +197,30 @@ function ConfirmActionBar({ confirming, busy, busyId, onConfirm, onCancel }) {
   );
 }
 
-function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, mainActions, busy, busyId, onReply, onOpenReport, onTapAction }) {
-  const quoteVariant = replyHref ? 'admin-bell-btn--secondary' : 'admin-bell-btn--primary';
-  const leadActionIsPrimary = !replyHref && !draftQuoteUrl;
+function PrimaryActionButtons({ n, replyHref, draftQuoteUrl, openHref, openLabel, mainActions, busy, busyId, onReply, onOpenReport, onOpen, onTapAction }) {
+  const showOpen = openHref && !replyHref && !draftQuoteUrl && mainActions.length === 0;
   return (
     <>
       {replyHref && (
-        <button
-          type="button"
-          className="admin-bell-btn admin-bell-btn--primary waves-focus-ring"
-          disabled={busy}
-          onClick={(e) => onReply?.(e, replyHref)}
-        >
-          Reply {'\u2192'}
+        <button type="button" className={BTN} disabled={busy} onClick={(e) => onReply?.(e, replyHref)}>
+          Text
         </button>
       )}
       {draftQuoteUrl && (
-        <button
-          type="button"
-          className={`admin-bell-btn ${quoteVariant} waves-focus-ring`}
-          disabled={busy}
-          onClick={(e) => onOpenReport(e, n, draftQuoteUrl)}
-        >
-          Start termite quote
+        <button type="button" className={BTN} disabled={busy} onClick={(e) => onOpenReport(e, n, draftQuoteUrl)}>
+          Quote
         </button>
       )}
-      {mainActions.map((a, idx) => (
-        <button
-          key={a.id}
-          type="button"
-          className={`admin-bell-btn ${leadActionIsPrimary && idx === 0 ? 'admin-bell-btn--primary' : 'admin-bell-btn--secondary'} waves-focus-ring`}
-          disabled={busy}
-          onClick={(e) => onTapAction(e, a)}
-        >
-          {busyId === a.id ? '\u2026' : a.label}
+      {mainActions.map((a) => (
+        <button key={a.id} type="button" className={BTN} disabled={busy} onClick={(e) => onTapAction(e, a)}>
+          {busyId === a.id ? '\u2026' : SHORT_LABELS[a.id] || a.label}
         </button>
       ))}
+      {showOpen && (
+        <button type="button" className={BTN} onClick={onOpen}>
+          {openLabel}
+        </button>
+      )}
     </>
   );
 }
@@ -239,7 +230,7 @@ function CloseRowButton({ n, closeAction, allowDone, busy, busyId, onTapAction, 
     return (
       <button
         type="button"
-        className="admin-bell-btn admin-bell-btn--ghost admin-bell-btn--close waves-focus-ring"
+        className="admin-bell-btn admin-bell-btn--done waves-focus-ring"
         disabled={busy}
         onClick={(e) => onTapAction(e, closeAction)}
       >
@@ -251,7 +242,7 @@ function CloseRowButton({ n, closeAction, allowDone, busy, busyId, onTapAction, 
   return (
     <button
       type="button"
-      className="admin-bell-btn admin-bell-btn--ghost admin-bell-btn--close waves-focus-ring"
+      className="admin-bell-btn admin-bell-btn--done waves-focus-ring"
       onClick={(e) => onDone(e, n)}
     >
       Done
@@ -259,7 +250,8 @@ function CloseRowButton({ n, closeAction, allowDone, busy, busyId, onTapAction, 
   );
 }
 
-function MoreToggleButton({ moreOpen, onToggle, onClose }) {
+// Sits in the row header, outside the action bar, so it stops its own events from reaching the row's open.
+export function MoreToggleButton({ moreOpen, setMoreOpen }) {
   return (
     <button
       type="button"
@@ -267,16 +259,13 @@ function MoreToggleButton({ moreOpen, onToggle, onClose }) {
       aria-label="More actions"
       data-modal-escape-owned={moreOpen ? 'true' : undefined}
       className="admin-bell-btn admin-bell-btn--more waves-focus-ring"
-      onClick={onToggle}
+      onClick={(e) => { e.stopPropagation(); setMoreOpen(!moreOpen); }}
       onKeyDown={(e) => {
-        if (e.key === 'Escape' && moreOpen) {
-          e.stopPropagation();
-          onClose();
-        }
+        e.stopPropagation();
+        if (e.key === 'Escape' && moreOpen) setMoreOpen(false);
       }}
     >
-      <MoreHorizontal size={16} aria-hidden="true" />
-      <span>More</span>
+      <MoreHorizontal size={18} aria-hidden="true" />
     </button>
   );
 }
@@ -317,28 +306,19 @@ function useRowActionRunner(onRunAction) {
   };
 }
 
-function anyTruthy(values) {
-  return values.some(Boolean);
-}
-
 export default function AdminBellActions(props) {
   const {
-    n, actions = [], replyHref, draftQuoteUrl, fullText, reportLink, allowDone,
-    canSendToClaude, canCopyToClaude,
-    onReply, onRunAction, onDone, onOpenReport, onSendToClaude, onSendCopyToClaude,
+    n, actions = [], replyHref, draftQuoteUrl, openHref, openLabel, fullText, reportLink, allowDone,
+    canSendToClaude, canCopyToClaude, moreOpen, setMoreOpen, detailOpen, setDetailOpen,
+    onReply, onRunAction, onDone, onOpenReport, onOpen, onSendToClaude, onSendCopyToClaude,
   } = props;
-  const [moreOpen, setMoreOpen] = useState(false);
-  const [detailOpen, setDetailOpen] = useState(false);
   const [claudeOpen, setClaudeOpen] = useState(false);
   const runner = useRowActionRunner(onRunAction);
 
   const confirming = runner.confirmId ? actions.find((a) => a.id === runner.confirmId) : null;
   const { mainActions, closeAction } = partitionAdminRowActions(actions);
-  const hasMoreItems = anyTruthy([fullText, reportLink, canSendToClaude, canCopyToClaude]);
-  const showBar = anyTruthy([replyHref, draftQuoteUrl, mainActions.length, hasMoreItems, closeAction, allowDone]);
-
-  if (!showBar) return null;
-
+  // The header's More toggle can close the panel; a closed panel never reopens on the composer.
+  if (!moreOpen && claudeOpen) setClaudeOpen(false);
   const closeMore = () => { setClaudeOpen(false); setMoreOpen(false); };
   const errorEl = runner.failed ? <div role="alert" className="admin-bell-error">Couldn&apos;t do that. Try again.</div> : null;
 
@@ -362,21 +342,18 @@ export default function AdminBellActions(props) {
       {detailOpen && fullText && <div className="admin-bell-full-detail">{fullText}</div>}
       <div role="group" aria-label="Alert actions" className="admin-bell-actions">
         <PrimaryActionButtons
-          n={n} replyHref={replyHref} draftQuoteUrl={draftQuoteUrl}
+          n={n} replyHref={replyHref} draftQuoteUrl={draftQuoteUrl} openHref={openHref} openLabel={openLabel}
           mainActions={mainActions} busy={runner.busy} busyId={runner.busyId}
-          onReply={onReply} onOpenReport={onOpenReport} onTapAction={runner.tapAction}
+          onReply={onReply} onOpenReport={onOpenReport} onOpen={onOpen} onTapAction={runner.tapAction}
         />
-        {hasMoreItems && (
-          <MoreToggleButton moreOpen={moreOpen} onToggle={() => (moreOpen ? closeMore() : setMoreOpen(true))} onClose={closeMore} />
-        )}
         <CloseRowButton
           n={n} closeAction={closeAction} allowDone={allowDone}
           busy={runner.busy} busyId={runner.busyId} onTapAction={runner.tapAction} onDone={onDone}
         />
       </div>
-      {moreOpen && hasMoreItems && (
+      {moreOpen && (
         <MoreMenuPanel
-          n={n} fullText={fullText} detailOpen={detailOpen}
+          n={n} detailOpen={detailOpen}
           onToggleDetail={() => setDetailOpen((v) => !v)}
           reportLink={reportLink} onOpenReport={onOpenReport}
           canSendToClaude={canSendToClaude} canCopyToClaude={canCopyToClaude}

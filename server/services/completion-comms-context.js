@@ -786,6 +786,8 @@ module.exports = {
   extractCallConcernText,
   // Whether a sentence is about getting in (a code, a keypad, working a gate).
   isAccessSentence: accessSentence,
+  // A phrase as a known property area ("kitchen sink"), or '' when it is not one.
+  canonicalCallAreaPart,
   resolveContextWindow,
   RECURRING_CAP_DAYS,
   ONE_TIME_CAP_DAYS,

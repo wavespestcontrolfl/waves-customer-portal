@@ -430,6 +430,7 @@ async function gatherReserviceAsks(scheduledServiceId, { knex = db, now = new Da
 
 module.exports = {
   gatherReserviceAsks,
+  pestsIn,
   isReserviceVisit,
   selfBookedNoteText,
   ASKS_LOOKBACK_DAYS,

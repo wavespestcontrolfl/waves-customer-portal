@@ -864,6 +864,36 @@ async function checkFridayBellAdsHygiene(conn) {
   return { items: [], meta: { lines: [line] } };
 }
 
+// Plans whose first visit carries no recurring_pattern (2026-12-21: a customer's Confirm answered 500 on one). A first
+// visit still upcoming is left out: the prepaid seeder marks it only once it is finished (annual-prepay-renewals.js
+// markFinishedPlanRoot), and moves work meanwhile, so nobody has anything to do.
+async function checkUnmarkedPlanRoots(conn, nowDate) {
+  const res = await conn.raw(`
+    SELECT r.id, c.first_name, c.last_name, MIN(ss.scheduled_date) AS next_date, MIN(ss.service_type) AS service_type,
+           (COUNT(*) OVER ())::int AS total
+    FROM scheduled_services ss
+    JOIN scheduled_services r ON r.id = ss.recurring_parent_id
+    JOIN customers c ON c.id = ss.customer_id
+    WHERE ss.is_recurring IS TRUE
+      AND ss.scheduled_date >= ?
+      AND COALESCE(ss.status, 'pending') NOT IN ('cancelled', 'canceled', 'completed', 'skipped')
+      AND NULLIF(TRIM(r.recurring_pattern), '') IS NULL
+      AND COALESCE(r.status, 'pending') IN ('completed', 'cancelled', 'canceled', 'skipped', 'no_show', 'rescheduled')
+    GROUP BY r.id, c.first_name, c.last_name
+    ORDER BY MIN(ss.scheduled_date) ASC, r.id ASC LIMIT 10
+  `, [etDateString(nowDate)]);
+  const rows = res?.rows || [];
+  const item = (key, title, detail) => ({ key, bucket: 'adam', title, detail, dollarImpact: 0, urgent48h: false, link: '/admin/dispatch' });
+  const items = rows.map((r) => item(
+    `plan-root-unmarked:${r.id}`,
+    `Plan's first visit not marked: ${shortName(r.first_name, r.last_name)}`,
+    `${r.service_type || 'Plan'}, next visit ${ymd(r.next_date).slice(5, 10)}: office cancel and extend refuse this plan`,
+  ));
+  const total = num(rows[0]?.total);
+  if (total > rows.length) items.push(item(`plan-root-unmarked:total:${total}`, `${total} plans in all have a first visit not marked`, `The first ${rows.length} are listed`));
+  return { items };
+}
+
 async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
   let brief = null;
   let briefErr = null;
@@ -879,6 +909,7 @@ async function runMorningOpsChecks(conn, nowDate = new Date(), opts = {}) {
       return checkUpcomingPrices(conn, nowDate, brief);
     }),
     await runCheck('upcoming_intervals', 'Upcoming intervals & accepted quotes', () => checkUpcomingIntervals(conn, nowDate)),
+    await runCheck('unmarked_plan_roots', "Plans whose first visit is not marked", () => checkUnmarkedPlanRoots(conn, nowDate)),
     await runCheck('churn_and_pins', 'Churned live state & 72h map pins', () => checkChurnAndPins(conn, nowDate)),
     await runCheck('yesterday_closeout', 'Yesterday closeout & billing', () => checkYesterdayCloseout(conn, nowDate)),
     await runCheck('payments_and_quotes', 'Payments & unsent quote drafts', () => checkPaymentsAndQuotes(conn, nowDate)),
@@ -909,6 +940,7 @@ module.exports = {
   _private: {
     runCheck,
     checkRouteFillSetting,
+    checkUnmarkedPlanRoots,
     checkMattLaunchWatch,
     checkFridaySupplies,
     checkParkedZelleNotices,

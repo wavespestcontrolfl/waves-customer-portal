@@ -102,7 +102,7 @@ const SERVICE = {
 
 async function openSheet(request, service = SERVICE) {
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
-  await screen.findByText(/Taurus SC 1.6 fl oz/);
+  await screen.findByText('1.6 fl oz');
 }
 
 // The schedule row a phone cached can predate GATE_FAST_COMPLETE_REPORT going
@@ -191,19 +191,47 @@ describe('the visit step', () => {
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Activity found' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
-    // The products as one line, opened on Edit.
-    expect(screen.getByText(/Taurus SC 1.6 fl oz · LESCO Crosscheck Plus 2.5 fl oz/)).toBeTruthy();
+    // One product per line with its amount, under a search box that is always there; the tiles open on Edit.
+    const lineOf = (name) => screen.getByText(name).closest('li').textContent;
+    expect(lineOf('Taurus SC')).toBe('Taurus SC1.6 fl oz');
+    expect(lineOf('LESCO Crosscheck Plus')).toBe('LESCO Crosscheck Plus2.5 fl oz');
+    expect(screen.getByLabelText('Search products')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     expect(screen.getByRole('button', { name: /Taurus SC — 1.6 fl oz/ })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
     expect(screen.queryByRole('button', { name: /Taurus SC — 1.6 fl oz/ })).toBeNull();
   });
 
+  test('a product tapped in the folded section\'s search opens on its amount', async () => {
+    const extra = { id: 'extra-1', name: 'Alpine WSG', category: 'Insecticide' };
+    await openSheet(makeRequest({ products: [...CATALOG, extra] }));
+    fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'alpine' } });
+    fireEvent.click(screen.getByRole('button', { name: /Alpine WSG/ }));
+    expect(screen.getByRole('button', { name: /Alpine WSG — How much\?/ }).getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByLabelText('Search products').value).toBe('');
+  });
+
+  test('a termite pretreatment keeps the earlier layout: one product line, no search box, the one-line strip (owner 2026-12-21)', async () => {
+    const name = 'Termite Pretreatment';
+    const request = makeRequest({
+      service: { ...REGULAR, serviceType: name, serviceKey: 'termite_pretreatment' },
+      context: {
+        fastCompletePhase1: true, contact: { phone: '9415550190' }, recentCustomerComms: ['Customer text 2026-12-17: Slab pours Friday.'],
+        customerMessages: { reported: [], messages: [{ source: 'Text', day: '2026-12-17', text: 'Slab pours Friday.' }] },
+      },
+    });
+    render(<FastCompleteSheet service={{ ...SERVICE, serviceType: name }} request={request} onClose={() => {}} onCompleted={() => {}} />);
+    expect((await screen.findByLabelText('Recent customer messages')).textContent).toContain('Customer text 2026-12-17: Slab pours Friday.');
+    expect(screen.getByRole('link', { name: '(941) 555-0190' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Messages' })).toBeNull();
+    expect(screen.queryByLabelText('Search products')).toBeNull();
+  });
+
   test('a visit the house mix is not for (an initial cleanout) starts with nothing picked', async () => {
     const request = makeRequest({ service: { ...REGULAR, serviceType: 'Initial Pest Cleanout', serviceKey: 'pest_initial_cleanout' } });
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Initial Pest Cleanout' }} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Generate AI report' });
-    expect(screen.queryByText(/Taurus SC 1.6 fl oz/)).toBeNull();
+    expect(screen.queryByText('1.6 fl oz')).toBeNull();
     expect(screen.queryByText(/LESCO Crosscheck/)).toBeNull();
   });
 
@@ -380,7 +408,7 @@ describe('generate and read', () => {
   test('a report the writer could not write offers the Full form, so an outage leaves a way to complete', async () => {
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest({ report: Object.assign(new Error('Writer is busy.'), { status: 503 }) })} onClose={() => {}} onCompleted={() => {}} onFullForm={onFullForm} />);
-    await screen.findByText(/Taurus SC 1.6 fl oz/);
+    await screen.findByText('1.6 fl oz');
     expect(screen.queryByRole('button', { name: 'Full form' })).toBeNull();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -553,7 +581,10 @@ describe('generate and read', () => {
         fastCompletePhase1: true,
         contact: { phone: '9415550190', email: 'pat@example.invalid' },
         onSiteAt: new Date(Date.now() - 12 * 60000).toISOString(),
-        recentCustomerComms: ['SMS (Dec 16): Saw ants near the garage door seal'],
+        customerMessages: {
+          reported: [{ pest: 'Ants', place: 'Garage door', source: 'Text', day: '2026-12-16' }],
+          messages: [{ source: 'Text', day: '2026-12-16', text: 'Saw ants near the garage door seal' }],
+        },
       },
       service: {
         ...REGULAR,
@@ -581,14 +612,15 @@ describe('generate and read', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Quarterly Pest Control' }));
     expect(onViewDetails).toHaveBeenCalledTimes(2);
     expect(screen.getByRole('link', { name: /123 Main St/ }).getAttribute('href')).toContain('maps.google.com');
-    expect(screen.getByRole('link', { name: '(941) 555-0190' }).getAttribute('href')).toBe('tel:9415550190');
+    expect(screen.getByRole('link', { name: 'Call (941) 555-0190' }).getAttribute('href')).toBe('tel:9415550190');
     expect(screen.getByRole('link', { name: 'pat@example.invalid' }).getAttribute('href')).toBe('mailto:pat@example.invalid');
 
     // Screen-1 time-on-site clock uses visit.arrivedAt even when service.onSiteAt is absent.
     expect(screen.getByLabelText(/Stop clock \d+ of 25 minute standard/)).toBeTruthy();
 
     // Recent customer texts/calls/emails surface right on Screen 1.
-    expect(screen.getByLabelText('Recent customer messages').textContent).toContain('Saw ants near the garage door seal');
+    expect(within(screen.getByRole('region', { name: 'Customer reported' })).getByText('Garage door')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Text, Dec 16.*Saw ants near the garage door seal/ })).toBeTruthy();
 
     // 4th customer option: Home — didn't speak with them.
     fireEvent.click(screen.getByRole('button', { name: "Home — didn't speak with them" }));
@@ -1386,7 +1418,7 @@ describe('complete and send', () => {
     test('a Go back that cannot discard the saved attempt says so on the heads-up (pre-push P1 on 5f95bc558d)', async () => {
       const request = makeRequest({ complete: [conflict('report_rules_review', 'Refused words: "safe"'), { success: true }] });
       render(<FastCompleteSheet service={SERVICE} operatorId="tech-a" request={request} onClose={() => {}} onCompleted={() => {}} />);
-      await screen.findByText(/Taurus SC 1.6 fl oz/);
+      await screen.findByText('1.6 fl oz');
       await generate();
       fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
       const back = await screen.findByRole('button', { name: 'Go back' });
@@ -1708,7 +1740,7 @@ describe('photos in the note\'s box (GATE_NOTE_BOX_PHOTOS)', () => {
   test('the product picker waits while a description is open, and a plain visit shows no Full form (codex local r3 on #5624)', async () => {
     const staged = stagedPhotos();
     render(<FastCompleteSheet service={NOTE_BOX} request={makeRequest({ photos: staged.photos, photoChange: staged.photoChange })} onClose={() => {}} onCompleted={() => {}} onFullForm={() => {}} />);
-    await screen.findByText(/Taurus SC 1.6 fl oz/);
+    await screen.findByText('1.6 fl oz');
     await screen.findByText('Counter edge');
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
     const otherProduct = () => screen.getByRole('button', { name: '+ Other product' });
@@ -1779,7 +1811,7 @@ describe('a visit already invoiced from the payment flow', () => {
     const onCompleted = vi.fn();
     const request = makeRequest({ complete: [response] });
     render(<FastCompleteSheet service={{ ...SERVICE, checkoutInvoiceId: 'inv-fixture' }} request={request} onClose={() => {}} onCompleted={onCompleted} />);
-    await screen.findByText(/Taurus SC 1.6 fl oz/);
+    await screen.findByText('1.6 fl oz');
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Complete & send' }));
     await screen.findByTestId('fast-complete-sent');

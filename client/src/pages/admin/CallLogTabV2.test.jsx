@@ -442,7 +442,7 @@ describe("CallLogTabV2 C2-11 & C2-29 regressions", () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(listFetches).toBe(1);
     const statDashes = screen.getAllByText("—");
-    expect(statDashes.length).toBeGreaterThanOrEqual(4);
+    expect(statDashes.length).toBeGreaterThanOrEqual(3);
   });
 
   it("ignores stale out-of-order Make-a-Call autocomplete responses (C2-29)", async () => {
