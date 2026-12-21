@@ -1,8 +1,9 @@
+// admin-ui-standard: v1
 // Services -> Mix safety (owner 2026-11-27): which products can share a tank. One rule names two products,
 // or a product and a product group. Every answer is a warning only: nothing here blocks a visit or a product.
 // Server: server/routes/admin-product-mix-rules.js + server/services/product-mix-rules.js.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight, X } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -99,6 +100,8 @@ const ruleWords = (rule) =>
 const formOf = (rule) => ({
   id: rule.id,
   productAId: rule.productAId,
+  productAName: rule.productAName,
+  productBName: rule.productBName,
   mode: rule.productBId ? "product" : "group",
   productBId: rule.productBId || "",
   groupB: rule.groupB || "",
@@ -109,30 +112,25 @@ const formOf = (rule) => ({
   version: rule.version,
 });
 
-// A name filter over the catalog, then a list to pick from.
-function ProductPicker({ label, value, onChange, products }) {
+// A list to pick from, and a name search over it. A rule's product that left the catalog keeps its name in the list.
+function ProductPicker({ label, value, name, onChange, products, disabled }) {
   const [filter, setFilter] = useState("");
   const shown = useMemo(() => {
     const words = filter.trim().toLowerCase();
     const list = words ? products.filter((p) => p.name.toLowerCase().includes(words) || p.id === value) : products;
-    return list;
-  }, [filter, products, value]);
+    return value && !products.some((p) => p.id === value) ? [{ id: value, name: name || "Unknown product" }, ...list] : list;
+  }, [filter, products, value, name]);
   return (
     <div className="grid gap-1">
       <Field label={label}>
-        <Select value={value} onChange={(event) => onChange(event.target.value)}>
+        <Select value={value} disabled={disabled} onChange={(event) => onChange(event.target.value)}>
           <option value="">Pick a product</option>
           {shown.map((p) => (
             <option key={p.id} value={p.id}>{p.name}</option>
           ))}
         </Select>
       </Field>
-      <Input
-        aria-label={`Search ${label}`}
-        placeholder="Type to narrow the list"
-        value={filter}
-        onChange={(event) => setFilter(event.target.value)}
-      />
+      <SearchInput aria-label={`Search ${label}`} value={filter} onChange={(event) => setFilter(event.target.value)} />
     </div>
   );
 }
@@ -144,7 +142,7 @@ function RuleForm({ form, setForm, products, groups, children }) {
       <CardHeader><CardTitle>{form.id ? "Edit rule" : "Add a rule"}</CardTitle></CardHeader>
       <CardBody className="grid gap-3">
         <div className="grid gap-3 md:grid-cols-2">
-          <ProductPicker label="Product" value={form.productAId} onChange={(v) => set({ productAId: v })} products={products} />
+          <ProductPicker label="Product" value={form.productAId} name={form.productAName} onChange={(v) => set({ productAId: v })} products={products} />
           <div className="grid gap-1">
             <Field label="Mixed with">
               <Select value={form.mode} onChange={(event) => set({ mode: event.target.value })}>
@@ -153,7 +151,7 @@ function RuleForm({ form, setForm, products, groups, children }) {
               </Select>
             </Field>
             {form.mode === "product" ? (
-              <ProductPicker label="Second product" value={form.productBId} onChange={(v) => set({ productBId: v })} products={products} />
+              <ProductPicker label="Second product" value={form.productBId} name={form.productBName} onChange={(v) => set({ productBId: v })} products={products} />
             ) : (
               <Field label="Product group">
                 <Select value={form.groupB} onChange={(event) => set({ groupB: event.target.value })}>
@@ -193,31 +191,28 @@ function RuleForm({ form, setForm, products, groups, children }) {
   );
 }
 
+// The products for one tank, 2 to 5. A product picked from the list goes into the tank at once; its X takes it out.
 function TankCheck({ products }) {
-  const [picked, setPicked] = useState(["", ""]);
+  const [tank, setTank] = useState([]);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const [checking, setChecking] = useState(false);
+  // Every change to the tank clears the answer and outdates a check still running.
   const lastRequest = useRef(0);
-  const chosen = picked.filter(Boolean);
-  // The selection a result answers: the same products in any order. A result shows only while it matches.
-  const selectionKey = [...new Set(chosen)].sort().join(",");
-  const shownResult = result && result.key === selectionKey ? result.data : null;
   const nameOf = (id) => products.find((p) => p.id === id)?.name || "Unknown product";
 
   async function checkTank() {
     const request = lastRequest.current + 1;
     lastRequest.current = request;
-    const key = selectionKey;
     setChecking(true);
     setError("");
     // An answer from an earlier check never stays on screen while this one runs or after it fails.
     setResult(null);
     try {
-      const ids = [...new Set(chosen)].join(",");
+      const ids = tank.join(",");
       const data = await readJson(await adminFetch(`/admin/product-mix-rules/check?productIds=${encodeURIComponent(ids)}`));
-      // A later request, or a changed selection, wins over this answer.
-      if (lastRequest.current === request) setResult({ key, data });
+      // A later request, or a changed tank, wins over this answer.
+      if (lastRequest.current === request) setResult(data);
     } catch {
       if (lastRequest.current === request) setError("Check failed. Try again.");
     } finally {
@@ -225,37 +220,37 @@ function TankCheck({ products }) {
     }
   }
 
-  function pick(index, value) {
+  function change(next) {
     lastRequest.current += 1;
     setChecking(false);
     setError("");
     setResult(null);
-    setPicked((prev) => prev.map((old, i) => (i === index ? value : old)));
+    setTank(next);
   }
 
   return (
     <Card>
       <CardBody className="grid gap-3">
         <p className="text-14 text-ink-secondary">Pick 2 to {TANK_MAX} products. You see the answer for each pair. It is a warning only.</p>
-        <div className="grid gap-3 md:grid-cols-2">
-          {picked.map((value, index) => (
-            <ProductPicker
-              key={index}
-              label={`Tank product ${index + 1}`}
-              value={value}
-              onChange={(v) => pick(index, v)}
-              products={products}
-            />
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button variant="secondary" disabled={picked.length >= TANK_MAX} onClick={() => setPicked((prev) => [...prev, ""])}>Add product</Button>
-          <Button onClick={checkTank} loading={checking} disabled={checking || new Set(chosen).size < 2}>Check</Button>
-        </div>
+        <ProductPicker label="Tank products" value="" disabled={tank.length >= TANK_MAX} onChange={(id) => change([...tank, id])}
+          products={products.filter((p) => !tank.includes(p.id))} />
+        {tank.length > 0 && (
+          <ul aria-label="In the tank" className="m-0 grid list-none gap-1 p-0">
+            {tank.map((id) => (
+              <li key={id} className="flex min-h-11 items-center justify-between gap-2 text-16">
+                {nameOf(id)}
+                <Button variant="ghost" aria-label={`Take ${nameOf(id)} out of the tank`} onClick={() => change(tank.filter((item) => item !== id))}>
+                  <X size={20} strokeWidth={1.8} aria-hidden="true" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Button className="justify-self-start" onClick={checkTank} loading={checking} disabled={checking || tank.length < 2}>Check</Button>
         {error && <ActionFeedback error>{error}</ActionFeedback>}
-        {shownResult && (
-          <ul className="grid gap-2" aria-label="Tank check result">
-            {shownResult.pairs.map((pair) => (
+        {result && (
+          <ul className="m-0 grid list-none gap-2 p-0" aria-label="Tank check result">
+            {result.pairs.map((pair) => (
               <li key={`${pair.productAId}-${pair.productBId}`} className="rounded-sm border-hairline border-zinc-200 p-3">
                 <div className="flex flex-wrap items-center gap-2 text-14 font-medium">
                   <span>{pair.productAName || nameOf(pair.productAId)} + {pair.productBName || nameOf(pair.productBId)}</span>
