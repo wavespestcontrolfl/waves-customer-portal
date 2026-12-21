@@ -123,7 +123,7 @@ function successText(label, d) {
   if (d?.alreadyPaid) return "This statement was already paid.";
   const delivery = d?.delivery;
   if (delivery?.skipped) return "Statement closed. It was already sent, so it did not go again.";
-  if (delivery?.pending) return `${label}. The email was already on its way.`;
+  if (delivery?.pending) return "The email is already sending. Check this statement again in a minute.";
   const to = delivery?.recipient?.email;
   return to ? `${label} to ${to}.` : `${label}.`;
 }
@@ -603,7 +603,8 @@ function DunningControls({ base, named, recipient, ask, sequence, statusLoading 
   const actionsDisabled = !!busy || statusLoading;
   const ended = st === "stopped" || st === "completed";
   async function sendNow() {
-    const resumes = st === "paused" ? " This turns reminders back on." : "";
+    const resumes = st === "paused" ? " This turns reminders back on."
+      : statusUnavailable ? " If reminders are paused, this turns them back on." : "";
     if (await ask(`Email the next reminder for ${named} to ${recipient} now?${resumes}`, { confirmLabel: "Send reminder" })) {
       await act("Reminder sent", `${base}/followups/send-now`, {});
     }

@@ -290,7 +290,10 @@ describe("Admin billing failure and draft boundaries", () => {
     expect(screen.getByRole("button", { name: "Pause", exact: true })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Stop", exact: true })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "Send reminder now" }));
-    fireEvent.click(within(await screen.findByRole("dialog", { name: "Confirmation" })).getByRole("button", { name: "Send reminder" }));
+    const confirm = within(await screen.findByRole("dialog", { name: "Confirmation" }));
+    // The server turns a paused chain back on when it sends; with no status, the ask says so.
+    expect(confirm.getByText(/If reminders are paused, this turns them back on\./)).toBeInTheDocument();
+    fireEvent.click(confirm.getByRole("button", { name: "Send reminder" }));
     await screen.findByText("Reminder temporarily unavailable");
     expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toEqual([
       ["/api/admin/payers/42/statements/71/followups/send-now", expect.objectContaining({ method: "POST", body: "{}" })],

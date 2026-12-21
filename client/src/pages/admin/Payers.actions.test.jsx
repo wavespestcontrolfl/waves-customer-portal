@@ -75,6 +75,16 @@ describe("statement sends ask first and name the real recipient", () => {
     expect(await screen.findByText(done)).toBeInTheDocument();
   });
 
+  it("says a send another tap already started is still sending, not sent", async () => {
+    const delivery = { ok: true, deduped: true, pending: true, recipient: { email: "ap-frozen@example.invalid", company: "Example Builders LLC", count: 2 } };
+    stubSheet({ statement: STATEMENTS.sent, post: () => response({ delivery }) });
+    await openStatement(STATEMENTS.sent);
+    fireEvent.click(await screen.findByRole("button", { name: "Resend" }));
+    fireEvent.click((await confirmDialog()).getByRole("button", { name: "Resend" }));
+    expect(await screen.findByText("The email is already sending. Check this statement again in a minute.")).toBeInTheDocument();
+    expect(screen.queryByText(/Statement sent/)).not.toBeInTheDocument();
+  });
+
   it("asks before Close only and before Stop, and sends the optional stop reason", async () => {
     const fetch = stubSheet({ statement: STATEMENTS.open });
     await openStatement(STATEMENTS.open);
