@@ -1,5 +1,4 @@
 'use strict';
-
 const { etDateString } = require('../utils/datetime-et');
 const { LADDER_TIERS, SERVICE_RATE_CAPS_BPS } = require('./dynamic-sales-ladder');
 const { getPolicyStrict, withMonthRank, isOverMonthlyCap } = require('./review-incentives');
@@ -90,5 +89,4 @@ async function readWinSources(conn, id, since, now) {
   };
   return Object.entries(sources).flatMap(([kind, rows]) => rows.map((row) => ({ kind, ...row })));
 }
-
 module.exports = { readWinSources };

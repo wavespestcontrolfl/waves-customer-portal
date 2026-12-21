@@ -66,7 +66,7 @@ router.get('/', async (req, res, next) => {
     let parsed = await refreshVisitCards(rows.map(parseRow), db);
     if (photoAlerts.isEnabled()) parsed = await photoAlerts.refreshPhotoCardDates(parsed, db);
     if (parsed.some((row) => ['scoreboard_win', 'tech_win'].includes(row.type))) {
-      parsed = await require('../services/tech-win-alerts').filterWinCards(db, req.technicianId, parsed);
+      parsed = await require('../services/tech-win-alerts').filterWinCards(db, req.technicianId, parsed, new Date(), q);
     }
     parsed = parsed.map((row) => sanitizeNotificationForRole(row, req));
     res.json({ notifications: parsed });

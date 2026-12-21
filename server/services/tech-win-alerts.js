@@ -1,5 +1,4 @@
 'use strict';
-
 const db = require('../models/db');
 const logger = require('./logger');
 const { applyAssignable } = require('./technician-eligibility');
@@ -10,7 +9,6 @@ const { readWinSources } = require('./tech-win-sources');
 const pushService = require('./push-notifications');
 const { namedDevices, namedDeviceRows, deviceMap, forDevice, VISIT_CARD_TYPES } = require('./tech-visit-notifications');
 const { scopeRouteNotices, FEED_LIMIT } = require('./tech-notice-scope');
-
 const WIN_TYPES = new Set(['scoreboard_win', 'tech_win']);
 const COPY = {
   estimate: ['Estimate accepted', 'A customer accepted your estimate. Commission eligibility is checked separately.'],
@@ -19,12 +17,11 @@ const COPY = {
   commission: ['Commission on your paycheck', 'Your finalized pay stub includes sales commission.'],
 };
 const keyFor = (id, event) => `tech_win:${id}:${event.kind}:${event.sourceId}`;
-
 // A weekend or day off should defer a win, without replaying months of history.
 const recent = (conn, id, now) => readWinSources(conn, id, new Date(now.getTime() - 96 * 3600000), now);
 const fieldStaff = (conn) => applyAssignable(conn('technicians').where({ role: 'technician', employment_type: 'w2' }));
 
-async function ready(conn, id, now, delivering = null) {
+async function ready(conn, id, now, delivering = null, sub) {
   const { hour } = etParts(now);
   if (hour < 7 || hour >= 19) return null;
   const cutoff = new Date(now.getTime() - 10 * 60 * 1000);
@@ -39,7 +36,12 @@ async function ready(conn, id, now, delivering = null) {
     .modify((q) => {
       if (!delivering) return;
       // One final snapshot covers the device, preferences, availability and both GPS feeds.
-      q.select(conn.raw('(select json_agg(d) from (?) d) as devices', [namedDeviceRows(id, conn)]));
+      if (sub && sub.platform !== 'ios') q.whereExists(pushService.staffMfaPushFilter(conn('push_subscriptions as ps')
+        .join('technicians as t', 'ps.admin_user_id', 't.id')
+        .where({ 'ps.id': sub.id, 'ps.admin_user_id': id, 'ps.active': true, 'ps.role': 'technician', 'ps.platform': sub.platform })
+        .whereNull('ps.customer_id').whereRaw('ps.staff_token_version = t.auth_token_version')
+        .whereRaw('ps.subscription_data::jsonb = ?::jsonb', [sub.subscription_data])));
+      else q.select(conn.raw('(select json_agg(d) from (?) d) as devices', [namedDeviceRows(id, conn)]));
       if (delivering.payload.pushOnly) return;
       const open = () => conn('tech_notifications').where({ technician_id: id }).whereNull('dismissed_at');
       const kept = ['tech_line_sms', 'customer_visit_photos', 'follow_through_tracking', 'tech_open_visit_nudge',
@@ -128,7 +130,7 @@ async function notify(conn, id, push, clock) {
       await lock(trx, id);
       if (!started && !(await startBanner(trx, id, row, clock))) return false;
       if (!(await recent(trx, id, clock())).some((e) => keyFor(id, e) === row.dedupe_key)) throw deferred;
-      const state = await ready(trx, id, clock(), row);
+      const state = await ready(trx, id, clock(), row, sub);
       if (!canSend(state, row)) throw deferred;
       verified = deviceMap(state.devices || []);
       if ((row.payload.pushOnly || sub?.platform === 'ios') && content(id, sub) !== details) throw deferred;
@@ -157,10 +159,15 @@ async function dispatchTechWins({ conn = db, push = pushService, clock = () => n
 }
 
 // Hide stale and reassigned wins, source IDs and unreleased scoreboard links.
-async function filterWinCards(conn, id, rows, now = new Date()) {
+async function filterWinCards(conn, id, rows, now = new Date(), feed) {
   let events = [];
   try {
     const candidates = await recent(conn, id, now);
+    if (feed && rows.length === FEED_LIMIT && candidates.length) {
+      const other = rows.filter((r) => !WIN_TYPES.has(r.type));
+      rows = other.concat(await feed.clone().whereIn('type', [...WIN_TYPES])
+        .whereIn('dedupe_key', candidates.map((e) => keyFor(id, e))).limit(FEED_LIMIT - other.length));
+    }
     const state = await ready(conn, id, now);
     if (state && state.bell_enabled !== false) events = candidates;
   } catch (err) {
@@ -175,5 +182,4 @@ async function filterWinCards(conn, id, rows, now = new Date()) {
     return [{ ...safe, payload: { kind: event.kind, headline: COPY[event.kind][0], scoreboard: techRewardsScoreboardLive() } }];
   });
 }
-
 module.exports = { dispatchTechWins, filterWinCards };

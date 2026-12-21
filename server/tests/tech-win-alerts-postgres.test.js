@@ -52,7 +52,7 @@ const log = require('../services/logger');
     push = { sendToAdminUser: jest.fn(deliver) };
     conn = await db.transaction();
     await conn.raw(`
-      create temp table push_subscriptions(id uuid, device_token text, subscription_data jsonb, platform text, admin_user_id uuid, active boolean, customer_id uuid, staff_token_version int);
+      create temp table push_subscriptions(id uuid, role text, device_token text, subscription_data jsonb, platform text, admin_user_id uuid, active boolean, customer_id uuid, staff_token_version int);
       create temp table technicians(id uuid, bouncie_imei text, bouncie_imei_changed_at timestamptz, active boolean default true, auth_token_version int default 1, role text, employment_type text, employment_status text, field_dispatchable boolean);
       create temp table vehicle_locations(bouncie_imei text, speed_mph numeric, ignition boolean, reported_at timestamptz, updated_at timestamptz);
       create temp table tech_status(tech_id uuid, status text, location_updated_at timestamptz);
@@ -191,11 +191,40 @@ const log = require('../services/logger');
     expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff(device)).toBe(false);
   });
 
+  test('browser session must still belong to this technician at handoff', async () => {
+    const web = { id: randomUUID(), role: 'technician', platform: 'web', active: true, admin_user_id: id,
+      staff_token_version: 1, subscription_data: { endpoint: 'https://push.example.test/a' } };
+    await conn('push_subscriptions').insert(web);
+    await addSale();
+    push.sendToAdminUser.mockImplementationOnce(async (tech, content, options) => {
+      if (await options.beforeHandoff(web)) banners.push(content(tech, web));
+    });
+    await sweep();
+    expect(banners[0].title).toBe('New activity');
+    const { beforeHandoff } = push.sendToAdminUser.mock.calls[0][2];
+    for (const override of [{ active: false }, { admin_user_id: other }, { staff_token_version: 0 },
+      { role: 'customer' }, { customer_id: customer }, { subscription_data: { endpoint: 'https://push.example.test/b' } }]) {
+      await conn('push_subscriptions').where({ id: web.id }).update({ ...web, customer_id: null, ...override });
+      expect(await beforeHandoff(web)).toBe(false);
+    }
+  });
+
+  test('twenty reversed wins cannot crowd out a valid alert', async () => {
+    await addSale();
+    await sweep();
+    const feed = cards().where({ technician_id: id, read: false }).orderBy('created_at', 'desc').limit(20);
+    await conn('tech_notifications').insert(Array.from({ length: 20 }, (_, i) => ({
+      technician_id: id, type: 'tech_win', dedupe_key: 'void' + i, created_at: new Date(now.getTime() + 1000),
+    })));
+    const visible = await filterWinCards(conn, id, await feed, now, feed);
+    expect(visible.map((r) => r.payload.kind)).toEqual(['estimate']);
+  });
+
   test('push-only settings do not open a generic alert with no card', async () => {
     await conn('notification_preferences').insert({ admin_user_id: id, trigger_key: 'tech_wins', push_enabled: true, bell_enabled: false });
     await addSale();
     push.sendToAdminUser.mockImplementationOnce(async (tech, content, options) => {
-      const web = { id: 'browser', platform: 'web' };
+      const web = { id: randomUUID(), platform: 'web', subscription_data: {} };
       if (await options.beforeHandoff(web)) banners.push(content(tech, web));
     });
     await sweep();
