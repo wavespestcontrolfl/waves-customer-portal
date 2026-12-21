@@ -474,7 +474,9 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.getByLabelText("Buyer view")).toBeInTheDocument();
     expect(screen.getByText("Revenue, 12 months")).toBeInTheDocument();
     expect(screen.getByText("$120.0k")).toBeInTheDocument();
-    expect(screen.getByText("61.2%")).toBeInTheDocument();
+    // The scorecard above the fold repeats the recurring share, so the fold's figure is read inside the buyer view.
+    expect(within(screen.getByLabelText("Buyer view")).getByText("61.2%")).toBeInTheDocument();
+    expect(within(screen.getByRole("list", { name: "More scorecard numbers" })).getAllByRole("listitem")).toHaveLength(7);
     expect(screen.getByText("94.1%")).toBeInTheDocument();
     expect(screen.getByText(/per job at standard minutes 55.1%/)).toBeInTheDocument();
     expect(screen.getByText("$11.50")).toBeInTheDocument();
