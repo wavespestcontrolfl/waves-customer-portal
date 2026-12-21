@@ -42,7 +42,7 @@ it.each([
   expect(button.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   if (tab === "documents") {
     fireEvent.click(button);
-    expect(await screen.findByPlaceholderText("Document title")).toBeVisible();
+    expect(await screen.findByRole("textbox", { name: "Title" })).toBeVisible();
     expect(screen.getAllByRole("button", { name })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Show archived" }));
     expect(screen.queryByRole("button", { name })).toBeNull();
