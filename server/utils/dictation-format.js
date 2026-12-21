@@ -120,9 +120,11 @@ const COMPOUND_TENS_PAT = '(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|nin
 const PREV_WORD_PAT = `(?:${COMPOUND_TENS_PAT}|[a-z]+(?:-[a-z]+)?|\\d+)`;
 const DECIMAL_UNIT_RE = new RegExp(`(?:\\b(${PREV_WORD_PAT})\\s+)?\\bpoint\\s+(${DIGIT_TOKEN_PAT}(?:\\s+${DIGIT_TOKEN_PAT}){0,3})\\s+(${DECIMAL_UNIT_NOUNS})\\b`, 'gi');
 const LARGE_PREFIX_RE = /\b(?:hundred|thousand|million|billion)(?:\s+and)?(?:\s+(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety))?[-\s]*$/i;
-const BARE_DECIMAL_LEAD_IN_RE = /^(?:a|an|apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)$/;
+const BARE_DECIMAL_LEAD_IN_RE = /^(?:apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)$/;
 
 const RATE_VERB_AT_RE = /\b(?:spray(?:ed|ing)?|mix(?:ed|ing)?|appl(?:y|ied|ying)|treat(?:ed|ing)?|dilut(?:e|ed|ing)|us(?:e|ed|ing))\s+at\s+$/i;
+
+const isBareDecimalLead = (lowerPrev, unit) => BARE_DECIMAL_LEAD_IN_RE.test(lowerPrev) || (unit.toLowerCase() === 'percent' && /^(?:a|an)$/.test(lowerPrev));
 
 function replaceSpokenDecimals(text, { sms = false } = {}) {
   return text.replace(DECIMAL_UNIT_RE, (match, prevWord, seq, unit, offset, full) => {
@@ -137,7 +139,7 @@ function replaceSpokenDecimals(text, { sms = false } = {}) {
     if (lowerPrev === 'zero') return `0.${digits}${suffix}`;
     const parsedInt = parseSmallNumber(prevWord);
     if (parsedInt != null) return `${parsedInt}.${digits}${suffix}`;
-    return BARE_DECIMAL_LEAD_IN_RE.test(lowerPrev) ? `${prevWord} 0.${digits}${suffix}` : match;
+    return isBareDecimalLead(lowerPrev, unit) ? `${prevWord} 0.${digits}${suffix}` : match;
   });
 }
 
@@ -314,11 +316,16 @@ function rewindFractionStep(tokens, start, canStep) {
   return (prev === 'a' && canStep(start - 2) && tokens[start - 2] === 'and' && SMALL_NUM_WORD_RE.test(tokens[start - 3])) ? 3 : 0;
 }
 
+const RATE_VERB_TOKEN_RE = /^(?:spray(?:ed|ing)?|mix(?:ed|ing)?|appl(?:y|ied|ying)|treat(?:ed|ing)?|dilut(?:e|ed|ing)|us(?:e|ed|ing)|estimat(?:e|ed|ing)|measur(?:e|ed|ing))$/;
+
 function rewindDecimalStep(tokens, start, canStep) {
   if (tokens[start - 1] !== 'point' || !SMALL_NUM_WORD_RE.test(tokens[start])) return 0;
   if (!canStep(start - 1)) return 1;
   const beforePoint = tokens[start - 2];
-  if (beforePoint === 'one' && canStep(start - 2) && tokens[start - 3] === 'at') return 0;
+  if (beforePoint === 'one' && canStep(start - 2) && tokens[start - 3] === 'at') {
+    const isRate = canStep(start - 3) && RATE_VERB_TOKEN_RE.test(tokens[start - 4]);
+    return isRate ? 2 : 0;
+  }
   if (SMALL_NUM_WORD_RE.test(beforePoint)) return 2;
   return BARE_DECIMAL_LEAD_IN_RE.test(beforePoint) ? 1 : 0;
 }
@@ -386,9 +393,20 @@ function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
  */
 const IDENTIFIER_LEAD_TOKEN_RE = /^(?:unit|apt|suite|ste|station|step|reply|lot|gate|pin|code|card|no|route|zone|building|bldg|room|visit|box|lockbox|hundred|thousand|million|billion|point|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)$/i;
 
+const CODE_CLAUSE_TOKEN_RE = /^(?:code|pin|lockbox|keypad)$/i;
+
+function inCodeClause(tokens, idx, sentenceBreakBefore) {
+  for (let i = idx - 1; i >= Math.max(0, idx - 6); i -= 1) {
+    if (sentenceBreakBefore.has(i + 1)) break;
+    if (CODE_CLAUSE_TOKEN_RE.test(tokens[i])) return true;
+  }
+  return false;
+}
+
 function isPhraseCountToken(tokens, idx, meta) {
   if (meta.hyphenPart.has(idx) || meta.commaAfter.has(idx) || meta.sentenceBreakBefore.has(idx + 1)) return false;
-  if (idx > 0 && IDENTIFIER_LEAD_TOKEN_RE.test(tokens[idx - 1])) return false;
+  if (idx > 0 && (IDENTIFIER_LEAD_TOKEN_RE.test(tokens[idx - 1]) || /^\d+$/.test(tokens[idx - 1]))) return false;
+  if (inCodeClause(tokens, idx, meta.sentenceBreakBefore)) return false;
   if (idx > 0 && TENS_WORD_SET.has(tokens[idx - 1]) && ONES_WORD_SET.has(tokens[idx])) return false;
   if (TENS_WORD_SET.has(tokens[idx]) && ONES_WORD_SET.has(tokens[idx + 1])) return false;
   return COUNT_UNIT_WORD_SET.has(tokens[idx + 1]);

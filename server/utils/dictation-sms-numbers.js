@@ -40,7 +40,7 @@ const NON_SENTENCE_ABBREV_RE = /\b(?:approx|a\.m|p\.m|no|sq|ft|st|ave|dr|rd|blvd
 const SPOKEN_HOUR_LEAD_RE = /\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)[ \t]*$/i;
 const MONTH_LEAD_RE = /\b(?:January|February|March|April|May|June|July|August|September|October|November|December|Jan\.?|Feb\.?|Mar\.?|Apr\.?|Jun\.?|Jul\.?|Aug\.?|Sept?\.?|Oct\.?|Nov\.?|Dec\.?)[ \t]*$/i;
 const PCT_POINT_LEAD_RE = /\bpoint(?:[ \t]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}[ \t]*$/i;
-const DECIMAL_POINT_BEFORE_RE = /(?:^|[.!?,\n][ \t]*|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|\d+|a|an|apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)[ \t]+)point(?:[ \t]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}[ \t]*$/i;
+const DECIMAL_POINT_BEFORE_RE = /(?:^|[.!?,\n][ \t]*|\b(?:zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|\d+|apply|applied|use|used|using|mix|mixed|add|added|put|spray|sprayed|treat|treated|measure|measured|at|of|to|with|about|around|roughly|approximately|just|only|under|over|is|was|are|were|be|per|and|or|plus|minus|down|rate|solution|concentrate)[ \t]+)point(?:[ \t]+(?:zero|oh|one|two|three|four|five|six|seven|eight|nine)){0,3}[ \t]*$/i;
 const AT_ONE_POINT_RE = /\bat[ \t]+one[ \t]+point[ \t]*$/i;
 const RATE_AT_ONE_POINT_RE = /\b(?:estimat(?:e|ed|ing)|measur(?:e|ed|ing)|spray(?:ed|ing)?|mix(?:ed|ing)?|appl(?:y|ied|ying)|treat(?:ed|ing)?|dilut(?:e|ed|ing)|us(?:e|ed|ing)|quot(?:e|ed|ing)|rat(?:e|ed|ing))[ \t]+at[ \t]+one[ \t]+point[ \t]*$/i;
 const STREET_AFTER_RE = /^\.?[ \t]+(?:[A-Za-z.]+[ \t]+){0,2}(?:Road|Rd|Street|St|Avenue|Ave|Drive|Dr|Lane|Ln|Court|Ct|Boulevard|Blvd|Way|Place|Pl|Circle|Cir|Trail|Trl|Parkway|Pkwy|Terrace|Ter|Loop|Highway|Hwy)\.?\b/i;
@@ -112,7 +112,7 @@ function isAtSentenceStart(before) {
 
 function hasBlockedQtyPrefix(before) {
   return LARGE_PREFIX_RE.test(before) || isDecimalPointLead(before) || RANGE_LEAD_RE.test(before)
-    || MONEY_OR_CODE_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /(?:\b\d[ \t]+|[-/][ \t]*)$/.test(before);
+    || MONEY_OR_CODE_LEAD_RE.test(before) || MONTH_LEAD_RE.test(before) || /(?:\d+[ \t]+|[-/][ \t]*)$/.test(before);
 }
 
 function shouldSkipUnitQty(before, after, unit) {
