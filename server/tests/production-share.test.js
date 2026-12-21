@@ -343,14 +343,17 @@ describe('shiftDays', () => {
   it('counts each work date with credited production > $0 once, and excludes $0-only days (Offer v11)', () => {
     expect(shiftDays([{ workDate: '2026-11-17' }, { workDate: '2026-11-16' }, { workDate: '2026-11-17' }])).toEqual(['2026-11-16', '2026-11-17']);
     const stops = [
-      { workDate: '2027-01-18', creditCents: 0, kind: 'free_assessment' },
-      { workDate: '2027-01-19', creditCents: 0, kind: 'callback_own' },
-      { workDate: '2027-01-19', creditCents: 150000, kind: 'priced' },
-      { workDate: '2027-01-20', creditCents: 150000, kind: 'priced' },
-      { workDate: '2027-01-21', creditCents: 150000, kind: 'priced' },
+      { workDate: '2027-01-18', creditCents: 0, kind: 'free_assessment', needsReview: false },
+      { workDate: '2027-01-19', creditCents: 0, kind: 'callback_own', needsReview: false },
+      { workDate: '2027-01-19', creditCents: 150000, kind: 'priced', needsReview: false },
+      { workDate: '2027-01-20', creditCents: 150000, kind: 'priced', needsReview: false },
+      { workDate: '2027-01-21', creditCents: 150000, kind: 'priced', needsReview: false },
     ];
-    // Mon (free assessment only) adds 0 shift days; Tue-Thu = 3 credited stop days -> bar & tier caps scale to 3 days.
+    // Mon (confirmed $0 free assessment only) adds 0 shift days; Tue-Thu = 3 credited stop days -> bar & tier caps scale to 3 days.
     expect(shiftDays(stops)).toEqual(['2027-01-19', '2027-01-20', '2027-01-21']);
+    // Unreviewed ($0 pending owner review) stops stay conservatively counted so drafts never under-count shifts before review.
+    expect(shiftDays([...stops, { workDate: '2027-01-22', creditCents: 0, kind: 'unpriced', needsReview: true }]))
+      .toEqual(['2027-01-19', '2027-01-20', '2027-01-21', '2027-01-22']);
     const result = shareForWeek({
       credits: stops,
       shifts: shiftDays(stops).length,

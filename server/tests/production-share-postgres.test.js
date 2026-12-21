@@ -563,7 +563,8 @@ postgres('production share credit', () => {
       for (const id of [incomplete, inspection, declined]) expect(byVisit(rows, id)).toMatchObject({ kind: 'not_performed', creditCents: 0, needsReview: false });
       expect(byVisit(rows, none)).toMatchObject({ kind: 'unverified', creditCents: 0, needsReview: true });
       expect(byVisit(rows, done)).toMatchObject({ kind: 'priced', creditCents: 10000 });
-      expect(productionShare.shiftDays(rows)).toEqual([day(4)]);
+      // Days 0-2 (confirmed $0 not_performed) do not add stop days; day 3 (unverified needsReview) stays counted until resolved.
+      expect(productionShare.shiftDays(rows)).toEqual([day(3), day(4)]);
     });
 
     it('never takes a visit that did no work as the original of a callback', async () => {
@@ -768,8 +769,8 @@ postgres('production share credit', () => {
       const shown = await api('GET', `/production-share/preview?technicianId=${a}&weekStart=${W}`);
       expect(shown.status).toBe(200);
       expect(shown.body).toMatchObject({
-        technician: { id: a, name: 'Sample Alpha' }, weekStart: W, weekEnd: day(6), shifts: 2, creditedCents: 150000,
-        barCents: 80000, aboveBarCents: 70000, shareCents: 10500, configured: true,
+        technician: { id: a, name: 'Sample Alpha' }, weekStart: W, weekEnd: day(6), shifts: 3, creditedCents: 150000,
+        barCents: 120000, aboveBarCents: 30000, shareCents: 4500, configured: true,
       });
       expect(shown.body.needsReview).toHaveLength(1);
       expect(shown.body.stops).toHaveLength(4);
