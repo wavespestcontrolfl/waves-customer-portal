@@ -87,7 +87,7 @@ export default function FunnelBySource({ data, view, onView }) {
       </div>
       <Tabs value={view} onValueChange={onView} variant="section" className="mb-4">
         <TabList scrollable aria-label="View by">
-          {VIEWS.map((v) => <Tab key={v.key} value={v.key}>{v.label}</Tab>)}
+          {VIEWS.map((v) => <Tab key={v.key} value={v.key} className="min-w-11">{v.label}</Tab>)}
         </TabList>
       </Tabs>
       {rows.length === 0 && <EmptyState>No leads in this view</EmptyState>}

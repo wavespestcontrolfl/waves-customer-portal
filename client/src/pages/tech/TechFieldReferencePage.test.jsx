@@ -460,4 +460,36 @@ describe('TechFieldReferencePage', () => {
     const moreResults = screen.getByRole('region', { name: 'More results' });
     expect(within(moreResults).queryByText('Pest Control Protocol')).not.toBeInTheDocument();
   });
+
+  it('renders expanded field SOP articles with formatted headings, lists, inline code, and tables', async () => {
+    const markdownPayload = {
+      ...SAMPLE_PAYLOAD,
+      articles: [{
+        id: 'kb-md',
+        title: 'Synthetic Field SOP',
+        category: 'operations',
+        summary: 'Formatted check',
+        content: [
+          '## Inspection Steps',
+          'Check **`GAP-1`** and *seal openings* first.',
+          '- Perimeter check',
+          '  - Check utility lines',
+          '',
+          '| Area | Action |',
+          '|---|---|',
+          '| Attic | Place traps<br>Log count |',
+        ].join('\n'),
+        tags: ['sop'],
+      }],
+    };
+    fetch.mockImplementation(referenceFetchImpl(markdownPayload));
+    const { container } = renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /Synthetic Field SOP/ }));
+    expect(screen.getByRole('heading', { name: 'Inspection Steps' })).toBeInTheDocument();
+    expect(container.querySelector('strong code')).toHaveTextContent('GAP-1');
+    expect(container.querySelector('em')).toHaveTextContent('seal openings');
+    expect(container.querySelector('li > ul > li')).toHaveTextContent('Check utility lines');
+    expect(container.querySelector('table tbody td:nth-child(2) br')).toBeInTheDocument();
+    expect(container).not.toHaveTextContent('## Inspection Steps');
+  });
 });

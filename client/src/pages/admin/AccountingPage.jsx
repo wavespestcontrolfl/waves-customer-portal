@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback } from "react";
 import { BookOpen } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
@@ -56,7 +57,7 @@ function LedgerSummary({ overview }) {
           {overview.as_of ? `As of ${overview.as_of}` : "Ledger summary"}
         </span>
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={balanced ? "strong" : "alert"}>{balanced ? "Books Balanced" : "Ledger Out of Balance"}</Badge>
+          <Badge tone={balanced ? "accent" : "alert"}>{balanced ? "Books Balanced" : "Ledger Out of Balance"}</Badge>
           <Badge tone="neutral">{overview.locked_through ? `Locked through ${overview.locked_through}` : "No Locked Periods"}</Badge>
         </div>
       </div>

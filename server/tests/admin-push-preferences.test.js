@@ -172,7 +172,7 @@ describe('a technician login (owner 2026-11-04)', () => {
     const { res, next } = await invokePreferences({ rows: [], techRole: 'technician' });
     expect(next).not.toHaveBeenCalled();
     const body = res.json.mock.calls[0][0];
-    expect(body.preferences.map((p) => p.key)).toEqual(['new_lead']);
+    expect(body.preferences.map((p) => p.key)).toEqual(['new_lead', 'tech_wins']);
     expect(body.bellCategories).toEqual([]);
   });
 
@@ -201,10 +201,14 @@ describe('a technician login (owner 2026-11-04)', () => {
       techRole: 'technician',
       body: { preferences: [
         { key: 'new_lead', push_enabled: false, bell_enabled: true, sound_enabled: true },
+        { key: 'tech_wins', push_enabled: false, bell_enabled: true, sound_enabled: false },
         { key: 'payment_failed', push_enabled: false, bell_enabled: false, sound_enabled: false },
       ] },
     }, res, jest.fn());
-    expect(insert).toHaveBeenCalledTimes(1);
+    expect(insert).toHaveBeenCalledTimes(2);
+    expect(insert).toHaveBeenCalledWith(expect.objectContaining({
+      admin_user_id: 'tech-1', trigger_key: 'tech_wins', push_enabled: false, bell_enabled: true, sound_enabled: false,
+    }));
     expect(insert).toHaveBeenCalledWith(expect.objectContaining({ admin_user_id: 'tech-1', trigger_key: 'new_lead', push_enabled: false }));
     expect(res.json).toHaveBeenCalledWith({ ok: true });
   });

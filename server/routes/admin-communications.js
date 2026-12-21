@@ -650,7 +650,10 @@ async function sendSmsHandler(req, res, next) {
     // — a leadId riding a text with no consultation link records nothing.
     let outreachLeadId = null;
     let estimateOutreachLeadId = null;
-    reviewRequestEmail = req.body.reviewRequestEmail === true;
+    // Email review requests are disabled (owner 2026-12-21): ignore stale
+    // Both-channel flags before sending so the text sends once cleanly and
+    // email_leg_owed_at is never stamped.
+    reviewRequestEmail = false;
     const cleanBody = typeof body === 'string' ? body.trim() : '';
     const hasRawMediaUrls = Array.isArray(mediaUrls) && mediaUrls.some((u) => typeof u === 'string' && u.trim());
     const rawAttachments = Array.isArray(mediaAttachments) ? mediaAttachments : [];
@@ -3690,7 +3693,7 @@ async function emailReviewAskNow(primaryId) {
   return { status: ask.outcome === 'no_customer' ? 404 : 409, body: { error, outcome: ask.outcome } };
 }
 
-const REVIEW_LINK_CHANNELS = ['sms', 'email', 'both'];
+const REVIEW_LINK_CHANNELS = ['sms'];
 // The channels on which the review ask is a SEND from /customer-link (the
 // owner must be unambiguous — resolveLinkOwner's emailSend).
 const EMAIL_SEND_CHANNELS = ['email', 'both'];
@@ -4046,7 +4049,14 @@ function customerLinkRequest(body, builderByKind) {
   const last10 = fullPhoneLast10(body.phone);
   if (!last10) return { status: 400, error: 'Enter a full 10-digit phone number first' };
   const channel = kind === 'review_request' ? String(body.channel || 'sms') : undefined;
-  if (channel && !REVIEW_LINK_CHANNELS.includes(channel)) return { status: 400, error: 'channel must be one of sms, email, both' };
+  if (channel && !REVIEW_LINK_CHANNELS.includes(channel)) {
+    return {
+      status: 400,
+      error: ['email', 'both'].includes(channel)
+        ? 'Email review requests are turned off. Send review requests by text only.'
+        : 'channel must be sms',
+    };
+  }
   const ids = parseCustomerLinkEntityIds(body, kind);
   if (ids.error) return ids;
   return { kind, last10, channel, ...ids };

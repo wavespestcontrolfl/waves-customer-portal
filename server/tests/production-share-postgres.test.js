@@ -242,8 +242,8 @@ postgres('production share credit', () => {
       const rows = await credits(a);
       expect(byVisit(rows, ownCallback)).toMatchObject({ kind: 'callback_own', creditCents: 0, needsReview: false });
       expect(byVisit(rows, otherCallback)).toMatchObject({ kind: 'callback_other', creditCents: 9500, needsReview: false });
-      // Both still count as route stops: two shifts.
-      expect(productionShare.shiftDays(rows)).toEqual([day(1), day(2)]);
+      // Offer Letter v11: only stops with credited production > $0 add a stop day ($0 own callback does not).
+      expect(productionShare.shiftDays(rows)).toEqual([day(2)]);
     });
 
     it('never guesses a callback up: no original, own work over 30 days, no technician, no setting all list $0 for review', async () => {
@@ -284,7 +284,8 @@ postgres('production share credit', () => {
       expect(byVisit(rows, free)).toMatchObject({ kind: 'free_assessment', creditCents: 0, needsReview: false });
       expect(byVisit(rows, freeType)).toMatchObject({ kind: 'free_visit', creditCents: 0, needsReview: false });
       expect(byVisit(rows, paid)).toMatchObject({ kind: 'priced', creditCents: 7500 });
-      expect(productionShare.shiftDays(rows)).toHaveLength(3);
+      // Offer Letter v11: $0 free assessments and always-free visits do not add stop days to the weekly bar.
+      expect(productionShare.shiftDays(rows)).toEqual([day(2)]);
     });
 
     it('never takes a month of dues, or today\'s per-application fee, for one past visit: no recorded price = $0 for review', async () => {
@@ -550,7 +551,7 @@ postgres('production share credit', () => {
   });
 
   describe('whether the work was performed', () => {
-    it('credits $0 to a stop closed out incomplete, declined or inspection only (still a shift), and lists a stop with no closeout record for review', async () => {
+    it('credits $0 to a stop closed out incomplete, declined or inspection only (not a credited stop day), and lists a stop with no closeout record for review', async () => {
       const a = await tech('Sample Alpha');
       const c1 = await customer();
       const incomplete = await stop(a, c1, day(0), { estimated_price: '100.00', record: 'incomplete' });
@@ -562,7 +563,8 @@ postgres('production share credit', () => {
       for (const id of [incomplete, inspection, declined]) expect(byVisit(rows, id)).toMatchObject({ kind: 'not_performed', creditCents: 0, needsReview: false });
       expect(byVisit(rows, none)).toMatchObject({ kind: 'unverified', creditCents: 0, needsReview: true });
       expect(byVisit(rows, done)).toMatchObject({ kind: 'priced', creditCents: 10000 });
-      expect(productionShare.shiftDays(rows)).toHaveLength(5);
+      // Days 0-2 (confirmed $0 not_performed) do not add stop days; day 3 (unverified needsReview) stays counted until resolved.
+      expect(productionShare.shiftDays(rows)).toEqual([day(3), day(4)]);
     });
 
     it('never takes a visit that did no work as the original of a callback', async () => {

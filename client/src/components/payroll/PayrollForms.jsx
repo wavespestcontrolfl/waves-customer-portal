@@ -176,14 +176,8 @@ export default function PayrollForms({ call, refreshKey = 0 }) {
   for (let y = Math.max(thisYear, FIRST_YEAR); y >= FIRST_YEAR; y -= 1) years.push(y);
   const quarterLabel = `Q${quarter} ${year}`;
 
-  return <section aria-labelledby="payroll-tax-forms" className="grid gap-4">
-    <header>
-      <h2 id="payroll-tax-forms" className="m-0 text-ui-body font-medium">Tax forms</h2>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-        The figures to type onto each form, added up from final pay checks by pay date. The portal fills in no form and files nothing.
-        Social Security numbers and the EIN stay on your records.
-      </p>
-    </header>
+  return <section aria-labelledby="payroll-tax-forms" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+    <h2 id="payroll-tax-forms" className="m-0 text-ui-body font-medium">Tax forms</h2>
     <div className="grid gap-3 sm:grid-cols-2">
       <Field label="Year">
         <Select value={year} onChange={event => setYear(Number(event.target.value))}>

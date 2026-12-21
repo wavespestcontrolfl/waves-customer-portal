@@ -45,6 +45,92 @@ describe('TechNoticeFeed placement', () => {
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
+  it.each(['offline', 'failed', 'stalled'])('hides only stale wins if the next poll is %s', async (reason) => {
+    stubFeed([n('w', 'tech_win', { headline: 'Estimate accepted' }), FEED[3]]);
+    mount({ placement: 'page' });
+    await screen.findByRole('article', { name: 'Estimate accepted' });
+    if (reason === 'offline') fireEvent(window, new Event('offline'));
+    else {
+      if (reason === 'failed') fetch.mockResolvedValue({ ok: false, status: 503 });
+      else fetch.mockImplementation(() => new Promise(() => {}));
+      await act(async () => { await vi.advanceTimersByTimeAsync(reason === 'failed' ? 11000 : 21000); });
+    }
+    expect(screen.queryByRole('article', { name: 'Estimate accepted' })).toBeNull();
+    expect(screen.getByText(FEED[3].payload.body)).toBeInTheDocument();
+  });
+
+  it('keeps a private milestone dismissible while the scoreboard is off', async () => {
+    const calls = stubFeed([n('w', 'tech_win', { headline: 'Google review credited', scoreboard: false })]);
+    mount({ placement: 'page' });
+    const card = await screen.findByRole('article', { name: 'Google review credited' });
+    expect(within(card).queryByRole('link')).toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Got it' }));
+    expect(calls.some((c) => c.method === 'POST' && c.url.endsWith('/w/dismiss'))).toBe(true);
+    expect(card).not.toBeInTheDocument();
+  });
+
+  it('shows one milestone at a time, including when several arrive together', async () => {
+    stubFeed([n('a', 'tech_win', { headline: 'Review credited' }), n('b', 'scoreboard_win', { headline: 'Tier reached' })]);
+    mount({ placement: 'page' });
+    await screen.findByTestId('notice-stack');
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.getByTestId('visit-notice-more')).toHaveTextContent('1 more notice');
+    fireEvent.click(screen.getByRole('button', { name: 'Got it' }));
+    expect(screen.getAllByRole('article')).toHaveLength(1);
+    expect(screen.queryByTestId('visit-notice-more')).toBeNull();
+  });
+
+  it('promotes a delayed banner when the next poll updates its timestamp', async () => {
+    const earlier = { ...n('w', 'tech_win', { headline: 'Estimate accepted' }), created_at: '2027-01-08T10:00:00Z' };
+    const other = { ...n('r', 'tech_win', { headline: 'Review credited' }), created_at: '2027-01-08T11:00:00Z' };
+    stubFeed([other, earlier]);
+    mount({ placement: 'page' });
+    await screen.findByText('Review credited');
+    stubFeed([{ ...earlier, type: 'scoreboard_win', created_at: '2027-01-08T12:00:00Z' }, other]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
+    expect(screen.getByText('Estimate accepted')).toBeInTheDocument();
+  });
+
+  it('defers milestones while Today shows inline schedule changes and keeps customer messages', async () => {
+    const win = n('w', 'tech_win', { headline: 'Estimate accepted' });
+    stubFeed([win, FEED[0], FEED[3]]);
+    const page = mount({ inlineScheduleChanges: true });
+    expect(await screen.findByTestId('tech-line-text')).toBeInTheDocument();
+    expect(screen.queryByText('Estimate accepted')).toBeNull();
+    page.unmount();
+    stubFeed([win]);
+    mount({ inlineScheduleChanges: true });
+    expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
+  });
+
+  it('protects the unsent text when a milestone arrives', async () => {
+    const text = { ...FEED[3], payload: { ...FEED[3].payload, reply_visit_id: 'svc-1' } };
+    stubFeed([n('w', 'tech_win', { headline: 'Estimate accepted', scoreboard: true }), text]);
+    mount({ placement: 'page', techLine: { line: { number: '+19415550100', formatted: '(941) 555-0100' } }, request: vi.fn() });
+    await screen.findByRole('link', { name: 'View scoreboard' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Reply' }));
+    fireEvent.change(screen.getByLabelText('Message'), { target: { value: 'Draft' } });
+    expect(screen.queryByRole('link', { name: 'View scoreboard' })).toBeNull();
+    expect(screen.getByLabelText('Message')).toHaveValue('Draft');
+  });
+
+  it('holds scoreboard navigation while a customer reply is sending', async () => {
+    stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true })]);
+    mount({ placement: 'page', navigationBusy: true });
+    expect(await screen.findByText('Estimate accepted')).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View scoreboard' })).not.toBeInTheDocument();
+  });
+
+  it('puts customer texts and visits ahead of a milestone and links to the live scoreboard', async () => {
+    stubFeed([n('w', 'scoreboard_win', { headline: 'Estimate accepted', scoreboard: true }), FEED[3], FEED[0]]);
+    mount({ placement: 'page' });
+    await screen.findByTestId('tech-line-text');
+    expect(screen.getByTestId('visit-notice')).toBeInTheDocument();
+    expect(screen.queryByText('Estimate accepted')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('visit-notice')).getByRole('button', { name: 'Got it' }));
+    expect(await screen.findByRole('link', { name: 'View scoreboard' })).toHaveAttribute('href', '/admin/timetracking?tab=scoreboard');
+  });
+
   it('Today overview: every card renders in the page flow (no overlay), with the caps and summary lines', async () => {
     stubFeed(FEED);
     mount({ placement: 'page' });

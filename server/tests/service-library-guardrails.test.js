@@ -277,6 +277,60 @@ describe('service library guardrails', () => {
     }));
   });
 
+  // Phone booking offers an active, bookable service and never asks whether it is archived.
+  test('an archived service is switched on only by Restore', async () => {
+    mockServiceDb({ before: serviceRow({ is_active: false, is_archived: true }) });
+
+    for (const change of [{ is_active: true }, { is_active: 'true', is_archived: true }]) {
+      await expect(serviceLibrary.updateService('service-1', change)).rejects.toMatchObject({
+        status: 400,
+        message: 'An archived service stays off. Restore it to switch it on',
+      });
+    }
+    expect(auditServiceCatalogChange).not.toHaveBeenCalled();
+
+    // Booking can still be set while it is archived, so Restore brings it back as staff left it.
+    await expect(serviceLibrary.updateService('service-1', { booking_enabled: false })).resolves.toBeTruthy();
+    expect(auditServiceCatalogChange).toHaveBeenCalledTimes(1);
+  });
+
+  test('a new service cannot start archived and on', async () => {
+    const inserted = [];
+    db.mockImplementation(() => ({
+      insert: jest.fn((row) => {
+        inserted.push(row);
+        return { returning: jest.fn(async () => [{ id: 'service-2', ...row }]) };
+      }),
+    }));
+
+    // is_active left out takes the column default, which is on.
+    for (const archived of [{ is_archived: true }, { is_archived: true, is_active: true }]) {
+      await expect(serviceLibrary.createService({ name: 'Flea Visit', ...archived }))
+        .rejects.toMatchObject({ status: 400, message: 'An archived service stays off. Restore it to switch it on' });
+    }
+    expect(inserted).toEqual([]);
+
+    await serviceLibrary.createService({ name: 'Flea Visit', is_archived: true, is_active: false });
+    expect(inserted).toEqual([expect.objectContaining({ is_archived: true, is_active: false })]);
+  });
+
+  test('a new service keys itself from its name and reads its JSON boxes', async () => {
+    const inserted = [];
+    db.mockImplementation(() => ({
+      insert: jest.fn((row) => {
+        inserted.push(row);
+        return { returning: jest.fn(async () => [{ id: 'service-2', ...row }]) };
+      }),
+    }));
+
+    await serviceLibrary.createService({ name: ' Flea Visit ', default_products: '  ', default_equipment: '["sprayer"]' });
+    expect(inserted[0]).toMatchObject({ service_key: 'flea_visit', default_products: null, default_equipment: '["sprayer"]' });
+
+    await expect(serviceLibrary.createService({ name: 'Flea Visit', default_products: '[not json' }))
+      .rejects.toMatchObject({ status: 400, message: 'default_products must be valid JSON' });
+    expect(inserted).toHaveLength(1);
+  });
+
   test('blocks direct update attempts that archive referenced services', async () => {
     mockServiceDb({ counts: { scheduled_services: 1 } });
 

@@ -39,7 +39,7 @@ const TABLES = ['customers', 'customer_properties', 'property_preferences', 'sms
   'call_commitments', 'data_hygiene_source_extractions', 'data_hygiene_proposals', 'data_hygiene_sensitive_vault',
   'conversations', 'messages', 'notifications', 'audit_log',
   'emails', 'email_messages', 'estimates', 'estimate_deposits', 'invoices', 'payments', 'payment_methods',
-  'payers', 'setup_fee_claims', 'annual_prepay_terms', 'scheduled_services', 'job_status_history',
+  'payers', 'setup_fee_claims', 'annual_prepay_terms', 'scheduled_services', 'service_requests', 'job_status_history',
   'reschedule_log', 'system_settings', 'leads', 'messaging_audit_log'];
 let mockPg;
 let admin;
@@ -1218,5 +1218,46 @@ postgres('Email commitments on PostgreSQL', () => {
     expect(after.done_at).toBeNull();
     const afterMeta = typeof after.metadata === 'string' ? JSON.parse(after.metadata) : after.metadata;
     expect(afterMeta.commitment_ids).toEqual([c2.id]);
+  });
+
+  test('dismisses pre-churn scheduling ask from an archived inbound email (INBOX label removed) and closes its bell', async () => {
+    const receivedAt = new Date('2026-11-07T15:00:00Z');
+    const now = new Date('2026-11-20T15:00:00Z');
+    await mockPg('customers').where({ id: customerId }).update({ active: false, churned_at: '2026-11-17' });
+    const archivedEmail = await insertEmail({
+      customer_id: customerId,
+      classification: 'scheduling',
+      label_ids: JSON.stringify([]),
+      received_at: receivedAt,
+      subject: 'Reschedule spray',
+      body_text: 'Please reschedule my next visit to Tuesday',
+    });
+    const [commitment] = await mockPg('call_commitments').insert({
+      email_id: archivedEmail.id,
+      email_customer_id: customerId,
+      commitment_key: `waves:schedule_visit:arch-${randomUUID().slice(0, 8)}`,
+      party: 'waves',
+      kind: 'schedule_visit',
+      description: 'reschedule next visit',
+      channel: 'email',
+      due_at: new Date('2026-11-08T15:00:00Z'),
+      due_basis: 'default_kind',
+      source: 'ai',
+      extractor_version: 'sms-ops-v22:email',
+      evidence: JSON.stringify([{ quote: 'Please reschedule my next visit to Tuesday', email_id: archivedEmail.id, matched: true, speaker: 'caller' }]),
+      sms_context: { channel: 'email', basis: 'request', customer_id: customerId, source_at: receivedAt.toISOString() },
+    }).returning('*');
+    const [bell] = await mockPg('notifications').insert({
+      recipient_type: 'admin',
+      category: 'email_commitment_overdue',
+      title: 'Overdue email ask',
+      body: 'Reschedule next visit',
+      metadata: JSON.stringify({ dedupeKey: `email-commitment:${commitment.id}`, commitment_id: commitment.id }),
+    }).returning('id');
+
+    const out = await refreshEmailCommitments({ conn: mockPg, now, verify: jest.fn() });
+    expect(out.dismissed).toBe(1);
+    expect((await mockPg('call_commitments').where({ id: commitment.id }).first()).status).toBe('dismissed');
+    expect((await mockPg('notifications').where({ id: bell.id }).first()).done_at).not.toBeNull();
   });
 });

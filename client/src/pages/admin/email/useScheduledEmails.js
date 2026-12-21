@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Clock } from "lucide-react";
 import { adminFetch } from "./emailApi";
 
 export const LIST_RETRY_MS = 30 * 1000;
@@ -79,7 +78,7 @@ export function useScheduledSection({ active, tab, editor, baseSections }) {
   const { reload } = scheduled;
   useEffect(() => { if (showScheduled) reload(); }, [showScheduled, reload]);
   const sections = tabVisible
-    ? [baseSections[0], { key: "scheduled", label: scheduled.tabLabel, Icon: Clock }, ...baseSections.slice(1)]
+    ? [baseSections[0], { key: "scheduled", label: scheduled.tabLabel }, ...baseSections.slice(1)]
     : baseSections;
   const mailEditor = { ...editor, scheduleEnabled: scheduled.enabled, onScheduled: reload };
   return { scheduled, sections, pane, mailEditor };

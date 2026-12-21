@@ -252,3 +252,40 @@ test('staff PDF letterhead includes Waves company details, FL license, and statu
   expect(pdfOpts.footerTemplate).not.toMatch(/style="[^"]*font:[^"]*"[^"]*display:flex/);
   expect(issuedHtml).toContain('.copy th strong,.copy th em,.copy th a{color:#FFFFFF}');
 });
+
+test('staff PDF styles ### subheadings, inline code, nested lists, and table line breaks consistently', async () => {
+  const page = { route: jest.fn(), setContent: jest.fn(), pdf: jest.fn().mockResolvedValue(Buffer.from('pdf')) };
+  launchBrowser.mockResolvedValue({ newPage: jest.fn().mockResolvedValue(page), close: jest.fn() });
+  const { renderSource } = require('../services/staff-document-source');
+  const rendered = renderSource({
+    title: 'Synthetic Safety Sheet',
+    body: [
+      '## Controls {#controls}',
+      '### Pre-check',
+      'Use `KIT-1` before starting.',
+      '- Parent item',
+      '  - Nested item',
+      '',
+      '| Item | Rule |',
+      '|---|---|',
+      '| Mask | **Check:** seal<br>**Store:** cab case |',
+    ].join('\n'),
+    metadata: { owner_role: 'Operations Lead', review_on: '2027-06-30', citations: [], fields: [] },
+  }, {
+    pay_frequency: 'weekly', pay_schedule: 'QA', pto_accrual: [{ after_years: 0, hours_per_year: 40 }],
+    paid_holidays: [], unpaid_holidays: [], equipment_deduction_terms: 'QA',
+  });
+  await renderStaffDocumentPdf({
+    document: { staff_kind: 'policy', template_key: 'staff.synthetic-safety' },
+    version: { version_number: 1, content_hash: 'a'.repeat(64), effective_at: '2027-01-15T14:00:00Z' },
+    rendered: { ...rendered, kind: 'policy' },
+  });
+  const html = page.setContent.mock.calls[0][0];
+  expect(html).toContain('.copy h3{');
+  expect(html).toContain('.copy li>ul,.copy li>ol{');
+  expect(html).toContain('.copy code{');
+  expect(html).toContain('<h3>Pre-check</h3>');
+  expect(html).toContain('<code>KIT-1</code>');
+  expect(html).toContain('<ul><li>Parent item<ul><li>Nested item</li></ul></li></ul>');
+  expect(html).toContain('<strong>Check:</strong> seal<br><strong>Store:</strong> cab case');
+});

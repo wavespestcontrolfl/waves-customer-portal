@@ -7,8 +7,9 @@
 //
 // The env gate (GATE_VOICE_AI_AGENT) is the hard master switch and is shown
 // read-only here — these toggles only tune behavior WHEN the gate is on.
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect } from "react";
-import { Badge, Button, Card, CardBody, Input, Switch, cn } from "../../components/ui";
+import { Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
 import StaffCallRingCard from "./StaffCallRingCard";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -42,14 +43,14 @@ const MODE_LABEL = {
 
 export default function CallRoutingSettingsV2() {
   const [config, setConfig] = useState(null);
+  const { ask, dialog, inform } = useAdminDialogs(config);
   const [gateEnabled, setGateEnabled] = useState(false);
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
 
-  const loadStatus = () =>
-    adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
+  const loadStatus = () => adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
 
   useEffect(() => {
     adminFetch("/admin/settings/call-routing")
@@ -68,8 +69,7 @@ export default function CallRoutingSettingsV2() {
   };
 
   const setField = (key, value) => setConfig((c) => ({ ...c, [key]: value }));
-  const setSched = (field, value) =>
-    setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
+  const setSched = (field, value) => setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
   const toggleDay = (i) =>
     setConfig((c) => {
       const days = new Set(c.answerFirstSchedule?.openDays || []);
@@ -88,14 +88,14 @@ export default function CallRoutingSettingsV2() {
       await loadStatus();
       showToast("Call routing saved");
     } catch (e) {
-      alert("Save failed: " + e.message);
+      await inform("Save failed: " + e.message);
     } finally {
       setSaving(false);
     }
   };
 
   const reset = async () => {
-    if (!window.confirm("Reset call routing to defaults?")) return;
+    if (!(await ask("Reset call routing to defaults?", { confirmLabel: "Reset routing" }))) return;
     setSaving(true);
     try {
       const r = await adminFetch("/admin/settings/call-routing/reset", { method: "POST" });
@@ -103,7 +103,7 @@ export default function CallRoutingSettingsV2() {
       await loadStatus();
       showToast("Reset to defaults");
     } catch (e) {
-      alert("Reset failed: " + e.message);
+      await inform("Reset failed: " + e.message);
     } finally {
       setSaving(false);
     }
@@ -116,6 +116,7 @@ export default function CallRoutingSettingsV2() {
 
   return (
     <div className="space-y-4">
+      {dialog}
       <StaffCallRingCard onToast={showToast} />
       <Card id="call_routing">
       <CardBody>
@@ -200,18 +201,15 @@ export default function CallRoutingSettingsV2() {
                   onChange={(e) => setSched("endHourET", Number(e.target.value))} className="w-16" />
                 <span className="text-12 text-ink-tertiary">ET (overnight wrap supported, e.g. 18 → 8)</span>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-12 text-ink-tertiary mr-1">Days{ (sched.openDays || []).length === 0 ? " (all)" : "" }:</span>
+              <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+                <span className="col-span-full text-12 text-ink-tertiary mr-1">Days{ (sched.openDays || []).length === 0 ? " (all)" : "" }:</span>
                 {DAYS.map((d) => {
                   const on = (sched.openDays || []).includes(d.i);
                   return (
-                    <button key={d.i} type="button" onClick={() => toggleDay(d.i)}
-                      className={cn(
-                        "px-2 py-1 rounded-md text-12 border-hairline min-w-[34px]",
-                        on ? "bg-zinc-900 text-white" : "bg-white text-ink-secondary",
-                      )}>
+                    <Button key={d.i} aria-pressed={on} onClick={() => toggleDay(d.i)}
+                      className="min-h-11 min-w-11 px-2">
                       {d.label}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>

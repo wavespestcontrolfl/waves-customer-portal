@@ -9,6 +9,7 @@ import StatusStrip from "./StatusStrip";
 import AreaBoard from "./AreaBoard";
 import LaneCard from "./LaneCard";
 import LaneDetailSheet from "./LaneDetailSheet";
+import { wordsMatcher } from "./laneSearch";
 
 // Agents → Overview → Control center. With every area and every status in
 // view it opens on the areas board (GET /admin/agents/control/areas): one row
@@ -29,15 +30,6 @@ const BASIS_NOTES = [
   ["chainRecording", "The chain recorder is off (GATE_LLM_DISPATCH_METRICS) — fallback rates are not available."],
   ["priorAvailable", "No prior window to compare with: the ledger keeps 30 days."],
 ];
-
-// Every word typed must be in the lane's name, what it does, its area or a model it runs on.
-function laneMatcher(query, areaLabels) {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return (lane) => {
-    const text = [lane.name, lane.describe, areaLabels.get(lane.area), lane.modelNow, lane.backup].filter(Boolean).join(" ").toLowerCase();
-    return words.every((word) => text.includes(word));
-  };
-}
 
 // The scope is the query the reads are made with. A payload only renders
 // under the controls that asked for it: after a filter change the previous
@@ -139,7 +131,9 @@ export default function AgentControlCenterTab({ areas = [] }) {
   // Within an area: what needs a look first, then what ran, then the idle rest (the server's order inside each).
   const grouped = useMemo(() => {
     const labels = new Map(areas.map((a) => [a.key, a.label]));
-    const lanes = (data?.lanes || []).filter(laneMatcher(query, labels)).sort((a, b) => rank(a) - rank(b));
+    // Every word typed must be in the lane's name, what it does, its area or a model it runs on.
+    const matches = wordsMatcher(query);
+    const lanes = (data?.lanes || []).filter((l) => matches([l.name, l.describe, labels.get(l.area), l.modelNow, l.backup])).sort((a, b) => rank(a) - rank(b));
     const scope = areaKnown ? areas.filter((a) => a.key === area) : areas;
     return scope.map((a) => ({ area: a, lanes: lanes.filter((l) => l.area === a.key) })).filter((g) => g.lanes.length > 0);
   }, [data, areas, area, areaKnown, query]);

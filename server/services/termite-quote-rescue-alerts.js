@@ -13,6 +13,7 @@
  */
 
 const defaultDb = require('../models/db');
+const logger = require('./logger');
 const { isInternalTestContact } = require('./internal-test-customers');
 const { isTermiteTreatmentEstimate, isWdoInspectionEstimate } = require('./wdo-positive-finding-alert');
 const { parseEstimateData, serviceKeysFromText } = require('./estimate-service-lines');
@@ -326,6 +327,70 @@ function partitionCandidates(rows, staleCutoffMs, nowMs) {
   return { staleDrafts, hotCandidates };
 }
 
+const HOT_VIEW_KEY_PREFIX = 'estimate_hot_view:';
+const ESTIMATE_HOT_ALERT_LOCK_NS = 'estimate-hot-quote-alert';
+
+async function supersedeOpenHotViewAlert(conn, estimateId, now) {
+  const q = typeof conn === 'function' ? conn('notifications') : null;
+  if (!q || typeof q.where !== 'function' || typeof q.whereRaw !== 'function') return 0;
+  const dedupeKey = `${HOT_VIEW_KEY_PREFIX}${estimateId}`;
+  const { doneColumns, openToCloser } = require('./notification-service')._private;
+  // Probe through openToCloser (includes open, person-done, and quiet-72h rows
+  // so stale Reopen stays disabled) without swallowing SQL errors inside the tx.
+  const probe = openToCloser(
+    q.where({ recipient_type: 'admin', category: 'estimate_hot_view' })
+      .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]),
+    'supersede',
+  );
+  const existing = typeof probe.first === 'function'
+    ? await probe.first('id')
+    : (typeof probe.select === 'function' ? (await probe.select('id'))?.[0] : null);
+  if (!existing) return 0;
+  const target = conn('notifications')
+    .where({ recipient_type: 'admin', category: 'estimate_hot_view' })
+    .whereRaw("metadata->>'dedupeKey' = ?", [dedupeKey]);
+  if (typeof target.whereNull !== 'function') return 0;
+  return openToCloser(target, 'supersede').update(
+    doneColumns({ by: 'supersede', resolution: 'Covered by viewed quote follow-up alert', at: now, keepExisting: true, conn }),
+  );
+}
+
+async function dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn }) {
+  const c = rowContact(row);
+  const dedupeKey = `${prefix}${row.id}`;
+  const runInConn = async (trx) => {
+    const res = await notifyFn(ALERT_CATEGORY, buildRescueAlertBody(row, kind), {
+      bellDefault: true, dedupeOpenOnly: true, dedupeKey,
+      ...(trx && trx !== conn ? { trx } : {}),
+      metadata: {
+        dedupeKey, estimateId: String(row.id), kind,
+        ...(c.customerId ? { customerId: c.customerId } : {}),
+        ...(c.phone ? { phone: c.phone } : {}),
+      },
+    });
+    if (!res) {
+      const writeErr = new Error('notification_write_failed');
+      writeErr.code = 'notification_write_failed';
+      throw writeErr;
+    }
+    if (res.suppressed) return 0;
+    if (kind === 'viewed_no_followup') await supersedeOpenHotViewAlert(trx, row.id, now);
+    return res.deduped !== true ? 1 : 0;
+  };
+  if (kind === 'viewed_no_followup' && conn && typeof conn.transaction === 'function') {
+    return conn.transaction(async (trx) => {
+      await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))', [ESTIMATE_HOT_ALERT_LOCK_NS, String(row.id)]);
+      return runInConn(trx);
+    });
+  }
+  return runInConn(conn);
+}
+
+function safeDispatchErrCode(err) {
+  const safeSummary = require('./notification-service').safeErrorSummary;
+  return typeof safeSummary === 'function' ? safeSummary(err) : (err?.code || err?.name || 'error');
+}
+
 async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), notifyFn = raiseAdminAlert } = {}) {
   const nowMs = now.getTime();
   const since = new Date(nowMs - LOOKBACK_DAYS * 24 * 3600 * 1000);
@@ -352,20 +417,22 @@ async function runTermiteQuoteRescueSweep({ conn = defaultDb, now = new Date(), 
   ]);
 
   let raised = 0;
+  const dispatchErrors = [];
   for (const [list, prefix, kind] of [[staleDrafts, STALE_DRAFT_PREFIX, 'stale_draft'], [unfollowedHot, HOT_UNFOLLOWED_PREFIX, 'viewed_no_followup']]) {
     for (const row of list) {
-      const c = rowContact(row);
-      const dedupeKey = `${prefix}${row.id}`;
-      const res = await notifyFn(ALERT_CATEGORY, buildRescueAlertBody(row, kind), {
-        bellDefault: true, dedupeOpenOnly: true, dedupeKey,
-        metadata: {
-          dedupeKey, estimateId: String(row.id), kind,
-          ...(c.customerId ? { customerId: c.customerId } : {}),
-          ...(c.phone ? { phone: c.phone } : {}),
-        },
-      });
-      if (res && !res.suppressed && res.deduped !== true) raised += 1;
+      try {
+        raised += await dispatchRescueAlert({ conn, row, prefix, kind, now, notifyFn });
+      } catch (err) {
+        const errCode = safeDispatchErrCode(err);
+        logger.warn(`[termite-quote-rescue] failed to dispatch ${kind} alert for estimate ${row?.id}: ${errCode}`);
+        dispatchErrors.push(`${row?.id}:${errCode}`);
+      }
     }
+  }
+  if (dispatchErrors.length) {
+    const err = new Error(`Termite quote rescue dispatch failed for ${dispatchErrors.length} estimate(s): ${dispatchErrors.join(', ')}`);
+    err.summary = { staleDrafts: staleDrafts.length, unfollowedHot: unfollowedHot.length, raised, failed: dispatchErrors.length };
+    throw err;
   }
   return { staleDrafts: staleDrafts.length, unfollowedHot: unfollowedHot.length, raised };
 }

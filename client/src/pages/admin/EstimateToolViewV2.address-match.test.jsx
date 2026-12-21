@@ -227,7 +227,7 @@ describe("address match is a suggestion, never a silent link", () => {
     renderTool();
     // Link the husband via the Customer Lookup search first.
     fireEvent.change(
-      screen.getByPlaceholderText("Name, phone, email, or address..."),
+      screen.getByRole("searchbox", { name: /Search customers/ }),
       { target: { value: "John" } },
     );
     const row = await waitFor(() => screen.getByRole("button", { name: /John Doe/ }));

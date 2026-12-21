@@ -2,10 +2,11 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import RecurringPlansToggleCard from "./RecurringPlansToggleCard";
 import BillingHealthPanel from "./BillingHealthPanel";
+import MrrBridgeCard from "./MrrBridgeCard";
 
 class FakeResizeObserver {
   observe() {}
@@ -17,6 +18,7 @@ beforeEach(() => {
   global.ResizeObserver = global.ResizeObserver || FakeResizeObserver;
 });
 afterEach(cleanup);
+const rowsText = () => screen.getAllByRole("listitem").map((row) => row.textContent);
 
 describe("RecurringPlansToggleCard", () => {
   const recurringPlansBridge = {
@@ -55,18 +57,63 @@ describe("RecurringPlansToggleCard", () => {
     expect(screen.getByText("Recurring plans trend")).toBeInTheDocument();
     expect(screen.getByText("Recurring plans movement")).toBeInTheDocument();
     expect(screen.getByText(/249 active plans/)).toBeInTheDocument();
-    expect(screen.getByText(/distinct from snapshot-exact monthly-dues MRR/)).toBeInTheDocument();
+    expect(screen.getByText("reconstructed · all billing types")).toBeInTheDocument();
     // The sentence under the chart counts the same plans as the movement card beside it.
     expect(screen.getByText(/\$300 new recurring revenue vs \$80 lost this month — net \+\$220\./)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Monthly dues (MRR)" }));
+    // The newest month is first and open; another month shows its own movement.
+    const months = within(screen.getByRole("tablist", { name: "Month" }));
+    expect(months.getAllByRole("tab").map((b) => b.textContent)).toEqual(["Nov ’26", "Oct ’26"]);
+    expect(screen.getByText("in progress")).toBeInTheDocument();
+    expect(rowsText()).toEqual(["Added plans (5)+$300", "Lost plans (1)−$80"]);
+    expect(screen.getByText("Net").nextSibling).toHaveTextContent("+$220");
+    fireEvent.click(months.getByRole("tab", { name: "Oct ’26" }));
+    expect(screen.queryByText("in progress")).not.toBeInTheDocument();
+    expect(rowsText()).toEqual(["Added plans (6)+$350", "Lost plans (2)−$120"]);
+    // Arrow keys move between months too.
+    fireEvent.keyDown(months.getByRole("tab", { name: "Oct ’26" }), { key: "ArrowLeft" });
+    expect(months.getByRole("tab", { name: "Nov ’26" })).toHaveAttribute("aria-selected", "true");
+    expect(rowsText()).toEqual(["Added plans (5)+$300", "Lost plans (1)−$80"]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues (MRR)" }));
     expect(screen.getByText("MRR trend")).toBeInTheDocument();
     expect(screen.getByText("MRR bridge")).toBeInTheDocument();
+  });
+
+  it("keeps a card that was opened on a phone open when the scope changes", () => {
+    vi.stubGlobal("innerWidth", 390);
+    const { container } = render(<MemoryRouter><RecurringPlansToggleCard recurringPlansBridge={recurringPlansBridge} mrrTrend={{ trend: [] }} mrrBridge={{ months: [] }} /></MemoryRouter>);
+    const movement = container.querySelectorAll("details")[1];
+    movement.open = true;
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly dues (MRR)" }));
+    expect(within(movement).getByText("MRR bridge")).toBeInTheDocument();
+    expect(movement).toBeInTheDocument();
+    expect(movement.open).toBe(true);
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("MrrBridgeCard", () => {
+  const none = { mrr: 0, count: 0 };
+  const month = { month: "2026-11-01", label: "Nov ’26", startMrr: 1000, endMrr: 1030, net: 30, new: { mrr: 50, count: 1 }, reactivated: none, expansion: { mrr: 10, count: 2 }, contraction: { mrr: 5, count: 1 }, churned: { mrr: 25, count: 1 } };
+
+  it("walks from start to end with a sign on every movement", () => {
+    render(<MrrBridgeCard bridge={{ months: [month], snapshotStart: "2026-06-01" }} />);
+    expect(rowsText()).toEqual([
+      "Start$1,000", "New customers (1)+$50", "Reactivated$0", "Expansion (2)+$10", "Contraction (1)−$5", "Churned (1)−$25", "End$1,030",
+    ]);
+    expect(screen.queryByText(/Approximate/)).not.toBeInTheDocument();
+  });
+
+  it("says a month without customer snapshots is approximate, and shows only what was added and lost", () => {
+    render(<MrrBridgeCard bridge={{ months: [{ ...month, degraded: true }], snapshotStart: "2026-06-01" }} />);
+    expect(rowsText()).toEqual(["Added (approx.) (1)+$50", "Lost (approx.) (1)−$25"]);
+    expect(screen.getByText(/Approximate: rebuilt from customer records .* no\s+customer snapshots to compare\./)).toBeInTheDocument();
   });
 });
 
 describe("BillingHealthPanel", () => {
-  it("renders both All recurring plans and Monthly dues coverage bars plus attention badges and billing recovery link", () => {
+  it("shows coverage for all recurring plans and for monthly dues, what needs attention, and the recovery link", () => {
     render(
       <MemoryRouter>
         <BillingHealthPanel
@@ -90,10 +137,12 @@ describe("BillingHealthPanel", () => {
 
     expect(screen.getByText("All recurring plans autopay")).toBeInTheDocument();
     expect(screen.getByText("Monthly dues autopay (MRR lane)")).toBeInTheDocument();
-    expect(screen.getByText("249 recurring plans")).toBeInTheDocument();
-    expect(screen.getByText("14 billable")).toBeInTheDocument();
-    expect(screen.getByText("No card")).toBeInTheDocument();
+    expect(screen.getByText("175 of 249 · 70%")).toBeInTheDocument();
+    expect(screen.getByText("10 of 14 · 71%")).toBeInTheDocument();
+    expect(screen.getByText("No card").parentElement).toHaveTextContent("No card3");
     expect(screen.getByText("Cards expiring (60d)")).toBeInTheDocument();
+    expect(screen.queryByText("Escalated")).not.toBeInTheDocument();
+    expect(screen.queryByText("Healthy")).not.toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Open billing recovery/ })).toHaveAttribute("href", "/admin/billing-recovery?tab=at-risk");
   });
 });

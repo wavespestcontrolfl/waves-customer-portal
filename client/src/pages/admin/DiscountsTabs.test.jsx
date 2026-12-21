@@ -78,7 +78,8 @@ describe("DiscountsSection", () => {
       ([, request]) => request?.method === "POST",
     );
     expect(url).toBe("/api/admin/discounts");
-    expect(JSON.parse(options.body)).toMatchObject({
+    const sent = JSON.parse(options.body);
+    expect(sent).toMatchObject({
       discount_key: "summer-25",
       name: "Summer 25",
       discount_type: "percentage",
@@ -89,8 +90,22 @@ describe("DiscountsSection", () => {
       is_active: true,
       show_in_estimates: true,
       show_in_invoices: true,
-      show_in_scheduling: false,
     });
+    // Nothing reads these three, so the form neither shows nor sends them.
+    for (const key of ["show_in_scheduling", "color", "icon"]) expect(sent).not.toHaveProperty(key);
+  });
+
+  // Preview could only answer "No applicable discounts": it counted auto-apply and assigned
+  // discounts, and Waves has neither. The form has no boxes for fields nothing reads.
+  it("has no Preview, and no Color, Icon or Show in Scheduling boxes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [] })));
+    render(<DiscountsSection />);
+    fireEvent.click(await screen.findByRole("button", { name: "+ New Discount" }));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Catalog", "Create", "Stats"]);
+    expect(screen.queryByLabelText("Color")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Icon (emoji)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "Show in Scheduling" })).not.toBeInTheDocument();
+    expect(fetch.mock.calls.some(([url]) => String(url).includes("/calculate"))).toBe(false);
   });
 
   it("shows a statistics failure and retries to genuine zero results", async () => {
@@ -370,7 +385,7 @@ describe("DiscountsSection", () => {
     fireEvent.click(create);
     expect(fetch.mock.calls.filter(([, options]) => options?.method === "POST")).toHaveLength(1);
     expect(screen.getByRole("textbox", { name: "Name" })).toBeDisabled();
-    for (const [role, name] of [["button", "Cancel"], ["tab", "Catalog"], ["tab", "Preview"]])
+    for (const [role, name] of [["button", "Cancel"], ["tab", "Catalog"], ["tab", "Stats"]])
       expect(screen.getByRole(role, { name })).toBeDisabled();
   });
 
