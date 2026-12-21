@@ -33,6 +33,7 @@ const bellPolicy = require('./notification-bell-policy');
 
 const HOT_VIEW_CATEGORY = 'estimate_hot_view';
 const HOT_VIEW_DEDUPE_HOURS = 24;
+const TERMITE_HOT_UNFOLLOWED_PREFIX = 'termite-quote-hot-unfollowed:';
 // Engine defaults, mirrored from estimate-engagement-engine DEFAULT_RULE_PARAMS
 // so a rule row missing a knob still behaves like the engine's own match.
 const DEFAULT_MIN_SESSIONS = 3;
@@ -47,6 +48,47 @@ function ordinal(n) {
   if (mod100 >= 11 && mod100 <= 13) return `${v}th`;
   const suffix = { 1: 'st', 2: 'nd', 3: 'rd' }[v % 10] || 'th';
   return `${v}${suffix}`;
+}
+
+async function hasOpenQuoteRescueAlert(conn, estimateId) {
+  try {
+    const q = typeof conn === 'function' ? conn('notifications') : null;
+    if (!q || typeof q.where !== 'function' || typeof q.whereNull !== 'function' || typeof q.whereRaw !== 'function') return false;
+    const row = await q
+      .where({ recipient_type: 'admin' })
+      .whereNull('done_at')
+      .whereRaw("metadata->>'dedupeKey' = ?", [`${TERMITE_HOT_UNFOLLOWED_PREFIX}${estimateId}`])
+      .first('id');
+    return Boolean(row);
+  } catch {
+    return false;
+  }
+}
+
+function buildHotViewCopy(estimate, recent, windowHours) {
+  const who = String(estimate.customer_name || '').trim() || 'A customer';
+  const bodyParts = [`${ordinal(recent)} visit in ${windowHours}h`];
+  const tail = [moneyPerMonth(estimate.monthly_total), redactHotViewAddress(estimate.address)].filter(Boolean).join(', ');
+  if (tail) bodyParts.push(tail);
+  return {
+    title: `${who} is reading their estimate again`,
+    body: bodyParts.join(' — '),
+  };
+}
+
+function countRecentSessions(sessions, now, rule) {
+  const params = (rule && rule.params) || {};
+  const minSessions = Number(params.minSessions) > 0 ? Number(params.minSessions) : DEFAULT_MIN_SESSIONS;
+  const windowHours = Number(params.windowHours) > 0 ? Number(params.windowHours) : DEFAULT_WINDOW_HOURS;
+  const windowStart = now.getTime() - windowHours * 3600000;
+  const recent = (Array.isArray(sessions) ? sessions : [])
+    .filter((s) => s && s.startedAt && new Date(s.startedAt).getTime() >= windowStart).length;
+  return { recent, minSessions, windowHours };
+}
+
+function redactHotViewAddress(address) {
+  const { redactStructuredAddress } = require('./notification-triggers').__private;
+  return redactStructuredAddress(address);
 }
 
 function moneyPerMonth(value) {
@@ -85,6 +127,7 @@ async function maybeRaiseHotViewAlert({
   sessions,
   rule,
   now = new Date(),
+  dbh = db,
   notify = (...args) => NotificationService.notifyAdmin(...args),
   raise = (...args) => alertEpisodes.raiseAdminAlertWithReopen(...args),
   episodesLive = () => alertEpisodesLive(),
@@ -101,21 +144,11 @@ async function maybeRaiseHotViewAlert({
     // and stay out of the table entirely until it is true. With the policy
     // gate on, notifyAdmin applies the identical verdict a second time.
     if (!(await categoryAllowed())) return { raised: false, reason: 'category_silent' };
-    const params = (rule && rule.params) || {};
-    const minSessions = Number(params.minSessions) > 0 ? Number(params.minSessions) : DEFAULT_MIN_SESSIONS;
-    const windowHours = Number(params.windowHours) > 0 ? Number(params.windowHours) : DEFAULT_WINDOW_HOURS;
-    const windowStart = now.getTime() - windowHours * 3600000;
-    const recent = (Array.isArray(sessions) ? sessions : [])
-      .filter((s) => s && s.startedAt && new Date(s.startedAt).getTime() >= windowStart).length;
+    const { recent, minSessions, windowHours } = countRecentSessions(sessions, now, rule);
     if (recent < minSessions) return { raised: false, reason: 'below_threshold' };
+    if (await hasOpenQuoteRescueAlert(dbh, estimate.id)) return { raised: false, reason: 'covered_by_rescue_alert' };
 
-    const who = String(estimate.customer_name || '').trim() || 'A customer';
-    const bodyParts = [`${ordinal(recent)} visit in ${windowHours}h`];
-    const money = moneyPerMonth(estimate.monthly_total);
-    const tail = [money, String(estimate.address || '').trim() || null].filter(Boolean).join(', ');
-    if (tail) bodyParts.push(tail);
-    const title = `${who} is reading their estimate again`;
-    const body = bodyParts.join(' — ');
+    const { title, body } = buildHotViewCopy(estimate, recent, windowHours);
     // Durable ROLLING 24h dedupe through the SHARED admin mechanism
     // (NotificationService.notifyAdmin dedupeKey + dedupeWindowMs): one
     // stable per-estimate key, so two opens straddling a day boundary
