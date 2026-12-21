@@ -188,6 +188,21 @@ describe('commitment obsolete guard', () => {
     // Property query must NOT filter by active=true (so deactivated properties remain visible).
     expect(unscopedConn.calls.some((c) => c.table === 'customer_properties' && c.cols.some((entry) => entry && entry.active === true))).toBe(false);
 
+    // Adopted email property (property_adopted=true) still rechecks full property history (including deactivated).
+    expect(await evaluateObsoleteCommitment(makeConn({ allProperties: [{ id: 'prop-1' }, { id: 'prop-old-inactive' }] }), {
+      row: {
+        status: 'open',
+        party: 'waves',
+        human_state: null,
+        kind: 'other',
+        description: 'We decided to go with another company.',
+        sms_context: { source_at: '2026-12-09T15:00:00Z', basis: 'request', property_id: 'prop-1', property_adopted: true },
+      },
+      customer: { id: 'c-2', active: true, churned_at: null },
+      sourceText: 'We decided to go with another company.',
+      channel: 'email',
+    })).toBeNull();
+
     // Intake multi-property flags always fail closed even if only one property row remains.
     for (const extraCtx of [{ properties_at_intake: 2 }, { property_ambiguous: true }]) {
       expect(await evaluateObsoleteCommitment(makeConn({ allProperties: [{ id: 'prop-1' }] }), {
@@ -235,9 +250,11 @@ describe('commitment obsolete guard', () => {
       channel: 'email',
     })).toBeNull();
 
-    // Mixed SMS with device footer ("Sent from an iPhone"), dividers, opt-outs, or generic replies fail closed.
+    // Mixed SMS/email with device footer ("Sent from iPhone", "Sent from an iPhone"), dividers, opt-outs, or raw stripped "--" tail fail closed.
     const blockedReplies = [
+      { sourceText: 'We went with another company.\nSent from iPhone\nPlease change my address.', channel: 'sms' },
       { sourceText: 'We went with another company.\nSent from an iPhone\nPlease send my receipt.', channel: 'sms' },
+      { sourceText: 'We went with another company.', rawSourceText: 'We went with another company.\n--\nPlease refund my invoice.', channel: 'email' },
       { sourceText: 'We went with another company.\n--\nPlease send a new quote.', channel: 'sms' },
       { sourceText: 'We went with another company. STOP texting me.', channel: 'sms' },
       { sourceText: 'We went with another company. STOPALL', channel: 'sms' },

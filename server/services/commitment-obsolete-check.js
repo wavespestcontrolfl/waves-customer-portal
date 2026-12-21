@@ -14,7 +14,7 @@
 //      the reply, and the customer has no active or rescheduled recurring visits.
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString, validDateOnly } = require('../utils/date-only');
-const { classifyEstimateReplyDecline } = require('./estimate-reply-decline');
+const { classifyEstimateReplyDecline, extractSenderProse } = require('./estimate-reply-decline');
 const { whereEstimateCustomerOwnership, handedOffWithin } = require('./call-commitments');
 
 const INACTIVE_OBSOLETE_KINDS = new Set([
@@ -34,9 +34,28 @@ const EXPLICIT_ESTIMATE_WORD_RE = /\b(?:estimate|quote|proposal)\b/i;
 const DECLINE_BLOCK_PATTERNS = [
   /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|receipt|visit|visits|spray|treatment)\b/i,
   /\b(?:stop|stopall|unsubscribe|opt[\s-]?out|cancel|end|quit|revoke|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate|receipt)|call me|text me|email me|reschedule|schedule)\b/i,
-  /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ (?:wrote|escribió):|From:\s|-----Original Message-----|Begin forwarded message|Sent from (?:my|an|the)\b)/im,
+  /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ (?:wrote|escribió):|From:\s|-----Original Message-----|Begin forwarded message|Sent from\b)/im,
   /\?/,
 ];
+const RAW_QUOTE_HEADER_RE = /\bOn\s.{0,150}?\swrote:|-{2,}\s*(?:Original Message|Forwarded message)\s*-{2,}|_{10,}\s*From:|^[ \t]*>/im;
+const AMBIGUOUS_SIG_CUT_RE = /^[ \t]*(?:--+|__+)[ \t]*$|^[ \t]*Sent from\b/im;
+
+function hasTruncatedTail(fullText, rawSourceText) {
+  const norm = fullText
+    .replace(/[\u2018\u2019\u2032]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/[\u034F\u200B-\u200F\u00AD\uFEFF]+/g, '')
+    .replace(/\u00A0/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (extractSenderProse(fullText) !== norm) return true;
+  if (!rawSourceText) return false;
+  const raw = String(rawSourceText).replace(/\r\n/g, '\n');
+  const qMatch = RAW_QUOTE_HEADER_RE.exec(raw);
+  const preQuote = qMatch ? raw.slice(0, qMatch.index) : raw;
+  return AMBIGUOUS_SIG_CUT_RE.test(preQuote);
+}
 
 function sourceDateOf(row) {
   const raw = row?.sms_context?.source_at || row?.created_at || null;
@@ -55,10 +74,11 @@ function combinedSourceText({ sourceText = null, ownSubject = null } = {}) {
 }
 
 function matchesWholeReplyEstimateDecline(row, opts = {}) {
-  const { sourceText, ownSubject, channel, direction } = opts;
+  const { sourceText, rawSourceText, ownSubject, channel, direction } = opts;
   if (!isInboundRequestRow(row, direction) || !DECLINE_ELIGIBLE_KINDS.has(row.kind)) return false;
   const fullText = combinedSourceText({ sourceText, ownSubject });
   if (!fullText || fullText.length > 240 || DECLINE_BLOCK_PATTERNS.some((re) => re.test(fullText))) return false;
+  if (hasTruncatedTail(fullText, rawSourceText)) return false;
   const verdict = classifyEstimateReplyDecline({
     channel: channel === 'sms' ? 'sms' : 'email',
     bodyText: fullText,
@@ -98,7 +118,7 @@ function hasPostCommitmentChurn(customer, sourceDate) {
 async function resolveUnambiguousPropertyScope(conn, customerId, row) {
   const ctx = row?.sms_context || {};
   if (ctx.property_ambiguous === true) return { ambiguous: true };
-  if (ctx.property_id) return { ambiguous: false, propertyId: ctx.property_id, strict: true };
+  if (ctx.property_id && !ctx.property_adopted) return { ambiguous: false, propertyId: ctx.property_id, strict: true };
   if (Number(ctx.properties_at_intake) > 1) return { ambiguous: true };
   const props = await conn('customer_properties')
     .where({ customer_id: customerId })
@@ -186,7 +206,7 @@ function resolveCommitmentCustomerId(row, customer, customerId) {
 }
 
 async function evaluateObsoleteCommitment(conn, {
-  row, customer = null, customerId = null, sourceText = null, ownSubject = null, channel = 'email', direction = 'inbound', now = new Date(),
+  row, customer = null, customerId = null, sourceText = null, rawSourceText = null, ownSubject = null, channel = 'email', direction = 'inbound', now = new Date(),
 } = {}) {
   if (!isOpenUnreviewedWaves(row) || !isInboundRequestRow(row, direction)) return null;
   const cid = resolveCommitmentCustomerId(row, customer, customerId);
@@ -194,7 +214,7 @@ async function evaluateObsoleteCommitment(conn, {
   const today = etDateString(now);
   const sourceDate = sourceDateOf(row);
   return (await checkInactiveCustomerObsolete(conn, row, customer, cid, today, sourceDate, direction))
-    || checkDeclinedEstimateObsolete(conn, row, cid, today, sourceDate, { sourceText, ownSubject, channel, direction });
+    || checkDeclinedEstimateObsolete(conn, row, cid, today, sourceDate, { sourceText, rawSourceText, ownSubject, channel, direction });
 }
 
 function buildObsoleteFulfillment(reason, now) {

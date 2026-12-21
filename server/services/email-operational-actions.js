@@ -619,11 +619,13 @@ async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {
 
 async function dismissObsoleteEmailCommitment(conn, { row, email, customer, customerId, now }) {
   const ownEmail = await withOwnSubject(conn, email);
+  const rawBody = emailPlainText(email);
   const precheck = await evaluateObsoleteCommitment(conn, {
     row,
     customer,
     customerId,
-    sourceText: stripQuotedAndSignature(emailPlainText(email)),
+    sourceText: stripQuotedAndSignature(rawBody),
+    rawSourceText: rawBody,
     ownSubject: subjectOf(ownEmail),
     channel: 'email',
     direction: emailDirection(email),
@@ -635,10 +637,12 @@ async function dismissObsoleteEmailCommitment(conn, { row, email, customer, cust
     const lockedPair = await lockLiveEmailCommitment(trx, row, customerId);
     if (!lockedPair) return;
     const lockedOwn = await withOwnSubject(trx, lockedPair.source);
+    const lockedRawBody = emailPlainText(lockedPair.source);
     const confirmed = await evaluateObsoleteCommitment(trx, {
       row: lockedPair.live,
       customer: lockedPair.customer,
-      sourceText: stripQuotedAndSignature(emailPlainText(lockedPair.source)),
+      sourceText: stripQuotedAndSignature(lockedRawBody),
+      rawSourceText: lockedRawBody,
       ownSubject: subjectOf(lockedOwn),
       channel: 'email',
       direction: emailDirection(lockedPair.source),
