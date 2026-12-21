@@ -501,10 +501,33 @@ describe('Morning Ops & Money Audit Email', () => {
     ];
     const lines = formatAdFillerRecap({ lastRun, history, nowDate: now });
     expect(lines).toHaveLength(4);
-    expect(lines[0]).toBe('Mode: dry-run ($0 live fill spend) · Day 2 of 15 (auto-ends Jan 4)');
+    expect(lines[0]).toBe('Mode: dry-run (read-only) · Day 2 of 15 (auto-ends Jan 4)');
     expect(lines[1]).toBe('14-day room (Dec 22–Jan 4): 42 booked / 90 staffed -> 48 open slots');
     expect(lines[2]).toBe('Decisions: Pest: would run (actual: paused) · Lawn: would run (actual: paused)');
     expect(lines[3]).toBe('Last 24h: 2 checks (2 run, 0 hold, 0 stop) · Safety: 32 ZIPs & settings OK · Month spend (all channels): $125.50 / $4,500');
+
+    // Missing run reports unknown mode (never claims $0); empty campaigns never claim 32 ZIPs verified
+    const missingLines = formatAdFillerRecap({ lastRun: null, history: [], nowDate: now });
+    expect(missingLines[0]).toBe('Mode: unknown · Day 2 of 15 (auto-ends Jan 4)');
+    const emptyLines = formatAdFillerRecap({ lastRun: { at: '2026-12-22T09:00:02Z', mode: 'shadow', campaigns: [] }, history: [], nowDate: now });
+    expect(emptyLines[3]).toContain('Safety: verification unavailable (open Ads page)');
+
+    // Blocked decision (budget_mode cleared despite action='base') + confirmed emergency pause + failed push
+    const edgeLines = formatAdFillerRecap({
+      lastRun: {
+        at: '2026-12-22T09:00:02Z',
+        mode: 'live',
+        dates: ['2026-12-22', '2027-01-04'],
+        campaigns: [
+          { line: 'pest', status: 'active', action: 'base', budget_mode: null, booked_stops: 42, staffed_capacity: 90, open_stops: 48, targets: { ok: false } },
+          { line: 'lawn', status: 'active', action: 'stop', budget_mode: 'stop', booked_stops: 42, staffed_capacity: 90, open_stops: 48, targets: { ok: true }, push: { attempted: true, ok: true, paused: true } },
+        ],
+      },
+      history: [],
+      nowDate: now,
+    });
+    expect(edgeLines[2]).toBe('Decisions: Pest: blocked (actual: active) · Lawn: stop (actual: paused)');
+    expect(edgeLines[3]).toContain('Safety: attention needed (open Ads page)');
 
     // Rides along inside the existing quiet morning email while keeping isQuiet true and seenKeys untouched
     const quietWithRecap = composeMorningOpsAuditEmail({

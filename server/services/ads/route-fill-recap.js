@@ -49,9 +49,20 @@ function lineLabel(c) {
 }
 
 function plannedActionWord(c, isLive) {
-  const code = c?.action || c?.budget_mode || 'hold';
-  const word = code === 'base' ? 'run' : (code === 'stop' ? 'stop' : 'hold');
-  return isLive ? word : `would ${word}`;
+  if (c?.budget_mode === 'base') return isLive ? 'run' : 'would run';
+  if (c?.budget_mode === 'stop') return isLive ? 'stop' : 'would stop';
+  if (c?.action === 'base') return 'blocked';
+  return isLive ? 'hold' : 'would hold';
+}
+
+function actualStatusLabel(c) {
+  const push = c && c.push;
+  if (push && push.attempted && push.ok && push.paused) return 'paused';
+  const base = (c && c.status) || 'unknown';
+  if (push && push.attempted && push.ok === false) return `${base}, push failed`;
+  const skipped = c && c.push_skipped;
+  if (skipped && skipped !== 'no_change' && skipped !== 'hold') return `${base}, skipped`;
+  return base;
 }
 
 function formatWindowRange(dates) {
@@ -81,7 +92,7 @@ function formatCapacityLine(lastRun, campaigns) {
 
 function formatDecisionsLine(campaigns, isLive) {
   if (!campaigns.length) return 'Decisions: no route-fill campaigns configured';
-  const parts = campaigns.map((c) => `${lineLabel(c)}: ${plannedActionWord(c, isLive)} (actual: ${c?.status || 'unknown'})`);
+  const parts = campaigns.map((c) => `${lineLabel(c)}: ${plannedActionWord(c, isLive)} (actual: ${actualStatusLabel(c)})`);
   return `Decisions: ${parts.join(' · ')}`;
 }
 
@@ -103,36 +114,55 @@ function summarizeHistory24h(history, nowMs) {
     : 'Last 24h: 0 checks recorded';
 }
 
-function formatSafetyAndSpend(lastRun, campaigns) {
-  const p = lastRun?.portfolio;
-  const hasIssue = Boolean(
-    lastRun?.error
-    || p?.tripped
-    || p?.error
-    || p?.syncIncomplete
-    || campaigns.some((c) => c && (c.push?.ok === false || c.targets?.ok === false || c.cpa_guard?.tripped || c.monthly_cap_guard?.tripped))
+function campaignHasIssue(c) {
+  if (!c) return false;
+  return Boolean(
+    (c.push && c.push.ok === false)
+    || (c.targets && c.targets.ok === false)
+    || (c.cpa_guard && c.cpa_guard.tripped)
+    || (c.monthly_cap_guard && c.monthly_cap_guard.tripped)
   );
-  const safety = hasIssue ? 'Safety: attention needed (open Ads page)' : 'Safety: 32 ZIPs & settings OK';
-  const spend = Number(p?.monthSpend);
-  const cap = Number(p?.capDollars);
+}
+
+function formatSafetyLabel(lastRun, campaigns) {
+  const p = lastRun && lastRun.portfolio;
+  const portfolioBad = Boolean(p && (p.tripped || p.error || p.syncIncomplete));
+  if (lastRun?.error || portfolioBad || campaigns.some(campaignHasIssue)) {
+    return 'Safety: attention needed (open Ads page)';
+  }
+  const allVerified = campaigns.length > 0 && campaigns.every((c) => c && c.targets && c.targets.ok === true);
+  return allVerified ? 'Safety: 32 ZIPs & settings OK' : 'Safety: verification unavailable (open Ads page)';
+}
+
+function formatSafetyAndSpend(lastRun, campaigns) {
+  const safety = formatSafetyLabel(lastRun, campaigns);
+  const p = lastRun && lastRun.portfolio;
+  const spend = Number(p && p.monthSpend);
+  const cap = Number(p && p.capDollars);
   const spendPart = Number.isFinite(spend) && Number.isFinite(cap)
     ? ` · Month spend (all channels): $${spend.toFixed(2)} / $${Math.round(cap).toLocaleString('en-US')}`
     : '';
   return `${safety}${spendPart}`;
 }
 
+function resolveModeLabel(lastRun) {
+  if (lastRun?.mode === 'live') return 'LIVE';
+  if (lastRun?.mode === 'shadow') return 'dry-run (read-only)';
+  return 'unknown';
+}
+
 function formatAdFillerRecap({ lastRun, history = [], nowDate = new Date() } = {}) {
   const todayEt = etDateString(nowDate);
   const dayInfo = adFillerRecapDayNumber(todayEt);
   if (!dayInfo) return [];
-  const isLive = lastRun?.mode === 'live';
-  const modeLabel = isLive ? 'LIVE' : 'dry-run ($0 live fill spend)';
   if (!lastRun || typeof lastRun !== 'object') {
     return [
-      `Mode: ${modeLabel} · Day ${dayInfo.day} of ${dayInfo.total} (auto-ends Jan 4)`,
+      `Mode: unknown · Day ${dayInfo.day} of ${dayInfo.total} (auto-ends Jan 4)`,
       'Status: no Ad Filler check recorded yet (check Ads page)',
     ];
   }
+  const isLive = lastRun.mode === 'live';
+  const modeLabel = resolveModeLabel(lastRun);
   const nowMs = nowDate.getTime();
   const atMs = Date.parse(lastRun.at || '');
   const ageHours = Number.isFinite(atMs) ? Math.floor(Math.max(0, nowMs - atMs) / 3600000) : NaN;
