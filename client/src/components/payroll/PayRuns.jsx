@@ -173,7 +173,7 @@ export function StubDialog({ call, check, onClose }) {
               {stub.earnings.reviewBonusCents > 0 && <TR><TD>Review bonus</TD><TD nums align="right">{centsToDollars(stub.earnings.reviewBonusCents)}</TD><TD nums align="right" /></TR>}
               {stub.earnings.commissionCents > 0 && <TR><TD>Commission</TD><TD nums align="right">{centsToDollars(stub.earnings.commissionCents)}</TD><TD nums align="right" /></TR>}
               {stub.earnings.healthAllowanceCents > 0 && <TR><TD>Health allowance</TD><TD nums align="right">{centsToDollars(stub.earnings.healthAllowanceCents)}</TD><TD nums align="right" /></TR>}
-              {stub.earnings.techRewardsCents > 0 && <TR><TD>Tech rewards (season bonus, stay bonus or December gift)</TD><TD nums align="right">{centsToDollars(stub.earnings.techRewardsCents)}</TD><TD nums align="right" /></TR>}
+              {stub.earnings.techRewardsCents > 0 && <TR><TD>Tech rewards</TD><TD nums align="right">{centsToDollars(stub.earnings.techRewardsCents)}</TD><TD nums align="right" /></TR>}
               {stub.earnings.lineOvertimePremiumCents > 0 && <TR><TD>Overtime on additional earnings</TD><TD nums align="right">{centsToDollars(stub.earnings.lineOvertimePremiumCents)}</TD><TD nums align="right" /></TR>}
               <TR><TD><strong>Gross pay</strong></TD><TD nums align="right"><strong>{centsToDollars(stub.earnings.grossCents)}</strong></TD><TD nums align="right">{centsToDollars(stub.ytd.grossCents)}</TD></TR>
               <TR><TD>Federal income tax</TD><TD nums align="right">{centsToDollars(stub.taxes.federalIncomeTaxCents)}</TD><TD nums align="right">{centsToDollars(stub.ytd.federalIncomeTaxCents)}</TD></TR>
