@@ -88,7 +88,10 @@ module.exports = [
   },
   // Client — ESM + JSX in the browser. eslint-plugin-react is loaded ONLY
   // for jsx-uses-vars/jsx-uses-react so components referenced from JSX
-  // don't false-positive as unused; no other react rules. NO `process`
+  // don't false-positive as unused, and for jsx-no-undef: core no-undef
+  // skips JSX names, and a component drawn but never defined or imported
+  // crashes at render (the Roster's Earnings statement drew an undefined
+  // `Stat` from 2026-11-27). No other react rules. NO `process`
   // global here: this SPA reads config via import.meta.env, so an unguarded
   // `process.env.X` is a real browser crash and must trip no-undef.
   {
@@ -104,6 +107,7 @@ module.exports = [
       ...SOURCE_RULES,
       'react/jsx-uses-vars': 'error',
       'react/jsx-uses-react': 'error',
+      'react/jsx-no-undef': 'error',
     },
   },
   // The one legacy file using the browser-safe guarded pattern
