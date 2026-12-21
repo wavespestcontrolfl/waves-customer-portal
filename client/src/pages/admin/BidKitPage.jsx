@@ -539,7 +539,7 @@ function SummaryLine({ overall }) {
     overall.needs_expiry && `${overall.needs_expiry} need an expiry date`,
   ].filter(Boolean);
   return (
-    <span className="ml-2 text-ui-body font-medium text-zinc-900" data-testid="bid-kit-summary">
+    <span className="col-span-2 text-ui-body font-medium text-zinc-900" data-testid="bid-kit-summary">
       {overall.ready} of {overall.total} ready{overall.expiring > 0 && ` · ${overall.expiring} expiring soon`}
       {open.length > 0 && <span className="font-normal text-ink-secondary"> · {open.join(", ")}</span>}
     </span>
@@ -696,7 +696,7 @@ export default function BidKitPage({ embedded = false }) {
         anyone. A sign-off covers the item as you saw it; any change clears it.
       </div>
 
-      <div className="mb-3 flex md:flex-wrap items-center gap-2 u-mobile-slider" role="group" aria-label="View">
+      <div className="mb-3 grid grid-cols-2 items-center gap-2 md:flex md:flex-wrap" role="group" aria-label="View">
         <Button size="sm" aria-pressed={view === "checklist"} onClick={() => switchView("checklist")}>Checklist</Button>
         <Button size="sm" aria-pressed={view === "facts"} onClick={() => switchView("facts")}>Facts sheet</Button>
         {data && view === "checklist" && <SummaryLine overall={data.summary.overall} />}
