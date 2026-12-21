@@ -160,18 +160,23 @@ function rerouteZeroDayFallback(decision) {
   return decision;
 }
 
+function isActiveZeroDayBan(decision, restriction, now, county) {
+  if (!ACTIONABLE_FALLBACK_TEMPLATES.has(decision.templateKey)) return false;
+  const activePolicy = restriction || currentRestrictionPolicy(now, { county });
+  return Boolean(activePolicy) && Number(activePolicy.maxDaysPerWeek) === 0;
+}
+
 function applyWeeklyVerdictEnhancements(decision, args = {}) {
   if (!decision?.shouldSend || !decision.payload) return decision;
   if (decision.templateKey === 'irrigation.weekly_plan') {
     alignPlanSummaryTarget(decision);
     return decision;
   }
-  const restriction = currentRestrictionPolicy(args.now || new Date(), {
-    county: args.county || null,
-    horizonEnd: args.planWeekEnd || null,
-  });
+  const now = args.now || new Date();
+  const county = args.county || null;
+  const restriction = currentRestrictionPolicy(now, { county, horizonEnd: args.planWeekEnd || null });
   decision.payload.restriction_footer_note = restriction?.unrestricted === true ? '' : RESTRICTED_FOOTER_NOTE;
-  if (restriction && Number(restriction.maxDaysPerWeek) === 0 && ACTIONABLE_FALLBACK_TEMPLATES.has(decision.templateKey)) {
+  if (isActiveZeroDayBan(decision, restriction, now, county)) {
     return rerouteZeroDayFallback(decision);
   }
   if (UNSCHEDULED_TEMPLATES.has(decision.templateKey)) {

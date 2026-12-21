@@ -194,6 +194,7 @@ describe('irrigation.weekly_plan template', () => {
         },
       });
       expect(restrictedGuide.text).toContain('Right now your area allows one watering day a week');
+      expect(restrictedGuide.text).toContain('If your lawn service report says water in today, follow that first.');
       expect(restrictedGuide.text).toContain('between 4 and 6 AM');
     }
 
@@ -362,21 +363,23 @@ describe('irrigation.weekly_plan template', () => {
     expect(restrictedFallback.templateKey).toBe('irrigation.weekly_add_water');
     expect(restrictedFallback.payload.restriction_footer_note).toBe('Local watering restrictions still apply — check your county\'s assigned days.');
 
-    // 4. Zero-day ban on fallback path (weekPlanEnabled=false) reroutes to explicit no-watering guidance, never weekly_add_water.
-    process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({
-      maxDaysPerWeek: 0, expiresOn: '2027-12-31', label: 'Emergency Ban', hoursNote: 'no irrigation', coverage: 'all',
-    });
-    let zeroDayFallback;
-    try {
-      zeroDayFallback = buildWeeklyEmailDecision({
-        ...BASE, weekPlanEnabled: false, irrigationInchesPerWeek: 0.4, rainfallInches7d: 0.1, forecastRainInches: 0.0,
+    // 4. Zero-day ban on fallback path (including a ban active Monday that expires midweek) reroutes to explicit no-watering guidance.
+    for (const [expiresOn, weekPlanEnabled] of [['2027-12-31', false], ['2026-08-29', true], ['2026-08-29', false]]) {
+      process.env.IRRIGATION_RESTRICTION_POLICY = JSON.stringify({
+        maxDaysPerWeek: 0, expiresOn, label: 'Emergency Ban', hoursNote: 'no irrigation', coverage: 'all',
       });
-    } finally {
-      delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      let zeroDayFallback;
+      try {
+        zeroDayFallback = buildWeeklyEmailDecision({
+          ...BASE, weekPlanEnabled, planWeekEnd: '2026-08-30', irrigationInchesPerWeek: 0.4, rainfallInches7d: 0.1, forecastRainInches: 0.0,
+        });
+      } finally {
+        delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      }
+      expect(zeroDayFallback.templateKey).toBe('irrigation.weekly_rain_report');
+      expect(zeroDayFallback.reason).toBe('restriction_prohibits');
+      expect(zeroDayFallback.payload.verdict_callout).toMatch(/skip your turf watering.*not permitted/i);
+      expect(zeroDayFallback.payload.rain_sentence).toContain('0.1"');
     }
-    expect(zeroDayFallback.templateKey).toBe('irrigation.weekly_rain_report');
-    expect(zeroDayFallback.reason).toBe('restriction_prohibits');
-    expect(zeroDayFallback.payload.verdict_callout).toMatch(/skip your turf watering.*not permitted/i);
-    expect(zeroDayFallback.payload.rain_sentence).toContain('0.1"');
   });
 });

@@ -249,7 +249,7 @@ function renderWateringBlock({ minutes, policy }) {
   const hours = policy.hoursNote ? `, ${policy.hoursNote}` : '';
   const onDay = days === 1 ? 'On that day' : 'On each of those days';
   const timeLine = wateringTimeLine(policy);
-  return `Right now your area allows ${dayWord} a week (${policy.label})${hours}${through}. ${onDay}, ${minutesLine}${timeLine ? ` ${timeLine}` : ''}`;
+  return `Right now your area allows ${dayWord} a week (${policy.label})${hours}${through}. If your lawn service report says water in today, follow that first. ${onDay}, ${minutesLine}${timeLine ? ` ${timeLine}` : ''}`;
 }
 
 // The text that carries the tokened guide page — one template for every

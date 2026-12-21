@@ -279,7 +279,7 @@ describe('unrestricted mode (IRRIGATION_RESTRICTION_POLICY=none, owner 2026-12-2
     expect(logger.error).toHaveBeenCalled();
   });
 
-  test('lawn and tree-shrub outlines drop the SWFWMD order tile and allowed-day FAQ wording when IRRIGATION_RESTRICTION_POLICY=none', () => {
+  test('lawn and tree-shrub outlines drop the SWFWMD order tile and allowed-day FAQ wording when IRRIGATION_RESTRICTION_POLICY=none', async () => {
     const { v13WateringOrderTile } = require('../services/lawn-service-outline');
     const { buildTreeShrubOutline } = require('../services/tree-shrub-service-outline');
     const { visualSections } = require('../services/lawn-outline-visual');
@@ -313,6 +313,12 @@ describe('unrestricted mode (IRRIGATION_RESTRICTION_POLICY=none, owner 2026-12-2
       expect(waterFaq.a).toContain('on your next watering day');
       expect(waterFaq.a).not.toMatch(/allowed watering day/i);
       expect(typeof buildTreeShrubOutline).toBe('function');
+
+      const { buildServiceDetailsContent } = require('../services/estimate-service-details');
+      const lawnPdf = await buildServiceDetailsContent('lawn_care', {}, { lawnScope: 'one_time', mechanicalOnly: true });
+      const pdfText = JSON.stringify(lawnPdf.sections);
+      expect(pdfText).toContain('starting between 4 and 6 AM');
+      expect(pdfText).not.toMatch(/watering restriction in force|exempt from district watering days|allowed watering days/i);
     } finally {
       if (prev === undefined) delete process.env.IRRIGATION_RESTRICTION_POLICY;
       else process.env.IRRIGATION_RESTRICTION_POLICY = prev;
