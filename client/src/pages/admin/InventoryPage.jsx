@@ -2803,8 +2803,8 @@ function RestockStatusCell({
   // fetch falls back to the button, and live links keep a Refresh beside them.
   const liveShots =
     evidence && evidence.expiresAt > Date.now() ? evidence.screenshots : [];
-  const evidenceButton = (label) => (
-    <Button onClick={() => loadEvidence?.(request.id)} variant="primary">
+  const evidenceButton = (label, className) => (
+    <Button onClick={() => loadEvidence?.(request.id)} variant="primary" className={className}>
       {label}
     </Button>
   );
@@ -2826,32 +2826,34 @@ function RestockStatusCell({
               {order.error}
             </div>
           )}
-          {/* Owner-only: the screenshots show the billing account + totals; the route is requireAdmin. */}
-          {canAuthor && (
-            <div className="mt-[4px] flex gap-[8px] flex-wrap items-center">
-              {liveShots.length ? (
-                <>
-                  {liveShots.map((s) => (
-                    <a
-                      key={s.label}
-                      href={s.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-11 items-center underline underline-offset-2"
-                    >
-                      {s.label} ↗
-                    </a>
-                  ))}
-                  {evidenceButton("Refresh")}
-                </>
-              ) : (
-                evidenceButton("Screenshots")
-              )}
-            </div>
-          )}
         </div>
       )}
       </div>
+      {/* Owner-only: the screenshots show the billing account + totals; the route is requireAdmin.
+          On a phone this row spans the label column too: a lone button is full width, and the
+          links with Refresh swipe in one row. */}
+      {order && canAuthor && (
+        <div className="col-span-2 mt-[8px] flex md:flex-wrap items-center gap-2 u-mobile-slider">
+          {liveShots.length ? (
+            <>
+              {liveShots.map((s) => (
+                <a
+                  key={s.label}
+                  href={s.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex min-h-11 items-center underline underline-offset-2"
+                >
+                  {s.label} ↗
+                </a>
+              ))}
+              {evidenceButton("Refresh")}
+            </>
+          ) : (
+            evidenceButton("Screenshots", "w-full md:w-auto")
+          )}
+        </div>
+      )}
     </TD>
   );
 }

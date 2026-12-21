@@ -28,12 +28,12 @@ export function adminFetch(path, options = {}) {
 // A read that failed: the error and Retry, never "Loading..." forever.
 export function LoadRetry({ what, error, onRetry }) {
   return (
-    <ActionFeedback error>
-      Failed to load {what}: {error}{" "}
-      <Button type="button" onClick={onRetry} variant="primary" className="ml-[8px]">
+    <div className="grid gap-2 md:flex md:items-center">
+      <ActionFeedback error>Failed to load {what}: {error}</ActionFeedback>
+      <Button type="button" onClick={onRetry} variant="primary" className="w-full md:w-auto">
         Retry
       </Button>
-    </ActionFeedback>
+    </div>
   );
 }
 
