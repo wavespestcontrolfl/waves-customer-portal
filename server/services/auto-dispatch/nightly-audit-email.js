@@ -159,6 +159,11 @@ function formatMoveDetail(m) {
     const wetDate = fmtDate(m.constraints_checked?.rain_term?.wet_date || m.old_scheduled_date);
     return deltaText ? `rain move off wet ${wetDate}; ${deltaText}` : `rain move off wet ${wetDate}`;
   }
+  const loneClear = m.constraints_checked?.lone_stop_clear;
+  if (loneClear) {
+    const srcDate = fmtDate(loneClear.source_date || m.old_scheduled_date);
+    return deltaText ? `1-stop day clear off ${srcDate}; ${deltaText}` : `1-stop day clear off ${srcDate}`;
+  }
   if (!m.old_window_start) {
     return deltaText ? `untimed visit placed; ${deltaText}` : 'untimed visit placed';
   }

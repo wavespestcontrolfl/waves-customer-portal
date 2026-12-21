@@ -171,6 +171,17 @@ function keepTechEnabled() {
   }
 }
 
+function loneStopClearConfig(overrides) {
+  return {
+    // LONE-STOP DAY CLEAR (owner 2026-12-21): post-Pass-2 pass that clears a
+    // true 1-stop tech-day onto an active non-Sunday workday when real Google
+    // roads confirm >= minDayMoveDriveSavingMinutes saved (capped at 1 clear
+    // per visit ever). 0 = off.
+    loneStopClearMaxPerRun: overrides.loneStopClearMaxPerRun
+      ?? intEnv('AUTO_DISPATCH_LONE_STOP_CLEAR_MAX_PER_RUN', 3, { min: 0, max: 20 }),
+  };
+}
+
 function pairingRuleConfig(overrides) {
   const specs = [
     ['coVisitPairingEnabled', isCoVisitPairingEnabled],
@@ -319,6 +330,7 @@ function getAutoDispatchConfig(overrides = {}) {
     minScoreImprovement: overrides.minScoreImprovement
       ?? intEnv('AUTO_DISPATCH_MIN_SCORE_IMPROVEMENT', 15, { min: 0, max: 100 }),
     ...moveRuleConfig(overrides, flexTierEnabled),
+    ...loneStopClearConfig(overrides),
     ...pairingRuleConfig(overrides),
     maxChangesPerRun: overrides.maxChangesPerRun
       ?? intEnv('AUTO_DISPATCH_MAX_CHANGES_PER_RUN', 100, { min: 0, max: 100000 }),
