@@ -604,9 +604,12 @@ async function hasEmailBellSpokenFor(trx, { rowId, threadDedupeKey }) {
 function emailDirection(email) {
   let labels = email?.label_ids;
   if (typeof labels === 'string') {
-    try { labels = JSON.parse(labels); } catch { labels = []; }
+    try { labels = JSON.parse(labels); } catch { labels = null; }
   }
-  return Array.isArray(labels) && labels.includes('SENT') ? 'outbound' : 'inbound';
+  if (!Array.isArray(labels)) return 'unknown';
+  if (labels.includes('SENT')) return 'outbound';
+  if (labels.includes('INBOX')) return 'inbound';
+  return 'unknown';
 }
 
 async function lockLiveEmailCommitment(trx, row, expectedCustomerId) {

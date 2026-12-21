@@ -1138,18 +1138,11 @@ async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
       row: locked.live, customer: locked.customer, direction: locked.source.direction, now,
     });
     if (!confirmed) return;
-    // Adopt any alert still keyed on a former owner (after a merge/undo) while
-    // the commitment is still status='open', because foldCustomerAlerts only
-    // folds rows with open promises.
+    // Fold once while the commitment is still status='open' (so a former
+    // owner's alert is adopted and surviving promises from both alerts stay in
+    // `folded.known`), then dismiss and pass `folded` into closeSmsCommitmentAlerts.
     await lockCustomerAlert(trx, locked.source.customer_id);
-    await foldCustomerAlerts(trx, { customerId: locked.source.customer_id, ids: [row.id] });
-    if (locked.live.sms_context?.customer_id !== locked.source.customer_id) {
-      await trx('notifications').where({ recipient_type: 'admin' })
-        .whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[row.id], [row.id]]).update({
-          link: customerCommsLink(locked.source.customer_id),
-          metadata: trx.raw("jsonb_set(metadata, '{customerId}', to_jsonb(?::text), true)", [locked.source.customer_id]),
-        });
-    }
+    const folded = await foldCustomerAlerts(trx, { customerId: locked.source.customer_id, ids: [row.id] });
     const proof = buildObsoleteFulfillment(confirmed, now);
     await trx('call_commitments').where({ id: row.id }).update({
       status: 'dismissed',
@@ -1158,7 +1151,7 @@ async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
       fulfillment: trx.raw("?::jsonb || CASE WHEN fulfillment IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('prior', fulfillment) END", [JSON.stringify(proof)]),
       updated_at: now,
     });
-    await closeSmsCommitmentAlerts(trx, { commitmentId: row.id, smsLogId: locked.source.id, now },
+    await closeSmsCommitmentAlerts(trx, { commitmentId: row.id, smsLogId: locked.source.id, now, folded },
       require('./notification-service')._private.doneColumns({
         by: 'sms-commitments',
         resolution: confirmed.resolution,
@@ -1394,9 +1387,9 @@ function writeCustomerAlert(trx, { customerId, members, stands, verdict, scanned
 // rewritten to those promises and does not ring (a refresh of an OPEN row only; nothing is created). Returns the ids
 // of the customer's alert rows to close: the open row when no promise is left on it and, unless `openOnly`, a row a
 // person marked done once no promise it lists is open (their Reopen would bring back an alert with nothing behind it).
-async function customerAlertsToClose(trx, { customerId, commitmentId, openOnly, now }) {
+async function customerAlertsToClose(trx, { customerId, commitmentId, openOnly, now, folded = null }) {
   await lockCustomerAlert(trx, customerId);
-  const { stands, known } = await foldCustomerAlerts(trx, { customerId, ids: [commitmentId] });
+  const { stands, known } = folded || await foldCustomerAlerts(trx, { customerId, ids: [commitmentId] });
   // The state comes from the promises still open, never from the one that just
   // settled (a settled promise's "kept late" must not stay on the alert).
   const remaining = await needingAlert(trx, known.filter((item) => item.id !== commitmentId), customerId, now);
@@ -1413,13 +1406,13 @@ async function customerAlertsToClose(trx, { customerId, commitmentId, openOnly, 
 // The customer's alert stays open while another promise still needs it (notOnTrack: rule 3 of
 // GATE_PROMISE_RECORD_EVIDENCE holds one with a visit booked ahead). `openOnly` touches open rows only: a temporary
 // close (rule 3, on track until a visit) never takes over a row a person marked done.
-async function closeSmsCommitmentAlerts(trx, { commitmentId, smsLogId, settled = true, openOnly = false, now = new Date() }, update) {
+async function closeSmsCommitmentAlerts(trx, { commitmentId, smsLogId, settled = true, openOnly = false, now = new Date(), folded = null }, update) {
   const rows = () => trx('notifications').where({ recipient_type: 'admin' }).modify((q) => { if (openOnly) q.whereNull('done_at'); });
   // The text's owner now.
   const text = await trx('sms_log as s').where({ 's.id': smsLogId }).first('s.customer_id');
   // A non-settling update (edit, snooze) marks the alerts that speak for the promise read, not done.
   if (!settled) return rows().whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[commitmentId], [commitmentId]]).update(update);
-  const closing = text?.customer_id ? await customerAlertsToClose(trx, { customerId: text.customer_id, commitmentId, openOnly, now }) : [];
+  const closing = text?.customer_id ? await customerAlertsToClose(trx, { customerId: text.customer_id, commitmentId, openOnly, now, folded }) : [];
   return rows().whereIn('id', closing).update(update);
 }
 

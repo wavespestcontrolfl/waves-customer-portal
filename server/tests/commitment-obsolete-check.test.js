@@ -64,6 +64,7 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
         sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' },
       },
       customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
+      direction: 'inbound',
     });
     expect(res).toMatchObject({ kind: 'obsolete_inactive_customer' });
     // Upcoming-visit guard includes past-dated rescheduled rows regardless of scheduled_date.
@@ -83,18 +84,24 @@ describe('commitment obsolete guard (pre-churn scheduling asks)', () => {
     expect(await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false }), {
       row: { status: 'open', party: 'waves', human_state: null, kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
       customer: { id: 'c-1', active: true, churned_at: '2026-11-17' },
+      direction: 'inbound',
     })).toBeNull();
 
     // Upcoming or rescheduled visit present.
     expect(await evaluateObsoleteCommitment(makeConn({ upcomingVisits: true }), {
       row: { status: 'open', party: 'waves', human_state: null, kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } },
       customer: { id: 'c-1', active: false, churned_at: '2026-11-17' },
+      direction: 'inbound',
     })).toBeNull();
 
-    // Same-day/post-churn asks, win-back quotes, technician follow-ups, bare "Yes", and staff promises.
+    // Same-day/post-churn asks, missing/malformed basis or direction, win-back quotes, technician follow-ups, bare "Yes", and staff promises.
     for (const [row, direction] of [
       [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-17T22:00:00Z', basis: 'request' } }, 'inbound'],
       [{ kind: 'schedule_visit', sms_context: { source_at: '2026-12-01T15:00:00Z', basis: 'request' } }, 'inbound'],
+      [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z' } }, 'inbound'],
+      [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'unknown' } }, 'inbound'],
+      [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, 'unknown'],
+      [{ kind: 'schedule_visit', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, undefined],
       [{ kind: 'send_estimate', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, 'inbound'],
       [{ kind: 'technician_follow_up', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, 'inbound'],
       [{ kind: 'other', sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' } }, 'inbound'],

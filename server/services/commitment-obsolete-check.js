@@ -26,8 +26,7 @@ function sourceDateOf(row) {
 }
 
 function isInboundRequestRow(row, direction) {
-  if (!row || row.sms_context?.basis === 'promise') return false;
-  return direction !== 'outbound';
+  return Boolean(row && row.sms_context?.basis === 'request' && direction === 'inbound');
 }
 
 async function hasUpcomingOrRescheduledVisits(conn, customerId, today) {
@@ -65,7 +64,7 @@ function resolveCommitmentCustomerId(row, customer, customerId) {
 }
 
 async function evaluateObsoleteCommitment(conn, {
-  row, customer = null, customerId = null, direction = 'inbound', now = new Date(),
+  row, customer = null, customerId = null, direction = null, now = new Date(),
 } = {}) {
   if (!isOpenUnreviewedWaves(row) || !isInboundRequestRow(row, direction)) return null;
   if (!INACTIVE_OBSOLETE_KINDS.has(row.kind)) return null;
