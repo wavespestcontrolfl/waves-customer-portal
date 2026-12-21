@@ -24,6 +24,7 @@ import {
   Textarea,
   UiSurface,
   SearchInput,
+  useConfirmDialog,
 } from "../../components/ui";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -767,6 +768,9 @@ function DetailPane({
 }) {
   const { version, write, archive } = useServiceWrites(svc?.id, onWritten);
   const [formKey, setFormKey] = useState(0);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  // A refused write is said beside the button that sent it: a tablet scrolls the pane with the page.
+  const [failure, setFailure] = useState(null);
   if (creating) {
     return (
       <div className="h-full min-h-0 overflow-y-auto">
@@ -926,35 +930,30 @@ function DetailPane({
   ].filter((section) => section.visible);
 
   const handleDelete = async () => {
-    if (
-      !window.confirm(
-        'Archive "' +
-          cleanName(svc) +
-          '"?\n\nThis removes it from the active service catalog. The archive will be blocked if this service is still referenced by live schedules, packages, add-ons, or discount rules.',
-      )
-    )
-      return;
-    sendFromPane(archive, onDeleted, "Archive failed");
+    const question = `Archive "${cleanName(svc)}"?\n\nThis removes it from the active service catalog. The archive will be blocked if this service is still referenced by live schedules, packages, add-ons, or discount rules.`;
+    if (!(await confirm(question, { confirmLabel: "Archive" }))) return;
+    sendFromPane(archive, onDeleted, "Archive failed", "record");
   };
 
   // Once the latest copy is here, the form starts again from it.
   const loadLatest = () => onLoadLatest().then(() => setFormKey((key) => key + 1));
-  const sendFromPane = async (send, done, failed) => {
+  const sendFromPane = async (send, done, failed, place) => {
     setSaving(true);
+    setFailure(null);
     try {
       await send();
       done();
     } catch (error) {
-      window.alert(failed + ": " + (error?.message || "unknown error"));
+      setFailure({ place, text: failed + ": " + (error?.message || "unknown error") });
       if (error.code === "record_changed") onUpdated("");
     } finally {
       setSaving(false);
     }
   };
   const handleToggleActive = () =>
-    sendFromPane(() => write({ is_active: !svc.is_active }), () => onUpdated("Saved"), "Status update failed");
+    sendFromPane(() => write({ is_active: !svc.is_active }), () => onUpdated("Saved"), "Status update failed", "status");
   const handleRestore = () =>
-    sendFromPane(() => write({ is_archived: false, is_active: true }), () => onUpdated("Restored"), "Restore failed");
+    sendFromPane(() => write({ is_archived: false, is_active: true }), () => onUpdated("Restored"), "Restore failed", "record");
 
   return (
     <div className="h-full min-h-0 overflow-y-auto" key={svc.id}>
@@ -984,6 +983,7 @@ function DetailPane({
         <div className="u-nums mt-3 text-ui-body font-medium text-zinc-900">
           {headlineFacts}
         </div>
+        {failure?.place === "status" && <ActionFeedback error className="mt-2">{failure.text}</ActionFeedback>}
       </div>
 
       <div className="space-y-4 px-4 pt-5 sm:px-6">
@@ -1002,6 +1002,7 @@ function DetailPane({
           onSave={write}
         />
         <div className="mt-5 border-t border-hairline border-zinc-200 pt-4">
+          {failure?.place === "record" && <ActionFeedback error className="mb-3">{failure.text}</ActionFeedback>}
           {svc.is_archived ? (
             <Button variant="secondary" onClick={handleRestore}>
               Restore service
@@ -1013,6 +1014,7 @@ function DetailPane({
           )}
         </div>
       </div>
+      {confirmDialog}
     </div>
   );
 }
