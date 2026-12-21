@@ -109,18 +109,6 @@ const timedNoticeKey = (n) => {
   return cats ? `${base}:${cats}` : base;
 };
 const WIN_TYPES = new Set(['tech_win', 'scoreboard_win']);
-// Today shows schedule changes below this feed. Let those clear before
-// displaying milestones, while keeping texts and safety notices visible.
-function noticesForPlacement(active, inline) {
-  if (!inline || !active.some((n) => VISIT_TYPES.has(n.type))) return active;
-  return active.filter((n) => !VISIT_TYPES.has(n.type) && !WIN_TYPES.has(n.type));
-}
-const newestFirst = (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0);
-// Arrival checks lead. A milestone never displaces a route or customer notice.
-const noticeRank = (n) => {
-  if (TRACKING_TYPES.has(n.type)) return n.payload?.stage === 2 ? 2 : 1;
-  return WIN_TYPES.has(n.type) ? -1 : 0;
-};
 const KEPT_TYPES = new Set([...WIN_TYPES, ...VISIT_TYPES, ...TEXT_TYPES, ...TRACKING_TYPES, ...NUDGE_TYPES, ...PHOTO_TYPES, ...WATERING_NOTE_TYPES]);
 // Waves Admin look: ink and stone, amber for a warning, red only where the
 // notice is a genuine alert (a cancelled visit, a late arrival check).
@@ -196,21 +184,39 @@ function useNotificationPoll({ seenIds, seenAt, replyStatesRef, setActive }) {
   const [feedLoaded, setFeedLoaded] = useState(false);
   const [feedError, setFeedError] = useState(false);
   const pollSeqRef = useRef(0);
+  const expiry = useRef();
+  const hideWins = useCallback(() => setActive((prev) => reconcileFeedCards(prev,
+    prev.filter((n) => !WIN_TYPES.has(n.type)), [], seenIds.current, seenAt.current, replyStatesRef.current)),
+    [seenIds, seenAt, replyStatesRef, setActive]);
+  useEffect(() => {
+    const pause = (e) => { if (e.type === 'offline' || document.hidden) { pollSeqRef.current++; hideWins(); } };
+    window.addEventListener('offline', pause);
+    document.addEventListener('visibilitychange', pause);
+    return () => {
+      clearTimeout(expiry.current);
+      window.removeEventListener('offline', pause);
+      document.removeEventListener('visibilitychange', pause);
+    };
+  }, [hideWins]);
   const poll = useCallback(async () => {
     const seq = ++pollSeqRef.current;
+    const expiresAt = Date.now() + POLL_MS * 2;
     try {
       const { notifications = [] } = await apiGet('/api/tech/notifications');
       if (seq !== pollSeqRef.current) return;
       const fresh = notifications.filter((n) => !seenIds.current.has(n.id));
       fresh.forEach((n) => seenIds.current.add(n.id));
       setActive((prev) => reconcileFeedCards(prev, notifications, fresh, seenIds.current, seenAt.current, replyStatesRef.current));
+      clearTimeout(expiry.current);
+      if (notifications.some((n) => WIN_TYPES.has(n.type))) expiry.current = setTimeout(hideWins, expiresAt - Date.now());
       setFeedError(false);
       setFeedLoaded(true);
     } catch {
       if (seq !== pollSeqRef.current) return;
+      hideWins();
       setFeedError(true);
     }
-  }, [seenIds, seenAt, replyStatesRef, setActive]);
+  }, [seenIds, seenAt, replyStatesRef, setActive, hideWins]);
   return { feedLoaded, feedError, poll };
 }
 
@@ -265,7 +271,10 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     const stormByJob = new Map();
     const otherCards = [];
     const visitCards = [];
-    for (const n of noticesForPlacement(active, inlineScheduleChanges)) {
+    const inline = inlineScheduleChanges && active.some((n) => VISIT_TYPES.has(n.type));
+    for (const n of active) {
+      // Shown in the page instead (TechScheduleChanges), not floated here.
+      if (inline && (VISIT_TYPES.has(n.type) || WIN_TYPES.has(n.type))) continue;
       if (KEPT_TYPES.has(n.type)) { visitCards.push(n); continue; }
       if (!TIMED_RENDERED_TYPES.has(n.type)) { otherCards.push(n); continue; }
       const jobKey = timedNoticeKey(n);
@@ -274,7 +283,9 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
         stormByJob.set(jobKey, n);
       }
     }
-    const stormAlerts = [...stormByJob.values()].sort(newestFirst);
+    const stormAlerts = [...stormByJob.values()].sort(
+      (a, b) => new Date(b.created_at || 0) - new Date(a.created_at || 0),
+    );
     // Away from Today nothing renders; every card is counted for the
     // "notices on Today" line and left unread.
     if (elsewhere) {
@@ -290,7 +301,12 @@ export default function TechNoticeFeed({ onStormReview, inlineScheduleChanges = 
     // routine visit/text cards can never push a stage-2 "needs an arrival
     // check" card into the hidden-count summary. Recency alone was the only
     // sort before this, and both buckets share MAX_VISIT_CARDS (codex P1).
-    const visitsRanked = visitCards.sort((a, b) => noticeRank(b) - noticeRank(a) || newestFirst(a, b));
+    const trackingTier = (n) => (n.type === 'follow_through_tracking' ? (n.payload?.stage === 2 ? 2 : 1) : WIN_TYPES.has(n.type) ? -1 : 0);
+    const visitsRanked = [...visitCards].sort((a, b) => {
+      const tierDiff = trackingTier(b) - trackingTier(a);
+      if (tierDiff !== 0) return tierDiff;
+      return new Date(b.created_at || 0) - new Date(a.created_at || 0);
+    });
     // Only one milestone at a time, even when every pending notice is a win.
     const limit = WIN_TYPES.has(visitsRanked[0]?.type) ? 1 : MAX_VISIT_CARDS;
     const shownVisits = visitsRanked.slice(0, limit);

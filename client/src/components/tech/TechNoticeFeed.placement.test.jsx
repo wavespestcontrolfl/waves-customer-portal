@@ -45,6 +45,20 @@ describe('TechNoticeFeed placement', () => {
   });
   afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); localStorage.clear(); });
 
+  it.each(['offline', 'failed', 'stalled'])('hides only stale wins if the next poll is %s', async (reason) => {
+    stubFeed([n('w', 'tech_win', { headline: 'Estimate accepted' }), FEED[3]]);
+    mount({ placement: 'page' });
+    await screen.findByRole('article', { name: 'Estimate accepted' });
+    if (reason === 'offline') fireEvent(window, new Event('offline'));
+    else {
+      if (reason === 'failed') fetch.mockResolvedValue({ ok: false, status: 503 });
+      else fetch.mockImplementation(() => new Promise(() => {}));
+      await act(async () => { await vi.advanceTimersByTimeAsync(reason === 'failed' ? 11000 : 21000); });
+    }
+    expect(screen.queryByRole('article', { name: 'Estimate accepted' })).toBeNull();
+    expect(screen.getByText(FEED[3].payload.body)).toBeInTheDocument();
+  });
+
   it('keeps a private milestone dismissible while the scoreboard is off', async () => {
     const calls = stubFeed([n('w', 'tech_win', { headline: 'Google review credited', scoreboard: false })]);
     mount({ placement: 'page' });
