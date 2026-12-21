@@ -1,7 +1,6 @@
 'use strict';
 
-// Personal milestones share the recap budget, but Today works before the full
-// scoreboard is released. Only the notification table is ever written here.
+// Milestones share the recap budget and work before the scoreboard is released.
 const db = require('../models/db');
 const logger = require('./logger');
 const { applyAssignable } = require('./technician-eligibility');
@@ -61,8 +60,7 @@ async function ready(conn, id, now, delivering = null) {
 
 const lock = (trx, id) => trx.raw("SELECT pg_advisory_xact_lock(hashtext('scoreboard_push:' || ?))", [id.toLowerCase()]);
 
-// Save cards once, even without a device. Only one event in a batch can
-// become a banner. An interrupted preflight consumes no delivery allowance.
+// Save each card once, even without a device. Reserve at most one banner per batch.
 async function stage(conn, id, now) {
   return conn.transaction(async (trx) => {
     await lock(trx, id);
@@ -97,13 +95,11 @@ async function stage(conn, id, now) {
     const saved = rows.length ? await trx('tech_notifications').insert(rows).onConflict('dedupe_key').ignore()
       .returning(['id', 'payload', 'dedupe_key', 'dismissed_at']) : [];
     const row = pending || saved.find((r) => r.payload.pushPending);
-    if (!row) return null;
-    return { ...row, silent: state.sound_enabled === false };
+    return row ? { ...row, silent: state.sound_enabled === false } : null;
   });
 }
 
-// Claim once at the actual provider boundary. A concurrent sweep cannot
-// reserve the same event, or take a slot already used by a weekly recap.
+// Claim once at handoff under the same per-person lock as the weekly recap.
 async function startBanner(trx, id, row, clock) {
   const { todayPushCount } = await readTechPushState(trx, id, etDateString(clock()));
   if (todayPushCount >= MAX_SCOREBOARD_PUSHES_PER_DAY) return false;
@@ -131,11 +127,11 @@ async function notify(conn, id, push, clock) {
       await lock(trx, id);
       const events = await recent(trx, id, clock());
       if (!events.some((e) => keyFor(id, e) === row.dedupe_key)) return false;
+      if (!(started ? canSend(await ready(trx, id, clock(), row), row) : await startBanner(trx, id, row, clock))) return false;
       verified = await namedDevices(id, trx);
-      // Without an in-app card, only a verified device can explain the alert.
-      if (row.payload.pushOnly && content(id, sub) !== details) return false;
-      if (started) return canSend(await ready(trx, id, clock(), row), row);
-      return startBanner(trx, id, row, clock);
+      // Roll back a push-only claim if the device changed during reservation.
+      if (row.payload.pushOnly && content(id, sub) !== details) throw new Error('Staff device changed');
+      return true;
     });
     if (allowed) started = true;
     return allowed;
@@ -160,8 +156,7 @@ async function dispatchTechWins({ conn = db, push = pushService, clock = () => n
   }
 }
 
-// Remove stale, reversed or reassigned wins before the feed reaches the device.
-// The source IDs remain server-side. Never expose a hidden scoreboard link.
+// Hide stale and reassigned wins, source IDs and unreleased scoreboard links.
 async function filterWinCards(conn, id, rows, now = new Date()) {
   let events;
   try {

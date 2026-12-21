@@ -66,6 +66,17 @@ describe('TechNoticeFeed placement', () => {
     expect(screen.queryByTestId('visit-notice-more')).toBeNull();
   });
 
+  it('promotes a delayed banner when the next poll updates its timestamp', async () => {
+    const earlier = { ...n('w', 'tech_win', { headline: 'Estimate accepted' }), created_at: '2027-01-08T10:00:00Z' };
+    const other = { ...n('r', 'tech_win', { headline: 'Review credited' }), created_at: '2027-01-08T11:00:00Z' };
+    stubFeed([other, earlier]);
+    mount({ placement: 'page' });
+    await screen.findByText('Review credited');
+    stubFeed([{ ...earlier, type: 'scoreboard_win', created_at: '2027-01-08T12:00:00Z' }, other]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(11000); });
+    expect(screen.getByText('Estimate accepted')).toBeInTheDocument();
+  });
+
   it('defers milestones while Today shows inline schedule changes and keeps customer messages', async () => {
     const win = n('w', 'tech_win', { headline: 'Estimate accepted' });
     stubFeed([win, FEED[0], FEED[3]]);

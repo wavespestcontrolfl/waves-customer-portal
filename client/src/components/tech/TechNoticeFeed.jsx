@@ -175,9 +175,9 @@ function reconcileFeedCards(prev, notifications, fresh, seenIds, seenAt, replySt
   let refreshed = false;
   const kept = prev.filter((n) => !gone.includes(n)).map((n) => {
     const latest = refreshedCards.get(n.id);
-    if (!latest || (latest.type === n.type && JSON.stringify(latest.payload) === JSON.stringify(n.payload))) return n;
+    if (!latest || (latest.type === n.type && latest.created_at === n.created_at && JSON.stringify(latest.payload) === JSON.stringify(n.payload))) return n;
     refreshed = true;
-    return { ...n, type: latest.type, payload: latest.payload };
+    return { ...n, ...latest };
   });
   return gone.length === 0 && fresh.length === 0 && !refreshed ? prev : [...kept, ...fresh];
 }

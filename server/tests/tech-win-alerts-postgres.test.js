@@ -112,6 +112,21 @@ const log = require('../services/logger');
     expect(JSON.stringify(banners[1])).not.toMatch(/estimate|review|commission|paycheck|scoreboard/i);
   });
 
+  test('a phone reassigned at the banner claim loses its private title', async () => {
+    await addSale();
+    await conn.raw(`
+      CREATE FUNCTION pg_temp.swap_win_device() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        UPDATE pg_temp.push_subscriptions SET admin_user_id = '${other}';
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER swap_win_device AFTER UPDATE ON pg_temp.tech_notifications
+      FOR EACH ROW EXECUTE FUNCTION pg_temp.swap_win_device();
+    `);
+    await sweep();
+    expect(banners[0].title).toBe('New activity');
+  });
+
   test('two sweeps preparing the same event cannot both claim the first handoff', async () => {
     await addSale();
     push.sendToAdminUser.mockResolvedValueOnce({ sent: 0 }).mockResolvedValueOnce({ sent: 0 });
