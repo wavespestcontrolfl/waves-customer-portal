@@ -74,7 +74,7 @@ function isBareAckCommitment(row, { sourceText = null, ownSubject = null, direct
 }
 
 function matchesWholeReplyEstimateDecline(row, opts = {}) {
-  const { sourceText = null, ownSubject = null, channel = 'email', direction = 'inbound' } = opts;
+  const { sourceText, ownSubject, channel, direction } = opts;
   if (!isInboundRequestRow(row, direction) || !DECLINE_ELIGIBLE_KINDS.has(row.kind)) return false;
   const fullText = combinedSourceText({ sourceText, ownSubject });
   if (!fullText || fullText.length > 240 || DECLINE_BLOCK_PATTERNS.some((re) => re.test(fullText))) return false;
