@@ -1,5 +1,6 @@
+// admin-ui-standard: v1
 import React, { useEffect, useRef, useState } from "react";
-import { buttonStyles } from "../../components/ui";
+import { ActionFeedback, buttonStyles } from "../../components/ui";
 
 const GSM7_BASIC = /^[@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà^{}\\[~\]|€]*$/;
 const GSM7_EXT = /[\^{}\\[~\]|€]/g;
@@ -106,6 +107,7 @@ export function useRichAiDraft(opts) {
   const { ownerId, draftRecipientKey, toNumber, selectedCustomerId, fromNumber, replyContext, msgBody, setMsgBody, setDraftForRecipient, phoneKey, smsThreadKey } = opts;
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiDraftMeta, setAiDraftMeta] = useState(null);
+  const [aiDraftError, setAiDraftError] = useState("");
   const reqIdRef = useRef(0);
   const lastDraftRef = useRef(null);
   const prevKeyRef = useRef("");
@@ -125,6 +127,8 @@ export function useRichAiDraft(opts) {
       if (skipNextEmptyClearRef.current) skipNextEmptyClearRef.current = false;
       else { setAiDraftMeta(null); lastDraftRef.current = null; persistAiDraftMeta(ownerId, draftRecipientKey, null); }
     }
+    // An error is about the last try: it goes when the text changes or another chat opens.
+    if (targetChanged || prevBodyRef.current !== msgBody) setAiDraftError("");
     prevKeyRef.current = targetKey; prevBodyRef.current = msgBody;
     const saved = readAiDraftMeta(ownerId, draftRecipientKey);
     if (!saved?.body) return;
@@ -137,11 +141,11 @@ export function useRichAiDraft(opts) {
   }, [ownerId, targetKey, draftRecipientKey, msgBody, setDraftForRecipient]);
 
   const runAiDraft = async (fetchAiDraft) => {
-    if (!toNumber.trim()) { alert("Enter a To number first"); return; }
+    if (!toNumber.trim()) { setAiDraftError("Enter a To number first."); return; }
     const requestBody = msgBody;
     const requestTargetKey = targetRef.current;
     const reqId = ++reqIdRef.current;
-    setAiDrafting(true); setAiDraftMeta(null);
+    setAiDrafting(true); setAiDraftMeta(null); setAiDraftError("");
     try {
       const d = await fetchAiDraft(buildAiDraftPayload(opts));
       if (reqId !== reqIdRef.current || targetRef.current !== requestTargetKey) return;
@@ -160,10 +164,17 @@ export function useRichAiDraft(opts) {
           return nextDraft;
         });
       }
-    } catch (e) { if (reqId === reqIdRef.current) alert("AI draft failed: " + e.message); }
+    } catch (e) { if (reqId === reqIdRef.current) setAiDraftError(`AI draft failed: ${e.message}`); }
     finally { if (reqId === reqIdRef.current) setAiDrafting(false); }
   };
-  return { aiDrafting, aiDraftMeta, runAiDraft };
+  return { aiDrafting, aiDraftMeta, aiDraftError, runAiDraft };
+}
+
+// A failed AI draft shows in the page, under the Send and AI Draft buttons.
+// The AI Draft button is the retry, so this line has no button of its own.
+export function AiDraftError({ error }) {
+  if (!error) return null;
+  return <ActionFeedback error className="mt-2">{error}</ActionFeedback>;
 }
 
 const CHIP_CLS = buttonStyles({ className: "no-underline" });

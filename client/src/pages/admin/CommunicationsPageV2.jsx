@@ -57,6 +57,7 @@ import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import AiDraftMetaPanel, {
   AgentDraftRichExtras,
+  AiDraftError,
   buildCustomerLinkRequestBody,
   dispatchSuggestedAction,
   useRichAiDraft,
@@ -1680,7 +1681,7 @@ export function SmsTab({
   // delivered-marking and suppress an ask the customer actually received.
   const sendInFlightRef = useRef(false);
   const [sendResult, setSendResult] = useState(null);
-  const { aiDrafting, aiDraftMeta, runAiDraft } = useRichAiDraft({
+  const { aiDrafting, aiDraftMeta, aiDraftError, runAiDraft } = useRichAiDraft({
     ownerId: smsDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, customer, customerMessages, messages,
     toNumber, fromNumber, selectedCustomerId, replyContext, isTechnician: smsIsTechnicianRole,
     msgBody, setMsgBody, setDraftForRecipient, phoneKey, smsThreadKey,
@@ -4444,10 +4445,9 @@ export function SmsTab({
             "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
           )}
         >
-          {" "}
-          <option value="now">Immediately</option>{" "}
-          <option value="tomorrow_8">Tomorrow at 8 AM</option>{" "}
-          <option value="custom">Custom time…</option>{" "}
+          <option value="now">Immediately</option>
+          <option value="tomorrow_8">Tomorrow at 8 AM</option>
+          <option value="custom">Custom time…</option>
         </Select>
         </Field>}
         {!smsIsTechnicianRole && sendTiming === "custom" && (
@@ -4505,6 +4505,7 @@ export function SmsTab({
             {aiDrafting ? "Drafting…" : "AI Draft"}
           </Button>{" "}
         </div>
+        <AiDraftError error={aiDraftError} />
         {loadedMessageDraft?.id && (
           <Button
             variant="ghost"
