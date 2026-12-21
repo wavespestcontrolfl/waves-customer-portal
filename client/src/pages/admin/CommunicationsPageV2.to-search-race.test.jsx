@@ -12,7 +12,7 @@ vi.mock('../../hooks/useSpeechDictation', () => ({ default: () => ({ listening: 
 
 const response = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
 const customer = (id, firstName, phone) => ({ id, firstName, lastName: 'Synthetic', phone });
-const PLACEHOLDER = 'Search by name or enter phone number…';
+const TO_LABEL = 'Search by name or enter phone number';
 
 let pending;
 beforeEach(() => {
@@ -28,7 +28,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localS
 
 async function renderTo() {
   render(<MemoryRouter><SmsTab active /></MemoryRouter>);
-  return screen.findByPlaceholderText(PLACEHOLDER);
+  return screen.findByLabelText(TO_LABEL);
 }
 const reply = (term, customers) => act(async () => { pending[term](response({ customers })); });
 

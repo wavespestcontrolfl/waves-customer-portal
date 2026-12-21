@@ -1,5 +1,6 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { Card, Table, TBody, TD, TH, THead, TR } from "../ui";
+// admin-ui-standard: v1
+import { useEffect, useMemo, useState } from "react";
+import { Button, Card } from "../ui";
 import { formatETDateOnly } from "../../lib/timezone";
 
 // Ads -> Dashboard: read-only "Ad results" card (owner 2026-11-23, plan v2). One line per campaign with its days
@@ -14,21 +15,15 @@ const SUM_KEYS = [
   "paid90", "cancels",
 ];
 const DAY_FORMAT = { month: "short", day: "numeric", year: "numeric" };
+const PLATFORM_NAMES = { google_ads: "Google Ads", google_lsa: "Google LSA", facebook: "Facebook" };
 
-function authHeaders() {
-  return {
-    Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
-    "Content-Type": "application/json",
-  };
-}
-
+const authHeaders = () => ({
+  Authorization: `Bearer ${localStorage.getItem("waves_admin_token")}`,
+  "Content-Type": "application/json",
+});
 const money = (n) => `$${Number(n || 0).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const count = (n) => Number(n || 0).toLocaleString("en-US");
 
-const PLATFORM_NAMES = { google_ads: "Google Ads", google_lsa: "Google LSA", facebook: "Facebook" };
-
-// Campaign lines, days added up. A customer is counted on one day only (the server credits their first lead), so the
-// day numbers add up without counting anyone twice.
 export function rollUp(rows) {
   const groups = new Map();
   for (const row of rows) {
@@ -45,65 +40,68 @@ export function rollUp(rows) {
   return out.sort((a, b) => b.total.spend - a.total.spend || a.campaign.localeCompare(b.campaign));
 }
 
-function Cells({ data }) {
+function MetricGrid({ data }) {
+  const items = [
+    ["Spend", money(data.spend)],
+    ["Clicks", count(data.clicks)],
+    ["Leads", count(data.leads)],
+    ["Calls", count(data.calls)],
+    ["Booked", count(data.booked)],
+    ["Paid", count(data.paid_customers)],
+    ["Plan / one-time", `${count(data.plan_customers)} / ${count(data.one_time_customers)}`],
+    ["Paid 90 d", money(data.paid90)],
+    ["Cancels", count(data.cancels)],
+  ];
   return (
-    <>
-      <TD className="text-ui-body text-right whitespace-nowrap">{money(data.spend)}</TD>
-      <TD className="text-ui-body text-right">{count(data.clicks)}</TD>
-      <TD className="text-ui-body text-right">{count(data.leads)}</TD>
-      <TD className="text-ui-body text-right">{count(data.calls)}</TD>
-      <TD className="text-ui-body text-right">{count(data.booked)}</TD>
-      <TD className="text-ui-body text-right">{count(data.paid_customers)}</TD>
-      <TD className="text-ui-body text-right whitespace-nowrap">
-        {count(data.plan_customers)} / {count(data.one_time_customers)}
-      </TD>
-      <TD className="text-ui-body text-right whitespace-nowrap">{money(data.paid90)}</TD>
-      <TD className="text-ui-body text-right">{count(data.cancels)}</TD>
-    </>
+    <div className="grid grid-cols-3 sm:grid-cols-5 lg:grid-cols-9 gap-2 text-ui-body u-nums">
+      {items.map(([label, val]) => (
+        <div key={label} className="min-w-0">
+          <div className="text-ink-secondary">{label}</div>
+          <div className="font-medium text-ink-primary">{val}</div>
+        </div>
+      ))}
+    </div>
   );
 }
 
-function CampaignRows({ group }) {
+function CampaignResultRow({ group }) {
   const [open, setOpen] = useState(false);
   const name = group.campaign_id ? group.campaign : `${group.campaign} · ${PLATFORM_NAMES[group.platform] || group.platform || "unknown"}`;
-  const label = `${open ? "Hide" : "Show"} days for ${name}`;
   return (
-    <Fragment>
-      <TR>
-        <TD className="text-ui-body">
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-label={label}
-            onClick={() => setOpen((v) => !v)}
-            className="inline-flex min-h-[44px] items-center gap-2 text-left font-medium text-zinc-900 sm:min-h-0"
-          >
-            <span aria-hidden="true">{open ? "−" : "+"}</span>
-            {name}
-          </button>
-        </TD>
-        <Cells data={group.total} />
-      </TR>
-      {open &&
-        group.days.map((day) => (
-          <TR key={`${group.key}|${day.date}`} className="bg-zinc-50">
-            <TD className="text-ui-body [padding-left:32px]">
-              <div>{formatETDateOnly(day.date, DAY_FORMAT)}</div>
+    <div className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`${open ? "Hide" : "Show"} days for ${name}`}
+        onClick={() => setOpen((v) => !v)}
+        className="flex min-h-11 w-full items-center justify-between gap-2 text-left text-ui-body font-medium text-ink-primary u-focus-ring"
+      >
+        <span>{name}</span>
+        <span aria-hidden="true" className="text-ink-secondary shrink-0">{open ? "−" : "+"}</span>
+      </button>
+      <div className="mt-1">
+        <MetricGrid data={group.total} />
+      </div>
+      {open && (
+        <div className="mt-3 flex flex-col gap-2 pl-3 border-l-2 border-zinc-200">
+          {group.days.map((day) => (
+            <div key={`${group.key}|${day.date}`} className="waves-surface-tile p-3 flex flex-col gap-2">
+              <div className="text-ui-body font-medium text-ink-primary">{formatETDateOnly(day.date, DAY_FORMAT)}</div>
               {day.customers?.length > 0 && (
                 <div className="text-ui-body text-ink-secondary">
                   Paid: {day.customers.map((c) => `${String(c.customer_id).slice(0, 8)} (${c.plan ? "plan" : "one-time"}${c.service ? `, ${c.service}` : ""})`).join("; ")}
                 </div>
               )}
-            </TD>
-            <Cells data={day} />
-          </TR>
-        ))}
-    </Fragment>
+              <MetricGrid data={day} />
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
 export default function AdsResultsCard() {
-  // state: "loading" | "error" | "ready"
   const [state, setState] = useState("loading");
   const [period, setPeriod] = useState(DEFAULT_PERIOD);
   const [data, setData] = useState(null);
@@ -129,73 +127,39 @@ export default function AdsResultsCard() {
       }
     }
     load();
-    return () => {
-      cancelled = true;
-    };
+    return () => { cancelled = true; };
   }, [period]);
 
   const groups = useMemo(() => (data ? rollUp(data.rows) : []), [data]);
 
   return (
-    <Card className="[padding:16px_20px] [margin-bottom:24px]" data-qa="ads-results-card">
-      <div className="flex flex-wrap items-center justify-between [gap:8px_16px]">
-        <h2 className="text-18 font-medium text-zinc-900 [margin:0]">Ad results</h2>
-        <div role="group" aria-label="Period" className="flex [gap:4px]">
+    <Card className="p-4 flex flex-col gap-3" data-qa="ads-results-card">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="m-0 text-18 font-medium text-ink-primary">Ad results</h2>
+        <div role="group" aria-label="Period" className="flex flex-wrap gap-2">
           {PERIODS.map((p) => (
-            <button
-              key={p}
-              type="button"
-              aria-pressed={p === period}
-              onClick={() => setPeriod(p)}
-              className={`ui-btn-secondary min-h-[44px] rounded-sm border-hairline [padding:0_12px] text-ui-body font-medium ${
-                p === period ? "bg-zinc-900 text-white border-zinc-900" : "bg-white text-zinc-900 border-zinc-300"
-              }`}
-            >
+            <Button key={p} aria-pressed={p === period} onClick={() => setPeriod(p)}>
               {p.replace("d", " days")}
-            </button>
+            </Button>
           ))}
         </div>
       </div>
-      <div className="text-ui-body text-ink-secondary [margin:4px_0_12px]">
-        Leads from paid ads and what they paid. Paid means a paid invoice on or after the lead day. Plan / one-time
-        is the customer today. Each customer counts once, on their first lead in the period shown, so a shorter period can move a customer
-        to another campaign. Calls are leads linked to a call (links start Aug 9, 2026).
-        Leads are tracked funnel leads: an LSA message or call with no
-        funnel record is not counted here.
+      <div className="text-ui-body text-ink-secondary">
+        Counts and 90-day paid totals by first lead day. Tracked funnel leads only.
       </div>
       {state === "loading" && <div className="text-ui-body text-ink-secondary">Loading.</div>}
-      {state === "error" && <div className="text-ui-body text-ink-secondary">Ad results could not load: {message}</div>}
+      {state === "error" && <div className="text-ui-body text-alert-fg">Ad results could not load: {message}</div>}
       {state === "ready" && groups.length === 0 && (
-        <div className="text-ui-body text-ink-secondary">
-          No ad spend or leads in this period.
-        </div>
+        <div className="text-ui-body text-ink-secondary">No ad spend or leads in this period.</div>
       )}
       {state === "ready" && groups.length > 0 && (
-        <Table aria-label="Ad results by campaign">
-          <THead>
-            <TR>
-              <TH className="text-ui-body">Campaign</TH>
-              <TH className="text-ui-body text-right">Spend</TH>
-              <TH className="text-ui-body text-right">Clicks</TH>
-              <TH className="text-ui-body text-right">Leads</TH>
-              <TH className="text-ui-body text-right">Calls</TH>
-              <TH className="text-ui-body text-right">Booked</TH>
-              <TH className="text-ui-body text-right">Paid</TH>
-              <TH className="text-ui-body text-right">Plan / one-time</TH>
-              <TH className="text-ui-body text-right">Paid 90 d</TH>
-              <TH className="text-ui-body text-right">Cancels</TH>
-            </TR>
-          </THead>
-          <TBody>
-            {groups.map((g) => (
-              <CampaignRows key={g.key} group={g} />
-            ))}
-            <TR>
-              <TD className="text-ui-body font-medium">All campaigns</TD>
-              <Cells data={data.totals} />
-            </TR>
-          </TBody>
-        </Table>
+        <div className="flex flex-col" aria-label="Ad results by campaign">
+          {groups.map((g) => <CampaignResultRow key={g.key} group={g} />)}
+          <div className="border-t border-zinc-200 pt-3 mt-1">
+            <div className="text-ui-body font-medium text-ink-primary mb-2">All campaigns</div>
+            <MetricGrid data={data.totals} />
+          </div>
+        </div>
       )}
     </Card>
   );

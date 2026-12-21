@@ -3,15 +3,14 @@ import { Link, useSearchParams } from "react-router-dom";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import {
   AlertTriangle,
-  Beaker,
   BookOpen,
   Clock,
   CheckCircle2,
   ClipboardCheck,
   ExternalLink,
   Package,
-  Printer,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sprout,
   Wrench,
@@ -175,13 +174,13 @@ function BridgeList({ title, items }) {
 }
 
 const PROTOCOL_SECTIONS = [
-  { key: "mixing", label: "Mixing", Icon: Beaker },
-  { key: "mix-safety", label: "Mix safety", Icon: ShieldCheck },
-  { key: "truck-cards", label: "Truck cards", Icon: Printer },
-  { key: "overview", label: "Overview", Icon: Sprout },
-  { key: "products", label: "Products", Icon: Package },
-  { key: "bridges", label: "Instructions", Icon: BookOpen },
-  { key: "audit", label: "History", Icon: Clock },
+  { key: "mixing", label: "Mixing" },
+  { key: "mix-safety", label: "Mix safety" },
+  { key: "truck-cards", label: "Truck cards" },
+  { key: "overview", label: "Overview" },
+  { key: "products", label: "Products" },
+  { key: "bridges", label: "Instructions" },
+  { key: "audit", label: "History" },
 ];
 const PROTOCOL_TAB_KEYS = new Set(PROTOCOL_SECTIONS.map(({ key }) => key));
 // Tabs that load their own data and have no draft/publish actions.
@@ -685,13 +684,12 @@ export default function LawnProtocolCommandCenterPage({ embedded = false, onSeco
                                 )}
                               </div>
                               <div className="mt-2 flex gap-2">
-                                <input
-                                  value={productSearch[product.id] || ""}
-                                  onChange={(e) => setProductSearch((prev) => ({ ...prev, [product.id]: e.target.value }))}
-                                  placeholder="Search catalog product"
-                                  disabled={!canEditProtocol}
-                                  className="min-w-0 flex-1 rounded-sm border border-zinc-300 px-2 py-1.5 text-12 text-zinc-900"
-                                />
+                                <span className="relative block min-w-0 flex-1">
+                                  <Search aria-hidden size={14} strokeWidth={1.8} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-ink-tertiary" />
+                                  <input value={productSearch[product.id] || ""} onChange={(e) => setProductSearch((prev) => ({ ...prev, [product.id]: e.target.value }))}
+                                    aria-label="Search catalog product" disabled={!canEditProtocol}
+                                    className="w-full rounded-sm border border-zinc-300 py-1.5 pl-7 pr-2 text-12 text-zinc-900" />
+                                </span>
                                 <button
                                   type="button"
                                   className="rounded-sm bg-zinc-900 px-2 py-1.5 text-11 font-medium uppercase tracking-label text-white disabled:opacity-50"

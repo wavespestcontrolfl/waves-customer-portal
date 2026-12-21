@@ -161,6 +161,9 @@ describe("MobileServiceLibrary", () => {
 
       await waitFor(() => expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Elsewhere"));
       expect(screen.getByRole("checkbox", { name: "Active" })).not.toBeChecked();
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByRole("button", { name: /Elsewhere/ })).not.toBeInTheDocument();
     });
 
     it("closes without a request when nothing was changed", async () => {
@@ -178,6 +181,7 @@ describe("MobileServiceLibrary", () => {
     const answer = (index, service) =>
       act(async () => replies[index]({ ok: true, json: async () => ({ services: [service], total: 1 }) }));
     render(<MobileServiceLibrary initialView="services" />);
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
     fireEvent.click(screen.getByRole("button", { name: "All" }));
     expect(replies).toHaveLength(2);
 
@@ -217,9 +221,11 @@ describe("MobileServiceLibrary", () => {
     );
     render(<MobileServiceLibrary />);
 
-    expect(
-      screen.getByRole("searchbox", { name: "Search All Services" }),
-    ).toBeInTheDocument();
+    const search = screen.getByRole("searchbox", { name: "Search All Services" });
+    const toggle = screen.getByRole("button", { name: "Filters" });
+    expect(search.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(toggle);
     const activeBtn = screen.getByRole("button", { name: "Active" });
     const inactiveBtn = screen.getByRole("button", { name: "Inactive" });
     expect(activeBtn).toHaveAttribute("aria-pressed", "true");
@@ -236,7 +242,62 @@ describe("MobileServiceLibrary", () => {
     );
   });
 
-  it("navigates back from Categories and Discounts to the catalog", async () => {
+  it("drops a category filter that none of the shown services has", async () => {
+    const active = [{ id: "lawn", name: "Fixture Lawn Service", category: "lawn_care", is_active: true }];
+    const inactive = [{ id: "pest", name: "Fixture Pest Service", category: "pest_control", is_active: false }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () => ({ services: String(url).includes("is_active=false") ? inactive : active }),
+      })),
+    );
+    render(<MobileServiceLibrary />);
+    await screen.findByRole("button", { name: /Fixture Lawn Service/ });
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "lawn_care" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "Inactive" }));
+    expect(await screen.findByRole("button", { name: /Fixture Pest Service/ })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("");
+    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("1");
+  });
+
+  it("clears category and archived status filters back to active without clearing search", async () => {
+    const active = [
+      { id: "lawn", name: "Fixture Lawn Care", category: "lawn_care", is_active: true, is_archived: false },
+      { id: "pest", name: "Fixture Pest Control", category: "pest_control", is_active: true, is_archived: false },
+    ];
+    const archived = [
+      { id: "arch", name: "Fixture Archived Lawn", category: "lawn_care", is_active: false, is_archived: true },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url) => ({
+        ok: true,
+        json: async () => ({ services: String(url).includes("is_archived=true") ? archived : active }),
+      })),
+    );
+    render(<MobileServiceLibrary />);
+    await screen.findByRole("button", { name: /Fixture Lawn Care/ });
+
+    const search = screen.getByRole("searchbox", { name: "Search All Services" });
+    fireEvent.change(search, { target: { value: "Fixture" } });
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    fireEvent.change(screen.getByRole("combobox", { name: "Category" }), { target: { value: "lawn_care" } });
+    fireEvent.click(screen.getByRole("button", { name: "Archived" }));
+    expect(await screen.findByRole("button", { name: /Fixture Archived Lawn/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Filters/ })).toHaveTextContent("2");
+
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(search).toHaveValue("Fixture");
+    expect(await screen.findByRole("button", { name: /Fixture Pest Control/ })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Category" })).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Active" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).toBeNull();
+  });
+
+  it("navigates back from Discounts to the catalog", async () => {
     const onBackToCatalog = vi.fn();
     vi.stubGlobal(
       "fetch",
@@ -245,18 +306,6 @@ describe("MobileServiceLibrary", () => {
         json: async () => (String(url).includes("/admin/services") ? { services: [] } : []),
       })),
     );
-    render(<MobileServiceLibrary />);
-
-    fireEvent.click(screen.getByRole("button", { name: "Categories" }));
-    expect(
-      await screen.findByRole("heading", { name: "Categories" }),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    expect(
-      await screen.findByRole("searchbox", { name: "Search All Services" }),
-    ).toBeInTheDocument();
-    cleanup();
-
     render(
       <MobileServiceLibrary
         initialView="discounts"
@@ -267,80 +316,37 @@ describe("MobileServiceLibrary", () => {
     expect(onBackToCatalog).toHaveBeenCalledTimes(1);
   });
 
-  it("does not expose custom category creation for the fixed taxonomy", async () => {
-    const service = {
-      id: "fixture-service",
-      name: "Fixture Pest Service",
-      category: "pest_control",
-      is_active: true,
-    };
+  it("filters the catalog by category in place of a separate Categories screen", async () => {
+    const services = [
+      { id: "pest", name: "Fixture Pest Service", category: "pest_control", is_active: true },
+      { id: "lawn", name: "Fixture Lawn Service", category: "lawn_care", is_active: true },
+      { id: "none", name: "Fixture Loose Service", category: null, is_active: true },
+    ];
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({
-        ok: true,
-        json: async () => ({ services: [service] }),
-      })),
-    );
-    render(<MobileServiceLibrary />);
-
-    fireEvent.click(screen.getByRole("button", { name: /Categories/i }));
-
-    expect(
-      await screen.findByRole("heading", { name: "Categories" }),
-    ).toBeInTheDocument();
-    expect(
-      screen.getByRole("searchbox", { name: "Search Categories" }),
-    ).toHaveAttribute("placeholder", "Search Categories");
-    expect(screen.queryByText("Search Categories")).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Add" }),
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Pest Control/i }),
-    );
-    expect(screen.getByText("Catalog").parentElement).toHaveTextContent(
-      "Categories are set per service. Edit a service from Catalog to move it.",
-    );
-  });
-
-  it("distinguishes category read failures from empty results and retries", async () => {
-    let resolveRetry;
-    vi.stubGlobal(
-      "fetch",
-      vi
-        .fn()
-        .mockResolvedValueOnce({
-          ok: false,
-          status: 503,
-          json: async () => ({}),
-        })
-        .mockImplementationOnce(
-          () =>
-            new Promise((resolve) => {
-              resolveRetry = resolve;
-            }),
-        ),
+      vi.fn(async () => ({ ok: true, json: async () => ({ services }) })),
     );
     render(<MobileServiceLibrary initialView="categories" />);
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not load categories.",
-    );
-    expect(screen.queryByText("No categories")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("Loading…")).toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Try again" }),
-    ).not.toBeInTheDocument();
-    resolveRetry({ ok: true, json: async () => ({ services: [] }) });
-    expect(await screen.findByText("No categories")).toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(
-      fetch.mock.calls.every(
-        ([, options]) => !options.method || options.method === "GET",
-      ),
-    ).toBe(true);
+
+    const pestRow = await screen.findByRole("button", { name: /Fixture Pest Service/ });
+    expect(pestRow).toHaveTextContent("Pest Control");
+    expect(screen.queryByRole("button", { name: "Categories" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+    const filter = screen.getByRole("combobox", { name: "Category" });
+    expect([...filter.options].map((option) => option.textContent)).toEqual([
+      "All Categories (3)",
+      "Pest Control (1)",
+      "Lawn Care (1)",
+      "Other (1)",
+    ]);
+
+    fireEvent.change(filter, { target: { value: "lawn_care" } });
+    expect(screen.getByRole("button", { name: /Fixture Lawn Service/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Fixture Pest Service/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Fixture Loose Service/ })).not.toBeInTheDocument();
+
+    fireEvent.change(filter, { target: { value: "" } });
+    expect(screen.getByRole("button", { name: /Fixture Pest Service/ })).toBeInTheDocument();
   });
 
   it.each([
@@ -373,7 +379,7 @@ describe("MobileServiceLibrary", () => {
 
   it.each([
     ["discounts", { discount_type: "fixed_amount", amount: "50.00" }, ["Back"]],
-    ["services", { pricing_type: "variable" }, ["Archived", "Categories"]],
+    ["services", { pricing_type: "variable" }, ["Filters", "Archived"]],
   ])("lets nothing else on the %s screen be tapped while a save runs", async (view, fields, others) => {
     const rows = ["First fixture", "Second fixture"].map((name, index) => (
       { id: `fixture-${index}`, name, is_active: true, updated_at: "2026-12-19T15:00:00.000Z", ...fields }
@@ -390,6 +396,7 @@ describe("MobileServiceLibrary", () => {
     const header = vi.fn();
     render(<MobileServiceLibrary initialView={view} onSecondaryNav={header} />);
     fireEvent.click(await screen.findByRole("button", { name: /First fixture/ }));
+    if (view === "services") fireEvent.click(screen.getByRole("button", { name: "Filters" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: "Renamed" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -444,7 +451,6 @@ describe("MobileServiceLibrary", () => {
 
     const rowToggle = await screen.findByRole("button", { name: /Fixture Pest Service/ });
     expect(screen.queryByRole("button", { name: "Add Service" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Categories" })).toBeInTheDocument();
 
     const lastRegistration = onSecondaryNav.mock.calls.at(-1)[0];
     expect(lastRegistration?.actions).toHaveLength(1);
@@ -466,14 +472,6 @@ describe("MobileServiceLibrary", () => {
     expect(screen.getByRole("button", { name: "Create" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("button", { name: "Create" })).not.toBeInTheDocument();
-
-    // Switching to Categories clears the header action; Back restores it.
-    fireEvent.click(screen.getByRole("button", { name: "Categories" }));
-    expect(await screen.findByRole("heading", { name: "Categories" })).toBeInTheDocument();
-    expect(onSecondaryNav.mock.calls.at(-1)[0]).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Back" }));
-    await screen.findByRole("searchbox", { name: "Search All Services" });
-    expect(onSecondaryNav.mock.calls.at(-1)[0]?.actions?.[0]?.label).toBe("Add Service");
 
     // Discounts replaces the catalog action and closes the expanded row on create.
     fetch.mockResolvedValue({

@@ -1,29 +1,30 @@
+// admin-ui-standard: v1
+import { X } from 'lucide-react';
 import { renderWithDidYouMean } from '../admin/DidYouMean';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { wdoFeeIsExplicitZero } from '@waves/report-redaction';
 import { cleanSearchInput } from '@search-query';
 import { ServicePickerSubtitle, TermiteInspectionHint } from '../schedule/ServiceSearchResults';
-import { useFieldPortalClass } from './fieldPortal';
-import { createPortal } from 'react-dom';
-import useIsMobile from '../../hooks/useIsMobile';
 import { adminFetch } from '../../lib/adminFetch';
+import { formatPhone } from '../../lib/formatPhone';
 import { readCollectionHold } from '../../hooks/useCollectionHold';
 import { HOLD_UNKNOWN_MESSAGE } from '../admin/CollectionHoldNotice';
 import WdoIntelligenceBar from './WdoIntelligenceBar';
-import WdoSignaturePad from './WdoSignaturePad';
+import ProjectSignStep, { heldInvoiceOffered } from './ProjectSignStep';
 import { applyProfileToWdoFindings, applyHistoryToWdoFindings } from '../../lib/wdoProfileToFindings';
 import { invoiceDeliveryNote, isDeliveryEmailUncertain, sendMayHaveGoneOut } from '../../lib/projectAutoClose';
 import {
   isWdoFieldVisible,
   wdoSectionTwoContradictionClient,
-  wdoSectionTwoIssueClient,
 } from '../../lib/wdoReportFields';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
-import ProjectFindingFieldInput, { hasCatalogBackedProjectFields, productFacts } from './ProjectFindingFieldInput';
-import DictationButton from './DictationButton';
+import { DictationTextarea, ProjectFindingRow, hasCatalogBackedProjectFields, productFacts } from './ProjectFindingFieldInput';
+import PhotoPickButton from './PhotoPickButton';
 import useDictationPending from '../../hooks/dictationPending';
-import useModalFocus from '../../hooks/useModalFocus';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
+import {
+  ActionFeedback, Button, Checkbox, Field, Input, SearchInput, Select, Sheet, SheetBody, SheetFooter, SheetHeader, UiSurface, useConfirmDialog,
+} from '../ui';
 import {
   useCustomerCards,
   chargeableCardOnFile,
@@ -31,22 +32,14 @@ import {
   isCardExpired,
 } from '../../hooks/useCustomerCards';
 
-const ESTIMATE_BG = '#FFFFFF';
-const ESTIMATE_BORDER = '#E4E4E7';
-const ESTIMATE_INPUT_BORDER = '#D4D4D8';
-const ESTIMATE_INPUT_BG = '#FFFFFF';
-const ESTIMATE_TEXT = '#09090B';
-const ESTIMATE_MUTED = '#71717A';
-const ESTIMATE_BUTTON_BG = '#09090B';
 const WDO_PROJECT_TYPE = 'wdo_inspection';
 const PRE_TREATMENT_CERTIFICATE_TYPE = 'pre_treatment_termite_certificate';
-const OFFICIAL_DOCUMENT_TYPES = new Set([WDO_PROJECT_TYPE, PRE_TREATMENT_CERTIFICATE_TYPE]);
 const BANK_PAYMENT_METHOD_TYPES = new Set(['ach', 'us_bank_account', 'bank', 'bank_account']);
 // project_photos.caption is varchar(200) — a longer description (typed or
 // seeded by the prior-treatment extractor) fails the INSERT after the image
 // is already in S3, so the queue clamps everywhere a caption enters.
 const PHOTO_CAPTION_MAX = 200;
-const ROBOTO_FONT = "'Roboto', Arial, sans-serif";
+const RESULTS = 'overflow-hidden rounded-[10px] border border-solid border-zinc-200';
 
 /**
  * CreateProjectModal — form for creating a Project (inspection or
@@ -56,7 +49,6 @@ const ROBOTO_FONT = "'Roboto', Arial, sans-serif";
  * attach photos → save as draft. Admin reviews + sends from the admin portal.
  *
  * Props:
- *   theme                      'dark' (default, tech portal) | 'light' (admin portal)
  *   onClose, onCreated         modal callbacks
  *   defaultCustomerId          pre-fill customer (e.g. from a scheduled service)
  *   defaultScheduledServiceId  link back to the scheduled visit
@@ -76,31 +68,7 @@ const ROBOTO_FONT = "'Roboto', Arial, sans-serif";
  * - defaultScheduledServiceId linking:
  *   verify it gets persisted on the server side so the project can
  *   later be tied back to the originating visit.
- * - Theme prop: the dual dark/light theme uses a PALETTES dispatch.
- *   Confirm an unknown theme value falls back gracefully (don't crash
- *   on a typo).
  */
-
-const PALETTES = {
-  dark: {
-    bg: '#0f1923', card: '#1e293b', border: '#334155',
-    accent: '#0ea5e9', text: '#e2e8f0', muted: '#94a3b8',
-    red: '#ef4444',
-    accentText: '#fff',
-    heading: '#e2e8f0',
-    headingFont: "'Montserrat', sans-serif",
-    bodyFont: "'Nunito Sans', sans-serif",
-  },
-  light: {
-    bg: ESTIMATE_BG, card: '#FFFFFF', border: ESTIMATE_BORDER,
-    accent: ESTIMATE_BUTTON_BG, text: ESTIMATE_TEXT, muted: ESTIMATE_MUTED,
-    red: '#991B1B',
-    accentText: '#fff',
-    heading: ESTIMATE_TEXT,
-    headingFont: "'Roboto', 'Inter', system-ui, sans-serif",
-    bodyFont: "'Roboto', 'Inter', system-ui, sans-serif",
-  },
-};
 
 function todayDateInput() {
   const d = new Date();
@@ -243,7 +211,7 @@ export { wdoFeeSeedFromVisit };
 // fetchSendWithInvoicePreview + holdBody): a brand-new WDO has no invoice row yet, so its draft is
 // prepared first (no hold armed, nothing sent) and the preview is read again; the send names the
 // invoice the tech confirmed. Returns the response, or null when the tech cancels the confirm.
-async function deliverHeldInvoice(call, onConfirmAccepted) {
+async function deliverHeldInvoice(call, ask) {
   const fallback = 'Could not prepare the WDO report invoice';
   const dryRun = { dry_run: true, hold_report_until_paid: true };
   let preview = await call(dryRun, fallback);
@@ -254,8 +222,7 @@ async function deliverHeldInvoice(call, onConfirmAccepted) {
     await call({ prepare_invoice: true, hold_report_until_paid: true }, fallback);
     preview = await call(dryRun, fallback);
   }
-  if (!confirm(heldSendConfirmText(preview))) return null;
-  onConfirmAccepted?.();
+  if (!(await ask(heldSendConfirmText(preview)))) return null;
   const fingerprint = preview?.invoice?.billing_fingerprint;
   const sent = await call({
     ...(preview?.invoice?.id ? { invoice_id: preview.invoice.id } : {}),
@@ -270,7 +237,23 @@ async function deliverHeldInvoice(call, onConfirmAccepted) {
   return sent;
 }
 
-const SEND_OUTCOME_UNKNOWN = 'Connection dropped while sending. Open the report on the Reports page to verify status before retrying. Tap Save for later.';
+// The line under a certificate field: where its number came from, or why it stays blank.
+function chemistryNote(key, chemistry) {
+  const notes = {
+    ok: {
+      concentration_pct: 'Auto-filled with the label’s standard pre-construction dilution — overtype to record a different labeled rate.',
+      gallons_applied: chemistry?.note && `Auto-calculated: ${chemistry.gallonsAutoNote}`,
+    },
+    not_applicable: {
+      product_name: chemistry?.note,
+      concentration_pct: 'Not applicable for this product — kept blank on the certificate.',
+      gallons_applied: 'Not applicable for this product — kept blank on the certificate.',
+    },
+  };
+  return notes[chemistry?.status]?.[key];
+}
+
+const SEND_OUTCOME_UNKNOWN = 'Connection dropped while sending. Open the report on the Forms page to verify status before retrying. Tap Save for later.';
 
 // This popup only ever makes the first send: the server refuses if the report already went out.
 const FIRST_SEND = { expected_sent: false };
@@ -293,10 +276,10 @@ function heldSendConfirmText(preview) {
 // the copy matches the Reports page drawer (ProjectsPage sendWithInvoiceNotice).
 function heldSendStopReason(sent) {
   if (sent.report_held !== true) {
-    return 'The invoice was sent, but the WDO report hold was not confirmed. Open the report on the Reports page to check it before finishing. Tap Save for later.';
+    return 'The invoice was sent, but the WDO report hold was not confirmed. Open the report on the Forms page to check it before finishing. Tap Save for later.';
   }
   if (sent.channels?.email?.uncertain) {
-    return 'The invoice email outcome is unknown. Check that the customer got it on the Reports page before resending. The report stays held until the invoice is paid. Tap Save for later.';
+    return 'The invoice email outcome is unknown. Check that the customer got it on the Forms page before resending. The report stays held until the invoice is paid. Tap Save for later.';
   }
   return null;
 }
@@ -304,8 +287,8 @@ function heldSendStopReason(sent) {
 // Why a send must not be repeated from here, or null when its answer is clear. The unknown email
 // outcome comes before `sent`: a WDO email timeout answers sent=false and may still arrive.
 function sendStopReason(answer) {
-  if (answer.code === 'report_already_sent') return 'This report was already sent, so nothing new went out. Open it on the Reports page to check it or send it again. Tap Save for later.';
-  if (isDeliveryEmailUncertain(answer)) return 'The email outcome is unknown. Check that the customer got it on the Reports page before finishing. Tap Save for later.';
+  if (answer.code === 'report_already_sent') return 'This report was already sent, so nothing new went out. Open it on the Forms page to check it or send it again. Tap Save for later.';
+  if (isDeliveryEmailUncertain(answer)) return 'The email outcome is unknown. Check that the customer got it on the Forms page before finishing. Tap Save for later.';
   return typeof answer.sent === 'boolean' ? null : SEND_OUTCOME_UNKNOWN;
 }
 
@@ -313,83 +296,6 @@ function assertDelivered(sent, documentLabel, withInvoice = false) {
   if (sent.sent) return;
   const noun = withInvoice ? `The invoice and ${documentLabel} were` : `The ${documentLabel} was`;
   throw new Error(`${noun} not delivered. Please retry.`);
-}
-
-// What already happened on the sign step and what is left: the first line that applies.
-function signStepSummary(signStep, { reportOnlyCompletion, allowInvoiceCompletion, savedCardLabel }) {
-  const certificate = signStep.requiresSignature === false;
-  const noun = certificate ? 'certificate' : 'report';
-  const saved = certificate ? 'Applicator attestation saved' : 'Signed';
-  const { invoiceDelivery, cardCompletion } = signStep;
-  const number = invoiceDelivery?.invoice?.invoice_number || '';
-  return [
-    [signStep.heldSendStopped && cardCompletion?.charged, `Card payment received. Check on the Reports page whether the customer got the ${noun} before it is sent again.`],
-    [signStep.heldSendStopped, `Check on the Reports page whether the customer got the ${noun} before it is sent again.`],
-    [invoiceDelivery?.report_held === true, `Invoice ${number} was sent. The report is held until the invoice is paid. Finish the service without sending anything again.`],
-    [invoiceDelivery, `Invoice ${number} and the customer’s ${noun} were delivered; finish the service without sending anything again.`],
-    [signStep.reportOnlyDelivery, `The customer’s ${noun} was delivered; finish the service without sending anything again.`],
-    [cardCompletion?.reportSent, `Card payment received and the customer’s ${noun} delivered. Finish the service without charging or sending again.`],
-    [cardCompletion?.charged, `Card payment received. Deliver the customer’s ${noun} and finish—this retry will not charge the card again.`],
-    [reportOnlyCompletion, `This visit is already paid or has no invoice balance. Send the ${noun} and finish the service.`],
-    [!certificate && !signStep.signature?.signed, 'Sign now to finish in one step — the FDACS-13645 report can’t be sent until the licensee signs. You can also sign later from the saved report.'],
-    [!allowInvoiceCompletion, certificate ? `${saved} — ready for office invoice delivery.` : `${saved} — saved for office review and invoice delivery.`],
-    [savedCardLabel, `${saved} — charge ${savedCardLabel} now, or send the invoice and ${noun} together.`],
-    [true, `${saved} — send the invoice and ${noun} now.`],
-  ].find(([applies]) => applies)[1];
-}
-
-// The sign step offers the hold only when the server does (report_payment_hold_available), the report is
-// signed, and nothing was charged, delivered, or stopped on this sign step yet.
-function heldInvoiceOffered(signStep) {
-  return signStep.projectDetail?.report_payment_hold_available === true
-    && signStep.signature?.signed === true
-    && !signStep.invoiceDelivery
-    && !signStep.heldSendStopped
-    && !signStep.cardCompletion?.charged
-    && !signStep.cardCompletion?.blocked;
-}
-
-function HeldInvoiceButton({ signStep, busy, sending, primary = false, onClick, palette, fontWeight }) {
-  if (!heldInvoiceOffered(signStep)) return null;
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      disabled={busy}
-      title="Send the invoice and pay link now; the report is sent by itself once the invoice is paid"
-      style={{
-        minHeight: 52,
-        width: '100%',
-        padding: '0 18px',
-        borderRadius: 10,
-        fontSize: 14,
-        fontWeight,
-        background: primary ? palette.accent : 'transparent',
-        color: primary ? palette.accentText : palette.text,
-        border: primary ? 'none' : `1px solid ${palette.border}`,
-        cursor: busy ? 'default' : 'pointer',
-        opacity: busy ? 0.6 : 1,
-      }}
-    >
-      {busy && sending ? 'Sending invoice…' : 'Invoice now, report after payment'}
-    </button>
-  );
-}
-
-function HeldUnavailableNote({ signStep, palette }) {
-  const reason = signStep.projectDetail?.report_payment_hold_unavailable_reason;
-  if (!reason
-    || signStep.projectDetail?.report_payment_hold_available !== false
-    || signStep.signature?.signed !== true
-    || signStep.invoiceDelivery
-    || signStep.heldSendStopped) {
-    return null;
-  }
-  return (
-    <div style={{ fontSize: 12, color: palette.muted, lineHeight: 1.4, textAlign: 'center' }}>
-      {reason}
-    </div>
-  );
 }
 
 // Populate the WDO contact/address fields from the selected customer. With
@@ -473,7 +379,6 @@ export default function CreateProjectModal({
   // this true; the technician portal keeps the signed draft for office review
   // instead of exposing an action that would inevitably 403.
   allowInvoiceCompletion = false,
-  theme = 'dark',
   // 'modal' = the floating ad-hoc dialog. 'sheet' = the Complete Service
   // frame (owner ask 2026-07-13): full-height edge-docked sheet, visit
   // context locked (no type/customer pickers, no title field) — the exact
@@ -485,59 +390,13 @@ export default function CreateProjectModal({
   // visit. Caller-owned, rendered only when provided.
   onViewDetails = null,
 }) {
-  const fieldPortalClass = useFieldPortalClass();
-  const P = PALETTES[theme] || PALETTES.dark;
-  const isEstimateStyle = theme === 'light';
+  const [confirm, confirmDialog] = useConfirmDialog();
   const isSheet = presentation === 'sheet';
-  const isMobile = useIsMobile();
-  const isFullHeight = isSheet || isMobile;
-  // V2 zinc restricts admin type to weights 400/500; the tech-portal dark
-  // theme keeps its heavier Montserrat-era weights.
-  const wStrong = isEstimateStyle ? 500 : 800;
-  const wMed = isEstimateStyle ? 500 : 700;
-  const inputStyle = {
-    width: '100%',
-    background: isEstimateStyle ? ESTIMATE_INPUT_BG : P.bg,
-    color: P.text,
-    border: `1px solid ${isEstimateStyle ? ESTIMATE_INPUT_BORDER : P.border}`,
-    borderRadius: isEstimateStyle ? 10 : 8,
-    padding: isEstimateStyle ? '12px 14px' : '10px 12px',
-    minHeight: isEstimateStyle ? 48 : undefined,
-    fontSize: isEstimateStyle ? 15 : 14,
-    fontWeight: isEstimateStyle ? 500 : undefined,
-    boxSizing: 'border-box',
-    fontFamily: P.bodyFont,
-    outline: 'none',
-  };
-  const labelStyle = {
-    display: 'block',
-    fontSize: 12,
-    fontWeight: wStrong,
-    color: P.muted,
-    textTransform: 'uppercase',
-    letterSpacing: isEstimateStyle ? '0.12em' : 1,
-    marginBottom: 8,
-  };
-  // Sectioned findings schemas (WDO, pre-treat cert) render an inline header
-  // above the first field of each section — same scan-in-groups pattern as
-  // the typed CompletionPanel's sectioned findings.
-  const sectionHeaderStyle = {
-    fontSize: 12,
-    fontWeight: wStrong,
-    letterSpacing: isEstimateStyle ? '0.12em' : 1,
-    textTransform: 'uppercase',
-    color: P.text,
-    margin: '20px 0 10px',
-    paddingBottom: 6,
-    borderBottom: `1px solid ${P.border}`,
-  };
-
   const [typesRegistry, setTypesRegistry] = useState(null);
   const [typesFailed, setTypesFailed] = useState(false);
   const [productCatalog, setProductCatalog] = useState([]);
   const [scheduledApplicationPrefill, setScheduledApplicationPrefill] = useState(null);
   const [projectType, setProjectType] = useState(defaultProjectType || '');
-  const isOfficialDocument = OFFICIAL_DOCUMENT_TYPES.has(projectType);
   const [customerId, setCustomerId] = useState(defaultCustomerId || '');
   // Only the office can charge a saved card from here, so only the office asks for them.
   const { cards: customerCards } = useCustomerCards(allowInvoiceCompletion ? customerId : '');
@@ -637,20 +496,31 @@ export default function CreateProjectModal({
   const [completionBusy, setCompletionBusy] = useState(false);
   const [completionAction, setCompletionAction] = useState(null);
 
-  function requestClose() {
-    if (hasUnsavedEdits && !confirm('Discard unsaved report edits?')) return;
+  async function requestClose() {
+    if (hasUnsavedEdits && !(await confirm('Discard unsaved report edits?', { confirmLabel: 'Discard' }))) return;
     if (createdProject && onCreated) onCreated(createdProject);
     onClose?.();
   }
 
-  // Escape follows the same exit contract as the scrim and close button: on
-  // the sign step it must route through finishSignStep so the parent still
-  // learns about the saved project.
-  const dialogRef = useModalFocus(true, () => {
+  // To the visit's details. Queued photos are files: they cannot ride the saved draft, so ask first.
+  async function openDetails() {
+    if (saving) return;
+    const count = photoQueue.length;
+    const question = count
+      ? `${count} queued photo${count === 1 ? '' : 's'} will be discarded if you open appointment details before saving. Continue?`
+      : 'Discard unsaved report edits?';
+    if (hasUnsavedEdits && !(await confirm(question, { confirmLabel: 'Open details' }))) return;
+    if (createdProject && onCreated) onCreated(createdProject);
+    onViewDetails(createdProject || null);
+  }
+
+  // Every way out: the close button, Cancel, Escape and a tap outside. The sign step leaves through
+  // finishSignStep, so the parent still learns about the saved report.
+  function leave() {
     if (saving || completionBusy) return;
-    if (signStep) { finishSignStep(); return; }
-    requestClose();
-  });
+    if (signStep) finishSignStep();
+    else requestClose();
+  }
 
   // Previous-treatment photo extraction (WDO Section 3): AI reads a prior
   // company's treatment sticker/notice (or visible evidence) into the
@@ -1000,6 +870,11 @@ export default function CreateProjectModal({
         : !cfg?.appointmentManaged && (!cfg?.linkedCreationOnly || linkedVisitContext)
     ))
     : [];
+  // One type on offer: there is nothing to pick.
+  const onlyType = visibleTypes.length === 1 ? visibleTypes[0][0] : '';
+  useEffect(() => {
+    if (onlyType && !projectType) setProjectType(onlyType);
+  }, [onlyType, projectType]);
 
   useEffect(() => {
     if (!typeCfg?.findingsFields || !hasCatalogBackedProjectFields(typeCfg.findingsFields) || productCatalog.length) return;
@@ -1277,6 +1152,40 @@ export default function CreateProjectModal({
     // changes nothing).
   }, [chemAuto, findings.concentration_pct, findings.gallons_applied]);
 
+  // Picks fire no input event, so they mark the draft as the user's themselves.
+  function pickType(type) {
+    userDirtyRef.current = true;
+    setProjectType(type);
+    setFindings({});
+    setRecommendations('');
+  }
+
+  // The WDO fields fill from the [projectType, selectedCustomer] effect only: filling them here too would
+  // leave that effect nothing to record, and "Change" could not clear them again.
+  function pickCustomer(customer) {
+    userDirtyRef.current = true;
+    setCustomerId(customer.id);
+    setSelectedCustomer(customer);
+    setCustomerLabel([formatCustomerName(customer), formatPhone(customer.phone)].filter(Boolean).join(' · ') || customer.id);
+    prefillFromScheduledService(customer.id);
+  }
+
+  function pickService(service) {
+    userDirtyRef.current = true;
+    setTitle(service.name || '');
+    setServiceSearch('');
+    setServiceResults([]);
+  }
+
+  function changeCustomer() {
+    setCustomerId('');
+    setCustomerLabel('');
+    setCustomerQuery('');
+    setSelectedCustomer(null);
+    prefillCustomerRef.current = null;
+    clearWdoFindingsFromCustomer();
+  }
+
   function handleFindingChange(key, value) {
     // Every field control routes here — including chips, steppers, and
     // selects, which don't bubble an input event to the container
@@ -1409,7 +1318,8 @@ export default function CreateProjectModal({
     if (!projectType) return setError('Pick a project type first');
     const hasFindings = Object.values(findings).some(v => String(v || '').trim());
     if (!hasFindings && !recommendations.trim()) return setError('Add at least one finding or quick note before drafting');
-    if (recommendations.trim() && recommendations.includes('WHAT WE INSPECTED') && !confirm('Replace the current AI draft?')) return;
+    if (recommendations.trim() && recommendations.includes('WHAT WE INSPECTED')
+      && !(await confirm('Replace the current AI draft?', { confirmLabel: 'Replace' }))) return;
     setAiWriting(true);
     setError(null);
     try {
@@ -1868,7 +1778,10 @@ export default function CreateProjectModal({
           currency: 'USD',
         });
         const deliveryExplanation = invoiceDeliveryNote(preview, documentLabel);
-        if (!confirm(`Send the ${amount} invoice now and finish this service?\n\n${deliveryExplanation}`)) return;
+        if (!(await confirm(
+          `Send the ${amount} invoice now and finish this service?\n\n${deliveryExplanation}`,
+          { confirmLabel: 'Send invoice' },
+        ))) return;
 
         const sent = await sendToCustomer(() => adminFetch(`/admin/projects/${signStep.project.id}/send-with-invoice`, {
           method: 'POST',
@@ -1920,7 +1833,10 @@ export default function CreateProjectModal({
         await adminFetch(`/admin/projects/${signStep.project.id}/send-with-invoice`, { method: 'POST', body }),
         fallback,
       );
-      sent = await deliverHeldInvoice(call, () => { sendAttempted = true; });
+      sent = await deliverHeldInvoice(call, async (question) => {
+        sendAttempted = await confirm(question, { confirmLabel: 'Send invoice' });
+        return sendAttempted;
+      });
     } catch (e) {
       if (sendAttempted && sendMayHaveGoneOut(e)) {
         stopSending();
@@ -2032,10 +1948,11 @@ export default function CreateProjectModal({
           : hold.status === 'error'
             ? `${HOLD_UNKNOWN_MESSAGE}. This charge goes past a billing hold if there is one.\n\n`
             : '';
-        if (!confirm(
+        if (!(await confirm(
           `${holdNotice}Charge ${savedCardLabel} and finish this service?\n\n${pricingDetail}\n\n` +
           `After payment succeeds, the customer receives the ${documentLabel} immediately.`,
-        )) return;
+          { confirmLabel: `Charge ${total}` },
+        ))) return;
 
         try {
           const chargeResponse = await adminFetch(`/admin/invoices/${prepared.invoice.id}/charge-card`, {
@@ -2066,9 +1983,7 @@ export default function CreateProjectModal({
           () => adminFetch(`/admin/projects/${signStep.project.id}/send`, { method: 'POST', body: FIRST_SEND }),
           `Payment succeeded, but the ${documentLabel} could not be delivered. Tap Deliver & finish to retry; the card will not be charged again.`,
         );
-        if (!delivered.sent) {
-          throw new Error(`Payment succeeded, but the ${documentLabel} was not delivered. Tap Deliver & finish to retry; the card will not be charged again.`);
-        }
+        if (!delivered.sent) throw new Error(`Payment succeeded, but the ${documentLabel} was not delivered. Tap Deliver & finish to retry; the card will not be charged again.`);
         cardCompletion = { ...cardCompletion, reportSent: true };
         setSignStep((previous) => previous ? { ...previous, cardCompletion } : previous);
       }
@@ -2114,693 +2029,148 @@ export default function CreateProjectModal({
     onClose?.();
   }
 
-  // In both footers, beside the button that caused it.
-  const errorBox = error && (
-    <div role="alert" style={{ width: '100%', boxSizing: 'border-box', padding: '8px 12px', background: `${P.red}22`, border: `1px solid ${P.red}`, borderRadius: 8, color: P.red, fontSize: 13, lineHeight: 1.4 }}>
-      {error}
-    </div>
-  );
-
-  // Portaled to <body>: rendered inline the overlay is trapped in the page's
-  // stacking context, so the admin header/tab bar (and tech chrome) paint over
-  // it — the dialog's title bar and Save Draft/Cancel row were cut off on
-  // phones. The overlay's own env() padding keeps the card clear of the iOS
-  // status bar and home indicator now that it truly covers the screen. Fonts
-  // are unaffected: the card sets P.bodyFont per theme.
-  return createPortal(
-    <div
-      className={fieldPortalClass || undefined}
-      ref={dialogRef}
-      tabIndex={-1}
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="create-project-modal-title"
-      data-official-document-flow={isOfficialDocument ? projectType : undefined}
-      style={isFullHeight ? {
-        // Complete Service frame: scrim + full-height sheet docked right
-        // (100% width on phones via maxWidth), body scrolls inside.
-        position: 'fixed', inset: 0, zIndex: 200,
-        background: isEstimateStyle ? 'rgba(9, 9, 11, 0.42)' : 'rgba(0,0,0,0.6)',
-        display: 'flex', alignItems: 'stretch', justifyContent: 'flex-end',
-        fontFamily: isOfficialDocument ? ROBOTO_FONT : P.bodyFont,
-      } : {
-        position: 'fixed', inset: 0, zIndex: 200, background: isEstimateStyle ? 'rgba(9, 9, 11, 0.42)' : 'rgba(0,0,0,0.6)',
-        display: 'flex', alignItems: 'flex-start', justifyContent: 'center',
-        overflowY: 'auto',
-        padding: isEstimateStyle ? '24px 0' : '12px 0',
-        paddingTop: `calc(${isEstimateStyle ? 24 : 12}px + env(safe-area-inset-top, 0px))`,
-        paddingBottom: `calc(${isEstimateStyle ? 24 : 12}px + env(safe-area-inset-bottom, 0px))`,
-        fontFamily: isOfficialDocument ? ROBOTO_FONT : P.bodyFont,
-      }}
-      onClick={(e) => {
-        if (e.target !== e.currentTarget || saving) return;
-        // On the sign step the scrim is an exit like any other: it must go
-        // through finishSignStep so the parent still learns about the saved
-        // project (onCreated drives list refreshes / opening the report).
-        if (signStep) { finishSignStep(); return; }
-        requestClose();
-      }}
-    >
-      {isOfficialDocument && (
-        <style>{`[data-official-document-flow] *, [data-official-document-flow] input, [data-official-document-flow] select, [data-official-document-flow] textarea, [data-official-document-flow] button { font-family: ${ROBOTO_FONT} !important; }`}</style>
-      )}
-      <div style={isFullHeight ? {
-        width: '100%', maxWidth: isMobile ? 'none' : 640, height: '100%', maxHeight: '100%', margin: 0,
-        background: isEstimateStyle ? P.bg : P.card,
-        borderLeft: `1px solid ${P.border}`,
-        display: 'flex', flexDirection: 'column',
-        overflow: 'hidden',
-        paddingTop: 'env(safe-area-inset-top, 0px)',
-        paddingLeft: 'env(safe-area-inset-left, 0px)',
-        paddingRight: 'env(safe-area-inset-right, 0px)',
-        boxSizing: 'border-box',
-      } : {
-        width: '100%', maxWidth: isEstimateStyle ? 720 : 520, margin: '0 12px',
-        background: isEstimateStyle ? P.bg : P.card,
-        border: `1px solid ${P.border}`,
-        borderRadius: isEstimateStyle ? 12 : 14,
-        display: 'flex', flexDirection: 'column',
-        boxShadow: isEstimateStyle ? '0 24px 60px rgba(9, 9, 11, 0.18)' : undefined,
-        overflow: 'hidden',
-      }}>
-        {/* Header */}
-        <div style={{
-          flexShrink: 0,
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-          padding: isEstimateStyle ? '18px 22px' : '14px 16px',
-          borderBottom: `1px solid ${P.border}`,
-          background: P.card,
-        }}>
-          <div>
-            <div style={{
-              fontSize: isEstimateStyle ? 18 : 16,
-              fontWeight: wStrong,
-              color: P.heading,
-              fontFamily: P.bodyFont,
-              letterSpacing: 0,
-              textTransform: 'none',
-            }}>
-              <span id="create-project-modal-title">
-                {isSheet ? 'Complete Service Report' : 'Create Project Report'}
-              </span>
-            </div>
-            <div style={{
-              fontSize: isEstimateStyle ? 12 : 11,
-              color: P.muted,
-              marginTop: 3,
-              fontFamily: P.bodyFont,
-              fontWeight: 500,
-              lineHeight: 1.35,
-            }}>
-              {signStep
-                ? signStep.requiresSignature === false
-                  ? 'Certificate saved — invoice delivery'
-                  : 'Draft saved — licensee signature'
-                : projectType === WDO_PROJECT_TYPE
-                  ? 'Wood Destroying Organism (WDO) Inspection Report'
-                  : projectType === PRE_TREATMENT_CERTIFICATE_TYPE
-                    ? 'Pre-Treatment Certificate of Compliance'
-                  : 'Inspection or documentation-heavy job'}
-            </div>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            {isSheet && onViewDetails && !signStep && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (saving) return;
-                  // Queued photos are File objects — they can't ride the
-                  // localStorage draft that survives this handoff, so make
-                  // the tech choose instead of silently dropping evidence
-                  // shots (Codex r3 P2).
-                  if (hasUnsavedEdits && !confirm(photoQueue.length
-                    ? `${photoQueue.length} queued photo${photoQueue.length === 1 ? '' : 's'} will be discarded if you open appointment details before saving. Continue?`
-                    : 'Discard unsaved report edits?')) return;
-                  if (createdProject && onCreated) onCreated(createdProject);
-                  onViewDetails(createdProject || null);
-                }}
-                style={{
-                  height: 36, minWidth: 72, borderRadius: 999,
-                  background: P.card, border: `1px solid ${P.border}`,
-                  color: P.text, fontSize: 13, fontWeight: wMed,
-                  cursor: 'pointer', padding: '0 14px',
-                }}
-              >Details</button>
-            )}
-            <button
-              type="button"
-              onClick={() => !saving && !completionBusy && (signStep ? finishSignStep() : requestClose())}
-              aria-label="Close"
-              style={{
-                background: 'transparent', border: 'none', color: P.muted,
-                fontSize: 24, cursor: 'pointer', padding: '4px 10px',
-              }}
-            >×</button>
-          </div>
+  // The button beside a field's label.
+  function fieldAction(key) {
+    if (projectType === WDO_PROJECT_TYPE && key === 'previous_treatment_notes') {
+      const shared = { disabled: saving || aiWriting || readingPhoto, onPick: ([file]) => handleTreatmentPhotoExtract(file) };
+      return (
+        <div className="flex gap-2">
+          <PhotoPickButton {...shared} label="Previous treatment photo, camera" camera data-wdo-prior-treatment-source="camera">{readingPhoto ? 'Reading…' : 'Camera'}</PhotoPickButton>
+          <PhotoPickButton {...shared} label="Previous treatment photo, library" data-wdo-prior-treatment-source="library">{readingPhoto ? 'Reading…' : 'Library'}</PhotoPickButton>
         </div>
+      );
+    }
+    const [addressKey, fill] = projectType === WDO_PROJECT_TYPE
+      ? ['property_address', fillWdoAddressFromCustomer]
+      : [addressFieldKey, fillAddressFromCustomer];
+    if (key !== addressKey || !formatCustomerAddress(selectedCustomer)) return null;
+    return <Button className="shrink-0" onClick={fill}>Fill from customer</Button>;
+  }
 
-        {/* Official-document completion: WDO captures its saved-content
-            signature here; a pre-treatment certificate already contains the
-            typed applicator attestation and proceeds directly to delivery. */}
+  const heading = isSheet ? 'Complete Service Report' : 'Create Project Report';
+  const readingPhoto = treatmentExtract.status === 'working';
+  const saveLabel = projectType === PRE_TREATMENT_CERTIFICATE_TYPE ? 'Save Certificate' : 'Save Report';
+
+  return (
+    <Sheet open onClose={leave} layer={200} width="lg" ariaLabel={heading}>
+      <UiSurface density="touch" className="flex min-h-0 flex-1 flex-col text-14 text-zinc-900">
+        <SheetHeader className="gap-2">
+          <h2 className="m-0 min-w-0 text-18 font-semibold">{heading}</h2>
+          <div className="flex shrink-0">
+            {isSheet && onViewDetails && !signStep && <Button variant="ghost" onClick={openDetails}>Details</Button>}
+            <Button variant="ghost" className="!px-3" aria-label="Close" onClick={leave}><X size={20} aria-hidden="true" /></Button>
+          </div>
+        </SheetHeader>
         {signStep ? (
-          <>
-          <div style={{
-            padding: isEstimateStyle ? 22 : 16,
-            display: 'flex', flexDirection: 'column', gap: 12,
-            ...(isFullHeight ? { flex: 1, minHeight: 0, overflowY: 'auto' } : {}),
-          }}>
-            <div style={{ fontSize: 14, fontWeight: wStrong, color: P.heading, fontFamily: P.bodyFont }}>
-              {signStep.requiresSignature === false ? '✓ Certificate saved' : '✓ Report draft saved'}
-            </div>
-            <div style={{ fontSize: 13, color: P.muted, lineHeight: 1.45, fontFamily: P.bodyFont }}>
-              {signStepSummary(signStep, { reportOnlyCompletion, allowInvoiceCompletion, savedCardLabel })}
-            </div>
-            {signStep.requiresSignature !== false && !signStep.heldSendStopped && !signStep.invoiceDelivery && !signStep.reportOnlyDelivery && !signStep.cardCompletion?.charged && (
-              <>
-                {(() => {
-                  const sectionTwoIssue = !signStep.signature?.signed ? wdoSectionTwoIssueClient(findings) : null;
-                  const expiredExpiry = !signStep.signature?.signed && signStep.applicator?.licenseExpired
-                    ? signStep.applicator.licenseExpiry
-                    : null;
-                  return (
-                    <>
-                      {sectionTwoIssue && (
-                        <div style={{
-                          padding: '9px 12px',
-                          background: '#FEF3C7',
-                          border: '1px solid #F59E0B',
-                          borderRadius: 8,
-                          color: '#92400E',
-                          fontSize: 13,
-                          lineHeight: 1.4,
-                        }}>
-                          {sectionTwoIssue} Tap <strong>Edit findings</strong> below to finish Section 2 before signing.
-                        </div>
-                      )}
-                      {expiredExpiry && (
-                        <div style={{
-                          padding: '9px 12px',
-                          background: `${P.red}12`,
-                          border: `1px solid ${P.red}`,
-                          borderRadius: 8,
-                          color: P.red,
-                          fontSize: 13,
-                          lineHeight: 1.4,
-                        }}>
-                          Inspector’s FDACS license expired on {expiredExpiry} — renew and update the license expiration date in Staff settings before signing.
-                        </div>
-                      )}
-                    </>
-                  );
-                })()}
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button
-                    type="button"
-                    onClick={previewSignStepFdacsPdf}
-                    disabled={pdfPreviewBusy || signBusy || completionBusy}
-                    style={{
-                      minHeight: 40,
-                      padding: '0 14px',
-                      borderRadius: 8,
-                      fontSize: 13,
-                      fontWeight: wMed,
-                      background: P.card,
-                      color: P.text,
-                      border: `1px solid ${P.border}`,
-                      cursor: pdfPreviewBusy || signBusy || completionBusy ? 'default' : 'pointer',
-                      opacity: pdfPreviewBusy || signBusy || completionBusy ? 0.6 : 1,
-                    }}
-                  >{pdfPreviewBusy ? 'Opening PDF…' : 'Preview filled PDF'}</button>
-                  <button
-                    type="button"
-                    onClick={editSignStepFindings}
-                    disabled={signBusy || completionBusy}
-                    style={{
-                      minHeight: 40,
-                      padding: '0 14px',
-                      borderRadius: 8,
-                      fontSize: 13,
-                      fontWeight: wMed,
-                      background: 'transparent',
-                      color: P.text,
-                      border: `1px solid ${P.border}`,
-                      cursor: signBusy || completionBusy ? 'default' : 'pointer',
-                      opacity: signBusy || completionBusy ? 0.6 : 1,
-                    }}
-                  >Edit findings</button>
-                </div>
-                <WdoSignaturePad
-                  projectId={signStep.project.id}
-                  signature={signStep.signature}
-                  defaultSignerName={signStep.applicator?.name || ''}
-                  defaultSignerIdCard={signStep.applicator?.idCardNo || ''}
-                  onChanged={applySignatureOutcome}
-                  onBusyChange={setSignBusy}
-                />
-              </>
-            )}
-          </div>
-          <div style={{
-            padding: isEstimateStyle ? '16px 24px 20px' : '12px 16px',
-            borderTop: `1px solid ${P.border}`,
-            background: P.card,
-            display: 'flex', flexDirection: 'column', gap: 10, alignItems: 'stretch',
-            ...(isFullHeight ? { flexShrink: 0, paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' } : {}),
-          }}>
-            {errorBox}
-            {signStep.requiresSignature !== false && !signStep.signature?.signed && (
-              <span style={{ fontSize: 12, color: P.muted, fontFamily: P.bodyFont }}>
-                Unsigned reports can’t be sent yet.
-              </span>
-            )}
-            {allowInvoiceCompletion
-              && reportOnlyCompletion
-              && !signStep.heldSendStopped
-              && (signStep.requiresSignature === false || signStep.signature?.signed || signStep.reportOnlyDelivery) && (
-              <button
-                type="button"
-                onClick={sendReportAndFinish}
-                disabled={signBusy || completionBusy}
-                style={{
-                  minHeight: 52,
-                  width: '100%',
-                  padding: '0 18px',
-                  borderRadius: 10,
-                  fontSize: 14,
-                  fontWeight: wStrong,
-                  background: P.accent,
-                  color: P.accentText,
-                  border: 'none',
-                  cursor: signBusy || completionBusy ? 'default' : 'pointer',
-                  opacity: signBusy || completionBusy ? 0.6 : 1,
-                }}
-              >
-                {completionBusy && completionAction === 'report'
-                  ? signStep.reportOnlyDelivery ? 'Finishing service…' : `Sending ${signStep.requiresSignature === false ? 'certificate' : 'report'}…`
-                  : signStep.reportOnlyDelivery ? 'Finish service' : `Send ${signStep.requiresSignature === false ? 'certificate' : 'report'} & finish service`}
-              </button>
-            )}
-            {allowInvoiceCompletion
-              && !reportOnlyCompletion
-              && (savedCard || signStep.cardCompletion)
-              && !signStep.invoiceDelivery
-              && !signStep.heldSendStopped
-              && (signStep.requiresSignature === false || signStep.signature?.signed || signStep.cardCompletion) && (
-              <button
-                type="button"
-                onClick={chargeCardAndFinish}
-                disabled={signBusy || completionBusy || signStep.cardCompletion?.blocked}
-                style={{
-                  minHeight: 52,
-                  width: '100%',
-                  padding: '0 18px',
-                  borderRadius: 10,
-                  fontSize: 14,
-                  fontWeight: wStrong,
-                  background: P.accent,
-                  color: P.accentText,
-                  border: 'none',
-                  cursor: signBusy || completionBusy || signStep.cardCompletion?.blocked ? 'default' : 'pointer',
-                  opacity: signBusy || completionBusy || signStep.cardCompletion?.blocked ? 0.6 : 1,
-                }}
-              >
-                {signStep.cardCompletion?.blocked
-                  ? 'Payment needs verification — do not retry'
-                  : completionBusy && completionAction === 'card'
-                    ? signStep.cardCompletion?.reportSent ? 'Finishing service…' : signStep.cardCompletion?.charged ? 'Delivering report…' : 'Charging card…'
-                    : signStep.cardCompletion?.reportSent
-                      ? 'Finish service'
-                      : signStep.cardCompletion?.charged
-                        ? 'Deliver & finish'
-                        : `Charge ${savedCardLabel} & finish service`}
-              </button>
-            )}
-            {allowInvoiceCompletion && !reportOnlyCompletion && !savedCard && (
-              <HeldInvoiceButton
-                signStep={signStep}
-                busy={signBusy || completionBusy}
-                sending={completionAction === 'hold'}
-                primary
-                onClick={sendHeldInvoiceAndFinish}
-                palette={P}
-                fontWeight={wStrong}
-              />
-            )}
-            {allowInvoiceCompletion
-              && !reportOnlyCompletion
-              && !signStep.cardCompletion?.charged
-              && !signStep.cardCompletion?.blocked
-              && !signStep.heldSendStopped
-              && (signStep.requiresSignature === false || signStep.signature?.signed || signStep.invoiceDelivery) && (
-              <button
-                type="button"
-                onClick={() => sendInvoiceAndFinish()}
-                disabled={signBusy || completionBusy}
-                style={{
-                  minHeight: 52,
-                  width: '100%',
-                  padding: '0 18px',
-                  borderRadius: 10,
-                  fontSize: 14,
-                  fontWeight: wStrong,
-                  background: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? 'transparent' : P.accent,
-                  color: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? P.text : P.accentText,
-                  border: (savedCard || heldInvoiceOffered(signStep)) && !signStep.invoiceDelivery ? `1px solid ${P.border}` : 'none',
-                  cursor: signBusy || completionBusy ? 'default' : 'pointer',
-                  opacity: signBusy || completionBusy ? 0.6 : 1,
-                }}
-              >
-                {completionBusy && completionAction === 'invoice'
-                  ? signStep.invoiceDelivery ? 'Finishing service…' : 'Sending invoice…'
-                  : signStep.invoiceDelivery
-                    ? 'Finish service'
-                    : `Send invoice & ${signStep.requiresSignature === false ? 'certificate' : 'report'}`}
-              </button>
-            )}
-            {allowInvoiceCompletion && !reportOnlyCompletion && savedCard && (
-              <HeldInvoiceButton
-                signStep={signStep}
-                busy={signBusy || completionBusy}
-                sending={completionAction === 'hold'}
-                onClick={sendHeldInvoiceAndFinish}
-                palette={P}
-                fontWeight={wStrong}
-              />
-            )}
-            {allowInvoiceCompletion && !reportOnlyCompletion && (
-              <HeldUnavailableNote signStep={signStep} palette={P} />
-            )}
-            <button
-              type="button"
-              onClick={finishSignStep}
-              disabled={signBusy || completionBusy}
-              style={{
-                minHeight: isEstimateStyle || isSheet ? 48 : undefined,
-                width: '100%',
-                padding: isEstimateStyle ? '0 18px' : '10px 18px',
-                borderRadius: isEstimateStyle ? 10 : 8,
-                fontSize: isEstimateStyle ? 14 : 13,
-                fontWeight: wStrong,
-                background: 'transparent',
-                color: P.text,
-                border: `1px solid ${P.border}`,
-                cursor: signBusy || completionBusy ? 'default' : 'pointer',
-                opacity: signBusy || completionBusy ? 0.5 : 1,
-              }}
-            >{signBusy ? 'Saving…' : signStep.requiresSignature === false || signStep.signature?.signed ? 'Save for later' : 'Sign later'}</button>
-          </div>
-          </>
+          <ProjectSignStep
+            signStep={signStep}
+            findings={findings}
+            officeCompletes={allowInvoiceCompletion}
+            reportOnly={reportOnlyCompletion}
+            savedCardLabel={savedCardLabel}
+            error={error}
+            signBusy={signBusy}
+            running={completionAction}
+            previewBusy={pdfPreviewBusy}
+            actions={{ card: chargeCardAndFinish, hold: sendHeldInvoiceAndFinish, invoice: () => sendInvoiceAndFinish(), report: sendReportAndFinish }}
+            onPreview={previewSignStepFdacsPdf}
+            onEditFindings={editSignStepFindings}
+            onSigned={applySignatureOutcome}
+            onSignBusy={setSignBusy}
+            onLeave={() => finishSignStep()}
+          />
         ) : (
         <>
-        {/* Body — in sheet mode this is the scroll region (header/footer pinned).
-            onInput marks the draft user-dirty: every keystroke in any field
-            bubbles here, while autofill EFFECTS don't fire input events —
-            the cheap way to tell typed content from effect output. */}
-        <div
-          onInput={() => { userDirtyRef.current = true; }}
-          style={{
-            padding: isEstimateStyle ? 22 : 16,
-            display: 'flex', flexDirection: 'column', gap: isEstimateStyle ? 16 : 16,
-            ...(isFullHeight ? { flex: 1, minHeight: 0, overflowY: 'auto' } : {}),
-          }}
-        >
-          {/* Restore saved draft */}
+        {/* Typing bubbles to onInput and marks the draft as the user's; the autofill effects fire no input event. */}
+        <SheetBody className="grid grid-cols-1 content-start gap-4" onInput={() => { userDirtyRef.current = true; }}>
           {showDraftPrompt && !createdProject && (
-            <div style={{
-              background: theme === 'light' ? P.card : P.bg,
-              border: `1px solid ${P.accent}`,
-              borderRadius: 10, padding: 12,
-              display: 'flex', flexDirection: 'column', gap: 10,
-            }}>
-              <div style={{ fontSize: 13, fontWeight: wStrong, color: P.heading }}>
-                Restore saved draft?
-              </div>
-              <div style={{ fontSize: 11, color: P.muted }}>
-                Saved {savedDraft?.savedAt ? new Date(savedDraft.savedAt).toLocaleString() : 'recently'}
-                {' '}· photos aren’t saved and will need to be re-added.
-              </div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  onClick={restoreDraft}
-                  style={{
-                    padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: wStrong,
-                    background: P.accent, color: P.accentText, border: 'none', cursor: 'pointer',
-                  }}
-                >Restore</button>
-                <button
-                  type="button"
-                  onClick={discardDraft}
-                  style={{
-                    padding: '8px 14px', borderRadius: 8, fontSize: 12, fontWeight: wMed,
-                    background: 'transparent', color: P.text, border: `1px solid ${P.border}`, cursor: 'pointer',
-                  }}
-                >Discard</button>
+            <div className="grid gap-3 rounded-[14px] border border-solid border-zinc-200 p-3">
+              <h3 className="m-0 text-16 font-semibold">Restore saved draft?</h3>
+              <p className="m-0 text-ink-secondary">
+                Saved {savedDraft?.savedAt ? new Date(savedDraft.savedAt).toLocaleString() : 'recently'} · photos aren’t saved and will need to be re-added.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <Button variant="ghost" onClick={discardDraft}>Discard</Button>
+                <Button onClick={restoreDraft}>Restore</Button>
               </div>
             </div>
           )}
-
-          {/* Project type — in sheet mode with the visit-locked single type
-              the picker is redundant chrome (the header names the report);
-              the description + FDACS link stay. A legacy visit that offers
-              both compliance types keeps the picker. */}
-          <div>
-            {typesFailed && (
-              <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10, color: P.red, fontSize: 14, marginBottom: 8 }}>
-                Could not load the report fields.
-                <button
-                  type="button"
-                  onClick={loadTypes}
-                  style={{ minHeight: 44, padding: '0 14px', borderRadius: 8, background: P.card, color: P.text, border: `1px solid ${P.border}`, fontSize: 14, cursor: 'pointer' }}
-                >Try again</button>
+          {typesFailed && <ActionFeedback error onRetry={loadTypes}>Could not load the report fields.</ActionFeedback>}
+          {visibleTypes.length > 1 && (
+            <Field id="create-project-type" label="Project type" required>
+              {/* The report is saved under this type and customer: a retry updates it. */}
+              <Select value={projectType} disabled={saving || Boolean(createdProject)} onChange={(e) => pickType(e.target.value)}>
+                <option value="">Select…</option>
+                {visibleTypes.map(([key, cfg]) => <option key={key} value={key}>{cfg.label}</option>)}
+              </Select>
+            </Field>
+          )}
+          {customerId ? (
+            <div className="flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="m-0 text-16 font-semibold">{customerLabel || customerId}</p>
+                {typeCfg && <p className="m-0 text-ink-secondary">{typeCfg.label}</p>}
               </div>
-            )}
-            {!(isSheet && visibleTypes.length <= 1 && projectType) && (
-            <>
-            <label style={labelStyle}>Project type *</label>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              {visibleTypes.map(([key, cfg]) => {
-                const active = projectType === key;
-                return (
-                  <button
-                    key={key}
-                    type="button"
-                    // The report is saved under this type and customer: a retry updates it.
-                    disabled={saving || Boolean(createdProject)}
-                    onClick={() => {
-                      // Click-driven content selection — no input event
-                      // fires, so mark the draft dirty here (Codex r14 P3).
-                      userDirtyRef.current = true;
-                      setProjectType(key); setFindings({}); setRecommendations('');
-                    }}
-                    style={{
-                      padding: '10px 10px', borderRadius: 8, cursor: 'pointer',
-                      background: active ? P.accent : (theme === 'light' ? P.bg : P.bg),
-                      color: active ? P.accentText : P.text,
-                      border: `1px solid ${active ? P.accent : P.border}`,
-                      fontSize: 12, fontWeight: wMed, textAlign: 'left',
-                    }}
-                  >
-                    {cfg.short || cfg.label}
-                  </button>
-                );
-              })}
-            </div>
-            </>
-            )}
-              {typeCfg?.description && (
-                <div style={{ fontSize: 11, color: P.muted, marginTop: 6 }}>{typeCfg.description}</div>
-              )}
-              {projectType === 'wdo_inspection' && (
-                <a
-                  href="/forms/fdacs-13645-wdo-inspection-report.pdf"
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{ display: 'inline-block', marginTop: 8, fontSize: 12, fontWeight: wStrong, color: P.accent }}
-                >
-                  Open FDACS-13645 form
-                </a>
+              {/* Opened from a visit, the customer is the visit's. */}
+              {!(isSheet && defaultCustomerId) && !saving && !createdProject && (
+                <Button className="shrink-0" onClick={changeCustomer}>Change</Button>
               )}
             </div>
-
-          {/* Customer — the sheet is opened FROM the visit, so the customer
-              is fixed context (like the pest completion header), not a
-              picker: no Change button in sheet mode. */}
-          <div>
-            <label style={labelStyle}>Customer *</label>
-            {customerId ? (
-              <div style={{
-                display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-                padding: '10px 12px', background: theme === 'light' ? P.bg : P.bg, borderRadius: 8,
-                border: `1px solid ${P.border}`,
-              }}>
-                <span style={{ fontSize: 13, color: P.text }}>{customerLabel || customerId}</span>
-                {!(isSheet && defaultCustomerId) && !saving && !createdProject && (
-                  <button
-                    type="button"
-                    onClick={() => { setCustomerId(''); setCustomerLabel(''); setCustomerQuery(''); setSelectedCustomer(null); prefillCustomerRef.current = null; clearWdoFindingsFromCustomer(); }}
-                    style={{ background: 'transparent', border: 'none', color: P.muted, fontSize: 12, cursor: 'pointer' }}
-                  >Change</button>
-                )}
-              </div>
-            ) : (
-              <>
-                <input
-                  type="text"
-                  value={customerQuery}
-                  onChange={(e) => setCustomerQuery(e.target.value)}
-                  placeholder="Search by name, phone, or email"
-                  style={inputStyle}
-                />
-                {customerSearchFailed && (
-                  <div role="status" style={{ marginTop: 6, fontSize: 14, color: P.muted }}>Couldn't search customers. Try again.</div>
-                )}
-                {customerResults.length > 0 && (
-                  <div style={{
-                    marginTop: 6, background: theme === 'light' ? P.card : P.bg, borderRadius: 8,
-                    border: `1px solid ${P.border}`, overflow: 'hidden',
-                  }}>
-                    {renderWithDidYouMean(customerResults, c => (
-                      <button
-                        key={c.id}
-                        type="button"
-                        onClick={() => {
-                          // Same click-driven-selection class as the type
-                          // picker (Codex r14 P3).
-                          userDirtyRef.current = true;
-                          setCustomerId(c.id);
-                          setSelectedCustomer(c);
-                          const name = `${c.firstName || c.first_name || ''} ${c.lastName || c.last_name || ''}`.trim();
-                          const phone = c.phone || '';
-                          setCustomerLabel([name, phone].filter(Boolean).join(' · ') || c.id);
-                          // WDO auto-fill happens ONLY in the
-                          // [projectType, selectedCustomer] effect — applying
-                          // here too would make the effect's prev/next diff
-                          // see no change, so recordAppliedAutoFill would
-                          // record nothing and "Change" couldn't clear it.
-                          prefillFromScheduledService(c.id);
-                        }}
-                        style={{
-                          width: '100%', textAlign: 'left', background: 'transparent',
-                          border: 'none', borderBottom: `1px solid ${P.border}`,
-                          padding: '10px 12px', cursor: 'pointer', color: P.text,
-                          fontSize: 13,
-                        }}
-                      >
-                        <div style={{ fontWeight: wMed }}>
-                          {c.firstName || c.first_name || ''} {c.lastName || c.last_name || ''}
-                          {!(c.firstName || c.first_name || c.lastName || c.last_name) && (c.phone || 'Unnamed customer')}
-                        </div>
-                        <div style={{ fontSize: 11, color: P.muted }}>
-                          {(c.firstName || c.first_name || c.lastName || c.last_name) ? c.phone : ''}
-                          {c.city ? ` · ${c.city}` : ''}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-
-          {/* Type-specific fields */}
-          {typeCfg && (
-            <>
-              {/* Title is auto-derived context in sheet mode (the visit +
-                  type name it) — the state/default still rides the save. */}
-              <div style={isSheet ? { display: 'none' } : undefined}>
-                <label style={labelStyle}>Title / service performed (optional)</label>
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => { setTitle(e.target.value); setServiceSearch(e.target.value); }}
-                  placeholder="Search services, e.g. Rodent Trapping"
-                  style={inputStyle}
-                />
-                {(serviceLoading || serviceResults.length > 0) && (
-                  <div style={{
-                    marginTop: 6, background: theme === 'light' ? P.card : P.bg, borderRadius: 8,
-                    border: `1px solid ${P.border}`, overflow: 'hidden',
-                  }}>
-                    {serviceLoading && (
-                      <div style={{ padding: '9px 12px', fontSize: 12, color: P.muted }}>Searching services...</div>
-                    )}
-                    {!serviceLoading && serviceResults.map(s => (
-                      <button
-                        key={s.id}
-                        type="button"
-                        onClick={() => {
-                          userDirtyRef.current = true;
-                          setTitle(s.name || '');
-                          setServiceSearch('');
-                          setServiceResults([]);
-                        }}
-                        style={{
-                          width: '100%', textAlign: 'left', background: 'transparent',
-                          border: 'none', borderBottom: `1px solid ${P.border}`,
-                          padding: '10px 12px', cursor: 'pointer', color: P.text,
-                        }}
-                      >
-                        <div style={{ fontSize: 13, fontWeight: wStrong }}>{s.name}</div>
-                        <ServicePickerSubtitle service={s} style={{ fontSize: 13, color: P.muted, marginTop: 2 }} />
-                        <div style={{ fontSize: 11, color: P.muted }}>
-                          {[s.category, s.billing_type, s.default_duration_minutes ? `${s.default_duration_minutes} min` : ''].filter(Boolean).join(' · ')}
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                <TermiteInspectionHint
-                  query={serviceSearch}
-                  loading={serviceLoading}
-                  error={serviceSearchError}
-                  style={{ borderColor: P.border, background: P.card, color: P.muted, fontSize: 13 }}
-                />
-              </div>
-
-              <div>
-                {/* The certificate has no separate findings-level date — this
-                    project date IS the date of treatment it prints. */}
-                <label style={labelStyle}>
-                  {projectType === 'pre_treatment_termite_certificate' ? 'Date of treatment' : 'Inspection / project date'}
-                </label>
-                <input
-                  type="date"
-                  value={projectDate}
-                  onChange={(e) => setProjectDate(e.target.value)}
-                  // iOS WebKit gives date inputs an intrinsic shadow-DOM width
-                  // that can exceed width:100% — clamp it and drop the native
-                  // appearance so the field tracks the container like the
-                  // sibling text inputs.
-                  style={{
-                    ...inputStyle,
-                    WebkitAppearance: 'none',
-                    appearance: 'none',
-                    minWidth: 0,
-                    maxWidth: '100%',
-                  }}
-                />
-              </div>
-
-              {projectType === PRE_TREATMENT_CERTIFICATE_TYPE && scheduledApplicationPrefill?.count > 0 && (
-                <div style={{
-                  border: `1px solid ${P.border}`,
-                  borderRadius: 10,
-                  background: isEstimateStyle ? '#FAFAFA' : P.bg,
-                  color: P.text,
-                  padding: '11px 13px',
-                  fontSize: 12,
-                  lineHeight: 1.45,
-                }}>
-                  <strong>{scheduledApplicationPrefill.count} planned application{scheduledApplicationPrefill.count === 1 ? '' : 's'} found on the scheduled service.</strong>{' '}
-                  Confirm the product and actual coverage before saving the certificate.
+          ) : (
+            <div className="grid gap-2">
+              <Field id="create-project-customer" label="Customer" required>
+                <SearchInput aria-label="Search customers" value={customerQuery} onChange={(e) => setCustomerQuery(e.target.value)} />
+              </Field>
+              {customerSearchFailed && <ActionFeedback>Couldn't search customers. Try again.</ActionFeedback>}
+              {customerResults.length > 0 && (
+                <div className={RESULTS}>
+                  {renderWithDidYouMean(customerResults, (customer) => (
+                    <ResultRow
+                      title={formatCustomerName(customer) || formatPhone(customer.phone) || 'Unnamed customer'}
+                      onPick={() => pickCustomer(customer)}
+                    >
+                      {[formatCustomerName(customer) && formatPhone(customer.phone), customer.city].filter(Boolean).join(' · ')}
+                    </ResultRow>
+                  ))}
                 </div>
               )}
+            </div>
+          )}
 
-              {projectType === 'wdo_inspection' && (
-                /* Keyed by customer so switching customers remounts the bar —
-                   a finished lookup for the previous customer's property can
-                   never be applied to the new one (legal FDACS filing). */
+          {typeCfg && (
+            <>
+              {/* Opened from a visit, the report takes the visit's title. */}
+              {!isSheet && (
+                <div className="grid gap-2">
+                  <Field id="create-project-title" label="Title / service performed (optional)">
+                    <Input value={title} onChange={(e) => { setTitle(e.target.value); setServiceSearch(e.target.value); }} />
+                  </Field>
+                  {serviceLoading && <ActionFeedback>Searching services...</ActionFeedback>}
+                  {!serviceLoading && serviceResults.length > 0 && (
+                    <div className={RESULTS}>
+                      {serviceResults.map((service) => (
+                        <ResultRow key={service.id} title={service.name} onPick={() => pickService(service)}>
+                          <ServicePickerSubtitle service={service} />
+                          {[service.category, service.billing_type, service.default_duration_minutes && `${service.default_duration_minutes} min`].filter(Boolean).join(' · ')}
+                        </ResultRow>
+                      ))}
+                    </div>
+                  )}
+                  <TermiteInspectionHint query={serviceSearch} loading={serviceLoading} error={serviceSearchError} />
+                </div>
+              )}
+              {/* A certificate prints this date as its date of treatment. */}
+              <Field id="create-project-date" label={projectType === PRE_TREATMENT_CERTIFICATE_TYPE ? 'Date of treatment' : 'Inspection / project date'}>
+                <Input type="date" value={projectDate} onChange={(e) => setProjectDate(e.target.value)} />
+              </Field>
+              {projectType === PRE_TREATMENT_CERTIFICATE_TYPE && scheduledApplicationPrefill?.count > 0 && (
+                <p className="m-0">
+                  <strong>{scheduledApplicationPrefill.count} planned application{scheduledApplicationPrefill.count === 1 ? '' : 's'} found on the scheduled service.</strong>{' '}
+                  Confirm the product and actual coverage before saving the certificate.
+                </p>
+              )}
+              {projectType === WDO_PROJECT_TYPE && (
+                // Keyed by customer: a lookup for the last customer's property can never land on this filing.
                 <WdoIntelligenceBar
                   key={customerId || 'none'}
                   projectId={createdProject?.id || null}
@@ -2817,452 +2187,158 @@ export default function CreateProjectModal({
                   onApplyHistory={applyWdoHistory}
                   onEvidencePhotoSelected={(file) => queuePhoto(file, 'previous_treatment')}
                   disabled={saving || aiWriting}
-                  palette={P}
                 />
               )}
-
               {typeCfg.findingsFields
                 .filter((field) => isWdoFieldVisible(projectType, field.key, findings))
-                .map((field, fieldIndex, visibleFields) => {
-                // The applicator must be one of our licensed techs — swap the
-                // free-text field for a dropdown of active technicians once
-                // the list loads (free text remains the offline fallback).
-                const isApplicatorPicker = field.key === 'applicator_name' && applicators.length > 0;
-                const renderField = isApplicatorPicker
-                  ? { ...field, type: 'select', options: applicatorOptions }
-                  : field;
-                return (
-                <div key={field.key}>
-                  {field.section && field.section !== visibleFields[fieldIndex - 1]?.section && (
-                    <div style={sectionHeaderStyle}>{field.section}</div>
-                  )}
-                  <div style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                    marginBottom: 6,
-                    ...(field.key === 'previous_treatment_notes' ? { flexWrap: 'wrap' } : {}),
-                  }}>
-                    {/* A field whose label IS its section name (the applications
-                        repeater) would stutter under the section header. */}
-                    {field.label !== field.section && (
-                      <label style={{ ...labelStyle, marginBottom: 0 }}>{field.label}</label>
-                    )}
-                    {projectType === 'wdo_inspection' && field.key === 'property_address' && formatCustomerAddress(selectedCustomer) && (
-                      <button
-                        type="button"
-                        onClick={fillWdoAddressFromCustomer}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: P.accent,
-                          fontSize: 11,
-                          fontWeight: wStrong,
-                          cursor: 'pointer',
-                          padding: 0,
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        Fill from customer
-                      </button>
-                    )}
-                    {projectType === 'wdo_inspection' && field.key === 'previous_treatment_notes' && (
-                      /* Both sources feed the exact same extraction + evidence
-                         queue. `capture` belongs only on Camera; applying it to
-                         the sole input forced iOS to skip the photo library. */
-                      <div style={{ display: 'flex', gap: 10, marginLeft: 'auto' }}>
-                        {[
-                          { label: 'Camera', source: 'camera', capture: 'environment' },
-                          { label: 'Library', source: 'library' },
-                        ].map((option) => (
-                        <label
-                          key={option.source}
-                          style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: P.accent,
-                          fontSize: 11,
-                          fontWeight: wStrong,
-                          cursor: (saving || aiWriting || treatmentExtract.status === 'working') ? 'default' : 'pointer',
-                          opacity: (saving || aiWriting || treatmentExtract.status === 'working') ? 0.55 : 1,
-                          padding: 0,
-                          whiteSpace: 'nowrap',
-                          }}
-                        >
-                          {treatmentExtract.status === 'working' ? 'Reading…' : option.label}
-                          <input
-                            type="file"
-                            accept="image/*"
-                            {...(option.capture ? { capture: option.capture } : {})}
-                            data-wdo-prior-treatment-source={option.source}
-                            disabled={saving || aiWriting || treatmentExtract.status === 'working'}
-                            onChange={(e) => {
-                              const f = e.target.files?.[0] || null;
-                              e.target.value = '';
-                              if (f) handleTreatmentPhotoExtract(f);
-                            }}
-                            style={{ display: 'none' }}
-                          />
-                        </label>
-                        ))}
-                      </div>
-                    )}
-                    {projectType !== 'wdo_inspection' && field.key === addressFieldKey && formatCustomerAddress(selectedCustomer) && (
-                      <button
-                        type="button"
-                        onClick={fillAddressFromCustomer}
-                        style={{
-                          background: 'transparent',
-                          border: 'none',
-                          color: P.accent,
-                          fontSize: 11,
-                          fontWeight: wStrong,
-                          cursor: 'pointer',
-                          padding: 0,
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        Fill from customer
-                      </button>
-                    )}
-                  </div>
-                  <ProjectFindingFieldInput
-                    dictationContext={{ customerId }}
-                    field={renderField}
-                    id={`create-project-${projectType}-${field.key}`}
-                    name={`findings.${field.key}`}
-                    value={isApplicatorPicker
-                      // The picker's value is the matched technician id; an
-                      // unmatched name+ID pair shows as the raw name via the
-                      // select's injected current-value option.
-                      ? (selectedApplicator ? selectedApplicator.id : (findings.applicator_name || ''))
-                      : (findings[field.key] || '')}
-                    onChange={(value) => (
-                      isApplicatorPicker ? handleApplicatorChange(value) : handleFindingChange(field.key, value)
-                    )}
-                    inputStyle={inputStyle}
-                    products={productCatalog}
-                    onProductSelect={handleProductSelect}
-                    palette={P}
-                    appearance={theme}
-                  />
-                  {field.key === 'previous_treatment_notes' && treatmentExtract.message && (
-                    <div style={{ fontSize: 11, color: treatmentExtract.status === 'error' ? P.red : P.muted, marginTop: 6 }}>
-                      {treatmentExtract.message}
-                    </div>
-                  )}
-                  {field.key === 'product_name' && chemAuto?.status === 'not_applicable' && chemAuto.note && (
-                    <div style={{ fontSize: 11, color: P.muted, marginTop: 6 }}>{chemAuto.note}</div>
-                  )}
-                  {field.key === 'concentration_pct' && chemAuto?.status === 'ok' && (
-                    <div style={{ fontSize: 11, color: P.muted, marginTop: 6 }}>
-                      Auto-filled with the label&apos;s standard pre-construction dilution — overtype to record a different labeled rate.
-                    </div>
-                  )}
-                  {field.key === 'gallons_applied' && chemAuto?.status === 'ok' && chemAuto.note && (
-                    <div style={{ fontSize: 11, color: P.muted, marginTop: 6 }}>
-                      Auto-calculated: {chemAuto.gallonsAutoNote}
-                    </div>
-                  )}
-                  {(field.key === 'concentration_pct' || field.key === 'gallons_applied') && chemAuto?.status === 'not_applicable' && (
-                    <div style={{ fontSize: 11, color: P.muted, marginTop: 6 }}>
-                      Not applicable for this product — kept blank on the certificate.
-                    </div>
-                  )}
-                </div>
-                );
-              })}
-
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 6 }}>
-                  <label style={{ ...labelStyle, marginBottom: 0 }}>Recommendations / notes</label>
+                .map((field, index, visible) => {
+                  // The applicator is one of our licensed technicians; free text stays for when the list did not load.
+                  const picksApplicator = field.key === 'applicator_name' && applicators.length > 0;
+                  const photoNote = field.key === 'previous_treatment_notes' && treatmentExtract.message;
+                  return (
+                    <ProjectFindingRow
+                      key={field.key}
+                      field={picksApplicator ? { ...field, type: 'select', options: applicatorOptions } : field}
+                      previous={visible[index - 1]}
+                      id={`create-project-${projectType}-${field.key}`}
+                      action={fieldAction(field.key)}
+                      note={photoNote || chemistryNote(field.key, chemAuto)}
+                      noteError={Boolean(photoNote) && treatmentExtract.status === 'error'}
+                      dictationContext={{ customerId }}
+                      // A name and license that match no technician show as the typed name.
+                      value={(picksApplicator && selectedApplicator?.id) || findings[field.key] || ''}
+                      onChange={picksApplicator ? handleApplicatorChange : (value) => handleFindingChange(field.key, value)}
+                      products={productCatalog}
+                      onProductSelect={handleProductSelect}
+                    />
+                  );
+                })}
+              <div className="grid gap-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="ui-label" htmlFor="create-project-notes">Recommendations / notes</label>
                   {allowAiDraft && (
-                    <button
-                      type="button"
-                      onClick={handleAiDraft}
-                      disabled={aiWriting || saving || !projectType || dictationPending}
-                      style={{
-                        padding: '6px 10px', borderRadius: 8, fontSize: 11, fontWeight: wStrong,
-                        background: theme === 'light' ? P.card : P.bg,
-                        color: P.text, border: `1px solid ${P.border}`,
-                        cursor: (aiWriting || saving || !projectType || dictationPending) ? 'default' : 'pointer',
-                        opacity: (aiWriting || saving || !projectType || dictationPending) ? 0.55 : 1,
-                        whiteSpace: 'nowrap',
-                      }}
-                    >
+                    <Button className="shrink-0" onClick={handleAiDraft} disabled={aiWriting || saving || !projectType || dictationPending}>
                       {aiWriting ? 'Drafting...' : 'AI draft'}
-                    </button>
+                    </Button>
                   )}
                 </div>
                 {allowAiDraft && (
-                  <label style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    margin: '0 0 8px',
-                    fontSize: 11,
-                    color: P.muted,
-                  }}>
-                    <input
-                      name="ai_include_communications"
-                      type="checkbox"
-                      checked={aiUseComms}
-                      onChange={(e) => setAiUseComms(e.target.checked)}
-                    />
-                    Include recent customer calls/texts/emails in AI draft
-                  </label>
-                )}
-                <div style={{ position: 'relative' }}>
-                  <textarea
-                    data-own-mic="true"
-                    value={recommendations}
-                    onChange={(e) => setRecommendations(e.target.value)}
-                    rows={6}
-                    placeholder="Write raw notes, or use AI draft to create the client-facing report sections."
-                    style={{ ...inputStyle, resize: 'vertical', minHeight: 132, paddingRight: 44 }}
+                  <Checkbox
+                    id="create-project-ai-comms"
+                    name="ai_include_communications"
+                    label="Include recent customer calls/texts/emails in AI draft"
+                    checked={aiUseComms}
+                    onChange={(e) => setAiUseComms(e.target.checked)}
                   />
-                  <div style={{ position: 'absolute', right: 8, bottom: 8 }}>
-                    {/* AI draft replaces this field with its response, so the
-                        mic stops while a draft or save is in flight and a late
-                        chunk is dropped rather than appended and then
-                        overwritten (same rule as the Schedule report draft). */}
-                    <DictationButton
-                      palette={P}
-                      dictationContext={{ customerId }}
-                      disabled={aiWriting || saving}
-                      onAppend={(text) => {
-                        if (aiWriting) return;
-                        userDirtyRef.current = true;
-                        setRecommendations(prev => prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text);
-                      }}
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Photos */}
-              <div>
-                <label style={labelStyle}>Photos (optional)</label>
-                <PhotoQueue
-                  key={projectType}
-                  queue={photoQueue}
-                  setQueue={setPhotoQueue}
-                  categories={typeCfg.photoCategories}
-                  onAdd={queuePhoto}
-                  disabled={saving}
-                  palette={P}
-                  inputStyle={inputStyle}
-                  theme={theme}
-                />
-              </div>
-            </>
-          )}
-
-
-
-          {saving && uploadProgress.total > 0 && (
-            <div style={{ fontSize: 12, color: P.muted }}>
-              Uploading photos… {uploadProgress.done} / {uploadProgress.total}
-            </div>
-          )}
-        </div>
-
-        {/* Footer — pinned action bar in sheet mode, like the completion */}
-        <div style={{
-          padding: isEstimateStyle ? '16px 24px 20px' : '12px 16px',
-          borderTop: `1px solid ${P.border}`,
-          background: P.card,
-          display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'flex-end',
-          ...(isFullHeight ? { flexShrink: 0, paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))' } : {}),
-        }}>
-          {errorBox}
-          <button
-            type="button"
-            onClick={() => !saving && requestClose()}
-            disabled={saving}
-            style={{
-              minHeight: isEstimateStyle ? 48 : undefined,
-              padding: isEstimateStyle ? '0 18px' : '10px 16px',
-              borderRadius: isEstimateStyle ? 10 : 8,
-              fontSize: isEstimateStyle ? 14 : 13,
-              fontWeight: wMed,
-              background: isEstimateStyle ? P.card : 'transparent',
-              border: `1px solid ${P.border}`,
-              color: P.text, cursor: saving ? 'default' : 'pointer',
-            }}
-          >Cancel</button>
-          <button
-            type="button"
-            onClick={handleSave}
-            disabled={saving || dictationPending || !projectType || !customerId || treatmentExtract.status === 'working'}
-            style={{
-              minHeight: isEstimateStyle || isSheet ? 48 : undefined,
-              padding: isEstimateStyle ? '0 18px' : '10px 18px',
-              borderRadius: isEstimateStyle ? 10 : 8,
-              fontSize: isEstimateStyle ? 14 : 13,
-              fontWeight: wStrong,
-              background: (!projectType || !customerId || treatmentExtract.status === 'working') ? P.muted : P.accent,
-              color: P.accentText, border: 'none',
-              cursor: (saving || dictationPending || !projectType || !customerId || treatmentExtract.status === 'working') ? 'default' : 'pointer',
-              ...(isSheet ? { flex: 1 } : {}),
-            }}
-          >{saving
-            ? 'Saving…'
-            : treatmentExtract.status === 'working'
-              ? 'Reading photo…'
-              : isSheet
-                ? projectType === PRE_TREATMENT_CERTIFICATE_TYPE ? 'Save Certificate' : 'Save Report'
-                : 'Save Draft'}</button>
-        </div>
-        </>
-        )}
-      </div>
-    </div>,
-    document.body,
-  );
-}
-
-function PhotoIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-      <circle cx="12" cy="13" r="4" />
-    </svg>
-  );
-}
-
-function LibraryIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
-      <circle cx="8.5" cy="8.5" r="1.5" />
-      <path d="M21 15l-5-5L5 21" />
-    </svg>
-  );
-}
-
-function PhotoQueue({ queue, setQueue, categories, onAdd, disabled, palette: P, inputStyle, theme }) {
-  const [selectedCategory, setSelectedCategory] = useState(categories?.[0] || '');
-
-  function handleFiles(e) {
-    const files = Array.from(e.target.files || []);
-    files.forEach(f => onAdd(f, selectedCategory));
-    e.target.value = '';
-  }
-
-  function removeItem(id) {
-    if (disabled) return;
-    setQueue(q => q.filter(item => item.id !== id));
-  }
-
-  function updateCaption(id, caption) {
-    if (disabled) return;
-    const bounded = String(caption || '').slice(0, PHOTO_CAPTION_MAX);
-    setQueue(q => q.map(item => (
-      item.id === id ? { ...item, caption: bounded, generatedCaption: undefined } : item
-    )));
-  }
-
-  const addButtonStyle = {
-    flex: 1,
-    display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-    padding: '10px 12px', borderRadius: 8, background: P.accent, color: P.accentText,
-    fontSize: 12, fontWeight: theme === 'light' ? 500 : 700, cursor: 'pointer', whiteSpace: 'nowrap',
-  };
-  const libraryButtonStyle = {
-    ...addButtonStyle,
-    background: theme === 'light' ? P.card : P.bg,
-    color: P.text,
-    border: `1px solid ${P.border}`,
-  };
-
-  return (
-    <div>
-      <select
-        value={selectedCategory}
-        disabled={disabled}
-        onChange={(e) => setSelectedCategory(e.target.value)}
-        style={{ ...inputStyle, width: '100%', padding: '8px 10px', fontSize: 12, marginBottom: 8 }}
-      >
-        {categories.map(cat => (
-          <option key={cat} value={cat}>{cat.replace(/_/g, ' ')}</option>
-        ))}
-      </select>
-      <div style={{ display: 'flex', gap: 8, marginBottom: 8 }}>
-        {/* Take a photo — opens the camera directly on mobile */}
-        <label style={{ ...addButtonStyle, ...(disabled ? { pointerEvents: 'none', opacity: 0.55 } : {}) }}>
-          <PhotoIcon /> Camera
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            capture="environment"
-            onChange={handleFiles}
-            style={{ display: 'none' }}
-          />
-        </label>
-        {/* Choose from photo library — no capture attribute so the gallery opens */}
-        <label style={{ ...libraryButtonStyle, ...(disabled ? { pointerEvents: 'none', opacity: 0.55 } : {}) }}>
-          <LibraryIcon /> Library
-          <input
-            type="file"
-            accept="image/*"
-            multiple
-            onChange={handleFiles}
-            style={{ display: 'none' }}
-          />
-        </label>
-      </div>
-
-      {queue.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-          {queue.map(item => (
-            <div key={item.id} style={{
-              display: 'flex', alignItems: 'center', gap: 8,
-              padding: '6px 8px', borderRadius: 6,
-              background: P.bg, border: `1px solid ${P.border}`,
-            }}>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 11, color: P.text, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {item.file.name}
-                </div>
-                <div style={{ fontSize: 10, color: P.muted }}>
-                  {item.category.replace(/_/g, ' ')} · {(item.file.size / 1024).toFixed(0)} KB
-                </div>
-                <input
-                  type="text"
-                  value={item.caption || ''}
-                  maxLength={PHOTO_CAPTION_MAX}
-                  disabled={disabled}
-                  onChange={(e) => updateCaption(item.id, e.target.value)}
-                  placeholder="Describe what this shows and where"
-                  aria-label={`Photo description for ${item.file.name}`}
-                  style={{
-                    ...inputStyle,
-                    width: '100%',
-                    marginTop: 6,
-                    padding: '7px 9px',
-                    fontSize: 11,
+                )}
+                {/* The AI draft replaces this text, so the microphone stops while it runs and a late chunk is dropped. */}
+                <DictationTextarea
+                  id="create-project-notes"
+                  rows={6}
+                  value={recommendations}
+                  onChange={(e) => setRecommendations(e.target.value)}
+                  dictationContext={{ customerId }}
+                  micDisabled={aiWriting || saving}
+                  onDictate={(text) => {
+                    if (aiWriting) return;
+                    userDirtyRef.current = true;
+                    setRecommendations((prev) => (prev.trim() ? `${prev.replace(/\s+$/, '')} ${text}` : text));
                   }}
                 />
               </div>
-              <button
-                type="button"
-                onClick={() => removeItem(item.id)}
-                disabled={disabled}
-                style={{
-                  background: 'transparent', border: 'none', color: P.muted,
-                  cursor: 'pointer', fontSize: 16, padding: '0 6px',
-                }}
-                aria-label="Remove"
-              >×</button>
+
+              <PhotoQueue
+                key={projectType}
+                queue={photoQueue}
+                setQueue={setPhotoQueue}
+                categories={typeCfg.photoCategories}
+                onAdd={queuePhoto}
+                confirm={confirm}
+                disabled={saving}
+              />
+            </>
+          )}
+
+        </SheetBody>
+        <SheetFooter className="!grid grid-cols-2">
+          {error && <ActionFeedback error className="col-span-2">{error}</ActionFeedback>}
+          {saving && uploadProgress.total > 0 && (
+            <ActionFeedback className="col-span-2">Uploading photos… {uploadProgress.done} / {uploadProgress.total}</ActionFeedback>
+          )}
+          <Button variant="ghost" onClick={leave} disabled={saving}>Cancel</Button>
+          <Button onClick={handleSave} disabled={saving || dictationPending || readingPhoto || !projectType || !customerId}>
+            {(saving && 'Saving…') || (readingPhoto && 'Reading photo…') || (isSheet ? saveLabel : 'Save Draft')}
+          </Button>
+        </SheetFooter>
+        </>
+        )}
+      </UiSurface>
+      {confirmDialog}
+    </Sheet>
+  );
+}
+
+// One search result: its name, and a line about it.
+function ResultRow({ title, onPick, children }) {
+  return (
+    <button
+      type="button"
+      className="u-focus-ring block min-h-[48px] w-full cursor-pointer border-0 border-b border-solid border-zinc-200 bg-white px-3 py-2 text-left text-14 text-zinc-900 last:border-b-0 hover:bg-zinc-50"
+      onClick={onPick}
+    >
+      <span className="block font-medium">{title}</span>
+      <span className="block text-ink-secondary">{children}</span>
+    </button>
+  );
+}
+
+const readable = (category) => category.replace(/_/g, ' ');
+
+// Photos wait here and upload once the report is saved.
+function PhotoQueue({ queue, setQueue, categories = [], onAdd, confirm, disabled }) {
+  const [category, setCategory] = useState(categories[0] || '');
+  const pick = { multiple: true, disabled, onPick: (files) => files.forEach((file) => onAdd(file, category)) };
+
+  async function remove(id) {
+    if (await confirm('Remove this photo?', { confirmLabel: 'Remove' })) setQueue((items) => items.filter((item) => item.id !== id));
+  }
+
+  function describe(id, text) {
+    const caption = text.slice(0, PHOTO_CAPTION_MAX);
+    setQueue((items) => items.map((item) => (item.id === id ? { ...item, caption, generatedCaption: undefined } : item)));
+  }
+
+  return (
+    <div className="grid gap-2">
+      <h3 className="m-0 text-16 font-semibold">Photos</h3>
+      <Select aria-label="Photo category" value={category} disabled={disabled} onChange={(e) => setCategory(e.target.value)}>
+        {categories.map((name) => <option key={name} value={name}>{readable(name)}</option>)}
+      </Select>
+      <div className="grid grid-cols-2 gap-2">
+        <PhotoPickButton {...pick} label="Camera" camera />
+        <PhotoPickButton {...pick} label="Library" />
+      </div>
+      {queue.map((item) => (
+        <div key={item.id} className="grid gap-2 rounded-[14px] border border-solid border-zinc-200 p-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="m-0 truncate">{item.file.name}</p>
+              <p className="m-0 text-ink-secondary">{readable(item.category)}</p>
             </div>
-          ))}
+            <Button variant="ghost" className="shrink-0 !px-3" aria-label="Remove" disabled={disabled} onClick={() => remove(item.id)}>
+              <X size={20} aria-hidden="true" />
+            </Button>
+          </div>
+          <Input
+            value={item.caption || ''}
+            maxLength={PHOTO_CAPTION_MAX}
+            disabled={disabled}
+            onChange={(e) => describe(item.id, e.target.value)}
+            placeholder="Describe what this shows and where"
+            aria-label={`Photo description for ${item.file.name}`}
+          />
         </div>
-      )}
+      ))}
     </div>
   );
 }

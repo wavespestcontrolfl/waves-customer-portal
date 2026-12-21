@@ -84,7 +84,7 @@ export function BarRow({ as: Component = 'div', label, value, share, color = CHA
       <div className="waves-progress-track relative h-2 overflow-hidden">
         <div className="h-full rounded-full" style={{ width: width(share), background: color }} />
         {tick != null && (
-          <div className="absolute inset-y-0 w-0.5" style={{ left: width(tick), background: CHART_INK }} aria-hidden="true" />
+          <div className="absolute inset-y-0 w-0.5" style={{ left: `min(${width(tick)}, calc(100% - 2px))`, background: CHART_INK }} aria-hidden="true" />
         )}
       </div>
       {children}

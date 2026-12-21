@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
-import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ensureStackingFresh, useDiscountStackingState } from '../../hooks/useDiscountStacking';
 vi.mock('../../hooks/useDiscountStacking', () => ({
@@ -665,13 +665,14 @@ describe('CreateAppointmentModal submit cancellation', () => {
   it('surfaces a prepay preview failure while completing the committed booking', async () => {
     const freshPrepayRequest = deferred();
     const state = await beginPrepayBooking({ freshPrepayRequest });
-    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => {});
     await waitFor(() => expect(state.getPrepayPreviewCount()).toBe(2));
     await act(async () => {
       freshPrepayRequest.reject(new Error('preview unavailable'));
       try { await freshPrepayRequest.promise; } catch { /* expected */ }
     });
-    expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('preview unavailable'));
+    await screen.findByText(/preview unavailable/);
+    expect(state.onCreated).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     expect(prepayInvoicePosts(state.fetcher)).toHaveLength(0);
     await waitFor(() => expect(state.onCreated).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(state.onCreated).toHaveBeenCalledWith({
@@ -683,14 +684,17 @@ describe('CreateAppointmentModal submit cancellation', () => {
   it.each([true, false])('preserves prepay delivery feedback when delivery.ok is %s', async (ok) => {
     const prepayInvoiceRequest = deferred();
     const state = await beginPrepayBooking({ prepayInvoiceRequest });
-    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => {});
     await waitFor(() => expect(prepayInvoicePosts(state.fetcher)).toHaveLength(1));
     await act(async () => {
       prepayInvoiceRequest.resolve(jsonResponse({ invoice: {}, delivery: { ok } }));
       await prepayInvoiceRequest.promise;
     });
-    if (ok) expect(alertMock).not.toHaveBeenCalled();
-    else expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('SENDING IT FAILED'));
+    if (ok) expect(screen.queryByText(/SENDING IT FAILED/)).toBeNull();
+    else {
+      await screen.findByText(/SENDING IT FAILED/);
+      expect(state.onCreated).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    }
     await waitFor(() => expect(state.onCreated).toHaveBeenCalledTimes(1), { timeout: 2000 });
     expect(state.onCreated).toHaveBeenCalledWith({
       id: 'appointment-committed', scheduledDate: state.scheduledDate,
@@ -703,16 +707,16 @@ describe('CreateAppointmentModal submit cancellation', () => {
       { error: 'noticed', code: 'RENEWAL_AMOUNT_NOTICED', noticedAmount: 484, chargedAmount: 900, termId: 't1' },
       { ok: false, status: 409 },
     );
-    const confirmMock = vi.spyOn(window, 'confirm').mockImplementation(() => true);
-    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const state = await beginPrepayBooking({ prepayInvoiceResponses: [noticed, jsonResponse({ invoice: {}, delivery: {} })] });
+    await screen.findByText('The customer was told $484.00. Charge $900.00 instead?');
+    expect(prepayInvoicePosts(state.fetcher)).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Use new amount' }));
     await waitFor(() => expect(prepayInvoicePosts(state.fetcher)).toHaveLength(2));
-    expect(confirmMock).toHaveBeenCalledWith('The customer was told $484.00. Charge $900.00 instead?');
     const [first, second] = prepayInvoicePosts(state.fetcher).map(([, options]) => JSON.parse(options.body));
     expect(first.acknowledgeNoticedAmount).toBeUndefined();
     expect(second).toEqual({ ...PREPAY_PREVIEW.mintPayload, acknowledgeNoticedAmount: true });
     await waitFor(() => expect(state.onCreated).toHaveBeenCalledTimes(1), { timeout: 2000 });
-    expect(alertMock).not.toHaveBeenCalledWith(expect.stringContaining('did not complete cleanly'));
+    expect(screen.queryByText(/did not complete cleanly/)).toBeNull();
   });
 
   it('a noticed renewal amount 409 cancelled sends nothing more and says the invoice was not created', async () => {
@@ -720,18 +724,30 @@ describe('CreateAppointmentModal submit cancellation', () => {
       { error: 'noticed', code: 'RENEWAL_AMOUNT_NOTICED', noticedAmount: 484, chargedAmount: 900, termId: 't1' },
       { ok: false, status: 409 },
     );
-    vi.spyOn(window, 'confirm').mockImplementation(() => false);
-    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const state = await beginPrepayBooking({ prepayInvoiceResponses: [noticed] });
-    await waitFor(() => expect(alertMock).toHaveBeenCalledWith(expect.stringContaining('The annual prepay invoice was not created: Not saved. The customer was told $484.00 for this renewal.')));
+    const question = await screen.findByRole('dialog', { name: 'Annual prepay' });
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+    await screen.findByText(/The annual prepay invoice was not created: Not saved. The customer was told \$484.00 for this renewal./);
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
     expect(prepayInvoicePosts(state.fetcher)).toHaveLength(1);
     await waitFor(() => expect(state.onCreated).toHaveBeenCalledTimes(1), { timeout: 2000 });
   });
 
+  it('drops a pending prepay approval if the booking closes', async () => {
+    const noticed = jsonResponse(
+      { code: 'RENEWAL_AMOUNT_NOTICED', noticedAmount: 484, chargedAmount: 900, termId: 't1' },
+      { ok: false, status: 409 },
+    );
+    const state = await beginPrepayBooking({ prepayInvoiceResponses: [noticed] });
+    await screen.findByRole('dialog', { name: 'Annual prepay' });
+    state.view.unmount();
+    await waitFor(() => expect(state.onCreated).toHaveBeenCalledTimes(1));
+    expectBackgroundRefresh({ ...state, id: 'appointment-committed' });
+    expect(prepayInvoicePosts(state.fetcher)).toHaveLength(1);
+  });
+
   it('a noticed renewal amount 409 landing after close neither asks nor resends', async () => {
     const prepayInvoiceRequest = deferred();
-    const confirmMock = vi.spyOn(window, 'confirm').mockImplementation(() => true);
-    const alertMock = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const state = await beginPrepayBooking({ prepayInvoiceRequest });
     await waitFor(() => expect(prepayInvoicePosts(state.fetcher)).toHaveLength(1));
     state.view.unmount();
@@ -744,9 +760,8 @@ describe('CreateAppointmentModal submit cancellation', () => {
     });
     await waitFor(() => expect(state.onCreated).toHaveBeenCalledTimes(1));
     expectBackgroundRefresh({ ...state, id: 'appointment-committed' });
-    expect(confirmMock).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(prepayInvoicePosts(state.fetcher)).toHaveLength(1);
-    expect(alertMock).not.toHaveBeenCalled();
   });
 
   it('turns the delayed success callback into a background refresh after close', async () => {
@@ -924,7 +939,6 @@ describe('appointment discount stale-gate retry (Codex pre-push audit P1)', () =
   // until a fresh response lands. No extra click on a banner; the
   // operator just clicks Submit again once it re-enables.
   it('a live-probe/previewed-regime disagreement at submit blocks the POST, invalidates the preview, and a second click through once a fresh one lands', async () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     vi.mocked(useDiscountStackingState).mockReturnValue({ enabled: true, known: true, retry: vi.fn() });
     // Only the FIRST call disagrees with the previewed regime (true) —
     // every later call (the mock's own default from the top of this
@@ -945,9 +959,7 @@ describe('appointment discount stale-gate retry (Codex pre-push audit P1)', () =
     // No POST under either regime, and the operator is told why via the
     // ordinary submit-failure toast/alert path (submitFailureNotice), not
     // a second persistent gate.
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(
-      'Failed: the discount-stacking setting changed while this was open — reconfirming the price, try again in a moment',
-    ));
+    await screen.findByText(/the discount-stacking setting changed while this was open/);
     expect(schedulePosts(fetcher)).toHaveLength(0);
     // The stale preview was invalidated — Submit is held again with no
     // further operator action...
@@ -982,7 +994,7 @@ describe('GitHub round 6 P0 item 3b (Codex, blocked push 7 on PR #4656) — expe
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
@@ -1023,7 +1035,7 @@ describe('GitHub round 6 P0 item 1b follow-up (Codex, blocked push 8 on PR #4656
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submit.disabled).toBe(false));
@@ -1220,7 +1232,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     await addOneSeasonalService();
     // Gate off never renders the appointment-level picker — apply the
     // discount as an ordinary LINE pick, exactly like any pre-lane save.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
@@ -1242,7 +1254,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
@@ -1273,7 +1285,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     renderBooking();
     await addTwoSeasonalServices();
     // Silver goes on the SECOND line — its own (second) submit group.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Second seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Second seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Silver/ }));
     const picker = await openAppointmentDiscountPicker();
     await screen.findByText('Silver - 10%');
@@ -1307,7 +1319,6 @@ describe('GitHub review round 1 on PR #4656', () => {
   // the check runs at EACH group's own turn, on the group that actually
   // needs it, not once up front for the whole booking.
   it('re-checks the gate freshness before EVERY group\'s POST in a multi-group save, not only once up front', async () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     vi.mocked(useDiscountStackingState).mockReturnValue({ enabled: true, known: true, retry: vi.fn() });
     // The FIRST group carries no discount at all, so its own submit never
     // calls ensureStackingFresh — this single mocked resolution is
@@ -1339,9 +1350,7 @@ describe('GitHub review round 1 on PR #4656', () => {
     // via the ordinary submit-failure path instead (same as the dedicated
     // "appointment discount stale-gate retry" describe block's own test
     // above), so this asserts on THAT alert rather than a banner.
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining(
-      'the discount-stacking setting changed while this was open — reconfirming the price, try again in a moment',
-    )));
+    await screen.findByText(/the discount-stacking setting changed while this was open/);
     expect(schedulePosts(fetcher)).toHaveLength(1);
     expect(ensureStackingFresh).toHaveBeenCalledTimes(1);
   });
@@ -1412,14 +1421,63 @@ describe('GitHub review round 1 on PR #4656', () => {
       id: 'custom-amt', name: 'Custom amount', discount_type: 'fixed_amount',
       discount_key: 'custom_dollar', amount: 0, is_active: true, show_in_invoices: true,
     }] });
-    vi.spyOn(window, 'prompt').mockReturnValue('Infinity');
     renderBooking();
     await addOneSeasonalService();
     const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'custom-amt' } });
-    // Rejected outright — never applied, never shown as a "free visit".
+    const input = screen.getByLabelText('Discount amount ($)');
+    for (const value of ['Infinity', '1e307', '0.001']) {
+      fireEvent.change(input, { target: { value } });
+      fireEvent.click(screen.getByRole('button', { name: 'Apply discount' }));
+      expect(screen.getByText('Enter a discount of at least $0.01.')).toBeTruthy();
+    }
+    fireEvent.keyDown(input, { key: 'Escape' });
+    expect(screen.queryByLabelText('Discount amount ($)')).toBeNull();
     expect(picker.value).toBe('');
     expect(screen.queryByText(/Custom amount:/)).toBeNull();
+  });
+
+  it('applies a rounded custom appointment amount only after approval', async () => {
+    vi.mocked(useDiscountStackingState).mockReturnValue({ enabled: true, known: true, retry: vi.fn() });
+    const { fetcher } = installModalFetch({ discounts: [{
+      id: 'custom-amt', name: 'Custom amount', discount_type: 'variable_amount',
+      amount: 0, is_active: true, show_in_invoices: true,
+    }] });
+    renderBooking();
+    await addOneSeasonalService();
+    const picker = await openAppointmentDiscountPicker();
+    fireEvent.change(picker, { target: { value: 'custom-amt' } });
+    fireEvent.change(screen.getByLabelText('Discount amount ($)'), { target: { value: '12.347' } });
+    expect(picker.value).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: 'Apply discount' }));
+    const submit = screen.getByRole('button', { name: 'Schedule appointment' });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    expect(JSON.parse(schedulePosts(fetcher)[0][1].body).discountAmount).toBe(12.35);
+  });
+
+  it('validates a custom line percentage and preserves fractional percentages', async () => {
+    vi.mocked(useDiscountStackingState).mockReturnValue({ enabled: true, known: true, retry: vi.fn() });
+    const { fetcher } = installModalFetch({ discounts: [{
+      id: 'custom-pct', name: 'Line percent', discount_type: 'variable_percentage',
+      amount: 0, is_active: true, show_in_invoices: true,
+    }] });
+    renderBooking();
+    await addOneSeasonalService();
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
+    fireEvent.click(await screen.findByRole('button', { name: /Line percent/ }));
+    const input = screen.getByLabelText('Discount percentage (%)');
+    fireEvent.change(input, { target: { value: '101' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply discount' }));
+    expect(screen.getByText('Enter a percentage above 0 and up to 100.')).toBeTruthy();
+    fireEvent.change(input, { target: { value: '12.345' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Apply discount' }));
+    const submit = screen.getByRole('button', { name: 'Schedule appointment' });
+    await waitFor(() => expect(submit.disabled).toBe(false));
+    fireEvent.click(submit);
+    await waitFor(() => expect(schedulePosts(fetcher)).toHaveLength(1));
+    expect(JSON.parse(schedulePosts(fetcher)[0][1].body).primaryLineDiscount.discountAmount).toBe(12.345);
   });
 
   // P1 (GitHub round 1, extra thread :2196): the services-dropdown route
@@ -1531,7 +1589,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     // The line-level picker must still hide Gold (same non-stackable tier
     // as the frozen appointment-level Silver) — never fall back to the
     // unfiltered catalog just because the live gate currently disagrees.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     expect(screen.queryByRole('button', { name: /^Gold/ })).toBeNull();
   });
 
@@ -1606,7 +1664,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     await screen.findByText('Silver - 10%');
 
     // Gold on the quarterly line — valid right now: a DIFFERENT group.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Quarterly recurring service'));
     fireEvent.click(await screen.findByRole('button', { name: /Gold/ }));
     await screen.findByText('Gold (Quarterly recurring service)');
     expect(screen.queryByText(/can.t both apply/)).toBeNull();
@@ -1647,7 +1705,7 @@ describe('GitHub review round 2 on PR #4656', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Monthly recurring service/ }));
 
     // 50% off the quarterly line (the UI-first, server-SECOND line).
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Quarterly recurring service'));
     fireEvent.click(await screen.findByRole('button', { name: /Half Off/ }));
 
     const apptPicker = await openAppointmentDiscountPicker();
@@ -1954,10 +2012,10 @@ describe('GitHub review round 3 P2 :4599 on PR #4656', () => {
 
     // Silver on the FIRST (seasonal) line, Gold on the quarterly line --
     // valid right now, two SEPARATE groups.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Silver/ }));
     await screen.findByText('Silver (First seasonal service)');
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Quarterly recurring service'));
     fireEvent.click(await screen.findByRole('button', { name: /Gold/ }));
     await screen.findByText('Gold (Quarterly recurring service)');
 
@@ -1999,12 +2057,11 @@ describe('GitHub review round 3 disclosed audit item on PR #4656', () => {
     renderBooking();
     await addOneSeasonalService();
     // An ordinary LINE discount -- no appointment-level pick at all.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
 
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const submitBtn = screen.getByRole('button', { name: 'Schedule appointment' });
     await waitFor(() => expect(submitBtn.disabled).toBe(false));
     fireEvent.click(submitBtn);
@@ -2012,9 +2069,7 @@ describe('GitHub review round 3 disclosed audit item on PR #4656', () => {
     // the block through the blocking alert, not a persistent on-screen
     // banner -- matching this file's own convention for a first-attempt
     // failure on a single-group booking.
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(
-      expect.stringContaining('the discount-stacking setting changed while this was open'),
-    ));
+    await screen.findByText(/the discount-stacking setting changed while this was open/);
     expect(schedulePosts(fetcher)).toHaveLength(0);
   });
 });
@@ -2039,16 +2094,13 @@ describe('GitHub review round 4 on PR #4656', () => {
     renderBooking();
     await addOneSeasonalService();
     // An ordinary LINE discount -- no appointment-level pick at all.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     fireEvent.click(await screen.findByRole('button', { name: /Annual prepay — invoices/ }));
 
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const submitBtn = screen.getByRole('button', { name: 'Schedule appointment' });
     fireEvent.click(submitBtn);
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(
-      expect.stringContaining('the discount-stacking setting changed while this was open'),
-    ));
+    await screen.findByText(/the discount-stacking setting changed while this was open/);
     expect(schedulePosts(fetcher)).toHaveLength(0);
   });
 
@@ -2082,7 +2134,7 @@ describe('GitHub review round 4 on PR #4656', () => {
     // 50% line discount on First -- the SAME line the scoped appointment
     // credit reaches, so their interaction (fixed credit BEFORE line
     // percentage, compound-ordered) actually changes the total by regime.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Half Off/ }));
     const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'credit' } });
@@ -2158,7 +2210,7 @@ describe('GitHub round 4 item 2: the preview request matches the real POST body 
     fireEvent.click(screen.getByRole('button', { name: /Add service/ }));
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Monthly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Monthly recurring service/ }));
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Quarterly recurring service'));
     fireEvent.click(await screen.findByRole('button', { name: /Half Off/ }));
     const apptPicker = await openAppointmentDiscountPicker();
     fireEvent.change(apptPicker, { target: { value: 'credit' } });
@@ -2196,7 +2248,7 @@ describe('GitHub round 4 item 2: the preview request matches the real POST body 
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
@@ -2252,7 +2304,7 @@ describe('GitHub round 5 P1 (Codex, blocked push 5 on PR #4656) — explicit zer
     // Quarterly (server order: addon) keeps its normal $100 and carries
     // the discount -- this is what makes the group regime-dependent and
     // starts the preview fetch at all.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Quarterly recurring service'));
     fireEvent.click(await screen.findByRole('button', { name: /Half Off/ }));
 
     await waitFor(() => expect(previewPost(fetcher).length).toBeGreaterThan(0));
@@ -2281,7 +2333,6 @@ describe('GitHub round 4 item 3 follow-up (Codex, blocked push 3 on PR #4656)', 
   // genuinely matches what its OWN (never-frozen) total was computed
   // under.
   it("a remaining group's own line discount revalidates against the LIVE gate, not the committed group's frozen appointment-discount snapshot", async () => {
-    const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
     const retry = vi.fn();
     vi.mocked(useDiscountStackingState).mockReturnValue({ enabled: true, known: true, retry });
     const secondScheduleRequest = deferred();
@@ -2307,7 +2358,7 @@ describe('GitHub round 4 item 3 follow-up (Codex, blocked push 3 on PR #4656)', 
     const picker = await openAppointmentDiscountPicker();
     fireEvent.change(picker, { target: { value: 'credit' } });
     // Second group's OWN, unrelated line discount.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Second seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Second seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(submit);
@@ -2346,9 +2397,7 @@ describe('GitHub round 4 item 3 follow-up (Codex, blocked push 3 on PR #4656)', 
     // meaningful staleness (the display has not caught up to the new live
     // truth yet), which this first click correctly refuses to post under.
     fireEvent.click(submit2);
-    await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(expect.stringContaining(
-      'the discount-stacking setting changed while this was open — reconfirming the price, try again in a moment',
-    )));
+    await screen.findByText(/the discount-stacking setting changed while this was open/);
     expect(schedulePosts(fetcher)).toHaveLength(2);
     // The stale preview self-heals: invalidated and re-fetched, this time
     // reflecting the now-current live gate (previewRegime, wired above, to
@@ -2386,7 +2435,7 @@ describe('GitHub round 4 P1 :3916 (Codex, blocked push 4 on PR #4656)', () => {
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
 
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
@@ -2434,7 +2483,7 @@ describe('GitHub round 4 item 1 (Codex, blocked push 4 on PR #4656) — prepaid 
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
@@ -2468,7 +2517,7 @@ describe('GitHub round 4 item 1 (Codex, blocked push 4 on PR #4656) — prepaid 
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
@@ -2527,7 +2576,7 @@ describe('GitHub round 5 P1 follow-up (Codex, on a271bcefe6) — handleSubmit\'s
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
 
     const submit = screen.getByRole('button', { name: 'Schedule appointment' });
@@ -2604,7 +2653,7 @@ describe('GitHub round 5 P1 follow-up (Codex, on a271bcefe6) — prepayPerVisitA
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
     fireEvent.change(screen.getByPlaceholderText('Ongoing'), { target: { value: '2' } });
     fireEvent.click(screen.getByRole('checkbox', { name: 'Collect prepayment' }));
@@ -2661,7 +2710,7 @@ describe('GitHub round 5 P1 follow-up (Codex, on a80ec67565) — manualPrepayPla
     // An ordinary LINE discount -- no appointment-level pick at all, so
     // NONE of manualPrepayPlan's originally-listed deps (appointmentDiscount
     // included) ever changes across this whole test.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
 
     const annualPrepayCalls = () => fetcher.mock.calls.filter(([url]) => String(url).includes('/annual-prepay-preview?'));
@@ -2708,7 +2757,7 @@ describe('GitHub round 5 P0 (Codex, blocked push 6 on PR #4656) — the main Tot
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Ten Percent/ }));
 
     // The server-confirmed $95 lands and replaces the stale local $90 --
@@ -2763,9 +2812,9 @@ describe('GitHub round 6 P1 (Codex, blocked push 9 on PR #4656) — a committed 
     });
     renderBooking();
     const submit = await addTwoSeasonalServices();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /First Ten/ }));
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Second seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Second seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Second Ten/ }));
     await waitFor(() => expect(submit.disabled).toBe(false));
     // Round-1 preview landed: A=$77 + B=$88.
@@ -2825,11 +2874,11 @@ describe('GitHub round 6 P1 (Codex, blocked push 10 on PR #4656) — line-tier c
     fireEvent.click(await screen.findByRole('button', { name: /Monthly recurring service/ }));
     // Both lines land in the SAME submit group (year-round cadences merge)
     // — no cadence edit needed to exercise the same-group conflict.
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Quarterly recurring service'));
     fireEvent.click(await screen.findByRole('button', { name: /Silver/ }));
     await screen.findByText('Silver (Quarterly recurring service)');
 
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Monthly recurring service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Monthly recurring service'));
     // Gold is excluded outright — never rendered as an option to pick,
     // gate off, exactly as it already is gate on.
     expect(screen.queryByRole('button', { name: /Gold/ })).toBeNull();
@@ -2857,11 +2906,11 @@ describe('GitHub round 6 P1 (Codex, blocked push 10 on PR #4656) — line-tier c
     fireEvent.change(screen.getByLabelText('Search to add service'), { target: { value: 'Quarterly' } });
     fireEvent.click(await screen.findByRole('button', { name: /Quarterly recurring service/ }));
 
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Silver/ }));
     await screen.findByText('Silver (First seasonal service)');
 
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for Quarterly recurring service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for Quarterly recurring service'));
     fireEvent.click(await screen.findByRole('button', { name: /Gold/ }));
     await screen.findByText('Gold (Quarterly recurring service)');
     expect(screen.queryByText(/can.t both apply/)).toBeNull();
@@ -2888,7 +2937,7 @@ describe('GitHub round 6 P1 (Codex, blocked push 10 on PR #4656) — line-tier c
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Silver/ }));
     await screen.findByText('Silver (First seasonal service)');
     expect(screen.queryByText(/can.t both apply/)).toBeNull();
@@ -2918,7 +2967,7 @@ describe('GitHub round 6 P2 (Codex, blocked push 10 on PR #4656) — a permanent
     vi.mocked(useDiscountStackingState).mockReturnValue({ enabled: true, known: true, retry: vi.fn() });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
 
     await screen.findByText("Couldn't confirm today's price (too many groups) — retry before saving.", {}, { timeout: 4000 });
@@ -3060,7 +3109,7 @@ describe('GitHub round 7 P1 :3837 (Codex, blocked push 11 on PR #4656) — a con
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
 
     await screen.findByText('This service still needs a price before saving.', {}, { timeout: 4000 });
@@ -3089,7 +3138,7 @@ describe('GitHub round 7 P2 :3214 (Codex, blocked push 11 on PR #4656) — the s
     });
     renderBooking();
     await addOneSeasonalService();
-    fireEvent.focus(screen.getByPlaceholderText('Search discounts for First seasonal service...'));
+    fireEvent.focus(screen.getByLabelText('Search discounts for First seasonal service'));
     fireEvent.click(await screen.findByRole('button', { name: /Five Percent/ }));
 
     await screen.findByText("Gold and Silver can't both apply to the same line — remove one before saving.", {}, { timeout: 4000 });

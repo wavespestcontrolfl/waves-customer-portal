@@ -324,7 +324,7 @@ describe("saved-card presentation scope", () => {
     cleanup();
     vi.unstubAllGlobals();
   });
-  it("preserves the existing sheet inside a comfortable parent without opt-in", async () => {
+  it("keeps the touch sheet and Back inside a comfortable parent without admin opt-in", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(() => jsonResponse({ cards })),
@@ -340,7 +340,11 @@ describe("saved-card presentation scope", () => {
       </UiSurface>,
     );
     await screen.findByText("Visa 1111");
-    expect(document.querySelector(".ui-dialog")).toBeNull();
+    const sheet = screen.getByRole("dialog", { name: "Charge card on file" });
+    expect(sheet).toHaveClass("visit-sheet-page");
+    expect(sheet).toHaveAttribute("data-ui-density", "touch");
+    expect(screen.getByRole("button", { name: "Back" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Close" })).toBeNull();
   });
   it("shows a failed card read and retries without charging", async () => {
     vi.stubGlobal(

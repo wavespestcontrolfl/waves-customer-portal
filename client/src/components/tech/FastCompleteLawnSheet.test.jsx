@@ -1734,15 +1734,15 @@ describe('tips from your tech', () => {
     expect(completeCalls()[0].body.techTips).toEqual({ ids: ['tip-sedge'], custom: null });
   });
 
-  test('shows search-only Tips (no pre-listed chips, no Write your own), uses Lawn placeholders, and auto-pairs linked Waves blog post on search pick (owner 2026-12-19)', async () => {
+  test('shows search-only Tips (no pre-listed chips, no Write your own), shows no placeholder hints, and auto-pairs linked Waves blog post on search pick (owner 2026-12-19)', async () => {
     const linkedPost = { id: 'post-mow', title: 'How High Should You Mow St. Augustine?', url: 'https://wavespestcontrol.com/lawn-care/mow-height/' };
     tips = { ...lib(['Mow high', 'Dollarweed', 'Chinch bugs']), blogPosts: { 'tip-mow-high': linkedPost } };
     blogAnswer = { available: true, posts: [linkedPost] };
     await openSheet();
     await openLawnExtras();
     const searchBox = await screen.findByLabelText('Search tips');
-    expect(searchBox.getAttribute('placeholder')).toBe('e.g. mowing height, watering');
-    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBe('e.g. dollarweed');
+    expect(searchBox.getAttribute('placeholder')).toBeNull();
+    expect(screen.getByLabelText('Search the Waves blog').getAttribute('placeholder')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick-pick tips' })).toBeNull();
     // Guard: zero tip chips render before typing in Search tips.

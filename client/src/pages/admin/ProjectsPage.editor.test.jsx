@@ -93,6 +93,12 @@ describe("closing", () => {
     expect(sent("POST", "/close")).toHaveLength(0);
   });
 
+  it("says in view why it cannot close yet", async () => {
+    await openEditor({ ...PEST }, { closeoutPreview: { ...CLOSEOUT, canClose: false, billing: { required: true, resolved: false, amount: 150 } } });
+    expect(screen.getByText("Invoice not sent $150. Create or collect the invoice before closing this project.")).toBeInTheDocument();
+    expect(button("Close project")).toBeDisabled();
+  });
+
   it("is locked from the first tap, and asks from a fresh closeout", async () => {
     await openEditor({ ...WDO });
     detail.closeoutPreview = FINISHES_SERVICE;
@@ -191,6 +197,23 @@ describe("sending", () => {
     const question = await screen.findByRole("dialog");
     expect(question).toHaveTextContent("The invoice goes to ap@example.invalid, who pays for this service. The customer gets only the WDO report.");
     expect(question).not.toHaveTextContent("pay links");
+  });
+
+  it("puts the send that waits for payment first", async () => {
+    await openEditor({ ...WDO, report_payment_hold_available: true });
+    expect(within(button("Send report").parentElement).getAllByRole("button").map((each) => each.textContent))
+      .toEqual(["Invoice now, report after payment", "Send report + invoice", "Send report"]);
+  });
+
+  it("offers no second invoice while the report is held, only its release", async () => {
+    await openEditor({ ...WDO, status: "sent", report_hold_status: "held", report_payment_hold_available: false });
+    expect(screen.queryByRole("button", { name: "Send report + invoice" })).toBeNull();
+    expect(button("Resend report")).toBeEnabled();
+  });
+
+  it("keeps Save in the bar that stays in view", async () => {
+    await openEditor({ ...WDO });
+    expect(button("Save changes").closest(".sticky")).toContainElement(button("Close"));
   });
 
   it("says in view why the sends are off", async () => {

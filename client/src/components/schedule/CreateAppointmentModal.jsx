@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { BookingError, useBookingDialogs, useDiscountEntry } from './AppointmentDialogs';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // client/src/components/schedule/CreateAppointmentModal.jsx
 //
@@ -58,6 +60,7 @@ import { cleanSearchInput } from '@search-query';
 import { rankDiscounts } from '../../lib/catalog-search';
 import ServiceSearchResults from './ServiceSearchResults';
 import { AppointmentSearchInput } from './AppointmentSearchInput';
+import { InlineSearchInput } from '../InlineSearchInput';
 import { formatETDate, formatETTime } from '../../lib/timezone';
 import InPersonCardSheet from './InPersonCardSheet';
 import { CreateTimePromiseSection, createSaveBlocked, canSubmitWithTimePromise } from './TimePromiseChoice';
@@ -1743,8 +1746,8 @@ function stripSwitchedCustomerLines(lines) {
   return next.length === lines.length ? lines : next;
 }
 
-function isCreateModalCloseBlocked(saving, quickAddSubmitting, newCallerSubmitting, pendingQuickAddSave) {
-  return Boolean(saving || quickAddSubmitting || newCallerSubmitting || pendingQuickAddSave);
+function isCreateModalCloseBlocked(saving, quickAddSubmitting, newCallerSubmitting, pendingQuickAddSave, dialog, enteringDiscount) {
+  return Boolean(saving || quickAddSubmitting || newCallerSubmitting || pendingQuickAddSave || dialog || enteringDiscount);
 }
 
 function desktopCloseButtonStyle(disabled) {
@@ -1986,7 +1989,7 @@ function AppointmentStartTime({ timeChosen, windowStart, onChange, disabled }) {
   return (
     <div>
       <label htmlFor="new-appt-time" style={labelStyle}>Time</label>
-      <select id="new-appt-time" aria-describedby={timeChosen ? undefined : 'new-appt-time-help'} required value={timeChosen ? windowStart : ''} onChange={e => onChange(normalizeHourTime(e.target.value, windowStart))} disabled={disabled} className="waves-sq-date" style={inputStyle}>
+      <select id="new-appt-time" aria-describedby={timeChosen ? undefined : 'new-appt-time-help'} required value={timeChosen ? windowStart : ''} onChange={e => onChange(normalizeHourTime(e.target.value, windowStart))} disabled={disabled} className="appointment-date-control" style={inputStyle}>
         {!timeChosen && <option value="" disabled>Choose a time</option>}
         {HOURLY_TIME_OPTIONS.map((option) => (
           <option key={option.value} value={option.value}>{option.label}</option>
@@ -2089,7 +2092,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const selectedCustomerIdRef = useRef('');
   const addressSubmitRecheckRef = useRef(null);
   const modalMountedRef = useRef(true);
-  selectedCustomerIdRef.current = selectedCustomer?.id == null ? '' : String(selectedCustomer.id);
+  const bookingCustomerId = selectedCustomer?.id == null ? '' : String(selectedCustomer.id);
+  selectedCustomerIdRef.current = bookingCustomerId;
   useEffect(() => {
     modalMountedRef.current = true;
     return () => {
@@ -2746,6 +2750,11 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // during the awaited re-quote and booked twice; the ref is synchronous.
   const submittingRef = useRef(false);
   const [toast, setToast] = useState('');
+  const { askPrepay, notify, dialog, error: bookingError, clearError, showFailure } = useBookingDialogs(bookingCustomerId, selectedPropertyId);
+  const discountEntry = useDiscountEntry({
+    lines: services, presets: discountPresets, customerId: bookingCustomerId,
+    propertyId: selectedPropertyId, stackingEnabled, stackingKnown,
+  });
   const toastRef = useRef(null);
   const [addressAskHoldVersion, setAddressAskHoldVersion] = useState(0);
   useEffect(() => {
@@ -3229,7 +3238,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     ).slice(0, 10);
   };
   // A custom preset takes the operator's amount, like a line pick.
-  const pickAppointmentDiscount = (presetId) => {
+  const pickAppointmentDiscount = (presetId, customAmount) => {
     // GitHub review round 2 P1 (PR #4656): once ANY group of a split save
     // has already committed (createdGroupKeysRef), the appointment
     // discount is FROZEN outright — neither replaced nor removed. A
@@ -3292,27 +3301,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       setTimeout(() => setToast(''), 2400);
       return;
     }
-    let amount = discount.amount;
-    if (isCustomAmountDiscount(discount)) {
-      const raw = window.prompt(`Discount amount for ${discount.name} ($)`, '');
-      if (raw === null) return;
-      const parsed = Number(raw);
-      // Codex review round 1 (PR #4656): the percentage branch below already
-      // guards with Number.isFinite; this one only checked `amount > 0`, so
-      // Infinity/1e309 passed through. The preview then clamps to the full
-      // service balance (a "free visit"), but JSON.stringify turns a
-      // non-finite discountAmount into `null` on the wire — the server
-      // falls back to the custom preset's catalog amount of 0 and saves the
-      // visit at full price, disagreeing with what was previewed.
-      if (!Number.isFinite(parsed)) return;
-      amount = Math.round(parsed * 100) / 100;
-      if (!(amount > 0)) return;
-    } else if (isCustomPercentageDiscount(discount)) {
-      const raw = window.prompt(`Discount percentage for ${discount.name} (%)`, '');
-      if (raw === null) return;
-      amount = Number(raw);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 100) return;
-    }
+    if (discountEntry.needsAmount(discount, customAmount)) return;
+    const amount = customAmount ?? discount.amount;
     setAppointmentDiscount({
       id: discount.id,
       name: discount.name,
@@ -3344,8 +3334,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // its own catalog service_key_filter/service_category_filter lands in,
   // else the first. Attaching it to every group would apply the whole
   // discount on each separate visit.
-  const applyLineDiscount = (idx, discount) => {
-    if (partialCommitLocked) return;
+  const applyLineDiscount = (idx, discount, customAmount) => {
+    if (partialCommitLocked || submitLockRef.current) return;
     const targetGroup = appointmentSubmitGroups.find((g) => g.lines.includes(services[idx]));
     if (targetGroup && wouldExceedPreviewGroupCap({ previewGroupRequests, targetKey: groupKey(targetGroup), cap: PREVIEW_GROUP_CAP })) {
       setToast(`This booking already has ${PREVIEW_GROUP_CAP} discounted cadence groups — the most this form supports. Remove a discount elsewhere first.`);
@@ -3358,31 +3348,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       setTimeout(() => setToast(''), 2400);
       return;
     }
-    // Custom discounts carry no preset amount — prompt the operator for one
-    // and store it as the line discount's amount so the preview/totals/payload
-    // all flow through previewLineDiscount unchanged.
-    let amount = discount.amount;
-    if (isCustomAmountDiscount(discount)) {
-      const raw = window.prompt(`Discount amount for ${discount.name} ($)`, '');
-      if (raw === null) return;
-      const customAmount = Math.round((Number(raw) || 0) * 100) / 100;
-      if (!(customAmount > 0)) {
-        setToast('Enter a discount amount greater than $0');
-        setTimeout(() => setToast(''), 2400);
-        return;
-      }
-      amount = customAmount;
-    } else if (isCustomPercentageDiscount(discount)) {
-      const raw = window.prompt(`Discount percentage for ${discount.name} (%)`, '');
-      if (raw === null) return;
-      const customPct = Number(raw);
-      if (!Number.isFinite(customPct) || customPct <= 0 || customPct > 100) {
-        setToast('Enter a discount percentage between 0 and 100');
-        setTimeout(() => setToast(''), 2400);
-        return;
-      }
-      amount = customPct;
-    }
+    if (discountEntry.needsAmount(discount, customAmount, idx)) return;
+    const amount = customAmount ?? discount.amount;
     if (previewLineDiscount({ ...discount, amount }, base) <= 0) {
       setToast('Discount has no amount for this service line');
       setTimeout(() => setToast(''), 2400);
@@ -3688,7 +3655,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     } catch (e) {
       const conflict = quickAddConflictFromError(e);
       if (conflict) { setQuickAddConflict(conflict); return null; }
-      alert('Failed to add customer: ' + e.message);
+      await notify('Failed to add customer: ' + e.message);
       return null;
     } finally {
       quickAddSubmittingRef.current = false;
@@ -4813,11 +4780,6 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
       onCreated?.(appointment, { background: true });
       onChange?.(appointment, { background: true });
     };
-    // Failure and prepay outcomes use the same toast/alert feedback routing.
-    const showSubmitFeedback = ({ toastText, alertText }) => {
-      if (toastText) setToast(toastText);
-      else if (alertText) alert(alertText);
-    };
     const showBookingWarnings = (warnings, prefix = '') => {
       if (warnings.length) showScheduleSaveNotice(prefix + warnings.join('\n\n'));
     };
@@ -5246,7 +5208,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         // advisory schedule-overlap note on an already-booked group).
         showBookingWarnings(committedWarnings);
         const notice = submitFailureNotice({ firstError, created, total });
-        showSubmitFeedback(notice);
+        showFailure(notice, setToast);
         reportBackground();
         return;
       }
@@ -5283,7 +5245,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             });
           }, (message) => {
             assertSubmitCurrent();
-            return window.confirm(message);
+            return askPrepay(message);
           });
           assertSubmitCurrent();
           // Advisory notes from the mint (e.g. the promised first visit overlaps
@@ -5292,12 +5254,12 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           const outcome = classifyManualPrepayMintOutcome({ minted, fresh });
           prepayWarnings = outcome.warnings;
           prepayNotice = outcome.notice;
-          showSubmitFeedback({ alertText: outcome.blockingAlert });
+          await notify(outcome.blockingAlert);
         } catch (e) {
           assertSubmitCurrent();
           // Staff declined the noticed-amount confirm: the mint wrote nothing.
           if (e?.code === NOTICED_AMOUNT_DECLINED) {
-            alert(`Appointment booked. The annual prepay invoice was not created: ${e.message}\n\nCreate it from Customer 360 → Annual prepay.`);
+            await notify(`Appointment booked. The annual prepay invoice was not created: ${e.message}\n\nCreate it from Customer 360 → Annual prepay.`);
           } else {
             // Loud, never silent: the appointment IS booked, so the operator must
             // know the year was not invoiced and where to finish it.
@@ -5306,9 +5268,10 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
             // 500 (or a lost response) can mean the customer already HAS the
             // invoice. Telling the operator to mint another would double-bill the
             // year (Codex #3161 r3 P2).
-            alert(`Appointment booked, but the annual prepay step did not complete cleanly: ${e.message}\n\nCheck the customer's invoices BEFORE minting another — the invoice may already exist and have been sent. If none is there, mint it from Customer 360 → Annual prepay.`);
+            await notify(`Appointment booked, but the annual prepay step did not complete cleanly: ${e.message}\n\nCheck the customer's invoices BEFORE minting another — the invoice may already exist and have been sent. If none is there, mint it from Customer 360 → Annual prepay.`);
           }
         }
+        assertSubmitCurrent();
       }
       // A prepaid year is NOT billed per service report — say what actually
       // happens instead of the per-visit copy.
@@ -5414,6 +5377,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     if (handleSubmitBlockedByDiscountOrPreviewState({ discountSaveBlockedReason, previewConfirming })) return;
     if (createSaveBlocked({ tierCatalogBlocksSave, sendSms, timeChosen, newCallerBookMode, timePromisePicked })) return;
     if (!canSubmitAppointments({ ...bookingFields, alreadySubmitting: submitLockRef.current })) return;
+    if (dialog || discountEntry.open) return;
+    clearError();
     submitLockRef.current = true;
     // Codex review round 1 (PR #4656): the freshness re-check used to live
     // HERE, before submitAppointments — but that helper then awaits
@@ -5985,7 +5950,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     </div>
   );
 
-  closeBlockedRef.current = isCreateModalCloseBlocked(saving, quickAddSubmitting, newCallerSubmitting, pendingQuickAddSave) || reminderSubmitting;
+  closeBlockedRef.current = isCreateModalCloseBlocked(saving, quickAddSubmitting, newCallerSubmitting, pendingQuickAddSave, dialog, discountEntry.open) || reminderSubmitting;
   const isReminderMode = Boolean(reminderConfig && modalMode === 'reminder');
   const closeDisabled = Boolean(savingLabel || reminderSubmitting);
 
@@ -6005,16 +5970,21 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
         aria-labelledby="new-appointment-title"
       >
         <style>{`
-          .waves-sq-date::-webkit-calendar-picker-indicator { opacity: 0.8; cursor: pointer; filter: grayscale(1); transition: opacity 0.15s; }
-          .waves-sq-date::-webkit-calendar-picker-indicator:hover { opacity: 1; }
-          .waves-sq-date::-webkit-datetime-edit { color: inherit; font-family: inherit; font-weight: 400; }
-          .waves-sq-date::-webkit-datetime-edit-fields-wrapper { padding: 0; }
-          .waves-sq-row { transition: background-color 0.12s ease; }
-          .waves-sq-row:hover { background: var(--surface-hover); }
-          .waves-sq-row:active { background: var(--surface-active); }
+          .appointment-date-control::-webkit-calendar-picker-indicator { opacity: 0.8; cursor: pointer; transition: opacity 0.15s; }
+          .appointment-date-control::-webkit-calendar-picker-indicator:hover { opacity: 1; }
+          .appointment-date-control::-webkit-datetime-edit { color: inherit; font-family: inherit; font-weight: 400; }
+          .appointment-date-control::-webkit-datetime-edit-fields-wrapper { padding: 0; }
+          .appointment-result-row { background: transparent; transition: background-color 0.12s ease; }
+          .appointment-result-row:hover { background: var(--surface-hover); }
+          .appointment-result-row:active { background: var(--surface-active); }
           html[data-admin-theme="dark"] .appointment-form { --booking-error: #fca5a5; }
-          .waves-sq-row:last-child { border-bottom: none !important; }
+          .appointment-result-row:last-child { border-bottom: none !important; }
         `}</style>
+        {dialog}
+        {discountEntry.renderDiscount((preset, amount, idx) => {
+          if (idx == null) pickAppointmentDiscount(preset.id, amount);
+          else applyLineDiscount(idx, preset, amount);
+        })}
         <ScheduleModalHeader
           isMobile={isMobile}
           isReminderMode={isReminderMode}
@@ -6025,6 +5995,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           onClose={requestClose}
           onSave={handleSave}
         />
+        <BookingError message={bookingError} onDismiss={clearError} />
         <div style={mobileContentStyle}>
 
         {reminderConfig && !partialCommitLocked && (
@@ -6076,7 +6047,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     {customerResults.map((c, at) => (
                       <Fragment key={c.id}>
                       {isApproximateRow(c) && !isApproximateRow(customerResults[at - 1]) && <DidYouMean />}
-                      <button type="button" onClick={() => selectCustomer(c)} className="waves-sq-row u-focus-ring" style={{ width: '100%', textAlign: 'left', font: 'inherit', background: 'transparent', border: 'none', padding: '12px 14px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, color: D.text, minHeight: 58, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                      <button type="button" onClick={() => selectCustomer(c)} className="appointment-result-row u-focus-ring" style={{ width: '100%', textAlign: 'left', font: 'inherit', border: 'none', padding: '12px 14px', cursor: 'pointer', borderBottom: `1px solid ${D.border}`, fontSize: 14, color: D.text, minHeight: 58, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontWeight: 500 }}>
                             {c.firstName} {c.lastName}
@@ -6382,7 +6353,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
           <div style={{ display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '1fr 1fr', gap: 10, marginBottom: 10 }}>
             <div>
               <label htmlFor="new-appt-date" style={labelStyle}>Date</label>
-              <input id="new-appt-date" type="date" value={apptDate} onChange={e => setApptDate(e.target.value)} disabled={partialCommitLocked} className="waves-sq-date" style={inputStyle} />
+              <input id="new-appt-date" type="date" value={apptDate} onChange={e => setApptDate(e.target.value)} disabled={partialCommitLocked} className="appointment-date-control" style={inputStyle} />
             </div>
             <AppointmentStartTime timeChosen={timeChosen} windowStart={windowStart} onChange={setWindowStart} disabled={partialCommitLocked} />
           </div>
@@ -7046,14 +7017,14 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setLineDiscountOpenIdx((current) => (current === idx ? null : current)); }}
                   >
                     {serviceFieldLabel('Discount')}
-                    <input
+                    <InlineSearchInput icon={lineDiscountPresets.length > 0}
                       value={lineDiscountQueries[svc.lineId || idx] || ''}
                       onChange={(e) => {
                         setLineDiscountQueries((prev) => ({ ...prev, [svc.lineId || idx]: e.target.value }));
                         if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx);
                       }}
                       onFocus={() => { if (lineDiscountPresets.length > 0) setLineDiscountOpenIdx(idx); }}
-                      placeholder={lineDiscountPresets.length === 0 ? 'No invoice discounts are available' : `Search discounts${svc.name ? ` for ${svc.name}` : ''}...`}
+                      aria-label={`Search discounts${svc.name ? ` for ${svc.name}` : ''}`} placeholder={lineDiscountPresets.length === 0 ? 'No invoice discounts are available' : undefined}
                       disabled={lineDiscountPresets.length === 0}
                       style={{ ...inputStyle, fontSize: isMobile ? 15 : 12, minHeight: isMobile ? 42 : 36, padding: isMobile ? '10px 12px' : '8px 10px', opacity: lineDiscountPresets.length === 0 ? 0.65 : 1 }}
                     />

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * Payers (Bill-To accounts) management.
  *
@@ -9,6 +10,7 @@
  * Tier 1 V2 surface — components/ui + Tailwind zinc.
  */
 
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { BarChart3, Building2, ChevronRight, Plus, Search } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
@@ -159,6 +161,7 @@ export default function PayersPage() {
   const [includeInactive, setIncludeInactive] = useState(false);
   const [editing, setEditing] = useState(null); // payer object, {} for new, or null
   const [form, setForm] = useState(EMPTY);
+  const { ask, dialog } = useAdminDialogs(form);
   const initialFormRef = useRef(EMPTY);
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -318,9 +321,9 @@ export default function PayersPage() {
     }
   }
 
-  const closeEditor = () => {
+  const closeEditor = async () => {
     if (savingRef.current) return;
-    if (isPayerFormDirty(form, initialFormRef.current) && !window.confirm("Discard unsaved payer changes?")) {
+    if (isPayerFormDirty(form, initialFormRef.current) && !(await ask("Discard unsaved payer changes?", { confirmLabel: "Discard changes" }))) {
       return;
     }
     setEditing(null);
@@ -328,6 +331,7 @@ export default function PayersPage() {
 
   return (
     <UiSurface density="comfortable" className="money-page max-w-[1300px] mx-auto">
+      {dialog}
       <MoneyHeader
         title="Payers"
         icon={Building2}
@@ -343,12 +347,7 @@ export default function PayersPage() {
         <label className="money-search-wrap">
           <span className="sr-only">Search payers</span>
           <Search size={17} strokeWidth={1.9} className="money-search-icon" aria-hidden="true" />
-          <Input
-            className="money-search-input"
-            placeholder="Name, company or billing email"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+          <Input className="money-search-input" value={search} onChange={(e) => setSearch(e.target.value)} />
         </label>
         <Checkbox
           label="Show inactive"

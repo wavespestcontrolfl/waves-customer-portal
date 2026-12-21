@@ -245,7 +245,7 @@ const FIXTURES = {
     ebitda: 173,
     ebitdaMarginPct: 34.8,
     monthFraction: 0.033,
-    period: { from: "2026-07-01", to: "2026-07-01", label: "Month to date", elapsedDays: 1, daysInMonth: 31 },
+    period: { from: "2026-07-01", to: "2026-07-01", label: "This month", elapsedDays: 1, daysInMonth: 31 },
     uncostedRevenue: 0,
   },
   "/admin/dashboard/office-cost-per-stop": {
@@ -630,10 +630,9 @@ describe("DashboardPageV2 sections", () => {
       return fetchFixture(path, options);
     });
     renderPage();
-    await screen.findByText("Where leads & revenue come from");
-    await screen.findByText("Failed to load channel ROI for this period");
-    expect(screen.queryByText("Failed to load attribution")).not.toBeInTheDocument();
-    expect(screen.getByText("Where leads & revenue come from")).toBeInTheDocument();
+    expect(await screen.findByText("Fixture source")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load channel ROI.")).toBeInTheDocument();
+    expect(screen.queryByText("Could not load marketing attribution.")).not.toBeInTheDocument();
   });
 
   it("renders KPI history sparklines from the history response and removes them outside MTD", async () => {

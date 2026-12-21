@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // Pricing hub → Rate review: the admin screen for the annual rate review
 // (plan annual-rate-review-2026-09-30; approved mockup "Admin · Pricing →
 // Rate review"). Embedded under PricingHubPage like AdminPriceChangePage —
@@ -12,12 +13,13 @@
 // owner digest (the ranking's POST …/digest), never a customer send.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { matchesAllCatalogTokens, tokenizeCatalogText } from "../../lib/catalog-search";
 import { adminFetch } from "../../utils/admin-fetch";
 import RateReviewSendPanel from "../../components/admin/RateReviewSendPanel";
 import {
-  ActionFeedback, Badge, Button, Card, CardBody, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
-  Field, Input, Select, Sheet, SheetBody, SheetHeader, Table, TBody, TD, TH, THead, TR, Textarea, UiSurface,
+  ActionFeedback, Badge, Button, Card, Checkbox, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle,
+  Field, Input, SearchInput, Select, Sheet, SheetBody, SheetHeader, Table, TBody, TD, TH, THead, TR, Textarea, UiSurface,
 } from "../../components/ui";
 
 const NOTICE_DAYS = 30;
@@ -137,11 +139,6 @@ function batchOptionLabel(b) {
   return `${monthLabel(b.batch_key)} · anniversaries ${fmtRange(b.window_from, b.window_to).replace(/, \d{4}$/, "")}`;
 }
 
-function shortDigest(digest) {
-  const d = String(digest || "");
-  return d.length >= 8 ? `${d.slice(0, 4)}-${d.slice(4, 8)}` : d || "—";
-}
-
 function firstName(name) {
   return String(name || "").trim().split(/\s+/)[0] || "";
 }
@@ -214,7 +211,7 @@ export function useRateReviewAvailable(enabled) {
 function bandsSentence(config) {
   const c = config || {};
   const pct = (v) => `${Number(v ?? 0).toLocaleString("en-US", { maximumFractionDigits: 2 })}%`;
-  return `Bands: A at or above list and above-median $/hr → $0. B within ${pct(c.band_b_tolerance_pct)} of list → year pass-through (+${pct(c.pass_through_pct)}). `
+  return `A at or above list and above-median $/hr → $0. B within ${pct(c.band_b_tolerance_pct)} of list → year pass-through (+${pct(c.pass_through_pct)}). `
     + `C under list ≤${pct(c.band_c_max_pct)} → to list. D under >${pct(c.band_c_max_pct)} or bottom-quartile $/hr → cap +${pct(c.cap_pct)} or +${dollars(c.cap_cents)} per application (whichever is smaller), rest next year. `
     + `Minimum change ${dollars(c.min_delta_cents)}. $/hr needs ${Number(c.min_usable_visits ?? 0)}+ usable visits; otherwise list gap only.`;
 }
@@ -272,25 +269,10 @@ function costBlockStatus(config) {
 
 // ── presentational pieces ───────────────────────────────────────────────
 
-function StatCard({ label, value, sub }) {
+function TotalsLine({ totals }) {
   return (
-    <Card>
-      <CardBody>
-        <div className="text-ui-label font-medium text-ink-secondary">{label}</div>
-        <div className="text-22 sm:text-28 font-medium mt-1 u-nums break-words text-zinc-900">{value}</div>
-        <div className="text-ui-caption text-ink-secondary mt-1">{sub}</div>
-      </CardBody>
-    </Card>
-  );
-}
-
-function StatCards({ totals }) {
-  return (
-    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      <StatCard label="Notices" value={totals.notices} sub="letters + text pointer" />
-      <StatCard label="No change" value={totals.noChange} sub="no letter" />
-      <StatCard label="Exceptions" value={totals.exceptions} sub="waiting for you" />
-      <StatCard label="Proposed" value={signedDollars(totals.proposedAnnualCents)} sub="per year, this batch" />
+    <div className="text-14 text-ink-secondary u-nums">
+      {plural(totals.notices, "rate change")} · {totals.noChange} no change · {plural(totals.exceptions, "exception")} waiting · {signedDollars(totals.proposedAnnualCents)} a year
     </div>
   );
 }
@@ -299,31 +281,28 @@ function Loading({ children }) {
   return <div role="status" className="text-ui-body text-ink-secondary min-h-[240px] py-10 text-center">{children}</div>;
 }
 
-function BatchControls({ batches, selectedKey, onSelectBatch, batchDisabled, query, onQuery, config, onCostBlock, approve, email, preview, feedback }) {
+function BatchControls({ batches, selectedKey, onSelectBatch, batchDisabled, query, onQuery, config, onCostBlock, approve, email, feedback }) {
   return (
     <Card className="p-4 space-y-3">
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
         <Field label="Batch">
           {/* Locked during a send: leaving the batch would lose its result. */}
           <Select value={selectedKey || ""} disabled={batchDisabled} onChange={(e) => onSelectBatch(e.target.value)}>
             {batches.map((b) => <option key={b.batch_key} value={b.batch_key}>{batchOptionLabel(b)}</option>)}
           </Select>
         </Field>
-        <Field label="Search">
-          <Input type="search" value={query} onChange={(e) => onQuery(e.target.value)} />
-        </Field>
-        <Field label="Cost block" help="The paragraph the letter prints under what changed this year.">
-          <Button variant="secondary" className="w-full justify-between font-normal" onClick={onCostBlock}>
+        <Field label="Cost block">
+          <Button variant="ghost" className="w-full justify-between font-normal" onClick={onCostBlock}>
             <span className="truncate">{costBlockStatus(config)}</span>
           </Button>
         </Field>
       </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button onClick={approve.onClick} disabled={approve.disabled} loading={approve.loading}>{approve.label}</Button>
-        <Button variant="secondary" onClick={email.onClick} disabled={email.disabled} loading={email.loading}>Email me this batch</Button>
-        <Button variant="ghost" onClick={preview.onClick} disabled={preview.disabled}>Preview letters</Button>
-        {feedback && <ActionFeedback error={!feedback.ok}>{feedback.text}</ActionFeedback>}
+      <div className="grid grid-cols-2 gap-2 md:max-w-[480px]">
+        <Button className="w-full" onClick={email.onClick} disabled={email.disabled} loading={email.loading}>Email me this batch</Button>
+        <Button className="w-full" onClick={approve.onClick} disabled={approve.disabled} loading={approve.loading}>{approve.label}</Button>
       </div>
+      {feedback && <ActionFeedback error={!feedback.ok}>{feedback.text}</ActionFeedback>}
+      <SearchInput value={query} onChange={(e) => onQuery(e.target.value)} />
     </Card>
   );
 }
@@ -331,10 +310,10 @@ function BatchControls({ batches, selectedKey, onSelectBatch, batchDisabled, que
 function ListTodayCell({ row }) {
   if (row.list_rate_cents == null) return "—";
   return (
-    <>
+    <div>
       {dollars(row.list_rate_cents)}{isMonthly(row) && <span className="text-ink-tertiary">/mo</span>}
       {row.list_rate_source === "cadence_mode" && <div className="text-ui-caption text-ink-tertiary">cadence mode</div>}
-    </>
+    </div>
   );
 }
 
@@ -351,12 +330,12 @@ function GapCell({ row }) {
 function RphCell({ row }) {
   if (row.revenue_per_hour_cents == null) return <span className="text-ink-tertiary">— ({row.usable_visits})</span>;
   const sample = row.rph_from_not_home ? `${row.not_home_visits} not-home` : row.usable_visits;
-  return <>{dollars(row.revenue_per_hour_cents)} <span className="text-ink-tertiary">({sample})</span></>;
+  return <div>{dollars(row.revenue_per_hour_cents)} <span className="text-ink-tertiary">({sample})</span></div>;
 }
 
 function BandCell({ band }) {
   if (!band) return <span className="text-ink-tertiary">—</span>;
-  return <Badge tone={band === "D" ? "strong" : "neutral"} className={NOWRAP}>{BAND_LABELS[band] || band}</Badge>;
+  return <div><Badge tone={band === "D" ? "strong" : "neutral"} className={NOWRAP}>{BAND_LABELS[band] || band}</Badge></div>;
 }
 
 // Per application = whole dollars; monthly dues keep their cents (a
@@ -372,7 +351,7 @@ function ProposedInput({ row, disabled, draft, onDraft, onCommit }) {
       inputMode={monthly ? "decimal" : "numeric"}
       min={monthly ? current.toFixed(2) : Math.round(current)}
       step={monthly ? "0.01" : "1"}
-      className="!w-[96px] ml-auto text-right u-nums"
+      className="!w-[96px] min-[1101px]:ml-auto text-right u-nums"
       aria-label={`Proposed per ${unitWord(row)} for ${displayName(row)}`}
       value={draft ?? stored}
       disabled={disabled}
@@ -383,14 +362,9 @@ function ProposedInput({ row, disabled, draft, onDraft, onCommit }) {
   );
 }
 
-function LetterButton({ row, onLetter }) {
-  const letterRow = hasLetter(row);
-  const title = row.band === "A" ? "Band A: no letter is sent" : "No letter: no change this cycle";
-  return (
-    <Button variant="ghost" size="sm" aria-label={`Letter for ${displayName(row)}`} disabled={!letterRow} title={letterRow ? undefined : title} onClick={() => onLetter(row)}>
-      Letter
-    </Button>
-  );
+function LetterCell({ row, onLetter }) {
+  if (!hasLetter(row)) return <span className="text-ink-tertiary">No letter</span>;
+  return <Button variant="ghost" size="sm" className="justify-self-start max-[1100px]:-ml-3" aria-label={`Letter for ${displayName(row)}`} onClick={() => onLetter(row)}>Letter</Button>;
 }
 
 function RateReviewRow({ row, batchLocked, saving, busy, draft, onDraft, onCommit, onToggle, onLetter }) {
@@ -401,34 +375,27 @@ function RateReviewRow({ row, batchLocked, saving, busy, draft, onDraft, onCommi
   const perMonth = isMonthly(row) && <span className="text-ink-tertiary">/mo</span>;
   return (
     <TR className={busy ? "opacity-60" : undefined}>
-      <TD data-label="Customer" className={NOWRAP}>
+      <TD>
         <div className="font-medium text-zinc-900">{name}</div>
-        <div className="text-ui-caption text-ink-tertiary">{row.city || "—"}</div>
+        <div className="text-ui-caption text-ink-tertiary">{[row.city, lineLabel(row.family_key), cadenceLabel(row.cadence)].filter(Boolean).join(" · ")}</div>
         {Array.isArray(row.flags) && row.flags.includes("delivery_bounced") && (
           <Badge tone="warn" title="The letter bounced or was blocked. Fix the contact, then send again from Send letters.">Bounced — re-send</Badge>
         )}
         {row.notice_hold_label && <div className="max-w-[260px] whitespace-normal text-warn-fg">Held: {row.notice_hold_label}</div>}
       </TD>
-      <TD data-label="Line" className={NOWRAP}>{lineLabel(row.family_key)}</TD>
-      <TD data-label="Cadence" className={NOWRAP}>{cadenceLabel(row.cadence)}</TD>
       <TD data-label="Anniversary" nums className={NOWRAP}>{fmtDay(reviewDate(row))}</TD>
       <TD data-label="Tenure" align="right" nums className={NUM}>{row.tenure_months == null ? "—" : `${row.tenure_months} mo`}</TD>
-      <TD data-label="Now" align="right" nums className={`${NUM} text-ink-secondary`}>{dollars(row.current_rate_cents)}{perMonth}</TD>
+      <TD data-label="Now" align="right" nums className={`${NUM} text-ink-secondary`}><div>{dollars(row.current_rate_cents)}{perMonth}</div></TD>
       <TD data-label="List today" align="right" nums className={NUM}><ListTodayCell row={row} /></TD>
       <GapCell row={row} />
       <TD data-label="$/hr (visits)" align="right" nums className={NUM}><RphCell row={row} /></TD>
       <TD data-label="Band" className={NOWRAP}><BandCell band={row.band} /></TD>
-      <TD data-label="Proposed" align="right" className={NUM}>
+      <TD data-label="Proposed" align="right" className={`${NUM} items-center`}>
         <ProposedInput row={row} disabled={locked || row.band === "A"} draft={draft} onDraft={onDraft} onCommit={onCommit} />
       </TD>
       <TD data-label="+ / yr" align="right" nums className={letterRow ? NUM : `${NUM} text-ink-tertiary`}>{letterRow ? signedDollars(row.annual_delta_cents) : "—"}</TD>
-      <TD data-label="Include" className={NOWRAP}>
-        <label className="inline-flex items-center gap-2">
-          <Checkbox checked={included} disabled={locked} aria-label={`Include ${name}`} onChange={(e) => onToggle(e.target.checked)} />
-          <span className="text-ui-caption text-ink-tertiary">{included && !letterRow ? "no letter" : ""}</span>
-        </label>
-      </TD>
-      <TD data-label="Letter" align="right" className={NUM}><LetterButton row={row} onLetter={onLetter} /></TD>
+      <TD data-label="Include"><Checkbox checked={included} disabled={locked} aria-label={`Include ${name}`} onChange={(e) => onToggle(e.target.checked)} /></TD>
+      <TD data-label="Letter" align="right" className={`${NUM} items-center`}><LetterCell row={row} onLetter={onLetter} /></TD>
     </TR>
   );
 }
@@ -441,7 +408,7 @@ function BatchState({ totals, approvedAt }) {
 
 function BatchTable({ batch, totals, tableRows, visibleRows, unpricedCount, liveConfig, rowProps }) {
   const meta = batch.batch || {};
-  // The bands sentence reads the config the batch was ranked with; the live
+  // The note on the bands reads the config the batch was ranked with; the live
   // config stands in for a batch row without one.
   const config = meta.config && Object.keys(meta.config).length ? meta.config : liveConfig;
   const earliest = batch.rows.filter(hasLetter).map(reviewDate).filter(Boolean).sort()[0] || null;
@@ -454,10 +421,9 @@ function BatchTable({ batch, totals, tableRows, visibleRows, unpricedCount, live
   const empty = tableRows.length === 0 ? "No accounts in this batch." : "No accounts match.";
   return (
     <Card className="p-0 overflow-hidden">
-      <div className="px-4 py-2.5 border-b border-hairline border-zinc-200 flex items-center gap-2 flex-wrap">
-        <span className="text-ui-body font-medium text-zinc-900">{title}</span>
-        <Badge tone="neutral">rate changes on each anniversary</Badge>
-        <BatchState totals={totals} approvedAt={meta.approved_at} />
+      <div className="px-4 py-3 border-b border-hairline border-zinc-200 space-y-1">
+        <div className="flex items-center gap-2 flex-wrap"><span className="text-ui-body font-medium text-zinc-900">{title}</span><BatchState totals={totals} approvedAt={meta.approved_at} /></div>
+        <TotalsLine totals={totals} />
       </div>
       {/* Dense desktop table: compact density (36px controls at 1024+, 44 below), 14px text kept. The
           scroll bound lives on Table's own container (the sticky THead's scroll ancestor); phones get
@@ -466,25 +432,28 @@ function BatchTable({ batch, totals, tableRows, visibleRows, unpricedCount, live
         <Table layout="records" containerClassName="lg:max-h-[640px] lg:overflow-y-auto" className="lg:[&_th]:px-2 lg:[&_td]:px-2" aria-label="Rate review rows">
           <THead className="bg-zinc-50 sticky top-0 z-[1]">
             <TR>
-              {["Customer", "Line", "Cadence", "Anniversary"].map((h) => <TH key={h} className={NOWRAP}>{h}</TH>)}
+              {["Customer", "Anniversary"].map((h) => <TH key={h} className={NOWRAP}>{h}</TH>)}
               {["Tenure", "Now", "List today", "Gap", "$/hr (visits)"].map((h) => <TH key={h} align="right" className={NOWRAP}>{h}</TH>)}
               <TH className={NOWRAP}>Band</TH>
               <TH align="right" className={NOWRAP}>Proposed</TH>
               <TH align="right" className={NOWRAP}>+ / yr</TH>
               <TH className={NOWRAP}>Include</TH>
-              <TH className={NOWRAP}>Letter</TH>
+              <TH align="right" className={NOWRAP}>Letter</TH>
             </TR>
           </THead>
           <TBody>
             {visibleRows.length === 0 && (
-              <TR><TD colSpan={14} className="text-ui-body text-ink-secondary py-6 text-center">{empty}</TD></TR>
+              <TR><TD colSpan={12} className="text-ui-body text-ink-secondary py-6 text-center">{empty}</TD></TR>
             )}
             {visibleRows.map((row) => <RateReviewRow key={row.id} row={row} {...rowProps(row)} />)}
           </TBody>
         </Table>
       </UiSurface>
       <div className="px-4 py-2.5 border-t border-hairline border-zinc-200 text-ui-body text-ink-secondary space-y-1">
-        <div>{bandsSentence(config)}</div>
+        <details>
+          <summary className="min-h-11 w-fit cursor-pointer py-2.5 font-medium u-focus-ring">How the bands work</summary>
+          {bandsSentence(config)}
+        </details>
         {unpricedCount > 0 && <div className="text-ui-caption text-ink-tertiary">{plural(unpricedCount, "line")} skipped — could not be priced.</div>}
       </div>
     </Card>
@@ -512,9 +481,9 @@ function ExceptionRow({ row, disabled, busy, onInclude, onSkip }) {
         {isMonthly(row) && <span className="text-ink-tertiary">/mo</span>}
         <span className="text-ink-tertiary"> · {signedDollars(row.annual_delta_cents)}/yr</span>
       </div>
-      <div className="ui-record-actions">
-        <Button variant="secondary" size="sm" disabled={disabled} loading={busy || undefined} onClick={() => onInclude(row)}>Include</Button>
-        <Button variant="ghost" size="sm" disabled={disabled} onClick={() => onSkip(row)}>Skip this cycle</Button>
+      <div className="grid w-full grid-cols-2 gap-2 sm:w-auto">
+        <Button variant="ghost" className="w-full" disabled={disabled} onClick={() => onSkip(row)}>Skip this cycle</Button>
+        <Button className="w-full" disabled={disabled} loading={busy || undefined} onClick={() => onInclude(row)}>Include</Button>
       </div>
     </div>
   );
@@ -525,7 +494,7 @@ function ExceptionsCard({ rows, total, disabled, busyRow, onInclude, onSkip }) {
     <Card className="p-0 overflow-hidden">
       <div className="px-4 py-2.5 border-b border-hairline border-zinc-200 flex items-center gap-2 flex-wrap">
         <span className="text-ui-body font-medium text-zinc-900">Exceptions · {total} · waiting for you</span>
-        <Badge tone="neutral">default: skip this cycle</Badge>
+        <span className="text-14 text-ink-secondary">Skipped unless you include them.</span>
       </div>
       {rows.length === 0 && <div className="text-ui-body text-ink-secondary py-6 text-center">{total === 0 ? "No exceptions in this batch." : "No exceptions match."}</div>}
       {rows.map((row) => <ExceptionRow key={row.id} row={row} disabled={disabled} busy={busyRow === row.id} onInclude={onInclude} onSkip={onSkip} />)}
@@ -534,6 +503,7 @@ function ExceptionsCard({ rows, total, disabled, busyRow, onInclude, onSkip }) {
 }
 
 function SettingsCard({ open, onToggle, draft, onDraft, saving, disabled = false, feedback, onSave, costBlockRef }) {
+  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <Card className="p-0 overflow-hidden">
       <button
@@ -543,12 +513,12 @@ function SettingsCard({ open, onToggle, draft, onDraft, saving, disabled = false
         aria-controls="rate-review-settings"
         onClick={onToggle}
       >
-        <span className="text-14 font-medium text-zinc-900">Settings</span>
-        <span className="text-ui-caption text-ink-secondary">{open ? "Hide" : "Bands, caps, windows and the cost block"}</span>
+        <span className="text-16 font-medium text-zinc-900">Settings</span>
+        <Chevron size={17} className="shrink-0 text-ink-secondary" aria-hidden />
       </button>
       {open && (
         <div id="rate-review-settings" className="px-4 pb-4 space-y-3 border-t border-hairline border-zinc-200 pt-4">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-2 items-end gap-3 lg:grid-cols-5">
             {SETTING_FIELDS.map(([key, label, unit]) => (
               <Field key={key} label={label}>
                 <Input
@@ -563,24 +533,18 @@ function SettingsCard({ open, onToggle, draft, onDraft, saving, disabled = false
               </Field>
             ))}
           </div>
-          <Field
-            label="Cost block text"
-            help="Written once a year by you, with real figures — technician pay, two or three products by name, fuel, insurance, licensing. The letter prints it under what changed on our side this year. Plain text, nothing generated."
-          >
+          <Field label="Cost block text" help="This batch's letters use the cost block as soon as it is saved. The other settings apply from the next build.">
             <Textarea ref={costBlockRef} rows={6} disabled={saving || disabled} value={draft.cost_block} onChange={(e) => onDraft("cost_block", e.target.value)} />
           </Field>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button variant="secondary" onClick={onSave} loading={saving} disabled={disabled}>Save settings</Button>
-            <span className="text-ui-caption text-ink-secondary">Ranking settings apply to the next build; rows already computed keep the values they were ranked with. The cost block is read live: the current batch's letters use it as soon as it is saved.</span>
-            {feedback && <ActionFeedback error={!feedback.ok}>{feedback.text}</ActionFeedback>}
-          </div>
+          <Button className="w-full sm:w-auto" onClick={onSave} loading={saving} disabled={disabled}>Save settings</Button>
+          {feedback && <ActionFeedback error={!feedback.ok}>{feedback.text}</ActionFeedback>}
         </div>
       )}
     </Card>
   );
 }
 
-function ApproveDialog({ open, onClose, batchKey, totals, earliest, approvalDigest, approving, onApprove }) {
+function ApproveDialog({ open, onClose, batchKey, totals, earliest, approving, onApprove }) {
   return (
     <Dialog open={open} onClose={onClose} size="md">
       <DialogHeader><DialogTitle>Approve {monthLabel(batchKey)} batch</DialogTitle></DialogHeader>
@@ -588,18 +552,12 @@ function ApproveDialog({ open, onClose, batchKey, totals, earliest, approvalDige
         <div className="flex justify-between gap-3"><span className="text-ink-secondary">Rate changes</span><span className="u-nums text-right">{totals.green} in the whole batch</span></div>
         <div className="flex justify-between gap-3"><span className="text-ink-secondary">Effective</span><span className="text-right">each customer's first application on or after their anniversary{earliest ? ` (earliest ${fmtDay(earliest)})` : ""}</span></div>
         <div className="flex justify-between gap-3"><span className="text-ink-secondary">Proposed</span><span className="u-nums text-right">{signedDollars(totals.greenAnnualCents)} per year</span></div>
-        <div className="flex justify-between gap-3"><span className="text-ink-secondary">Digest</span><span className="u-nums text-right">{shortDigest(approvalDigest)} · refuses if the list changes before send</span></div>
-        <p className="text-ink-secondary m-0">
-          Sending schedules the rate change too. If a customer's rate moves by any other path before their effective date,
-          that account holds and shows up here. Exceptions stay untouched.
-        </p>
-        <p className="text-ink-secondary m-0">
-          Approving only records your decision on the green rows. Nothing goes to a customer until you press Send in the Send letters panel below the table.
-        </p>
+        <p className="m-0">Approving sends nothing. Letters go out only from Send letters, below the table. Exceptions are not included.</p>
+        <p className="m-0">Sending also schedules each rate change. If a customer&apos;s rate changes another way before the effective date, that account holds and shows up here.</p>
       </DialogBody>
-      <DialogFooter>
-        <Button variant="ghost" onClick={onClose} disabled={approving}>Cancel</Button>
-        <Button onClick={onApprove} loading={approving}>Approve {plural(totals.green, "rate change")}</Button>
+      <DialogFooter className="grid grid-cols-2 gap-2">
+        <Button variant="ghost" className="w-full" onClick={onClose} disabled={approving}>Cancel</Button>
+        <Button className="w-full" onClick={onApprove} loading={approving}>Approve {plural(totals.green, "rate change")}</Button>
       </DialogFooter>
     </Dialog>
   );
@@ -650,7 +608,6 @@ function BatchBody({ batch, batchError, loadingBatch, onRetry, totals, tableRows
   if (!batch) return loadingBatch ? <Loading>Loading batch…</Loading> : null;
   return (
     <>
-      <StatCards totals={totals} />
       <BatchTable batch={batch} totals={totals} tableRows={tableRows} visibleRows={visibleRows} unpricedCount={unpricedCount} liveConfig={liveConfig} rowProps={rowProps} />
       {/* Keyed by batch: switching batches remounts the panel so a preview never outlives its batch. */}
       <RateReviewSendPanel key={batch.batchKey} batchKey={batch.batchKey} {...sendProps} />
@@ -928,12 +885,6 @@ export default function RateReviewPage({ embedded = false } = {}) {
     }
   };
 
-  const previewLetters = () => {
-    const first = tableRows.find(hasLetter);
-    if (first) openLetter(first);
-    else setFeedback({ ok: false, text: "No letters in this batch yet." });
-  };
-
   const openCostBlock = () => {
     setSettingsOpen(true);
     window.setTimeout(() => {
@@ -991,15 +942,7 @@ export default function RateReviewPage({ embedded = false } = {}) {
 
   return (
     <UiSurface density="comfortable" className="min-h-full max-w-[1300px] mx-auto space-y-4">
-      <div>
-        {!embedded && <h1 className="text-22 font-medium text-zinc-900">Rate review</h1>}
-        <p className="text-ui-body text-ink-secondary mt-0.5 max-w-[72ch]">
-          One review per account per 12 months. Accounts whose anniversary falls next month are listed with a
-          proposed amount from today's list price and revenue per hour. Green rows send after you approve the
-          batch; exceptions wait for you. Notices go out at least 30 days ahead, and the new rate applies to each
-          customer's first application on or after their anniversary. Nothing changes until then.
-        </p>
-      </div>
+      {!embedded && <h1 className="text-22 font-medium text-zinc-900">Rate review</h1>}
 
       <BatchStage loadError={loadError} batches={batches} onRetry={loadBatches} />
 
@@ -1015,7 +958,6 @@ export default function RateReviewPage({ embedded = false } = {}) {
           onCostBlock={openCostBlock}
           approve={{ ...primary, loading: approving, onClick: () => setApproveOpen(true) }}
           email={{ disabled: !ready, loading: emailing, onClick: emailBatch }}
-          preview={{ disabled: !ready, onClick: previewLetters }}
           feedback={feedback}
         />
       )}
@@ -1057,7 +999,6 @@ export default function RateReviewPage({ embedded = false } = {}) {
         batchKey={batch?.batchKey}
         totals={totals}
         earliest={earliestAnniversary}
-        approvalDigest={batch?.approvalDigest}
         approving={approving}
         onApprove={approve}
       />

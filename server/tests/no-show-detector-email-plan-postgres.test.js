@@ -267,28 +267,28 @@ postgres('no-show-detector email join index plan & parity (PostgreSQL)', () => {
     const emailQuery = captured.find((q) => q.sql.includes('provider_sent_at'));
     expect(emailQuery).toBeDefined();
 
-    // Look up cloned index names in this temp schema
+    // Each join arm must use an index whose whole key fits it. pg_indexes has no fixed order, and other
+    // indexes also hold split_part(...) (the slot-recall key, the grouped WHERE), so indexes are read in
+    // name order, matched on their full key, and found in the plan as whole words, never by prefix.
     const { rows: schemaIndexes } = await db.raw(`
       SELECT indexname, indexdef
       FROM pg_indexes
       WHERE schemaname = ? AND tablename = 'email_messages'
+      ORDER BY indexname
     `, [schema]);
-    const idxFor = (pattern) => {
-      const found = schemaIndexes.find((r) => pattern.test(r.indexdef));
-      expect(found).toBeDefined();
-      return found.indexname;
-    };
-    const idTextIdx = idxFor(/\(\(id\)::text\)/);
-    const providerIdx = idxFor(/\(provider_message_id\)/);
-    const apptVisitIdx = idxFor(/split_part\(\(idempotency_key\)::text, ':'::text, 2\)/);
-    const groupedVisitIdx = idxFor(/split_part\(\(idempotency_key\)::text, ':'::text, 3\)/);
+    const keyOf = (indexdef) => indexdef.replace(/^.*? USING \w+ /, '').split(' WHERE ')[0];
+    const arms = [
+      '(((id)::text))',
+      '(provider_message_id)',
+      "(split_part((idempotency_key)::text, ':'::text, 2))",
+      "(split_part((idempotency_key)::text, ':'::text, 3))",
+    ].map((key) => ({ key, indexes: schemaIndexes.filter((r) => keyOf(r.indexdef) === key).map((r) => r.indexname) }));
+    expect(arms.filter((arm) => arm.indexes.length === 0)).toEqual([]);
 
     const plan = (await db.raw(`EXPLAIN ${emailQuery.sql.replace(/\$\d+/g, '?')}`, emailQuery.bindings))
       .rows.map((r) => r['QUERY PLAN']).join('\n');
-    expect(plan).toContain(idTextIdx);
-    expect(plan).toContain(providerIdx);
-    expect(plan).toContain(apptVisitIdx);
-    expect(plan).toContain(groupedVisitIdx);
+    const planWords = new Set(plan.split(/\s+/));
+    expect(arms.filter((arm) => !arm.indexes.some((name) => planWords.has(name)))).toEqual([]);
     expect(plan).not.toContain('Seq Scan on email_messages');
   });
 

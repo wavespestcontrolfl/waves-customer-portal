@@ -139,7 +139,7 @@ describe("DashboardPageV2 mobile scorecard tabs", () => {
     render(<MemoryRouter><DashboardPageV2 /></MemoryRouter>);
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
     fireEvent.click(navButton(tab));
-    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to Put Ad Dollars", {}, { timeout: 20000 }));
+    if (label === "ad spend") fireEvent.click(await screen.findByText("Where to put ad dollars", {}, { timeout: 20000 }));
     await screen.findByText(`Loading ${label}…`, {}, { timeout: 20000 });
     expect(screen.queryByText(falseEmpty)).not.toBeInTheDocument();
     // Shared, already-loaded KPI tiles remain available beside the held feed.

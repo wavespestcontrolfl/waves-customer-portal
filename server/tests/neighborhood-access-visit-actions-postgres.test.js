@@ -242,7 +242,13 @@ postgres('neighborhood gate codes from a visit', () => {
     expect(await trx('neighborhood_access').whereIn('id', [foreign, retired, guard]).whereNotNull('flagged_wrong_at')).toEqual([]);
   });
 
-  test('a stop with no neighborhood, or a switched-off one, takes no code; the feed offers none', async () => {
+  // Owner 2026-12-20: "save the code to the home, but also let admin know that you need to add the neighborhood".
+  const homeCodes = (propertyId) => trx('customer_access_codes')
+    .where({ property_id: propertyId, kind: 'neighborhood_gate', status: 'active', life: 'standing' }).pluck('code');
+  const placeBells = (propertyId) => trx('notifications')
+    .whereRaw("metadata->>'dedupeKey' = ?", [`home-gate-code-unplaced:${propertyId}`]);
+
+  test('a stop with no neighborhood, or a switched-off one, saves the code to its home and rings the office to place it', async () => {
     const off = await neighborhood('Heron Bay', { active: false });
     const offEntry = await entry(off, { code: '2020' });
     const none = await visit(null);
@@ -250,15 +256,70 @@ postgres('neighborhood gate codes from a visit', () => {
     const on = await visit(await neighborhood('Ibis Landing'));
     for (const v of [none, inOff]) {
       const r = await call('POST', `/visits/${v.id}/entries`, { code: '3030' });
-      expect([r.status, r.body.code]).toEqual([409, 'no_neighborhood']);
+      expect([r.status, r.body]).toEqual([201, { status: 'active', scope: 'home' }]);
+      expect(await homeCodes(v.property_id)).toEqual(['3030']);
+      // A one-home account's stop card reads the profile field.
+      expect((await trx('property_preferences').where({ customer_id: v.customer_id }).first()).neighborhood_gate_code).toBe('3030');
     }
+    // One bell for the home nobody placed, without the code; the office already decided the other's (a switched-off) neighborhood.
+    const [bell, ...more] = await placeBells(none.property_id);
+    expect(more).toEqual([]);
+    expect(bell).toMatchObject({ recipient_type: 'admin', category: 'access_codes', title: "Customers — add Sample Owner's neighborhood", link: `/admin/customers?customerId=${none.customer_id}` });
+    expect(JSON.stringify(bell)).not.toContain('3030');
+    expect(await placeBells(inOff.property_id)).toEqual([]);
+    // No directory entry is written, and a switched-off neighborhood's code still cannot be flagged.
     expect((await wrong(inOff.id, offEntry)).status).toBe(409);
     expect(await trx('neighborhood_access').where({ code: '3030' })).toEqual([]);
-    // Nor does a dead row (the routes refuse it), even beside a live sibling.
+    // The same code again is on the stop already: a success, and no second bell.
+    expect((await call('POST', `/visits/${none.id}/entries`, { code: '3030' })).status).toBe(200);
+    expect(await placeBells(none.property_id)).toHaveLength(1);
+    // A dead row is never offered (the routes refuse it), even beside a live sibling.
     const hood = (await trx('customer_properties').where({ id: on.property_id }).first('neighborhood_id')).neighborhood_id;
     const dead = await Promise.all(['skipped', 'no_show', 'cancelled'].map((status) => visit(hood, { status })));
-    expect([...(await gateActionVisitIds(trx, [none, inOff, ...dead, on]))]).toEqual([on.id]);
+    expect([...(await gateActionVisitIds(trx, [none, inOff, ...dead, on]))]).toEqual([none.id, inOff.id, on.id]);
     expect((await call('POST', `/visits/${dead[0].id}/entries`, { code: '3030' })).status).toBe(404);
+  });
+
+  test('the office placing the home closes its bell; a home the office already decided never rings', async () => {
+    const v = await visit(null);
+    // A second home: the code stays on the visit's home alone, never the customer-wide profile.
+    await trx('customer_properties').insert({
+      id: randomUUID(), customer_id: v.customer_id, label: 'Second', occupancy_type: 'owner_occupied', is_primary: false,
+      address_line1: '200 Synthetic Way', city: 'Lakewood Ranch', zip: '34202', active: true, address_key: randomUUID(),
+    });
+    expect((await call('POST', `/visits/${v.id}/entries`, { code: '4040' })).status).toBe(201);
+    expect(await homeCodes(v.property_id)).toEqual(['4040']);
+    expect((await placeBells(v.property_id))[0].metadata.autoCleared).toBeUndefined();
+    mockStaff = admin;
+    // The office finds the home under Homes not placed, marked as holding a saved code.
+    const unplaced = (await call('GET', '/unplaced')).body.homes.filter((h) => h.customerId === v.customer_id);
+    expect(unplaced.map((h) => [h.propertyId, h.savedCode])).toEqual([[v.property_id, true]]);
+    const n = await neighborhood('Jay Hollow');
+    expect((await call('PUT', `/properties/${v.property_id}/neighborhood`, { neighborhoodId: n })).status).toBe(200);
+    expect((await placeBells(v.property_id))[0].metadata.autoCleared).toBe(true);
+
+    mockStaff = tech;
+    const decided = await visit(null);
+    await trx('customer_properties').where({ id: decided.property_id }).update({ neighborhood_source: 'office' });
+    expect((await call('POST', `/visits/${decided.id}/entries`, { code: '5050' })).status).toBe(201);
+    expect(await homeCodes(decided.property_id)).toEqual(['5050']);
+    expect(await placeBells(decided.property_id)).toEqual([]);
+  });
+
+  test('a technician cannot save a home code through another route\'s visit, and a visit with no known home takes none', async () => {
+    const theirs = await visit(null, { technician_id: otherTech.id });
+    expect((await call('POST', `/visits/${theirs.id}/entries`, { code: '6060' })).status).toBe(404);
+    expect(await homeCodes(theirs.property_id)).toEqual([]);
+    // Two homes and a visit stamped with neither: which home the code opens is unknown.
+    const v = await visit(null);
+    await trx('customer_properties').insert({
+      id: randomUUID(), customer_id: v.customer_id, label: 'Second', occupancy_type: 'owner_occupied', is_primary: false,
+      address_line1: '200 Synthetic Way', city: 'Lakewood Ranch', zip: '34202', active: true, address_key: randomUUID(),
+    });
+    await trx('scheduled_services').where({ id: v.id }).update({ property_id: null });
+    const r = await call('POST', `/visits/${v.id}/entries`, { code: '6060' });
+    expect([r.status, r.body.code]).toEqual([409, 'no_neighborhood']);
+    expect((await gateActionVisitIds(trx, [{ ...v, property_id: null }])).size).toBe(0);
   });
 
   test('a gate write gives way to another writer: it retries a lock wait, then answers busy', async () => {
@@ -312,14 +373,13 @@ postgres('neighborhood gate codes from a visit', () => {
       return v;
     };
 
-    test('its visit gets no directory entries and no tech actions, and a tech can neither add nor flag one there', async () => {
+    test('its visit gets no directory entries, and a code a tech adds there stays on the home, never in the directory', async () => {
       const n = await neighborhood('Caller Glen');
       const id = await entry(n, { code: '1111' });
       const v = await callerVisit(n);
       expect((await neighborhoodGateEntriesForVisits(trx, [v])).size).toBe(0);
-      expect((await gateActionVisitIds(trx, [v])).size).toBe(0);
       const add = await call('POST', `/visits/${v.id}/entries`, { code: '2222' });
-      expect(add.status).toBeGreaterThanOrEqual(400);
+      expect([add.status, add.body.scope]).toEqual([201, 'home']);
       expect((await wrong(v.id, id)).status).toBeGreaterThanOrEqual(400);
       expect((await rows(n)).map((e) => [e.code, e.status])).toEqual([['1111', 'active']]);
     });

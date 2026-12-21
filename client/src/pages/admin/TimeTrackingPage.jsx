@@ -11,15 +11,7 @@ import usePayrollAvailable from "../../hooks/usePayrollAvailable";
 import TechPayStubs from "../../components/payroll/TechPayStubs";
 import useTechPayStubs from "../../hooks/useTechPayStubs";
 import {
-  BarChart3,
-  CheckCircle2,
-  Clock,
-  Receipt,
-  FileText,
-  LayoutDashboard,
-  List,
   Users,
-  Wallet,
 } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { AdminMobileAction, AdminMobileActionSlot } from "../../components/admin/AdminMobileActionSlot";
@@ -34,41 +26,38 @@ import { DocumentsTab } from "./staff/DocumentsTab";
 import { ApprovalsTab } from "./staff/ApprovalsTab";
 
 const STAFF_SECTIONS = [
-  { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
-  { key: "timesheet", label: "Timesheet", Icon: Clock },
-  { key: "approvals", label: "Approvals", Icon: CheckCircle2 },
-  { key: "entries", label: "Entries", Icon: List },
-  { key: "analytics", label: "Analytics", Icon: BarChart3 },
-  { key: "team", label: "Roster", Icon: Users },
-  { key: "documents", label: "Documents", Icon: FileText },
-  { key: "protocol-audit", label: "Protocol audit", Icon: CheckCircle2 },
-  { key: "payroll", label: "Payroll", Icon: Wallet },
-  { key: "pay-stubs", label: "Pay stubs", Icon: Receipt },
-  { key: "scoreboard", label: "Scoreboard", Icon: BarChart3 },
-  { key: "scoreboard-preview", label: "Scoreboard preview", Icon: BarChart3 },
+  { key: "dashboard", label: "Dashboard" },
+  { key: "timesheet", label: "Timesheet" },
+  { key: "approvals", label: "Approvals" },
+  { key: "entries", label: "Entries" },
+  { key: "analytics", label: "Analytics" },
+  { key: "team", label: "Roster" },
+  { key: "documents", label: "Documents" },
+  { key: "protocol-audit", label: "Protocol audit" },
+  { key: "payroll", label: "Payroll" },
+  { key: "pay-stubs", label: "Pay stubs" },
+  { key: "scoreboard", label: "Scoreboard" },
+  { key: "scoreboard-preview", label: "Scoreboard preview" },
 ];
 
 // Grouped by operational responsibility so Staff never nests "Team > Staff > Team > Team"
 // and Pay / Rewards tabs live together instead of being split across Time and Team.
 // Every existing ?tab= leaf key stays identical for deep links and bookmarks.
 const TIMETRACKING_TAB_GROUPS = [
-  { key: "dashboard", label: "Dashboard", Icon: LayoutDashboard, tabs: ["dashboard"] },
+  { key: "dashboard", label: "Dashboard", tabs: ["dashboard"] },
   {
     key: "time",
     label: "Time",
-    Icon: Clock,
     tabs: ["timesheet", "entries", "approvals", "analytics"],
   },
   {
     key: "roster",
     label: "Roster & Docs",
-    Icon: Users,
     tabs: ["team", "documents"],
   },
   {
     key: "pay-rewards",
     label: "Pay & Rewards",
-    Icon: Wallet,
     tabs: ["payroll", "pay-stubs", "protocol-audit", "scoreboard", "scoreboard-preview"],
   },
 ];
@@ -272,13 +261,13 @@ export default function TimeTrackingPage() {
   const [mobileActionSlot, setMobileActionSlot] = useState(null);
   const groupSections = TIMETRACKING_TAB_GROUPS
     .filter((g) => visibleLeaves(g).length > 0)
-    .map((g) => ({ key: g.key, label: g.label, Icon: g.Icon }));
+    .map((g) => ({ key: g.key, label: g.label }));
   const secondaryLeaves = visibleLeaves(activeGroup);
 
   return (
     <div className="staff-foundation mx-auto max-w-[1500px]">
       <AdminMobileActionSlot slotRef={setMobileActionSlot} />
-      <AdminCommandHeader hideSectionPicker
+      <AdminCommandHeader
         title="Staff"
         icon={Users}
         sections={groupSections}

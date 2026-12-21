@@ -1,35 +1,49 @@
 # Admin UI consistency contract
 
-**Status:** Active for new and migrated `/admin/*` work
+**Current standard • December 20, 2026**
 
-**Scope:** Admin shell and admin pages. Customer and technician surfaces keep their own tokens and workflow layouts; sharing primitive behavior does not adopt the admin layout.
+Use this guide for every new, refreshed or audited staff admin page, including its dialogs, sheets and drawers. It governs layout and appearance when older design notes, acceptance records or the original redesign spec disagree. Update the relevant section here when a shared pattern changes. Record the reason in [the decision log](DECISIONS.md).
 
-**Migration rule:** Apply this contract one page or shared component at a time. Do not run repository-wide style rewrites.
+Migrate one page or shared component at a time. Leave the surrounding style intact during unrelated fixes. Customer-facing pages keep their own design. Field work keeps outdoor contrast, 48px targets and technician restrictions, including no prices or revenue. Preserve Customers status colors and Autopilot green.
 
-## Phone-first standard (owner 2026-12-19)
+## Phone-first standard
 
-The owner runs the admin app from a phone. Every new, refreshed or audited `/admin/*` screen follows these rules. Where an older line in this contract, the redesign spec or an earlier `DECISIONS.md` entry conflicts, this section governs.
+1. **Start on the phone.** Check 390 × 844 in light and dark, then 1440px desktop. Use 44px minimum phone targets. Keep essential controls clear of the bottom 140px covered by browser and tab bars. Allow scrolling inside a row without moving the whole page sideways.
+2. **Use one action style.** Use yellow `Button variant="primary"` with navy text. Several actions can appear together. Keep labels readable on hover and press. Use `ghost` for Back, Close and Cancel. For destructive actions, use a quiet trigger and await `useConfirmDialog` with a yellow button naming the action. Omit red and white fills, `secondary`, `danger` and browser popups. Blue identifies navigation, selection and disclosure.
+3. **Put creation above the sections.** Show one full-width create action for the active phone view. Two actions share the available width equally with an 8px gap. A lone way out can share the title row. See [header placement](#header-placement).
+4. **Give three or more actions one swipe row.** Keep action labels on one line and all actions directly reachable. Keep payment methods, safety choices and answer sets fully visible in grids. See [sliders](#sliders).
+5. **Show one page title.** Remove the duplicate blue heading, introductory paragraphs and redundant clock or date. Keep field labels, amounts, deadlines, safety instructions, warnings, errors and helpful empty states.
+6. **Show a magnifying glass in an empty search box.** Use `SearchInput` without visible label or placeholder. Keep an accessible name, specific when there are multiple searches. See [search and dictation](#search-and-dictation).
+7. **Put search first.** Replace redundant filters only after proving search finds the same records. Show work queues as sections. Put any remaining phone list filters behind one Filters button beside search. Keep a useful sort order and preserve typed queries.
+8. **Use shared typography and spacing.** Follow [Typography](#typography) and [Page geometry and spacing](#page-geometry-and-spacing). Use the shared Waves theme and 14px card corners.
+9. **Show sections directly.** Use one text-only swipe row per level. Add the smaller second row only for genuine subsections of the selected section. Preserve deep links, keyboard access and the current selection.
+10. **Prove a control is unused before retiring it.** Check callers, routes, history and available usage evidence. Preserve data.
+11. **Verify the workflow.** Trace every changed action through its handler, route, service, storage and response where applicable. Exercise the result with synthetic data, including secondary screens and errors.
+12. **Reduce taps.** Prefer safe defaults, prefilled values and direct actions. Keep permissions, confirmations and existing safeguards.
 
-1. **Phone first.** Design and verify at 390px in light and dark before desktop. Controls are at least 44px tall. Nothing a thumb needs sits in the lowest 140px of the screen.
-2. **One yellow button look.** Every action is `Button variant="primary"` (yellow with navy text). A screen may show several. A way out (Cancel, Close, Back) is `variant="ghost"`. A destructive action is `ghost` plus a confirm step (`useConfirmDialog`, never the browser's own pop-up) whose yellow button names the action. `secondary` and `danger` are retired on admin screens. Red is for alert text and status only, never a button fill.
-3. **Pairs fill the row.** Two actions side by side each take half the width (`grid grid-cols-2 gap-2`, each `w-full`). `AdminCommandHeader`, `DialogFooter` and `SheetFooter` do this on phones by themselves. A lone way out in the header shares the title's row.
-4. **Three or more actions scroll.** Use one horizontal slider (`u-mobile-slider` or `u-scroll-strip`), not wrapped rows and not a "Tools" dropdown. Payment-method, safety and answer grids stay fully visible.
-5. **No description text under a header.** Delete sentences that only say what the screen is, and the date and time every device already shows. Keep text that changes what the reader does: amounts, deadlines, warnings, errors and empty states.
-6. **Search inputs say nothing.** Use `SearchInput`: `type="search"`, no placeholder, no visible label, `aria-label="Search"`.
-7. **Search before filters.** Make search match what a filter selected (status words, dates, amounts) and remove the filter. A filter that is a real work queue becomes a section in a swipe row.
-8. **One type scale and spacing.** Use the Typography and spacing sections below. No page-specific sizes.
-9. **One row of sections.** A page shows its sections directly in one swipe row. Old deep links keep working.
-10. **Remove what is unused, with proof.** Grep for importers and callers first. Never delete data.
-11. **Everything works.** Trace each control from the screen through the route and service to the database and back, on synthetic data.
-12. **Fewer taps.** Prefer defaults, pre-filled values and direct actions over extra screens.
+## Header placement
 
-A file brought to the standard carries the comment `admin-ui-standard: v1` in its first 15 lines. `client/src/__tests__/admin-ui-standard-guard.test.js` then holds that file to rules 2 and 6.
+Use `AdminCommandHeader`. When the phone shell already shows the same title, preserve the accessible heading and hide the visual duplicate. Keep distinct record names and dialog titles. Preserve the desktop heading.
 
-Unchanged by this section: customer-facing pages, `.tech-field` field surfaces, Customers status colors, Autopilot green, role rules and zero prices for technicians.
+Place the active create action before navigation, then show sections, search and results. For a tab-owned action, use `AdminMobileActionSlot` with `AdminMobileAction` or the existing `MobileActionScope` and `MobileCreateAction`. Keep permissions, disabled state, handlers and dialog state with the owning tab. Switching tabs must remove any stale action. Keep just one entry point for that action on the phone. Examples include Add Appointment in Schedule and New Assessment on the Field tab.
 
-This contract records the admin UI that is actually shipped and supported. Where the older `waves-portal-ui-redesign-spec.md` conflicts with this document, this document governs new admin work. In particular, the shipped admin font is Roboto rather than Inter.
+## Sliders
 
-The September 8, 2026 foundation revision promotes the accepted Customer workspace presentation for new and deliberately migrated work. Start those surfaces with `<UiSurface density="comfortable">`. The existing catalog at `/admin/_design-system` demonstrates the controls, behavior, and implementation source. This revision does not globally restyle existing pages. See [the acceptance record](admin-foundation-acceptance-2026-09-08.md) for the original local implementation evidence and its verification limits.
+| Row | When it fits on a phone | When it overflows |
+| --- | --- | --- |
+| Main sections | Spread 16px text across the width. Underline the current section in blue at 3px. | Scroll horizontally within the row. Keep the labels at 16px. |
+| Subsections | Center plain 14px text. Underline the current subsection at 2px. Keep the background clear. | Scroll this row independently. Keep both ends reachable. |
+| Three or more actions | Keep the buttons together on one line. Use yellow for actions and quiet text for exits or destructive triggers. | Swipe to the remaining buttons. Keep labels intact. Desktop actions may wrap. |
+
+- Supply `sections` and, when needed, `secondarySections` to `AdminCommandHeader`. Use words only in both rows. Omit icons, the section picker, More menus and hidden overflow sections. On phones keep selected tabs free of a filled box in both themes. Desktop keeps the 14px main tray and the plain 14px subrow. Money pages use the same hierarchy.
+- Give each row an accessible name. Mark its current section with `aria-current="page"`. Reveal the selection on direct load, change and resize without scrolling the document. Allow manual scrolling to other options. Preserve existing query parameters and back/forward behavior.
+- Use `ActionSlider` for record actions or `u-mobile-slider` for a custom phone action row. Use `u-scroll-strip` for horizontal scrolling at all widths. Never hide actions behind a Tools dropdown. Keep the existing record-level `Tabs` keyboard behavior.
+
+## Search and dictation
+
+- Use the shared search control for lists and pickers. On a legacy inline-style screen use `InlineSearchInput` with a magnifier, an accessible name and no placeholder. Keep meaningful disabled or loading feedback. Preserve the user's input while opening, closing or clearing filters.
+- Use `MobileListFilters` when criteria remain. Expose the expanded state and active count. Clear filters without clearing search or changing sort. Omit the trigger when sections and search cover every criterion. Keep the list's existing query scope and paging.
+- Use `DictationButton` or the existing `button.ui-mic` with `MicGlyph` for staff talk-to-text. Use a yellow button with a navy mic in both themes and light blue while recording. Keep the accessible name and recording state. Keep compact in-field controls clear of typed text.
 
 ## Explicitly promoted admin scopes
 
@@ -53,12 +67,12 @@ These promotions cover presentation and component structure only. Existing data,
 ## Typography
 
 - **Admin family:** `Roboto, system-ui, sans-serif`.
-- **New Tier-1 weights:** 400 for body copy and 500 for emphasis. Existing 600/700 legacy text may remain until its page is migrated.
+- **Weights:** Use 400 for body copy, 500 for labels and 600 or 700 for emphasis where the shared component calls for it.
 - **Page title:** 22px / 1.3 / 500; 18px under 768px (`#4714`, 2026-09-24, `client/src/styles/ui-workspace.css`).
 - **Section title:** 18px / 1.35 / 500.
 - **Card title:** 14px / 1.4 / 500.
 - **Record identity:** `ui-record-title`: 29px / 1.25 / 500 on desktop, 23px on phones. This is the Customer workspace's large identity treatment; ordinary page titles remain 22px (18px under 768px).
-- **Body:** `text-ui-body`, 14px / 1.55 / 400 minimum. Long operational copy may use 15–16px.
+- **Body:** `text-ui-body`, 14px / 1.55 / 400 minimum. Use 16px for longer operational copy.
 - **Caption:** `text-ui-caption`, 14px / 1.55 / 400. Compact density does not reduce the readable-text floor.
 - **Form label:** `Field` / `ui-label`, 14px / 1.55 / 500; input, select, and textarea text is 16px.
 - **Buttons, table headers, overlines, and status chips:** sentence case, 14px / 500, normal tracking. Do not apply uppercase utilities and reverse them with page CSS.
@@ -90,22 +104,19 @@ Avoid negative margins and page-specific viewport-width calculations unless the 
 
 ## Surfaces, borders, radius, and color
 
-- The admin shell uses the CSS variables in `theme-square.css` for page chrome.
-- Tier-1 page content uses the zinc/ink/surface tokens from Tailwind and `components/ui`.
-- Card and panel backgrounds are white on the neutral page surface.
-- Default borders are the existing hairline border token.
-- Controls use 4px radius; cards, menus, dialogs, and sheets use 6px; 8px is reserved for large hero surfaces.
-- Shadows are not decorative. Use borders for separation and focus rings for focus.
-- Red is reserved for errors, destructive actions, overdue states, and genuine attention-required alerts.
-- The named Customers exception retains health-score green/amber/red, metal-colored tier badges, and the existing stage colors. Other admin surfaces use zinc and alert red for genuine alerts.
-- Action buttons are yellow `primary`, and a view may show several. Ways out use `ghost`. `secondary` and `danger` are retired (phone-first standard, rule 2).
+- Use `components/ui` inside `UiSurface` with `comfortable` density by default. Use `touch` for field work. The catalog at `/admin/_design-system` shows the primitives.
+- Apply `admin-waves.css` and `admin-dark.css` through the shared shell. Use semantic `--surface-*`, `--border-*`, `--text-*` and `--waves-*` variables, including in overlays. Theme custom portals explicitly. Tailwind `darkMode: false` disables `dark:` utilities. Use `data-admin-theme="dark"`.
+- Use Waves blues for navigation, selection and progress. Use gold (`--waves-gold`, #FFD700) with navy (`--waves-gold-ink`, #04395E) for actions. Reserve alert red for warnings, errors and status. Use `currentColor` or theme variables in SVGs.
+- Use 14px corners on shared cards and panels. Let each shared control own its radius and focus ring. Avoid page-specific overrides, hardcoded light backgrounds and decorative borders or shadows.
+- Keep Customers health, tier and stage indicators, Autopilot green, Schedule route colors and the Messages unread badge.
 
 ## Shared component contract
 
 Use the existing Tier-1 primitives instead of restyling local copies:
 
 - Page command header and first-level sections: `AdminCommandHeader`.
-- Admin command headers default to the workspace presentation across all admin sections. Primary and secondary section rows are centered on separate full-width strips; overflowing rows remain scrollable from their first tab. This shared header scope includes pages whose body content retains its previous migration scope. The framed variant requires an explicit selection.
+- Use the workspace header and the [slider rules](#sliders) even when the page body still awaits migration. Select the framed variant only for an explicit legacy need.
+
 - Surface density: `UiSurface`. Context carries the density through React portals; `Dialog` and `Sheet` also carry its CSS tokens on their portal roots. A custom portal must carry `data-ui-density={useUiDensity()}` on its root.
 - Buttons: `Button`; navigation links with the same treatment use `buttonStyles` and keep their native `href` behavior. `ui-record-actions` wraps and spaces header/footer actions; `ui-action-menu` and `ui-menu-action` present existing disclosures without changing their interaction ownership.
 - Inputs, selects, and textareas: existing form controls inside `Field` for a visible label and help/error associations. Search inputs are the exception: no visible label and no placeholder (phone-first standard, rule 6). An existing native-input owner such as address autocomplete may use `inputStyles`; it keeps its existing ref, events, and provider behavior.
@@ -132,20 +143,9 @@ These are Waves usability targets. A touch-capable tablet keeps the larger minim
 
 Component classes own presentation. Customer styles may position record sections, contacts, contracts, and domain indicators; they must not resize generic buttons/fields/tables or repair `.text-11`, `.u-label`, `.rounded-sm`, or `.grid` descendants.
 
-## Anti-slop rules for new and refreshed admin UI (owner 2026-12-01)
+## Content and visual hierarchy
 
-Apply these rules to every new or refreshed `/admin/*` screen and component. Existing untouched screens keep their current layout until scoped.
-
-- **Type and weight:** Roboto only (`400` regular and `700` bold). Scale: `14px`, `16px`, `20px`, `28px`. Never ship Inter, Instrument Serif, Geist, monospace UI fonts, serif/sans mixing, or micro-text under `14px`.
-- **Palette:** Waves yellow `#FFD700` with navy `#04395E` text for action buttons (2026-12-15 and 2026-12-19 decisions), `#065A8C` (Waves Blue Dark) for navigation and selection, `#C8312F` (Alert Red) for errors and alert text, plus three neutrals (`#FFFFFF`, `#F4F4F5`, `#111827` / `#52525B`). Never use purple gradients or CSS color tokens named `"ink"`, `"paper"`, or `"ember"` in new code.
-- **Shape and chrome:** Use `4px` radius (`rounded-xs` / `rounded-sm`). No `rounded-full` pill buttons or status pills, no decorative card borders or shadows where whitespace separates rows, no section dividers/separators, no decorative line art, no animations/spinners, no pulse icons, and no glowing text.
-- **Copy and chrome discipline:** No eyebrow text, no decorative section naming, no emojis, no decorative Lucide icons on new or refreshed controls, no em-dashes (`—`) in new UI copy, no walls of text, no three-feature-card grids, no fake hero dashboards, and never use `"Sarah Chen"` or `"Marcus Chen"` as sample data.
-- **Five approved field exceptions:**
-  1. Thin input outlines with visible keyboard focus rings.
-  2. Red unread-count badge on Messages navigation.
-  3. Static `"Loading"` text while data fetches.
-  4. `14px` red inline form error text.
-  5. Existing dispatch route colors on Schedule stops.
+Keep labels short, specific and in sentence case. Omit decorative icons, emojis, eyebrows, em dashes, pill clutter, decorative animation and summary cards without a useful action or decision. Use functional symbols such as search and dictation where specified. Use synthetic examples without customer details. Keep visible focus, inline errors, loading feedback and action progress.
 
 ## Navigation and accessibility
 
@@ -181,6 +181,12 @@ Every migrated page must deliberately render:
 - Disabled actions with a reason when the reason is not obvious.
 - Partial data without presenting stale or missing metrics as zero.
 - Mobile layouts without clipped tabs, off-screen actions, or nested page padding.
+
+## Regression checks
+
+- Add `// admin-ui-standard: v1` within the first 15 lines of each converted JS or JSX file. `client/src/__tests__/admin-ui-standard-guard.test.js` checks marked files for retired variants, red fills, native popups and search patterns.
+- Add migrated files to `MIGRATED_ADMIN_FILES` in `client/src/__tests__/admin-waves-theme-guard.test.js` for color, SVG, text size and dark-mode checks. These tests cover their listed files and patterns. Verify rendered behavior separately.
+- Run `node scripts/qa/admin-header-actions.cjs` for shared header or slider changes. Check short and overflowing rows, selection at both ends, one/two/many actions and both themes. Inspect the affected page as well.
 
 ## Per-page migration checklist
 

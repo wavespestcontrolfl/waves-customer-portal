@@ -23,7 +23,11 @@ import {
   PublicStateCard,
 } from '../components/brand';
 import PublicLoadError from '../components/PublicLoadError';
-import SafeMarkdown from '../components/SafeMarkdown';
+import {
+  FirstDayChecklist,
+  TermsSection,
+  VehicleAgreementSection,
+} from '../components/careers/OfferChecklistAndDocs';
 import { useGlassSurface } from '../glass/glass-engine';
 import {
   dateRequestProblem,
@@ -240,6 +244,13 @@ function resultMessage(data, own) {
 // signed / declined / date_requested: the answer given (see resultMessage).
 function ResultState({ data, own }) {
   const showSignedCopy = data.state === 'signed' && hasOfferFacts(data);
+  const showChecklist = showSignedCopy && data.onboardingChecklist === true;
+  useEffect(() => {
+    if (!own) return;
+    if (typeof window !== 'undefined' && window.scrollY > 0) {
+      window.scrollTo?.({ top: 0, left: 0, behavior: 'instant' });
+    }
+  }, [own]);
   return (
     <Column>
       <div style={EYEBROW}>Waves</div>
@@ -254,18 +265,20 @@ function ResultState({ data, own }) {
         {showSignedCopy && (
           <>
             <style>{`
+              .careers-offer-print-url { display: none; }
               @media print {
                 .careers-offer-no-print { display: none !important; }
                 .careers-offer-terms-body { display: block !important; }
+                .careers-offer-print-url { display: inline; font-weight: 400; color: #475569; }
               }
             `}</style>
-            <OfferSummary data={data} />
-            <TermsSection terms={data.terms} />
+            <OfferDocuments data={data} />
             <div className="careers-offer-no-print" style={{ marginTop: 16 }}>
               <BrandButton variant="secondary" onClick={() => window.print()}>
                 Print / save copy
               </BrandButton>
             </div>
+            {showChecklist && <FirstDayChecklist data={data} ownerName={ownerFirstName(data)} />}
           </>
         )}
       </BrandCard>
@@ -300,45 +313,13 @@ function OfferSummary({ data }) {
   );
 }
 
-function TermsSection({ terms }) {
-  const [open, setOpen] = useState(false);
-  if (!terms?.markdown) return null;
+function OfferDocuments({ data }) {
   return (
-    <div style={{ borderTop: '1px solid var(--border, #E2E8F0)', padding: '4px 0' }}>
-      <button
-        type="button"
-        className="careers-offer-no-print"
-        aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          width: '100%',
-          minHeight: 44,
-          padding: 0,
-          border: 'none',
-          background: 'transparent',
-          color: 'var(--brand, #04395E)',
-          fontFamily: FONTS.ui,
-          fontSize: 16,
-          fontWeight: 700,
-          textAlign: 'left',
-          cursor: 'pointer',
-        }}
-      >
-        <span>{open ? 'Hide the Technician Terms' : 'Read the Technician Terms'}</span>
-        <span aria-hidden="true">{open ? '↑' : '→'}</span>
-      </button>
-      <div
-        data-testid={open ? 'offer-terms' : 'offer-terms-collapsed'}
-        className="careers-offer-terms-body"
-        style={{ display: open ? 'block' : 'none', padding: '4px 0 12px' }}
-      >
-        {terms.title && <div style={{ ...LABEL_STYLE, marginTop: 8 }}>{terms.title}</div>}
-        <SafeMarkdown markdown={terms.markdown} />
-      </div>
-    </div>
+    <>
+      <OfferSummary data={data} />
+      <TermsSection terms={data.terms} />
+      <VehicleAgreementSection vehicleAgreement={data.vehicleAgreement} />
+    </>
   );
 }
 
@@ -803,8 +784,7 @@ function OpenOffer({ token, data, outdated, onApplied, onRefused, onReload, onRe
           Signed by {data.owner?.name || 'Adam'}, {data.owner?.title || 'owner'}
           {data.owner?.sentOn ? <>{' · '}<span style={{ whiteSpace: 'nowrap' }}>{formatSentOn(data.owner.sentOn)}</span></> : null}
         </p>
-        <OfferSummary data={data} />
-        <TermsSection terms={data.terms} />
+        <OfferDocuments data={data} />
         <p style={{ ...BODY_STYLE, borderTop: '1px solid var(--border, #E2E8F0)', paddingTop: 12 }}>
           Please don&rsquo;t give notice at your current job until you have signed this offer.
         </p>

@@ -61,7 +61,7 @@ function NextAppointment({ isAdmin, upcoming, instructions, onViewServices }) {
         <Link className={buttonStyles({ density: "comfortable", className: "w-full" })} to={`${appointmentHref}&moveVisit=${encodeURIComponent(next.id)}`}>Reschedule</Link>
       )}
     </div>
-    {upcoming.length > 1 && <Button variant="ghost" className="mt-2" onClick={onViewServices}>{upcoming.length - 1} more upcoming</Button>}
+    {upcoming.length > 1 && <Button variant="ghost" className="-ml-4 mt-2" onClick={onViewServices}>{upcoming.length - 1} more upcoming</Button>}
   </section>;
 }
 

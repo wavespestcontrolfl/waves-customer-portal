@@ -24,6 +24,7 @@
 //   ESC behavior should restore the parent's scroll position and not
 //   leak focus.
 
+import VisitSheet from './VisitSheet';
 import { Button, buttonStyles, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input } from '../ui';
 import { createPortal } from 'react-dom';
 import { stackDiscounts, percentageDiscountDollars, stackGroupConflict } from '../../lib/discountStack';
@@ -82,21 +83,21 @@ function CheckoutPrimaryServiceRow({ isAdmin, onEditServiceLine, service, baseSe
     <>
       <div className="flex-1 min-w-0 pr-2">
         <div className="flex items-center gap-1.5">
-          <span className={`font-medium truncate ${isAdmin && onEditServiceLine ? 'text-blue-600' : 'text-zinc-900'}`} style={{ fontSize: 15 }}>
+          <span className={`font-medium break-words ${isAdmin && onEditServiceLine ? 'visit-sheet-link' : 'text-inherit'}`} style={{ fontSize: 15 }}>
             {baseServiceLabel}
           </span>
-          {isAdmin && onEditServiceLine && <Tag size={14} className="text-zinc-400 shrink-0" strokeWidth={1.5} />}
+          {isAdmin && onEditServiceLine && <Tag size={14} className="visit-sheet-muted shrink-0" strokeWidth={1.5} />}
         </div>
-        <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>
+        <div className="visit-sheet-muted break-words" style={{ fontSize: 14, marginTop: 2 }}>
           {billingSubtitle}
         </div>
         {timeSubtitle && (
-          <div className="text-ink-tertiary u-nums" style={{ fontSize: 14, marginTop: 1 }}>
+          <div className="visit-sheet-muted u-nums" style={{ fontSize: 14, marginTop: 1 }}>
             {timeSubtitle}
           </div>
         )}
       </div>
-      <div className="u-nums text-zinc-900 font-medium shrink-0" style={{ fontSize: 15 }}>
+      <div className="u-nums text-inherit font-medium shrink-0" style={{ fontSize: 15 }}>
         ${baseServicePrice.toFixed(2)}
       </div>
     </>
@@ -106,14 +107,14 @@ function CheckoutPrimaryServiceRow({ isAdmin, onEditServiceLine, service, baseSe
       <button
         type="button"
         onClick={() => onEditServiceLine(service)}
-        className="w-full flex items-start justify-between gap-3 py-4 bg-white border-b border-hairline border-zinc-200 text-left u-focus-ring"
+        className="w-full flex items-start justify-between gap-3 py-4 bg-transparent border-b border-hairline border-[var(--sheet-border)] text-left u-focus-ring"
       >
         {content}
       </button>
     );
   }
   return (
-    <div className="w-full flex items-start justify-between gap-3 py-4 bg-white border-b border-hairline border-zinc-200 text-left">
+    <div className="w-full flex items-start justify-between gap-3 py-4 bg-transparent border-b border-hairline border-[var(--sheet-border)] text-left">
       {content}
     </div>
   );
@@ -215,7 +216,7 @@ function CheckoutFooterActions({
 }) {
   if (invoicePreview) {
     return (
-      <div className="mt-4 text-ink-secondary" style={{ fontSize: 14 }}>
+      <div className="mt-4 visit-sheet-muted" style={{ fontSize: 14 }}>
         {processingVisitInvoice
           ? 'A payment for this invoice is already processing — do not collect again.'
           : attachedInvoiceRefusedForFeeAtCompletion
@@ -230,7 +231,7 @@ function CheckoutFooterActions({
   }
   if (feeOnlyPerApplicationPreview) {
     return (
-      <div className="mt-4 text-ink-secondary" style={{ fontSize: 14 }}>
+      <div className="mt-4 visit-sheet-muted" style={{ fontSize: 14 }}>
         This visit bills its application fee at completion — add extras there, or set a price on this visit first.
       </div>
     );
@@ -252,15 +253,6 @@ function CheckoutFooterActions({
       >
         Add Item or Discount
       </button>
-    </div>
-  );
-}
-
-function CheckoutHeading({ service }) {
-  return (
-    <div className="min-w-0 flex-1 text-center text-zinc-900">
-      <div className="font-medium text-16">Check out appointment</div>
-      {service.customerName && <div className="break-words text-14 text-ink-secondary">{service.customerName}</div>}
     </div>
   );
 }
@@ -880,23 +872,8 @@ export default function MobileCheckoutSheet({
   }
 
   return createPortal(
-    <div className={`ui-dialog visit-sheet fixed inset-0 z-[105] bg-white flex flex-col overflow-hidden ${desktopVisible ? '' : 'md:hidden'}`}>
-      <div
-        className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
-        style={{ minHeight: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-      >
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="flex items-center justify-center h-11 w-11 u-focus-ring text-zinc-900"
-        >
-          <X size={22} strokeWidth={1.75} />
-        </button>
-        <CheckoutHeading service={service} />
-        <div className="w-11" />
-      </div>
-
+    <VisitSheet title="Check out appointment" subtitle={service.customerName} onClose={onClose}
+      className={`z-[105] flex flex-col overflow-hidden ${desktopVisible ? '' : 'md:hidden'}`}>
       <div className="box-border shrink-0 w-full px-4 py-3 mx-auto" style={{ maxWidth: 560 }}>
         <button
           type="button"
@@ -956,8 +933,7 @@ export default function MobileCheckoutSheet({
             <button
               type="button"
               onClick={retryStackingProbe}
-              className="text-alert-fg border border-alert-fg rounded-sm u-focus-ring"
-              style={{ padding: '4px 10px', fontSize: 14, fontWeight: 500, flex: '0 0 auto', background: 'none' }}
+              className={buttonStyles({ density: 'touch', className: 'shrink-0' })}
             >
               Retry
             </button>
@@ -971,28 +947,28 @@ export default function MobileCheckoutSheet({
       </div>
       <div className="box-border min-h-0 flex-1 overflow-y-auto overscroll-contain w-full px-4 mx-auto" style={{ maxWidth: 560, paddingBottom: "calc(140px + env(safe-area-inset-bottom, 0px))" }}>
         {cardOnFileNote && (
-          <div className="text-center text-ink-tertiary" style={{ fontSize: 14, marginTop: 8 }}>
+          <div className="text-center visit-sheet-muted" style={{ fontSize: 14, marginTop: 8 }}>
             {cardOnFileNote}
           </div>
         )}
 
         {/* Service line items */}
-        <div className="mt-6">
+        <div className="visit-sheet-panel mt-2 px-4">
           {invoicePreview ? (
             <>
               {/* The attached invoice is collected as-is — its lines ARE the
                   charge preview. No edit affordance: line edits on the
                   appointment don't change an already-minted invoice. */}
-              <div className="flex items-start justify-between gap-3 py-4 border-b border-hairline border-zinc-200">
+              <div className="flex items-start justify-between gap-3 py-4 border-b border-hairline border-[var(--sheet-border)]">
                 <div className="flex-1 min-w-0 pr-2">
-                  <div className="font-medium text-zinc-900 truncate" style={{ fontSize: 15 }}>
+                  <div className="font-medium text-inherit truncate" style={{ fontSize: 15 }}>
                     {baseServiceLabel}
                   </div>
-                  <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>
+                  <div className="visit-sheet-muted break-words" style={{ fontSize: 14, marginTop: 2 }}>
                     Invoice on file{invoicePreview.number ? ` · ${invoicePreview.number}` : ''}
                   </div>
                   {timeSubtitle && (
-                    <div className="text-ink-tertiary u-nums" style={{ fontSize: 14, marginTop: 1 }}>
+                    <div className="visit-sheet-muted u-nums" style={{ fontSize: 14, marginTop: 1 }}>
                       {timeSubtitle}
                     </div>
                   )}
@@ -1001,26 +977,26 @@ export default function MobileCheckoutSheet({
               {invoicePreview.lines.map((line, i) => (
                 <div
                   key={`${line.description}-${i}`}
-                  className="flex items-start justify-between gap-3 py-4 border-b border-hairline border-zinc-200"
+                  className="flex items-start justify-between gap-3 py-4 border-b border-hairline border-[var(--sheet-border)]"
                 >
-                  <div className="flex-1 min-w-0 pr-2 text-zinc-900" style={{ fontSize: 15 }}>
+                  <div className="flex-1 min-w-0 pr-2 text-inherit" style={{ fontSize: 15 }}>
                     {line.description}
                   </div>
-                  <div className="u-nums text-zinc-900 font-medium shrink-0" style={{ fontSize: 15 }}>
+                  <div className="u-nums text-inherit font-medium shrink-0" style={{ fontSize: 15 }}>
                     {line.amount < 0 ? '−' : ''}${Math.abs(line.amount).toFixed(2)}
                   </div>
                 </div>
               ))}
               {invoicePreview.creditApplied > 0 && (
-                <div className="flex items-center justify-between gap-3 py-4 border-b border-hairline border-zinc-200">
-                  <span className="text-zinc-900" style={{ fontSize: 15 }}>Account credit applied</span>
-                  <span className="u-nums text-zinc-900 shrink-0" style={{ fontSize: 15 }}>
+                <div className="flex items-center justify-between gap-3 py-4 border-b border-hairline border-[var(--sheet-border)]">
+                  <span className="text-inherit" style={{ fontSize: 15 }}>Account credit applied</span>
+                  <span className="u-nums text-inherit shrink-0" style={{ fontSize: 15 }}>
                     −${invoicePreview.creditApplied.toFixed(2)}
                   </span>
                 </div>
               )}
               {invoicePreview.prepaidApplied && (
-                <div className="py-3 text-ink-secondary border-b border-hairline border-zinc-200" style={{ fontSize: 14 }}>
+                <div className="py-3 visit-sheet-muted border-b border-hairline border-[var(--sheet-border)]" style={{ fontSize: 14 }}>
                   Recorded prepayment already applied to this invoice.
                 </div>
               )}
@@ -1041,20 +1017,20 @@ export default function MobileCheckoutSheet({
           {splitAppointmentAddons && appointmentAddons.map((addon) => (
             <div
               key={addon.id || addon.serviceId || addon.serviceName}
-              className="flex items-start justify-between gap-3 py-4 border-b border-hairline border-zinc-200"
+              className="flex items-start justify-between gap-3 py-4 border-b border-hairline border-[var(--sheet-border)]"
             >
               <div className="flex-1 min-w-0 pr-2">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-medium text-blue-600 truncate" style={{ fontSize: 15 }}>
+                  <span className="font-medium visit-sheet-link break-words" style={{ fontSize: 15 }}>
                     {addon.serviceName || 'Service add-on'}
                   </span>
-                  <Tag size={14} className="text-zinc-400 shrink-0" strokeWidth={1.5} />
+                  <Tag size={14} className="visit-sheet-muted shrink-0" strokeWidth={1.5} />
                 </div>
-                <div className="text-ink-tertiary truncate" style={{ fontSize: 14, marginTop: 2 }}>
+                <div className="visit-sheet-muted break-words" style={{ fontSize: 14, marginTop: 2 }}>
                   Included with appointment
                 </div>
               </div>
-              <div className="u-nums text-zinc-900 font-medium shrink-0" style={{ fontSize: 15 }}>
+              <div className="u-nums text-inherit font-medium shrink-0" style={{ fontSize: 15 }}>
                 ${Number(addon.estimatedPrice || 0).toFixed(2)}
               </div>
             </div>
@@ -1066,27 +1042,27 @@ export default function MobileCheckoutSheet({
             return (
               <div
                 key={e.id}
-                className="flex items-center justify-between gap-3 py-4 border-b border-hairline border-zinc-200"
+                className="flex items-center justify-between gap-3 py-4 border-b border-hairline border-[var(--sheet-border)]"
               >
                 <div className="flex-1 min-w-0 pr-2">
                   <div className="flex items-center gap-1.5">
                     <span
-                      className="font-medium text-blue-600 truncate"
+                      className="font-medium visit-sheet-link break-words"
                       style={{ fontSize: 15 }}
                     >
                       {e.description}
                     </span>
-                    <Tag size={14} className="text-zinc-400 shrink-0" strokeWidth={1.5} />
+                    <Tag size={14} className="visit-sheet-muted shrink-0" strokeWidth={1.5} />
                   </div>
                 </div>
-                <div className="u-nums text-zinc-900 font-medium shrink-0" style={{ fontSize: 15 }}>
+                <div className="u-nums text-inherit font-medium shrink-0" style={{ fontSize: 15 }}>
                   {isDiscount ? '−' : ''}${Math.abs(extraAmount(e)).toFixed(2)}
                 </div>
                 <button
                   type="button"
                   onClick={() => removeExtra(e.id)}
                   aria-label={`Remove ${e.description}`}
-                  className="flex items-center justify-center h-11 w-11 rounded-sm bg-white border border-hairline border-zinc-200 text-zinc-700 u-focus-ring"
+                  className={buttonStyles({ density: 'touch', variant: 'ghost', className: 'shrink-0' })}
                 >
                   <X size={14} strokeWidth={2} />
                 </button>
@@ -1096,24 +1072,24 @@ export default function MobileCheckoutSheet({
           </>
           )}
           {prepaidCredit > 0 && (
-            <div className="flex items-center justify-between py-4 border-b border-hairline border-zinc-200">
-              <span className="font-medium text-zinc-900" style={{ fontSize: 15 }}>
+            <div className="flex items-center justify-between py-4 border-b border-hairline border-[var(--sheet-border)]">
+              <span className="font-medium text-inherit" style={{ fontSize: 15 }}>
                 Prepaid credit
               </span>
-              <span className="u-nums text-zinc-900" style={{ fontSize: 15 }}>
+              <span className="u-nums text-inherit" style={{ fontSize: 15 }}>
                 −${prepaidCredit.toFixed(2)}
               </span>
             </div>
           )}
 
-          <div className="flex items-center justify-between py-4">
-            <span className="text-zinc-900" style={{ fontSize: 15 }}>Total</span>
-            <span className="u-nums text-zinc-900" style={{ fontSize: 15 }}>
+          <div className="flex items-center justify-between py-4 font-semibold">
+            <span className="text-inherit" style={{ fontSize: 15 }}>Total</span>
+            <span className="u-nums text-inherit" style={{ fontSize: 15 }}>
               ${total.toFixed(2)}
             </span>
           </div>
           {!invoicePreview && !nothingToCharge && (
-            <div className="text-ink-tertiary" style={{ fontSize: 14, marginTop: -8, paddingBottom: 8 }}>
+            <div className="visit-sheet-muted" style={{ fontSize: 14, marginTop: -8, paddingBottom: 8 }}>
               Applicable sales tax or estimate deposits are finalized on the invoice.
             </div>
           )}
@@ -1154,7 +1130,7 @@ export default function MobileCheckoutSheet({
           onSelect={handleAddItem}
         />
       )}
-    </div>,
+    </VisitSheet>,
     document.body,
   );
 }

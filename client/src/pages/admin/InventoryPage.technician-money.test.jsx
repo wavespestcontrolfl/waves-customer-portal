@@ -103,13 +103,13 @@ describe('Inventory Forecast tab', () => {
     mount('tab=forecast', 'technician');
     await screen.findByText('Synthetic stock product');
     expect(screen.getByText(/Pat Example/)).toBeInTheDocument();
-    expect(screen.getByText('2030-01-10')).toBeInTheDocument();
+    expect(screen.getByText('1/10/2030')).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/undefined|null/);
   });
 
   it('shows a plan error without a customer name', async () => {
     mount('tab=forecast', 'technician');
     await screen.findByText('Plan errors');
-    expect(screen.getByText(/2030-01-11/)).toHaveTextContent('2030-01-11: Plan unavailable');
+    expect(screen.getByText(/1\/11\/2030/)).toHaveTextContent('1/11/2030: Plan unavailable');
   });
 });

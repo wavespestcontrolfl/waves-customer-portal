@@ -80,7 +80,7 @@ describe('the copy', () => {
     const alert = composeAdminAlert(composed.spec);
     expect(alert.headline).toBe('Customers — review the door code from Pat Synthetic');
     expect(alert.why).toBe('From a text on Oct 24; a technician sees it only after the office saves it.');
-    expect(alert.link).toBe('/admin/customers/gate-codes?view=found');
+    expect(alert.link).toBe('/admin/dispatch?tab=gate-codes&view=found');
     expect(alert.metadata).toMatchObject({ area: 'Customers', severity: 'needs-you', doneWhen: 'count_zero', who: 'person' });
     expect(composed.itemKeys).toEqual(['f1']);
     neverLeaks(composed);
@@ -191,7 +191,7 @@ describe('syncFoundCodesBell', () => {
     expect(why).toBe('From Pat Synthetic; the oldest is from Oct 24.');
     expect(opts).toMatchObject({
       dedupeKey: 'access-codes-found', trx, refreshOnDedupe: true, bumpOnRefresh: true,
-      link: '/admin/customers/gate-codes?view=found',
+      link: '/admin/dispatch?tab=gate-codes&view=found',
       metadata: { itemKeys: ['f1', 'f2'], count: 2, area: 'Customers', severity: 'needs-you', doneWhen: 'count_zero', who: 'person' },
     });
     expect(opts.ringOnRefresh(null, { itemKeys: ['f1'] })).toBe(true);
