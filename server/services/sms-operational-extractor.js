@@ -71,8 +71,9 @@ const SCHEMA = {
 };
 const validate = new Ajv({ strict: false, allErrors: true }).compile(SCHEMA);
 const normalize = (v) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
-const BARE_ACK_RE = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|great|fine|good|sounds good|got it|perfect|alright|all right|thanks|thank you|ty|thx|np|no problem|understood|acknowledged|confirmed|cool|awesome)[.!?\s]*$/i;
+const BARE_ACK_RE = /^(?:yes|yeah|yep|yup|ok(?:ay)?|sure|great|fine|good|sounds good|got it|perfect|alright|all right|thanks|thank you|ty|thx|np|no problem|understood|acknowledged|confirmed|cool|awesome)[.!\s]*$/i;
 function isBareAcknowledgment(text) {
+  if (isQuestionSource(text)) return false;
   const clean = normalize(text).replace(/^[\u201c\u201d"'\s]+|[\u201c\u201d"'\s]+$/g, '');
   return Boolean(clean) && BARE_ACK_RE.test(clean);
 }

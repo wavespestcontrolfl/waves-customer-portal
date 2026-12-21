@@ -61,12 +61,25 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
       captureCommitments: true,
     });
 
+    const preservedQuestionAck = groundExtraction({
+      obligations: [{ ...bareObligation, description: 'Confirmed?', quote: 'Confirmed?' }],
+      facts: [],
+      additional_properties: [],
+    }, {
+      message: { id: 'sms-4', direction: 'inbound', message_body: 'Confirmed?', created_at: '2026-12-16T15:00:00Z' },
+      properties: [],
+      captureCommitments: true,
+    });
+
     expect(isBareAcknowledgment('Yes')).toBe(true);
     expect(isBareAcknowledgment('Sounds good!')).toBe(true);
+    expect(isBareAcknowledgment('Confirmed?')).toBe(false);
+    expect(isBareAcknowledgment('Yes?')).toBe(false);
     expect(isBareAcknowledgment('Yes please reschedule Tuesday')).toBe(false);
     expect(dropped.obligations).toEqual([]);
     expect(preservedWithActionableContext.obligations).toHaveLength(1);
     expect(preservedOutboundPromise.obligations).toHaveLength(1);
+    expect(preservedQuestionAck.obligations).toHaveLength(1);
   });
 
   test('evaluateObsoleteCommitment enforces staff-promise, full-source, DATE churn, cancelled_at, declined_at, and rescheduled guards', async () => {
@@ -175,6 +188,20 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
     // Upcoming-visit guard must include past-dated rescheduled rows regardless of scheduled_date.
     expect(inactiveConn.calls.some((c) => c.table === 'scheduled_services' && c.orWhereArgs.some((a) => a.status === 'rescheduled'))).toBe(true);
 
+    // Reactivated customer (active=true with historical churned_at) must NEVER be dismissed.
+    const reactivatedCustomer = await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false }), {
+      row: {
+        status: 'open',
+        party: 'waves',
+        human_state: null,
+        kind: 'schedule_visit',
+        description: 'reschedule me for 11/24 at noon',
+        sms_context: { source_at: '2026-11-07T15:00:00Z', basis: 'request' },
+      },
+      customer: { id: 'c-1', active: true, churned_at: '2026-11-17' },
+    });
+    expect(reactivatedCustomer).toBeNull();
+
     // Same-day or earlier churn DATE fails closed (no loose unrelated-visit cancellation fallback).
     const sameDayChurn = await evaluateObsoleteCommitment(makeConn({ upcomingVisits: false }), {
       row: {
@@ -268,7 +295,7 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
     });
     expect(multiPropDecline).toBeNull();
 
-    // SMS with divider/extra instruction or opt-out must NEVER auto-dismiss.
+    // SMS with divider/extra instruction or any Twilio opt-out keyword must NEVER auto-dismiss.
     expect(matchesWholeReplyEstimateDecline(
       { kind: 'other', description: 'We went with another company.', sms_context: { basis: 'request' } },
       { sourceText: 'We went with another company.\n--\nPlease send a new quote.', channel: 'sms' },
@@ -276,6 +303,14 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
     expect(matchesWholeReplyEstimateDecline(
       { kind: 'other', description: 'We went with another company.', sms_context: { basis: 'request' } },
       { sourceText: 'We went with another company. STOP texting me.', channel: 'sms' },
+    )).toBe(false);
+    expect(matchesWholeReplyEstimateDecline(
+      { kind: 'other', description: 'We went with another company.', sms_context: { basis: 'request' } },
+      { sourceText: 'We went with another company. STOPALL', channel: 'sms' },
+    )).toBe(false);
+    expect(matchesWholeReplyEstimateDecline(
+      { kind: 'other', description: 'We went with another company.', sms_context: { basis: 'request' } },
+      { sourceText: 'We went with another company. CANCEL', channel: 'sms' },
     )).toBe(false);
 
     const partialDecline = await evaluateObsoleteCommitment(makeConn({ nonTerminalEstimate: false, settledEstimate: true, upcomingVisits: false }), {

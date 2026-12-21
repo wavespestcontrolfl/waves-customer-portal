@@ -30,7 +30,7 @@ const TERMINAL_ESTIMATE_STATUSES = ['declined', 'expired', 'accepted', 'cancelle
 const DECLINE_ELIGIBLE_KINDS = new Set(['other', 'send_estimate']);
 const DECLINE_BLOCK_PATTERNS = [
   /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|visit|visits|spray|treatment)\b/i,
-  /\b(?:stop|unsubscribe|opt[\s-]?out|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate)|call me|text me|email me|reschedule|schedule)\b/i,
+  /\b(?:stop|stopall|unsubscribe|opt[\s-]?out|cancel|end|quit|revoke|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate)|call me|text me|email me|reschedule|schedule)\b/i,
   /(?:^|\n)\s*(?:--+|__+|—+|>|On .+ wrote:|Sent from my)/im,
   /\?/,
 ];
@@ -126,18 +126,14 @@ async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, pr
     .first('id');
   if (openEstimate) return false;
 
-  // Require a delivered estimate (sent_at <= sourceDate, never an unsent draft
-  // auto-retired by estimate-draft-retire) that was explicitly declined or
-  // closed on or after the reply.
+  // Require a delivered estimate (sent_at <= sourceDate) that was explicitly
+  // marked declined on or after the reply (never generic archived_at).
   const settledEstimate = await conn('estimates')
-    .where({ customer_id: customerId })
+    .where({ customer_id: customerId, status: 'declined' })
     .modify((q) => { if (propertyId) q.where({ property_id: propertyId }); })
     .whereNotNull('sent_at')
     .where('sent_at', '<=', sourceDate)
-    .whereNotIn('status', ['draft', 'scheduled', 'sending', 'send_failed'])
-    .where((q) => q
-      .where((dq) => dq.where({ status: 'declined' }).where('declined_at', '>=', sourceDate))
-      .orWhere('archived_at', '>=', sourceDate))
+    .where('declined_at', '>=', sourceDate)
     .first('id');
   if (!settledEstimate) return false;
 
@@ -158,7 +154,7 @@ function isOpenUnreviewedWaves(row) {
 }
 
 function isInactiveCustomer(cust) {
-  return Boolean(cust && (cust.active === false || cust.churned_at));
+  return Boolean(cust && cust.active === false);
 }
 
 async function checkInactiveCustomerObsolete(conn, row, customer, cid, today, sourceDate, direction) {
