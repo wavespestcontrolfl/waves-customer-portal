@@ -17,6 +17,7 @@ const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { isBareAcknowledgment } = require('./sms-operational-extractor');
 const { classifyEstimateReplyDecline } = require('./estimate-reply-decline');
+const { whereEstimateCustomerOwnership, handedOffWithin } = require('./call-commitments');
 
 const INACTIVE_OBSOLETE_KINDS = new Set([
   'schedule_visit',
@@ -28,6 +29,7 @@ const INACTIVE_OBSOLETE_KINDS = new Set([
 const TERMINAL_VISIT_STATUSES = ['cancelled', 'canceled', 'completed', 'no_show', 'skipped'];
 const TERMINAL_ESTIMATE_STATUSES = ['declined', 'expired', 'accepted', 'cancelled', 'canceled', 'superseded', 'void'];
 const DECLINE_ELIGIBLE_KINDS = new Set(['other', 'send_estimate']);
+const EXPLICIT_ESTIMATE_WORD_RE = /\b(?:estimate|quote|proposal)\b/i;
 const DECLINE_BLOCK_PATTERNS = [
   /\b(?:service|services|account|plan|subscription|membership|autopay|auto[\s-]?pay|billing|invoice|refund|charge|payment|visit|visits|spray|treatment)\b/i,
   /\b(?:stop|stopall|unsubscribe|opt[\s-]?out|cancel|end|quit|revoke|remove me|do not (?:text|call|email|contact)|send (?:me |us )?(?:a )?(?:new )?(?:quote|estimate)|call me|text me|email me|reschedule|schedule)\b/i,
@@ -82,7 +84,11 @@ function matchesWholeReplyEstimateDecline(row, opts = {}) {
     subject: ownSubject || '',
     authOk: true,
   });
-  return Boolean(verdict?.disposition);
+  if (!verdict?.disposition) return false;
+  // Competitor switch ("went with another company") is explicit on its own;
+  // generic declines ("please close it", "not interested") require naming an
+  // estimate/quote/proposal so unrelated requests are never dismissed.
+  return verdict.disposition === 'declined_competitor' || EXPLICIT_ESTIMATE_WORD_RE.test(fullText);
 }
 
 async function hasUpcomingVisits(conn, customerId, today, { recurringOnly = false } = {}) {
@@ -105,8 +111,11 @@ function hasPostCommitmentChurn(customer, sourceDate) {
   return validDateOnly(churnDay) && churnDay > etDateString(sourceDate);
 }
 
-async function hasAmbiguousMultiPropertyScope(conn, customerId, propertyId) {
-  if (propertyId) return false;
+async function hasAmbiguousMultiPropertyScope(conn, customerId, row) {
+  const ctx = row?.sms_context || {};
+  if (ctx.property_ambiguous === true) return true;
+  if (ctx.property_id) return false;
+  if (Number(ctx.properties_at_intake) > 1) return true;
   const props = await conn('customer_properties')
     .where({ customer_id: customerId, active: true })
     .limit(2)
@@ -114,27 +123,30 @@ async function hasAmbiguousMultiPropertyScope(conn, customerId, propertyId) {
   return Array.isArray(props) && props.length > 1;
 }
 
-async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, propertyId = null) {
+async function isDeclinedEstimateSettled(conn, customerId, today, sourceDate, row) {
   if (!sourceDate) return false;
-  if (await hasAmbiguousMultiPropertyScope(conn, customerId, propertyId)) return false;
-  // Fail closed: any unarchived estimate whose status is not provably terminal
-  // (including draft, sent, viewed, scheduled, sending, send_failed) blocks dismissal.
-  const openEstimate = await conn('estimates')
-    .where({ customer_id: customerId })
+  if (await hasAmbiguousMultiPropertyScope(conn, customerId, row)) return false;
+  const propertyId = row?.sms_context?.property_id || null;
+  // Fail closed across all estimates owned directly or through a live lead:
+  // any unarchived non-terminal proposal blocks dismissal.
+  const openEstimate = await whereEstimateCustomerOwnership(conn('estimates'), customerId)
     .whereNull('archived_at')
     .where((q) => q.whereNull('status').orWhereNotIn('status', TERMINAL_ESTIMATE_STATUSES))
     .first('id');
   if (openEstimate) return false;
 
-  // Require a delivered estimate (sent_at <= sourceDate) that was explicitly
-  // marked declined on or after the reply (never generic archived_at).
-  const settledEstimate = await conn('estimates')
-    .where({ customer_id: customerId, status: 'declined' })
-    .modify((q) => { if (propertyId) q.where({ property_id: propertyId }); })
-    .whereNotNull('sent_at')
-    .where('sent_at', '<=', sourceDate)
-    .where('declined_at', '>=', sourceDate)
-    .first('id');
+  // Require an estimate owned by this customer with a real delivery handoff on
+  // or before the reply (not bare sent_at) that was explicitly marked declined
+  // on or after the reply.
+  const settledQ = handedOffWithin(
+    whereEstimateCustomerOwnership(conn('estimates'), customerId)
+      .where({ status: 'declined' })
+      .modify((q) => { if (propertyId) q.where({ property_id: propertyId }); })
+      .where('declined_at', '>=', sourceDate),
+    new Date(0),
+    sourceDate,
+  );
+  const settledEstimate = await settledQ.first('id');
   if (!settledEstimate) return false;
 
   return !(await hasUpcomingVisits(conn, customerId, today, { recurringOnly: true }));
@@ -172,7 +184,7 @@ async function checkInactiveCustomerObsolete(conn, row, customer, cid, today, so
 
 async function checkDeclinedEstimateObsolete(conn, row, cid, today, sourceDate, opts) {
   if (!matchesWholeReplyEstimateDecline(row, opts)) return null;
-  if (!(await isDeclinedEstimateSettled(conn, cid, today, sourceDate, row.sms_context?.property_id || null))) return null;
+  if (!(await isDeclinedEstimateSettled(conn, cid, today, sourceDate, row))) return null;
   return {
     kind: 'obsolete_estimate_declined',
     basis: 'estimate_already_declined',

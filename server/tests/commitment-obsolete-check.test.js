@@ -94,16 +94,16 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
     } = {}) => {
       const calls = [];
       const chain = (table) => {
-        const state = { table, isNonTerminalEst: false, cols: [], notNullCols: [], orWhereArgs: [] };
+        const state = { table, isNonTerminalEst: false, cols: [], notNullCols: [], orWhereArgs: [], rawSql: [] };
         const q = {
           where: jest.fn((arg, op, val) => {
-            if (typeof arg === 'function') arg(q);
+            if (typeof arg === 'function') arg.call(q, q);
             else if (typeof arg === 'string') state.cols.push([arg, op, val]);
             else if (arg && typeof arg === 'object') state.cols.push(arg);
             return q;
           }),
           orWhere: jest.fn((arg, op, val) => {
-            if (typeof arg === 'function') arg(q);
+            if (typeof arg === 'function') arg.call(q, q);
             else if (typeof arg === 'string') state.cols.push([arg, op, val]);
             else if (arg && typeof arg === 'object') state.orWhereArgs.push(arg);
             return q;
@@ -115,7 +115,8 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
           }),
           whereNotIn: jest.fn((col, vals) => { state.cols.push(['notIn', col, vals]); return q; }),
           whereNotNull: jest.fn((col) => { state.notNullCols.push(col); return q; }),
-          whereRaw: jest.fn(() => q),
+          whereRaw: jest.fn((sql, bindings) => { state.rawSql.push({ sql, bindings }); return q; }),
+          orWhereRaw: jest.fn((sql, bindings) => { state.rawSql.push({ sql, bindings }); return q; }),
           orWhereNotIn: jest.fn(() => q),
           orWhereNotNull: jest.fn(() => q),
           limit: jest.fn(() => q),
@@ -270,12 +271,14 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
       channel: 'email',
     });
     expect(declined).toMatchObject({ kind: 'obsolete_estimate_declined' });
-    expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.notNullCols.includes('sent_at'))).toBe(true);
+    // Reuses whereEstimateCustomerOwnership (live-lead ownership) + handedOffWithin (real delivery handoff).
+    expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.rawSql.some((r) => String(r.sql).includes('FROM leads')))).toBe(true);
+    expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.rawSql.some((r) => String(r.sql).includes('deliveryState')))).toBe(true);
     expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.cols.some((entry) => Array.isArray(entry) && entry[0] === 'declined_at'))).toBe(true);
     expect(declinedConn.calls.some((c) => c.table === 'estimates' && c.cols.some((entry) => entry && entry.property_id === 'prop-1'))).toBe(true);
 
-    // Multi-property customer without property_id on commitment must fail closed.
-    const multiPropDecline = await evaluateObsoleteCommitment(makeConn({
+    // Multi-property ambiguity at intake (even after one property is deactivated) must fail closed.
+    const multiPropNow = await evaluateObsoleteCommitment(makeConn({
       nonTerminalEstimate: false,
       settledEstimate: true,
       upcomingVisits: false,
@@ -293,7 +296,61 @@ describe('commitment obsolete guard and bare-acknowledgment filtering', () => {
       sourceText: 'We decided to go with another company.',
       channel: 'email',
     });
-    expect(multiPropDecline).toBeNull();
+    expect(multiPropNow).toBeNull();
+
+    const multiPropAtIntakeAfterDeactivation = await evaluateObsoleteCommitment(makeConn({
+      nonTerminalEstimate: false,
+      settledEstimate: true,
+      upcomingVisits: false,
+      activeProperties: [{ id: 'prop-1' }],
+    }), {
+      row: {
+        status: 'open',
+        party: 'waves',
+        human_state: null,
+        kind: 'other',
+        description: 'We decided to go with another company.',
+        sms_context: { source_at: '2026-12-09T15:00:00Z', basis: 'request', properties_at_intake: 2 },
+      },
+      customer: { id: 'c-2', active: true, churned_at: null },
+      sourceText: 'We decided to go with another company.',
+      channel: 'email',
+    });
+    expect(multiPropAtIntakeAfterDeactivation).toBeNull();
+
+    const ambiguousFlagAfterDeactivation = await evaluateObsoleteCommitment(makeConn({
+      nonTerminalEstimate: false,
+      settledEstimate: true,
+      upcomingVisits: false,
+      activeProperties: [{ id: 'prop-1' }],
+    }), {
+      row: {
+        status: 'open',
+        party: 'waves',
+        human_state: null,
+        kind: 'other',
+        description: 'We decided to go with another company.',
+        sms_context: { source_at: '2026-12-09T15:00:00Z', basis: 'request', property_ambiguous: true },
+      },
+      customer: { id: 'c-2', active: true, churned_at: null },
+      sourceText: 'We decided to go with another company.',
+      channel: 'email',
+    });
+    expect(ambiguousFlagAfterDeactivation).toBeNull();
+
+    // Generic declines that do not name estimate/quote/proposal ("Please close it", "Not interested") must fail closed.
+    expect(matchesWholeReplyEstimateDecline(
+      { kind: 'other', description: 'Please close it.', sms_context: { basis: 'request' } },
+      { sourceText: 'Please close it.', channel: 'email' },
+    )).toBe(false);
+    expect(matchesWholeReplyEstimateDecline(
+      { kind: 'other', description: 'Not interested.', sms_context: { basis: 'request' } },
+      { sourceText: 'Not interested.', channel: 'email' },
+    )).toBe(false);
+    expect(matchesWholeReplyEstimateDecline(
+      { kind: 'other', description: 'Please close my estimate.', sms_context: { basis: 'request' } },
+      { sourceText: 'Please close my estimate. Thank you.', channel: 'email' },
+    )).toBe(true);
 
     // SMS with divider/extra instruction or any Twilio opt-out keyword must NEVER auto-dismiss.
     expect(matchesWholeReplyEstimateDecline(
