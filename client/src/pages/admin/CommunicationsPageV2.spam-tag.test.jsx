@@ -109,6 +109,23 @@ it("a history step while a spam question is open dismisses it and tags nothing",
   expect(calls.some((c) => c.path.endsWith("/spam-senders"))).toBe(false);
 });
 
+it("leaving the SMS tab dismisses an open spam question, and coming back does not restore it", async () => {
+  localStorage.setItem("waves_admin_token", "synthetic-token");
+  const calls = stubServer({ messages: [pitch()] });
+  const { rerender } = render(<MemoryRouter><SmsTab active /></MemoryRouter>);
+  fireEvent.click(await screen.findByText("Unsolicited pitch"));
+  fireEvent.click(await screen.findByRole("button", { name: /Mark spam/ }));
+  expect(await screen.findByRole("dialog", { name: "Confirmation" })).toBeInTheDocument();
+  // Communications keeps the SMS tab mounted, hidden, while another tab shows.
+  rerender(<MemoryRouter><SmsTab active={false} /></MemoryRouter>);
+  await settle();
+  expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
+  rerender(<MemoryRouter><SmsTab active /></MemoryRouter>);
+  await settle();
+  expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
+  expect(calls.some((c) => c.path.endsWith("/spam-senders"))).toBe(false);
+});
+
 it("a failed tag or a failed read after the tag says so in the page dialog", async () => {
   localStorage.setItem("waves_admin_token", "synthetic-token");
   let reply = { status: 500, body: { error: "Server busy" } };

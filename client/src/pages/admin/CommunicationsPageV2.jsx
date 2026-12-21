@@ -930,8 +930,36 @@ function useConversationView(messages, compact, highlight, unread, olderHistory)
   };
 }
 
+// Mounted only while its conversation shows in the active SMS tab. Leaving the tab or the
+// conversation unmounts it, which dismisses an open spam question unanswered.
+function SpamTagButton({ thread, contactPhone, canNotSpam, canMarkSpam, onMarkSpam, onNotSpam }) {
+  const { ask, dialog } = useAdminDialogs(contactPhone);
+  return (
+    <>
+      {dialog}
+      {canNotSpam ? (
+        <Button size="sm" variant="secondary" className="flex-1 md:flex-none"
+          title="Bring this number's texts back as needing a reply"
+          onClick={async () => { if (await ask(`Bring ${contactPhone}'s texts back as needing a reply?`, { confirmLabel: "Not spam" })) onNotSpam(thread); }}
+        >
+          <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
+          Not spam
+        </Button>
+      ) : canMarkSpam ? (
+        <Button size="sm" variant="secondary" className="flex-1 md:flex-none"
+          title="Tag this number as spam: its texts stay here, marked read, with no alerts"
+          onClick={async () => { if (await ask(`Mark ${contactPhone} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" })) onMarkSpam(thread); }}
+        >
+          <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
+          Mark spam
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 function ConversationViewV2({
-  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts,
+  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts, active,
   onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
   // "Call back" rides the owner-only call bridge: a technician gets no button.
@@ -946,11 +974,8 @@ function ConversationViewV2({
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
   const likeView = useConversationView(messages, compact, highlightMessageId, thread.unread, olderHistory);
-  // The spam question lives with this conversation: leaving or switching it dismisses the question unanswered.
-  const { ask, dialog } = useAdminDialogs(contactPhone);
   return (
     <div className="flex flex-col h-full">
-      {dialog}
       <div className="staff-conversation-header flex flex-col md:flex-row md:flex-wrap md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
           <Button size="sm" variant="secondary" onClick={onBack}>Back</Button>
@@ -974,23 +999,7 @@ function ConversationViewV2({
         </div>{" "}
         <div className="flex items-center gap-2 md:gap-3 shrink-0 flex-wrap">
           <SmsTriageActionButton thread={thread} spamTagged={spamTagged} disabled={triageDisabled} onTriageThread={onTriageThread} triageBusy={triageBusy} />
-          {canNotSpam ? (
-            <Button size="sm" variant="secondary" className="flex-1 md:flex-none"
-              title="Bring this number's texts back as needing a reply"
-              onClick={async () => { if (await ask(`Bring ${contactPhone}'s texts back as needing a reply?`, { confirmLabel: "Not spam" })) onNotSpam(thread); }}
-            >
-              <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
-              Not spam
-            </Button>
-          ) : canMarkSpam && !spamTagged ? (
-            <Button size="sm" variant="secondary" className="flex-1 md:flex-none"
-              title="Tag this number as spam: its texts stay here, marked read, with no alerts"
-              onClick={async () => { if (await ask(`Mark ${contactPhone} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" })) onMarkSpam(thread); }}
-            >
-              <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
-              Mark spam
-            </Button>
-          ) : null}
+          {active && <SpamTagButton thread={thread} contactPhone={contactPhone} canNotSpam={canNotSpam} canMarkSpam={canMarkSpam && !spamTagged} onMarkSpam={onMarkSpam} onNotSpam={onNotSpam} />}
           {canCall && (
             <Button
               size="sm"
@@ -4586,7 +4595,7 @@ export function SmsTab({
       {smsView === "conversation" && activeThread ? (
         <Card className="p-5">
           <ConversationReadError error={listReadError} />
-          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)} shortcuts={recordLinks.header} compact={compact}
+          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)} active={active} shortcuts={recordLinks.header} compact={compact}
             olderHistory={renderLoadMore("Load older SMS history")} thread={activeThread} messages={activeThread.messages.slice().reverse()}
             highlightMessageId={highlightMessageId} onReply={handleThreadReply} onBack={returnToThreads} onOpenProfile={(id) => setSelected360Id(id)}
             onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
