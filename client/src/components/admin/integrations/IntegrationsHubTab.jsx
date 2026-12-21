@@ -146,6 +146,8 @@ function useIntegrationActions({ loadHealth, loadGbp, loadLinkedin, loadTokens }
   const checkingRef = useRef(false);
   const [busyGbpId, setBusyGbpId] = useState(null);
   const [busyLinkedin, setBusyLinkedin] = useState(false);
+  const [busyGmail, setBusyGmail] = useState(false);
+  const [busyBouncie, setBusyBouncie] = useState(false);
   const [connectError, setConnectError] = useState(null);
 
   const runCheckAll = async () => {
@@ -194,9 +196,22 @@ function useIntegrationActions({ loadHealth, loadGbp, loadLinkedin, loadTokens }
     setBusyLinkedin,
   );
 
+  const connectGmail = () => startOAuth(
+    "/admin/email/oauth/auth-url",
+    "Could not start Gmail connection.",
+    setBusyGmail,
+  );
+
+  const connectBouncie = () => startOAuth(
+    "/bouncie/auth?format=json",
+    "Could not start Bouncie connection.",
+    setBusyBouncie,
+  );
+
   return {
     checking, checkError, runCheckAll,
-    busyGbpId, busyLinkedin, connectError, setConnectError, connectGbp, connectLinkedin,
+    busyGbpId, busyLinkedin, busyGmail, busyBouncie, connectError, setConnectError,
+    connectGbp, connectLinkedin, connectGmail, connectBouncie,
   };
 }
 
@@ -383,8 +398,11 @@ export default function IntegrationsHubTab({
         item={selectedItem} onClose={() => setSelectedId(null)}
         checking={actions.checking} checkError={actions.checkError}
         healthLoadError={data.loadError} onRetryHealth={data.retryHealth} onCheckAll={actions.runCheckAll}
-        busyGbpId={actions.busyGbpId} busyLinkedin={actions.busyLinkedin} connectError={actions.connectError}
+        busyGbpId={actions.busyGbpId} busyLinkedin={actions.busyLinkedin}
+        busyGmail={actions.busyGmail} busyBouncie={actions.busyBouncie}
+        connectError={actions.connectError}
         onConnectGbp={actions.connectGbp} onConnectLinkedin={actions.connectLinkedin}
+        onConnectGmail={actions.connectGmail} onConnectBouncie={actions.connectBouncie}
         onRetryGbp={data.loadGbp} onRetryLinkedin={data.loadLinkedin}
       />
     </div>
