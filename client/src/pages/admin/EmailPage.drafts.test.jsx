@@ -79,7 +79,7 @@ describe("Email draft and navigation preservation", () => {
     const { result } = renderHook(() => useEmailEditor("fixture-owner"));
     act(() => result.current.setComposeForm(() => ({ to: "fixture@example.invalid", subject: "Fixture", body: "Submitted" })));
     await act(async () => result.current.handleComposeSend(async () => { throw new Error("Refresh failed"); }));
-    expect(window.alert).toHaveBeenCalledWith("Gmail accepted the email. The inbox could not refresh; do not resend it.");
+    expect(result.current.sendFeedback.compose).toMatchObject({ error: true, message: "Gmail accepted the email. The inbox could not refresh; do not resend it." });
     expect(result.current.sendAttempts.compose).toMatchObject({ status: "provider_accepted", messageId: "synthetic-gmail-id" });
     expect(result.current.composeForm.body).toBe("");
     act(() => result.current.setComposeForm(() => ({ to: "fixture@example.invalid", subject: "Fixture", body: "Submitted" })));
@@ -129,7 +129,7 @@ describe("Email draft and navigation preservation", () => {
     mount(); const dialog = await compose();
     vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("Quota"); });
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
-    expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("Send was not started"));
+    expect(await screen.findByText(/Send was not started/)).toBeInTheDocument();
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(0);
   });
 
@@ -511,7 +511,7 @@ describe("Email draft and navigation preservation", () => {
     sendResponse = () => response({ error: "Admin authentication required" }, 401);
     mount(); const dialog = await compose();
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(expect.stringContaining("not authorized to send email")));
+    expect(await screen.findByText(/not authorized to send email/)).toBeInTheDocument();
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     expect(screen.getByLabelText("Message *")).toHaveValue("Unsent compose text");
     expect(JSON.parse(sessionStorage.getItem("waves_admin_email_drafts_v1")).attempts).toEqual({});
@@ -526,7 +526,7 @@ describe("Email draft and navigation preservation", () => {
     sendResponse = () => response({ error: "Synthetic send failure", status: "failed" }, 502);
     const view = mount(); const dialog = await compose();
     fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith("Failed to send: Synthetic send failure"));
+    expect(await screen.findByText("Failed to send: Synthetic send failure")).toBeInTheDocument();
     view.unmount(); mount(); fireEvent.click(await screen.findByRole("button", { name: "Resume draft" }));
     expect(screen.getByLabelText("Message *")).toHaveValue("Unsent compose text");
     sendResponse = null;
@@ -667,6 +667,7 @@ describe("Email draft and navigation preservation", () => {
     expect(send).toBeDisabled(); fireEvent.click(send);
     expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(1);
     await act(async () => finish(response({ error: "Synthetic failure", status: "failed" }, 502)));
+    expect(within(screen.getByRole("dialog")).getByText("Failed to send: Synthetic failure")).toBeVisible();
     expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Send", exact: true })).toBeEnabled();
     expect(screen.getByLabelText("Message *")).toHaveValue("Unsent compose text");
     const settled = new Event("beforeunload", { cancelable: true });
@@ -687,4 +688,103 @@ describe("Email draft and navigation preservation", () => {
     await act(async () => finish(response({ success: true, messageId: "synthetic-gmail-id", status: "provider_accepted" })));
     expect(screen.getByRole("textbox", { name: "Reply" })).toHaveValue("");
   });
+});
+
+it("shows a failed send on the page when Gmail disconnects with a draft open", async () => {
+  let finish;
+  sendResponse = () => new Promise((resolve) => { finish = resolve; });
+  const view = mount();
+  const dialog = await compose();
+  fireEvent.click(within(dialog).getByRole("button", { name: "Send", exact: true }));
+  view.rerender(emailRoute(false));
+  await act(async () => finish(response({ status: "failed", error: "Fixture rejected" }, 502)));
+  loadResponses.status = () => response({ connected: false });
+  view.rerender(emailRoute());
+  await screen.findByRole("button", { name: "Connect Gmail account" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(within(view.container).getByText(/Fixture rejected/)).toBeVisible();
+  expect(fetch.mock.calls.filter(([url]) => url.endsWith("/send"))).toHaveLength(1);
+});
+
+it("keeps a failed reply visible when a different conversation sends successfully", async () => {
+  let finish;
+  sendResponse = () => new Promise((resolve) => { finish = resolve; });
+  mount();
+  fireEvent.change(await open(a), { target: { value: "Original reply" } });
+  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  const other = await open(b);
+  await act(async () => finish(response({ error: "First fixture failed", status: "failed" }, 502)));
+  expect(await screen.findByText(/A reply in another conversation needs attention/)).toBeVisible();
+  expect(screen.queryByText(/First fixture failed/)).toBeNull();
+  sendResponse = null;
+  fireEvent.change(other, { target: { value: "Separate reply" } });
+  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  expect(await screen.findByText("Reply sent.")).toBeVisible();
+  expect(screen.getByText(/A reply in another conversation needs attention/)).toBeVisible();
+  expect(await open(a)).toHaveValue("Original reply");
+  expect(await screen.findByText("Failed to send reply: First fixture failed")).toBeVisible();
+  expect(screen.queryByText(/A reply in another conversation needs attention/)).toBeNull();
+});
+
+it.each([false, true])("clears the resolved reply warning after a Sent check (settled elsewhere: %s)", async (elsewhere) => {
+  sessionStorage.setItem("waves_email_schedule_uncertain:fixture-owner", JSON.stringify({
+    [`reply:${a.id}`]: { request: "may_have_sent", rowId: "sample-row", clientKey: null },
+  }));
+  const { result } = renderHook(() => useEmailEditor("fixture-owner"));
+  fetch.mockResolvedValueOnce(response({}, 503));
+  await act(async () => result.current.resolveSentCheck(a.id, false));
+  expect(result.current.sendFeedback.replies[a.id].error).toBe(true);
+  fetch.mockResolvedValueOnce(elsewhere ? response({ status: "cancelled" }, 409) : response({ success: true }));
+  await act(async () => result.current.resolveSentCheck(a.id, false));
+  if (elsewhere) {
+    expect(result.current.sendFeedback.replies[a.id].error).toBe(true);
+    await act(async () => result.current.confirmScheduleChecked(a.id));
+  }
+  expect(result.current.scheduleUnconfirmed(a.id)).toBe(false);
+  expect(result.current.sendFeedback.replies[a.id]).toBeUndefined();
+});
+
+it.each([[false, true], [false, false], [true, true], [true, false]])(
+  "keeps the failed reply when an earlier AI request finishes (scheduled: %s, suggestion: %s)", async (scheduled, success) => {
+  let finish;
+  draftResponse = () => new Promise((resolve) => { finish = resolve; });
+  sendResponse = () => response({ error: "Fixture rejected", status: "failed" }, 502);
+  loadResponses.schedule = sendResponse;
+  const { result } = renderHook(() => useEmailEditor("fixture-owner"));
+  act(() => result.current.setReplyDraft(a.id, "Keep this text"));
+  let suggestion;
+  act(() => { suggestion = result.current.handleAiDraft(a, () => true); });
+  await act(async () => scheduled
+    ? result.current.handleReplySchedule(a, "2099-05-01T12:00:00Z", vi.fn())
+    : result.current.handleReply(a, vi.fn()));
+  await act(async () => {
+    finish(response({ reply_draft: "Late suggestion" }, success ? 200 : 503));
+    await suggestion;
+  });
+  expect(result.current.drafts.replies[a.id]).toBe("Keep this text");
+  expect(result.current.sendFeedback.replies[a.id].message).toMatch(/Fixture rejected/);
+});
+
+it("keeps the failed reply warning when refreshing the selected message fails", async () => {
+  sendResponse = () => response({ error: "Fixture rejected", status: "failed" }, 502);
+  const view = mount();
+  fireEvent.change(await open(a), { target: { value: "Keep this text" } });
+  fireEvent.click(screen.getByRole("button", { name: /Send reply/ }));
+  expect(await screen.findByText(/Fixture rejected/)).toBeVisible();
+  messageResponse = () => response({}, 503);
+  view.rerender(emailRoute(false));
+  view.rerender(emailRoute(true));
+  expect(await screen.findByText(/The linked email is unavailable/)).toBeVisible();
+  expect(screen.getByText(/reply .*needs attention/i)).toBeVisible();
+});
+
+it("keeps a failed suggestion local to its reply without reporting a failed send", async () => {
+  draftResponse = () => response({}, 503);
+  mount();
+  await open(a);
+  fireEvent.click(screen.getByRole("button", { name: /AI draft/ }));
+  expect(await screen.findByText(/Could not create an AI draft/)).toBeVisible();
+  await open(b);
+  expect(screen.queryByText(/reply .*needs attention/i)).toBeNull();
+  expect(screen.queryByText(/Could not create an AI draft/)).toBeNull();
 });

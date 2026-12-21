@@ -21,6 +21,8 @@
 //   silent truncation that hides recent calls.
 // - Disposition gap: missed calls that lack an operator-set
 //   disposition should surface in a clear "needs review" state.
+import { callFailureMessage } from "../../components/admin/CallBridgeLink";
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import {
   describeMatchedRecipient,
@@ -63,7 +65,9 @@ function CallCallerLabel({ customerId, displayName, className, onOpenCustomer })
 }
 
 function assertCallInitiated(res, fallback) {
-  if (res?.success === false) throw new Error(res.error || fallback);
+  if (res?.success !== true) {
+    throw Object.assign(new Error(res?.error || fallback), { rejected: res?.success === false });
+  }
 }
 
 function CallLogCustomerDrawer({ active = true, customerId, onClose }) {
@@ -617,6 +621,29 @@ function useRetainedCallsRefresh(active, loadCalls) {
   }, [active]);
 }
 
+function callDialogIdentity(call, action) {
+  if (action === "feedback") return JSON.stringify([call.id, call.routeDecision?.id, call.routeDecision?.revision]);
+  const to = getCallBackTarget(call);
+  return JSON.stringify([call.id, call.customer_id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
+}
+
+function useCallDialogs(active, { filteredCalls, historyRows, recentVoicemails, calls }) {
+  // Sorted history and recent voicemails refresh independently, even for the same call.
+  const agreesWith = (other) => (call, action) => other.every((row) =>
+    row.id !== call.id || callDialogIdentity(row, action) === callDialogIdentity(call, action));
+  const { ask, dialog } = useRowDialogs(active === false ? [] : filteredCalls, callDialogIdentity, agreesWith(calls));
+  const voicemail = useRowDialogs(active === false ? [] : recentVoicemails, callDialogIdentity, agreesWith(historyRows));
+  const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
+    `Call ${getCallDisplayName(call)} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
+    { confirmLabel: "Call" },
+  );
+  const askFeedback = (call) => ask(call,
+    "What was wrong with the call routing decision?",
+    { input: "Feedback", value: "routing", optional: true, confirmLabel: "Save feedback" }, "feedback",
+  );
+  return { confirmCall, askFeedback, dialog: <>{dialog}{voicemail.dialog}</> };
+}
+
 export default function CallLogTabV2({ active, mobileActionTarget }) {
   const navigate = useNavigate();
   const openMessages = useCustomerSms();
@@ -885,17 +912,16 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
       setCallToCustomerIdHint(null);
       setTimeout(loadCalls, 3000);
     } catch (e) {
-      setCallResult({ ok: false, text: `Failed: ${e.message}` });
+      setCallResult({ ok: false, text: callFailureMessage(e) });
     } finally {
       setCalling(false);
     }
   };
 
-  const handleCallBack = async (call) => {
+  const handleCallBack = async (call, fromVoicemail = false) => {
     const to = getCallBackTarget(call);
     if (!to || callbackCallingId) return;
-    const displayName = getCallDisplayName(call);
-    if (!window.confirm(`Call ${displayName} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`)) return;
+    if (!(await confirmCall(call, to, fromVoicemail))) return;
     setCallbackCallingId(call.id);
     setCallbackResult(null);
     try {
@@ -913,7 +939,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
       setCallbackResult({ ok: true, callId: call.id, text: "Callback initiated. Your phone will ring shortly." });
       setTimeout(loadCalls, 3000);
     } catch (e) {
-      setCallbackResult({ ok: false, callId: call.id, text: `Callback failed: ${e.message}` });
+      setCallbackResult({ ok: false, callId: call.id, text: callFailureMessage(e) });
     } finally {
       setCallbackCallingId(null);
     }
@@ -985,10 +1011,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     let note = "";
     const wrongFields = [];
     if (verdict === "deny") {
-      const response = window.prompt(
-        "What was wrong with the call routing decision?",
-        "routing",
-      );
+      const response = await askFeedback(call);
       if (response === null) return;
       note = response.trim();
       wrongFields.push("routing");
@@ -1039,12 +1062,6 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     }
   };
 
-  if (loading)
-    return (
-      <div className="p-10 text-center text-ink-tertiary text-13">
-        Loading calls…
-      </div>
-    );
 
   // A call is only "missed" if Twilio didn't classify it AND nothing was
   // captured — no duration, no recording, no transcript. Otherwise a real
@@ -1105,9 +1122,16 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
     if (callFilter === "missed") return isReallyMissed(c);
     return true;
   });
-
+  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, { filteredCalls, historyRows, recentVoicemails, calls });
+  if (loading)
+    return (
+      <div className="p-10 text-center text-ink-tertiary text-13">
+        Loading calls…
+      </div>
+    );
   return (
     <div className="flex min-w-0 max-w-full flex-col gap-4 overflow-x-hidden">
+      {dialog}
       {pinnedError && (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-14 md:text-12 text-alert-fg">
           <span>{pinnedError}</span>
@@ -1195,7 +1219,7 @@ export default function CallLogTabV2({ active, mobileActionTarget }) {
                       {target && (
                         <div className="flex flex-wrap justify-end gap-2">
                           <Button variant="primary" size="sm" className="min-h-[44px] md:min-h-0"
-                            onClick={() => handleCallBack(c)}
+                            onClick={() => handleCallBack(c, true)}
                             disabled={!!callbackCallingId}
                             title="Call via Waves — rings your phone first, press 1 to connect"
                           >

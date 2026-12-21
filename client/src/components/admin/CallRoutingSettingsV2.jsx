@@ -7,6 +7,7 @@
 //
 // The env gate (GATE_VOICE_AI_AGENT) is the hard master switch and is shown
 // read-only here — these toggles only tune behavior WHEN the gate is on.
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect } from "react";
 import { Badge, Button, Card, CardBody, Input, Switch, cn } from "../../components/ui";
 import StaffCallRingCard from "./StaffCallRingCard";
@@ -42,14 +43,14 @@ const MODE_LABEL = {
 
 export default function CallRoutingSettingsV2() {
   const [config, setConfig] = useState(null);
+  const { ask, dialog, inform } = useAdminDialogs(config);
   const [gateEnabled, setGateEnabled] = useState(false);
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
 
-  const loadStatus = () =>
-    adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
+  const loadStatus = () => adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
 
   useEffect(() => {
     adminFetch("/admin/settings/call-routing")
@@ -68,8 +69,7 @@ export default function CallRoutingSettingsV2() {
   };
 
   const setField = (key, value) => setConfig((c) => ({ ...c, [key]: value }));
-  const setSched = (field, value) =>
-    setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
+  const setSched = (field, value) => setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
   const toggleDay = (i) =>
     setConfig((c) => {
       const days = new Set(c.answerFirstSchedule?.openDays || []);
@@ -88,14 +88,14 @@ export default function CallRoutingSettingsV2() {
       await loadStatus();
       showToast("Call routing saved");
     } catch (e) {
-      alert("Save failed: " + e.message);
+      await inform("Save failed: " + e.message);
     } finally {
       setSaving(false);
     }
   };
 
   const reset = async () => {
-    if (!window.confirm("Reset call routing to defaults?")) return;
+    if (!(await ask("Reset call routing to defaults?", { confirmLabel: "Reset routing" }))) return;
     setSaving(true);
     try {
       const r = await adminFetch("/admin/settings/call-routing/reset", { method: "POST" });
@@ -103,7 +103,7 @@ export default function CallRoutingSettingsV2() {
       await loadStatus();
       showToast("Reset to defaults");
     } catch (e) {
-      alert("Reset failed: " + e.message);
+      await inform("Reset failed: " + e.message);
     } finally {
       setSaving(false);
     }
@@ -116,6 +116,7 @@ export default function CallRoutingSettingsV2() {
 
   return (
     <div className="space-y-4">
+      {dialog}
       <StaffCallRingCard onToast={showToast} />
       <Card id="call_routing">
       <CardBody>

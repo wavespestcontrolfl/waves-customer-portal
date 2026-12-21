@@ -131,7 +131,8 @@ import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constan
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
-import { callViaBridge } from "../../components/admin/CallBridgeLink";
+import { LogCallApproval, callViaBridge } from "../../components/admin/CallBridgeLink";
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 
@@ -675,12 +676,10 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 : "text-ink-secondary",
             )}
           >
+            <LogCallApproval phone={contactPhone} name={contactLabel} line={ourNumber}
+              message={m} expanded={expanded} canCall={canCall} />
             {m.body
-              ? expanded
-                ? m.body
-                : isLong
-                  ? m.body.slice(0, 80) + "…"
-                  : m.body
+              ? !expanded && isLong ? m.body.slice(0, 80) + "…" : m.body
               : hasMedia
                 ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}`
                 : ""}
@@ -902,6 +901,17 @@ function phoneReadingTarget(thread, compact) {
   return (visible.find((m) => m.direction === "inbound" && !m.isRead) || visible.at(-1))?.id;
 }
 
+// A conversation can be reassigned without changing its phone number.
+function useConversationActions(thread, canCall, onNotSpam) {
+  const key = JSON.stringify([canCall, thread.contactPhone, thread.ourNumber, thread.customerName,
+    thread.customerId, thread.linkedCustomerId, thread.householdContact?.customerId]);
+  const { ask, dialog } = useRowDialogs([key]);
+  const start = (phone, name, line, customerId) => callViaBridge(phone, name, line, customerId, undefined,
+    (message, options) => ask(key, message, options));
+  const spam = spamTagState(thread, { canAct: !!thread.contactPhone && typeof onNotSpam === "function" });
+  return { ...spam, callViaBridge: start, callDialog: dialog };
+}
+
 // Keep the whole thread for read status, replies and reactions. Anchor on an
 // ID so a background refresh cannot push a message off the top mid-read.
 function useConversationView(messages, compact, highlight, unread, olderHistory) {
@@ -941,7 +951,7 @@ function ConversationViewV2({
   const canOpenProfile = !!(thread.customerName && profileCustomerId);
   const hasInbound = Array.isArray(thread.messages) && thread.messages.some((m) => m.direction === "inbound");
   const canMarkSpam = !profileCustomerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
-  const { spamTagged, canNotSpam } = spamTagState(thread, { canAct: !!contactPhone && typeof onNotSpam === "function" });
+  const { spamTagged, canNotSpam, callViaBridge, callDialog } = useConversationActions(thread, canCall, onNotSpam);
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
   const likeView = useConversationView(messages, compact, highlightMessageId, thread.unread, olderHistory);
@@ -1104,7 +1114,7 @@ function ConversationViewV2({
           );
         })}
       </div>{" "}
-      {likeView.olderHistory}
+      {callDialog}{likeView.olderHistory}
     </div>
   );
 }

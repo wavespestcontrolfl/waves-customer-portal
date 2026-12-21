@@ -82,6 +82,21 @@ it("shows a recoverable load error instead of an empty inbox", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it.each(["thread", "log"])("dismisses a callback if the text %s changes linked accounts", async (view) => {
+  messages[0].linkedCustomerId = "account-a";
+  setup(); await tick();
+  if (view === "log") await pile("log");
+  fireEvent.click(screen.getByText("Please check the gate")); await tick();
+  fireEvent.click(screen.getByRole("button", { name: "Call back" })); await tick(0);
+  const approval = screen.getByRole("dialog", { name: "Confirmation" });
+  await tick(30000);
+  expect(approval).toBeVisible();
+  messages = messages.map((m) => ({ ...m, linkedCustomerId: "account-b" }));
+  await tick(30000);
+  expect(approval).not.toBeInTheDocument();
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith("/communications/call"))).toBe(false);
+});
+
 it("retains messages on a failed refresh and recovers with new messages", async () => {
   setup(); await tick();
   failLog = true; await tick(30000);

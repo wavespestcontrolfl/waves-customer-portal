@@ -14,6 +14,7 @@
 // pinned to the customer the panel was opened for.
 import { createContext, useContext, useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { captureDialogSession, showAdminDialog } from "../showAdminDialog";
 import { Link } from "react-router-dom";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Button, Textarea } from "../../ui";
@@ -63,16 +64,18 @@ export function canMessageCustomer(customer, isAdmin = false) {
 // Estimate contacts are historical snapshots after acceptance. Resolve the
 // account's current phone before opening an account-scoped conversation.
 export async function openEstimateMessages(estimate, openMessages) {
+  const current = captureDialogSession();
   try {
     if (!estimate.customerId) {
       openMessages?.({ firstName: estimate.customerName, phone: estimate.customerPhone });
       return;
     }
     const { customer } = await adminFetch(`/admin/customers/${estimate.customerId}/estimates-summary`);
+    if (!current()) return;
     if (!customer?.phone) throw new Error("This customer has no current phone number.");
     openMessages?.({ id: customer.id, firstName: customer.first_name, lastName: customer.last_name, phone: customer.phone });
   } catch (err) {
-    window.alert(err?.message || "Could not load the customer's current contact.");
+    if (current()) await showAdminDialog(err?.message || "Could not load the customer's current contact.", { confirmLabel: "OK", cancelLabel: null });
   }
 }
 
