@@ -1501,13 +1501,17 @@ describe('review bonus attribution: the ask that reached the customer (GATE_REVI
     expect(await payout(conn)).toMatchObject({ technician_id: 'tech-owner', service_record_id: 'lawn-wednesday' });
   });
 
-  test('gate on: an ask older than 45 days does not count', async () => {
+  test('gate on: an ask within 60 days counts and one older than 60 days does not', async () => {
     process.env.GATE_REVIEW_BONUS_ASK_FIRST = 'true';
-    const conn = week({ requests: [
-      ask('ask-old', 'tech-hire', null, { createdAt: '2026-04-01T18:00:00Z', smsSentAt: '2026-04-01T20:00:00Z', redirectedAt: '2026-04-02T20:00:00Z' }),
+    const inWindow = week({ requests: [
+      ask('ask-58d', 'tech-hire', 'pest-monday', { createdAt: '2026-04-01T18:00:00Z', smsSentAt: '2026-04-01T20:00:00Z', redirectedAt: '2026-04-02T20:00:00Z' }),
     ] });
+    expect(await payout(inWindow)).toMatchObject({ technician_id: 'tech-hire', review_request_id: 'ask-58d' });
 
-    expect(await payout(conn)).toMatchObject({ technician_id: 'tech-owner' });
+    const tooOld = week({ requests: [
+      ask('ask-61d', 'tech-hire', null, { createdAt: '2026-03-28T18:00:00Z', smsSentAt: '2026-03-28T20:00:00Z', redirectedAt: '2026-03-29T20:00:00Z' }),
+    ] });
+    expect(await payout(tooOld)).toMatchObject({ technician_id: 'tech-owner' });
   });
 });
 
@@ -1747,6 +1751,64 @@ describe('review incentive audit fixes (removed/downgraded payouts, strict polic
     });
     expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, rrConn))
       .toMatchObject({ technicianId: 'tech-ok', reviewRequestId: 'rr-valid', method: 'recent_review_request' });
+  });
+
+  test('resolveTechnicianForGoogleReview enforces the 60-day attribution window across all resolution paths (owner 2026-12-21 E4)', async () => {
+    // 2026-05-29 minus 60 calendar days = 2026-03-30; minus 61 days = 2026-03-29.
+    const review = { id: 'gr-60d', customer_id: 'c1', review_created_at: '2026-05-29T16:00:00.000Z' };
+
+    // 1. service_records: day 60 qualifies, day 61 does not
+    const sr60 = createDbMock({
+      service_records: [{ id: 'sr-60', customer_id: 'c1', technician_id: 'tech-a', service_date: '2026-03-30', status: 'completed' }],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, sr60))
+      .toMatchObject({ technicianId: 'tech-a', serviceRecordId: 'sr-60', method: 'nearest_prior_service_record' });
+
+    const sr61 = createDbMock({
+      service_records: [{ id: 'sr-61', customer_id: 'c1', technician_id: 'tech-a', service_date: '2026-03-29', status: 'completed' }],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, sr61)).toBeNull();
+
+    // 2. scheduled_services: day 60 qualifies, day 61 does not
+    const ss60 = createDbMock({
+      scheduled_services: [{ id: 'ss-60', customer_id: 'c1', technician_id: 'tech-b', scheduled_date: '2026-03-30', status: 'completed' }],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, ss60))
+      .toMatchObject({ technicianId: 'tech-b', method: 'nearest_prior_scheduled_service' });
+
+    const ss61 = createDbMock({
+      scheduled_services: [{ id: 'ss-61', customer_id: 'c1', technician_id: 'tech-b', scheduled_date: '2026-03-29', status: 'completed' }],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, ss61)).toBeNull();
+
+    // 3. recent_review_request fallback: day 60 qualifies, day 61 does not
+    const rr60 = createDbMock({
+      review_requests: [{ id: 'rr-60', customer_id: 'c1', technician_id: 'tech-c', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-03-30T16:00:00Z'), sms_sent_at: new Date('2026-03-30T16:05:00Z') }],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, rr60))
+      .toMatchObject({ technicianId: 'tech-c', reviewRequestId: 'rr-60', method: 'recent_review_request' });
+
+    const rr61 = createDbMock({
+      review_requests: [{ id: 'rr-61', customer_id: 'c1', technician_id: 'tech-c', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-03-29T15:59:59Z'), sms_sent_at: new Date('2026-03-29T16:00:00Z') }],
+    });
+    expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, rr61)).toBeNull();
+
+    // 4. GATE_REVIEW_BONUS_ASK_FIRST path: day 60 qualifies, day 61 does not
+    process.env.GATE_REVIEW_BONUS_ASK_FIRST = 'true';
+    try {
+      const ask60 = createDbMock({
+        review_requests: [{ id: 'ask-60', customer_id: 'c1', technician_id: 'tech-d', service_record_id: 'sr-old', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-03-30T16:00:00Z'), sms_sent_at: new Date('2026-03-30T16:00:00Z') }],
+      });
+      expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, ask60))
+        .toMatchObject({ technicianId: 'tech-d', reviewRequestId: 'ask-60', method: 'delivered_review_request' });
+
+      const ask61 = createDbMock({
+        review_requests: [{ id: 'ask-61', customer_id: 'c1', technician_id: 'tech-d', service_record_id: 'sr-old', status: 'sent', template_key: 'friendly_ask', created_at: new Date('2026-03-29T15:00:00Z'), sms_sent_at: new Date('2026-03-29T15:59:59Z') }],
+      });
+      expect(await ReviewIncentives.__private.resolveTechnicianForGoogleReview(review, ask61)).toBeNull();
+    } finally {
+      delete process.env.GATE_REVIEW_BONUS_ASK_FIRST;
+    }
   });
 
   test('manualAttributeGoogleReview deletes an existing unpaid payout on manual_no_visit, preserves paid payouts, and accurately reports reattributed on tech change', async () => {

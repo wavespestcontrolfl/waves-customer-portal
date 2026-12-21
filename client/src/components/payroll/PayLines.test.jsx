@@ -265,7 +265,7 @@ describe('pay run with pay lines', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Stub for Sample Alpha' }));
     const stub = within(await screen.findByLabelText('Pay stub'));
     const amounts = within(stub.getByRole('table', { name: 'Pay stub amounts' }));
-    expect(amounts.getByText('Tech rewards (season bonus, stay bonus or December gift)')).toBeInTheDocument();
+    expect(amounts.getByText('Tech rewards')).toBeInTheDocument();
   });
 
   it('lists a gift that waits, and shows no such list on a run with none', async () => {

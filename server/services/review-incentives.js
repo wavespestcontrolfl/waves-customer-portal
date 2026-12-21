@@ -38,6 +38,9 @@ const DEFAULT_POLICY = {
 const PAYOUT_ELIGIBLE_SOURCES = ['google_review'];
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+// Offer Letter v12 & Employee Handbook v17 (owner 2026-12-21, E4):
+// credit verified Google reviews when the customer was served (or sent a delivered review ask) within the prior 60 days.
+const REVIEW_ATTRIBUTION_WINDOW_DAYS = 60;
 
 function toInt(value, fallback = 0) {
   const parsed = Number.parseInt(value, 10);
@@ -643,7 +646,7 @@ async function resolveTechnicianForReviewRequest(request, conn = db) {
 // before a review is not always the visit that earned it. A pest + lawn
 // customer can see both technicians in one week, and two visits on one date tie.
 // The review ask that reached the customer names the visit: the latest ask
-// DELIVERED in the 45 days before the review, by email (sent_at) or by text
+// DELIVERED in the 60 days before the review, by email (sent_at) or by text
 // (sms_sent_at; the completion-SMS and composer asks stamp only that one).
 // A click on the ask link (redirected_at) is not used: nothing proves the
 // customer made it, and an undelivered ask's link can be opened by anyone who
@@ -651,7 +654,7 @@ async function resolveTechnicianForReviewRequest(request, conn = db) {
 // through to today's order.
 async function reviewAskTechnician(review, conn, reviewDate) {
   const reviewAt = asDate(reviewDate);
-  const since = new Date(reviewAt.getTime() - 45 * DAY_MS);
+  const since = new Date(reviewAt.getTime() - REVIEW_ATTRIBUTION_WINDOW_DAYS * DAY_MS);
   const inSpan = (value) => {
     const at = validDate(value);
     return at && at <= reviewAt && at >= since ? at : null;
@@ -680,7 +683,7 @@ async function resolveTechnicianForGoogleReview(review, conn = db) {
   if (!review?.customer_id) return null;
   const reviewDate = review.review_created_at || review.created_at || new Date();
   const reviewDateOnly = etBusinessDate(reviewDate);
-  const cutoff = etBusinessDateOffset(reviewDate, -45);
+  const cutoff = etBusinessDateOffset(reviewDate, -REVIEW_ATTRIBUTION_WINDOW_DAYS);
 
   if (reviewBonusAskFirstLive()) {
     const fromAsk = await reviewAskTechnician(review, conn, reviewDate);
@@ -730,7 +733,7 @@ async function resolveTechnicianForGoogleReview(review, conn = db) {
   }
 
   const reviewAt = asDate(reviewDate);
-  const since = new Date(reviewAt.getTime() - 45 * DAY_MS);
+  const since = new Date(reviewAt.getTime() - REVIEW_ATTRIBUTION_WINDOW_DAYS * DAY_MS);
   const request = await conn('review_requests')
     .where({ customer_id: review.customer_id })
     .whereNotNull('technician_id')
