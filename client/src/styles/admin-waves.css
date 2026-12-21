@@ -1026,3 +1026,41 @@ html.admin-app:has(.admin-shell-v2) .ui-dialog .ui-dialog-compact:not(.tech-fiel
   font-weight: 600;
 }
 .admin-shell-v2 .waves-cs-details { padding: 6px 12px; min-height: 44px; cursor: pointer; }
+
+/* Integrations hub: fixed white 40px logo tile in both light and dark themes, plus clickable card button. */
+.admin-shell-v2 .waves-integration-logo-tile,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-integration-logo-tile {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid #d7e4ef;
+  background-color: #ffffff;
+  color: #1b2c5b;
+  display: grid;
+  place-items: center;
+  flex: none;
+  font-size: 16px;
+  font-weight: 600;
+}
+.admin-shell-v2 .waves-integration-logo-img,
+html.admin-app:has(.admin-shell-v2) .ui-dialog .waves-integration-logo-img {
+  max-width: 26px;
+  max-height: 26px;
+  object-fit: contain;
+  display: block;
+}
+.admin-shell-v2 .waves-integration-card {
+  background-color: var(--surface-primary);
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  color: var(--text-primary);
+  cursor: pointer;
+  min-height: 44px;
+  transition: border-color 120ms ease;
+}
+.admin-shell-v2 .waves-integration-card:hover {
+  border-color: var(--border-strong);
+}
+.admin-shell-v2 .waves-integration-card.border-alert-fg {
+  border-color: var(--waves-ring-alert);
+}
