@@ -6,7 +6,7 @@
 // (overlap, approved week, ...) without closing the form.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EntriesTab } from "./staff/EntriesTab";
 
@@ -38,7 +38,10 @@ async function fillForm() {
   fireEvent.click(await screen.findByRole("button", { name: "Add missed shift" }));
   // One in the page's tech filter, one in the form.
   await waitFor(() => expect(screen.getAllByRole("option", { name: "Field Tech" })).toHaveLength(2));
-  fireEvent.change(screen.getByLabelText("Tech"), { target: { value: "tech-1" } });
+  // The page's tech filter has a "Tech" label too.
+  fireEvent.change(within(screen.getByRole("dialog", { name: "Add missed shift" })).getByLabelText("Tech"), {
+    target: { value: "tech-1" },
+  });
   fireEvent.change(screen.getByLabelText("Date"), { target: { value: "2026-07-07" } });
   fireEvent.change(screen.getByLabelText("Start time"), { target: { value: "08:00" } });
   fireEvent.change(screen.getByLabelText("End time"), { target: { value: "16:30" } });

@@ -70,20 +70,50 @@ async function entryRow() {
 }
 
 async function openEdit() {
-  fireEvent.click(within(await entryRow()).getByRole("button", { name: "Edit" }));
+  fireEvent.click(within(await entryRow()).getByRole("button", { name: /^Edit / }));
   return screen.getByRole("dialog", { name: "Edit time entry" });
 }
 
 describe("entries the server refuses to change", () => {
-  it("labels all ten fields on phones and keeps the two actions together", async () => {
-    stub({ entry: { ...ENTRY, notes: "Follow up next visit" } });
+  it("names each entry on top, labels each value on phones and groups its two actions under its name", async () => {
+    stub({ entry: { ...ENTRY, notes: "Follow up next visit", source: "truck_gps" } });
     render(<EntriesTab showToast={vi.fn()} />);
     const row = await entryRow();
     expect(row.closest(".ui-records-table")).toBeInTheDocument();
     expect(row).toHaveClass("ui-table-row");
+    expect(row.firstElementChild).toHaveTextContent("Shift, Tue, Jul 7");
     expect(Array.from(row.querySelectorAll(".ui-table-cell[data-label]"), (cell) => cell.dataset.label))
-      .toEqual(["Date", "Tech", "Type", "Clock In", "Clock Out", "Duration", "Customer", "Service", "Notes", "Status"]);
-    expect(within(row.lastElementChild).getAllByRole("button").map((button) => button.textContent)).toEqual(["Edit", "Void"]);
+      .toEqual(["Tech", "Time", "Hours", "Job", "Notes", "Status"]);
+    expect(within(row).getByText("8:00 AM to 4:00 PM")).toBeInTheDocument();
+    expect(within(row).getByTestId("auto-clock-in-badge")).toHaveTextContent("GPS clock-in");
+    const group = within(row).getByRole("group", { name: "Actions for shift, Tue, Jul 7, Field Tech" });
+    const actions = within(group).getAllByRole("button");
+    expect(actions.map((button) => button.textContent)).toEqual(["Edit", "Void"]);
+    expect(actions[0]).toHaveAccessibleName("Edit shift, Tue, Jul 7, Field Tech");
+    // Edit is the yellow action; Void is quiet text that opens its own confirm step.
+    expect(actions[0]).toHaveClass("ui-btn-primary");
+    expect(actions[1]).not.toHaveClass("ui-btn-primary");
+  });
+
+  it("puts the phone filters behind one Filters button", async () => {
+    const width = window.innerWidth;
+    window.innerWidth = 390;
+    try {
+      const calls = stub();
+      render(<EntriesTab showToast={vi.fn()} />);
+      await entryRow();
+      expect(screen.queryByRole("combobox", { name: "Tech" })).not.toBeInTheDocument();
+      const toggle = screen.getByRole("button", { name: /^Filters/ });
+      fireEvent.click(toggle);
+      await screen.findByRole("option", { name: "Field Tech" });
+      fireEvent.change(screen.getByRole("combobox", { name: "Tech" }), { target: { value: "tech-1" } });
+      expect(toggle).toHaveTextContent("1");
+      await waitFor(() => expect(calls.some(([u]) => u.includes("technicianId=tech-1"))).toBe(true));
+      fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+      expect(screen.getByRole("combobox", { name: "Tech" })).toHaveValue("");
+    } finally {
+      window.innerWidth = width;
+    }
   });
 
   it("marks an approved entry and links its edit form to the week in Approvals", async () => {
@@ -91,7 +121,7 @@ describe("entries the server refuses to change", () => {
     const onOpenApprovals = vi.fn();
     render(<EntriesTab showToast={vi.fn()} onOpenApprovals={onOpenApprovals} />);
 
-    expect(within(await entryRow()).getByText("approved")).toBeInTheDocument();
+    expect(within(await entryRow()).getByText("Approved week")).toBeInTheDocument();
     const dialog = await openEdit();
     expect(dialog).toHaveTextContent("This entry's week is approved. Unlock the week in Approvals before you change it.");
     fireEvent.click(within(dialog).getByRole("button", { name: WEEK_LINK }));
@@ -164,7 +194,7 @@ describe("entries the server refuses to change", () => {
     const showToast = vi.fn();
     render(<EntriesTab showToast={showToast} />);
 
-    fireEvent.click(within(await entryRow()).getByRole("button", { name: "Void" }));
+    fireEvent.click(within(await entryRow()).getByRole("button", { name: /^Void / }));
     fireEvent.click(screen.getByRole("button", { name: "Void entry" }));
     await waitFor(() => expect(showToast).toHaveBeenCalledWith(`Void failed: ${REFUSAL}`));
     expect(showToast).not.toHaveBeenCalledWith("Entry voided");
