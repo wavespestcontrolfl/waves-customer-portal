@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * Tech Intelligence Bar
  * client/src/components/tech/TechIntelligenceBar.jsx
@@ -108,7 +109,7 @@ function TechComposerRow({
         enterKeyHint="send"
         style={{
           flex: 1, minWidth: 0, padding: '8px 10px', background: D.bg, border: `1px solid ${D.border}`,
-          borderRadius: 4, color: D.text, fontSize: 14, fontFamily: FONT,
+          borderRadius: 4, color: D.text, fontSize: 16, fontFamily: FONT,
           outline: 'none', boxSizing: 'border-box', resize: 'none',
         }}
       />
@@ -131,7 +132,7 @@ function TechComposerRow({
             onPendingChange={onPendingChange}
             resendWanted={resendWanted}
             disabled={loading || attachmentsLoading}
-            size={32}
+            size={48}
             title="Dictate question"
           />
         </>
@@ -189,14 +190,14 @@ function TechFollowUpRow({
         onKeyDown={onKeyDown}
         placeholder="Follow up..."
         enterKeyHint="send"
-        style={{ flex: 1, minWidth: 0, padding: '7px 10px', background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4, color: D.text, fontSize: 14, fontFamily: FONT, outline: 'none', boxSizing: 'border-box', resize: 'none' }}
+        style={{ flex: 1, minWidth: 0, padding: '7px 10px', background: D.bg, border: `1px solid ${D.border}`, borderRadius: 4, color: D.text, fontSize: 16, fontFamily: FONT, outline: 'none', boxSizing: 'border-box', resize: 'none' }}
       />
       <DictationButton
         onAppend={onDictate}
         onPendingChange={onPendingChange}
         resendWanted={resendWanted}
         disabled={loading || attachmentsLoading}
-        size={32}
+        size={48}
         title="Dictate follow-up"
       />
       <button type="button" onClick={onSubmit} disabled={!canSend} style={{

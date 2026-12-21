@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Search } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
@@ -5,9 +6,10 @@ import DocumentEditor from './DocumentEditor';
 import DocumentReader from './DocumentReader';
 import OnboardingStatus from './OnboardingStatus';
 import PolicyValuesEditor from './PolicyValuesEditor';
-import { box, row, D, inputStyle, buttonStyle, primaryStyle, Field, request, reviewLabel } from './common';
+import { box, row, D, inputStyle as baseInputStyle, buttonStyle, primaryStyle, Field, request, reviewLabel } from './common';
 
 const emptyDraft = () => ({ key: '', kind: 'procedure', access: 'staff', source: { title: '', body: '## Purpose {#purpose}\nWrite the procedure here.', metadata: { owner_role: null, review_on: null, citations: [], fields: [] } } });
+const inputStyle = { ...baseInputStyle, fontSize: 16 };
 const compactBox = { ...box, padding: '14px 16px' };
 const compactFieldStyle = { display: 'grid', gap: 4, fontSize: 14, minWidth: 0 };
 
@@ -21,17 +23,14 @@ function DocumentFilters({ appearance, search, onSearch, kind, onKind, at, onAt,
   return (
     <div {...appearance('tf-card tf-card-main', { ...compactBox, display: 'grid', gap: 10 })}>
       <div {...appearance('tf-docs-filter-grid', { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 })}>
-        {appearance === officeStyle ? (
-          <span className="relative block min-w-0 self-end">
-            <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-            <input type="search" aria-label="Search documents" enterKeyHint="search" style={{ ...inputStyle, paddingLeft: 40, fontSize: 16 }} value={search} onChange={e => onSearch(e.target.value)} />
-          </span>
-        ) : (
-          <label style={compactFieldStyle}>
-            <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Search documents</span>
-            <input type="search" {...appearance('tf-input', inputStyle)} value={search} onChange={e => onSearch(e.target.value)} />
-          </label>
-        )}
+        <span className="relative block min-w-0 self-end">
+          <Search aria-hidden size={18} strokeWidth={1.8} style={{ color: 'var(--tf-muted, var(--text-secondary))' }} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="search" aria-label="Search documents" enterKeyHint="search"
+            {...appearance('tf-input !pl-10', { ...inputStyle, paddingLeft: 40 })}
+            value={search} onChange={e => onSearch(e.target.value)}
+          />
+        </span>
         <label style={compactFieldStyle}>
           <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Document type</span>
           <select {...appearance('tf-input', inputStyle)} value={kind} onChange={e => onKind(e.target.value)}>
