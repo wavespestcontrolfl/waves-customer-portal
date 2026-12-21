@@ -72,4 +72,22 @@ describe("Marketing attribution", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show all 3 sources" }));
     expect(names()).toEqual(["Free listing", "Other listing", "Paid search"]);
   });
+
+  it("ranks the sources from the Sort by list, which a phone uses because the column headings are hidden there", () => {
+    const sources = [
+      { name: "Paid search", sourceType: "ppc", leads: 10, booked: 1, revenue: 200, cost: 1, roi: 19900 },
+      { name: "Free listing", sourceType: "gbp", leads: 5, booked: 2, revenue: 100, cost: 0, roi: 9999 },
+      { name: "Other listing", sourceType: "gbp", leads: 4, booked: 0, revenue: 50, cost: 0, roi: 9999 },
+    ];
+    render(<AttributionScorecard callsBySource={{ sources: [] }} leadsBySource={{ sources }} />);
+    const names = () => screen.getAllByRole("row").slice(1).map((r) => r.firstChild.textContent);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 3 sources" }));
+    const sortBy = screen.getByRole("combobox", { name: "Sort by" });
+    expect(sortBy).toHaveValue("leads");
+    fireEvent.change(sortBy, { target: { value: "booked" } });
+    expect(names()).toEqual(["Free listing", "Paid search", "Other listing"]);
+    expect(screen.getByRole("columnheader", { name: "Booked ↓" })).toHaveAttribute("aria-sort", "descending");
+    fireEvent.change(sortBy, { target: { value: "name" } });
+    expect(names()).toEqual(["Free listing", "Other listing", "Paid search"]);
+  });
 });

@@ -15,7 +15,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Badge, Button, Card, CardBody, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from '../ui';
+import { Badge, Button, Card, CardBody, Field, Select, Table, TBody, TD, TH, THead, TR, UiSurface, cn } from '../ui';
 import {
   CHART_INK,
   CHART_GRID,
@@ -1039,12 +1039,12 @@ function SourceName({ r, onDrillSource }) {
   );
 }
 
-// Every source with every number. On a phone each source is a short record of the numbers it has.
+// Every source with every number. On a phone each source is a short record of the numbers it has, and the
+// column headings are hidden, so a Sort by list ranks the records there.
 function SourceTable({ rows, sort, setSort, onDrillSource }) {
-  const onSort = (key) => setSort((was) => {
-    if (was.key === key) return { key, dir: was.dir === 'desc' ? 'asc' : 'desc' };
-    return { key, dir: key === 'name' ? 'asc' : 'desc' };
-  });
+  const firstDir = (key) => (key === 'name' ? 'asc' : 'desc');
+  const onSort = (key) => setSort((was) => (was.key === key ? { key, dir: was.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: firstDir(key) }));
+  const columns = [{ key: 'name', label: 'Source' }, ...SCORECARD_COLUMNS];
   const heading = ({ key, label }) => (
     <TH key={key} align={key === 'name' ? 'left' : 'right'} aria-sort={sort.key === key ? `${sort.dir}ending` : undefined}>
       <Button variant="ghost" className="min-w-11 whitespace-nowrap px-1 max-[1100px]:invisible" onClick={() => onSort(key)}>
@@ -1053,21 +1053,28 @@ function SourceTable({ rows, sort, setSort, onDrillSource }) {
     </TH>
   );
   return (
-    <Table layout="records" aria-label="All sources">
-      <THead><TR>{[{ key: 'name', label: 'Source' }, ...SCORECARD_COLUMNS].map(heading)}</TR></THead>
-      <TBody>
-        {sortAttributionRows(rows, sort.key, sort.dir).map((r) => (
-          <TR key={r.name}>
-            <TD className="!align-middle"><SourceName r={r} onDrillSource={onDrillSource} /></TD>
-            {SCORECARD_COLUMNS.map((c) => {
-              const text = c.text(r);
-              const low = c.key === 'conversionPct' && r.leads >= 5 && r.conversionPct < 20;
-              return <TD key={c.key} data-label={c.label} align="right" nums className={cn('!align-middle', low && 'text-alert-fg', text === DASH && 'max-[1100px]:!hidden')}>{text}</TD>;
-            })}
-          </TR>
-        ))}
-      </TBody>
-    </Table>
+    <>
+      <Field label="Sort by" className="mb-3 min-[1101px]:hidden">
+        <Select value={sort.key} onChange={(e) => setSort({ key: e.target.value, dir: firstDir(e.target.value) })}>
+          {columns.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+        </Select>
+      </Field>
+      <Table layout="records" aria-label="All sources">
+        <THead><TR>{columns.map(heading)}</TR></THead>
+        <TBody>
+          {sortAttributionRows(rows, sort.key, sort.dir).map((r) => (
+            <TR key={r.name}>
+              <TD className="!align-middle"><SourceName r={r} onDrillSource={onDrillSource} /></TD>
+              {SCORECARD_COLUMNS.map((c) => {
+                const text = c.text(r);
+                const low = c.key === 'conversionPct' && r.leads >= 5 && r.conversionPct < 20;
+                return <TD key={c.key} data-label={c.label} align="right" nums className={cn('!align-middle', low && 'text-alert-fg', text === DASH && 'max-[1100px]:!hidden')}>{text}</TD>;
+              })}
+            </TR>
+          ))}
+        </TBody>
+      </Table>
+    </>
   );
 }
 
