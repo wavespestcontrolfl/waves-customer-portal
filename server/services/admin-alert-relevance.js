@@ -374,7 +374,10 @@ function contactRefs(kind, row, data, cls) {
   const payload = parseMeta(refs.meta.payload);
   const params = linkParams(row.link);
   if (kind === 'sms') return smsContactRefs(refs, payload, params, cls);
-  if (kind === 'voice') return { callLogId: uuidOrNull(payload.callLogId), customerId: uuidOrNull(payload.customerId), phone: payload.phone };
+  if (kind === 'voice') {
+    // holdCallLogId: a hold voicemail bell's call (metadata.callLogId), read for the Voicemail tab's stamps only.
+    return { callLogId: uuidOrNull(payload.callLogId), customerId: uuidOrNull(payload.customerId), phone: payload.phone, holdCallLogId: uuidOrNull(refs.meta.callLogId) };
+  }
   if (kind === 'email') {
     return {
       emailId: uuidOrNull(first(payload.emailId, refs.meta.email_id)),

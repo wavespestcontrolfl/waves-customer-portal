@@ -594,12 +594,22 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       const failed = await voicemail('+15555558099');
       await db('call_log').where({ id: failed.call.id }).update({ status: 'completed', answered_by: 'ai_agent', duration_seconds: 60, voicemail_callback_alerted_at: mins(t0, 1) });
       await db('call_log').where({ id: marked.call.id }).update({ voicemail_done_at: mins(t0, 20) });
+      // A hold voicemail (call-hold.js raiseVoicemailAlert) names its call in metadata.callLogId only; Mark done on
+      // that call closes its bell too, with the bell's own time still the contact anchor.
+      const holdCustomer = await customerWith('+15555558094');
+      const holdCall = await insert('call_log', { direction: 'inbound', from_phone: holdCustomer.phone, to_phone: BIZ, customer_id: holdCustomer.id,
+        status: 'completed', answered_by: 'human', call_outcome: 'voicemail', twilio_call_sid: sid('CAH'), created_at: t0, duration_seconds: 300,
+        voicemail_done_at: mins(t0, 20) });
+      const holdRow = await bell({ category: 'voicemail_callback', created_at: mins(t0, 6),
+        metadata: { dedupeKey: `call-hold-voicemail:${holdCall.twilio_call_sid}`, doneWhen: 'caller_reached', callLogId: holdCall.id, reason: 'timeout',
+          payload: { customerId: holdCustomer.id, phone: holdCustomer.phone } } });
       await aiCall(aiAfter, mins(t0, 30));
       await aiCall(aiBefore, mins(t0, -30));
 
       await sweep();
       const reason = async (c) => { const r = await get(c.row.id); return r.done_at ? [r.done_by, r.resolution] : null; };
       expect(await reason(marked)).toEqual(['relevance', 'Marked done in Voicemail']);
+      expect(await reason({ row: holdRow })).toEqual(['relevance', 'Marked done in Voicemail']);
       expect(await reason(aiAfter)).toEqual(['relevance', 'The AI answered their call']);
       expect(await reason(aiBefore)).toBeNull();
       expect(await reason(untouched)).toBeNull();

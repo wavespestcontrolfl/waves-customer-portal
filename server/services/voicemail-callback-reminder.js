@@ -52,6 +52,8 @@ function voiceRefsFromMeta(meta, parseMeta) {
     callLogId: uuidOrNull(payload.callLogId),
     customerId: uuidOrNull(payload.customerId),
     phone: String(payload.phone || '').trim() || null,
+    // A hold voicemail bell's call (call-hold.js puts it in metadata only): its Voicemail-tab stamps count.
+    holdCallLogId: uuidOrNull(meta.callLogId),
   };
 }
 

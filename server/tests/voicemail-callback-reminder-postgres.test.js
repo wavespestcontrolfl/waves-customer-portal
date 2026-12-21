@@ -67,7 +67,10 @@ maybeDescribe('voicemail callback reminder vs the Voicemail tab (live Postgres)'
     const failedLater = await voicemail(failP);
     await callIn(failP, { answered_by: 'ai_agent', voicemail_callback_alerted_at: at(31) });
 
-    const still = await reminder.__private.stillWaiting([waiting, markedDone, aiAnswered, personAnswered, missed, aiBefore, reopened, failedLater]);
+    // A hold voicemail bell names its call in metadata only (voiceRefsFromMeta holdCallLogId); its Mark done counts.
+    const holdDone = await voicemail(phone(), { answered_by: 'human', call_outcome: 'voicemail', voicemail_done_at: at(5) });
+    const hold = { ...holdDone, refs: { callLogId: null, holdCallLogId: holdDone.refs.callLogId, customerId: null, phone: holdDone.refs.phone } };
+    const still = await reminder.__private.stillWaiting([waiting, markedDone, aiAnswered, personAnswered, missed, aiBefore, reopened, failedLater, hold]);
     expect(still.map((i) => i.refs.callLogId).sort())
       .toEqual([waiting, missed, aiBefore, reopened, failedLater].map((i) => i.refs.callLogId).sort());
   });

@@ -84,6 +84,7 @@ describe('voicemail-callback-reminder', () => {
       callLogId: '00000000-0000-4000-8000-000000000001',
       customerId: '00000000-0000-4000-8000-0000000000c1',
       phone: '+15005550006',
+      holdCallLogId: null,
     });
   });
 
@@ -159,7 +160,9 @@ describe('voicemail-callback-reminder', () => {
     );
   });
 
-  test('voiceRefsFromMeta ignores top-level callLogId on hold-voicemail bells and stamp is excluded from version SQL', () => {
+  // The hold bell's own call is never its contact anchor (callLogId null); it is read only for the Voicemail tab's
+  // Mark done / Reopen stamps (holdCallLogId).
+  test('voiceRefsFromMeta keeps a hold-voicemail bell\'s top-level callLogId out of the anchor and stamp is excluded from version SQL', () => {
     const parseMeta = (m) => (typeof m === 'string' ? JSON.parse(m || '{}') : (m || {}));
     const holdMeta = {
       callLogId: '00000000-0000-4000-8000-000000000099',
@@ -169,6 +172,7 @@ describe('voicemail-callback-reminder', () => {
       callLogId: null,
       customerId: '00000000-0000-4000-8000-0000000000c1',
       phone: '+15005550006',
+      holdCallLogId: '00000000-0000-4000-8000-000000000099',
     });
     const NotificationService = require('../services/notification-service');
     expect(NotificationService._private.NOTIFICATION_VERSION_SQL).toContain('voicemailCallbackReminderAt');
