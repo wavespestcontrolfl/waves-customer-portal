@@ -447,37 +447,15 @@ function expandFinalRoute(order, slots, groups, candidateRow = null) {
   return { flatRows, finalStarts, simGroups };
 }
 
-function groupSpan(rows) {
-  let start = Infinity;
-  let end = -Infinity;
-  for (const r of rows) {
-    const s = hhmmToMin(r.window_start);
-    if (s == null) continue;
-    const e = s + durationMinutesOf(r);
-    if (s < start) start = s;
-    if (e > end) end = e;
-  }
-  return start < end ? { start, end } : null;
-}
-
-function movedSharedHoursSummary(simGroups, movedIds) {
+function movedTouchedHours(simGroups, movedIds) {
   const movedSet = Array.isArray(movedIds) && movedIds.length ? new Set(movedIds.map(String)) : null;
-  const spans = simGroups.map((rows) => ({
-    span: groupSpan(rows),
-    moved: !movedSet || rows.some((r) => movedSet.has(String(r.id))),
-  })).filter((g) => g.span != null);
   const touched = new Set();
-  let hasSharedClash = false;
-  for (let i = 0; i < spans.length; i += 1) {
-    if (!spans[i].moved) continue;
-    touched.add(Math.floor(spans[i].span.start / 60));
-    for (let j = 0; j < spans.length; j += 1) {
-      if (i !== j && spans[i].span.start < spans[j].span.end && spans[j].span.start < spans[i].span.end) {
-        hasSharedClash = true;
-      }
-    }
+  for (const rows of simGroups || []) {
+    if (movedSet && !rows.some((r) => movedSet.has(String(r.id)))) continue;
+    const start = hhmmToMin(rows[0]?.window_start);
+    if (start != null) touched.add(Math.floor(start / 60));
   }
-  return { hasSharedClash, touchedHours: [...touched] };
+  return [...touched];
 }
 
 function sharedStopsForHorizon(flatRows, numbered, destDate, runNow) {
@@ -511,14 +489,11 @@ function verifyPlannedDestRoute(opts) {
     return { ok: false, reason: 'return_cutoff' };
   }
   if (opts.sharedWindowsLive === true) {
-    const { hasSharedClash, touchedHours } = movedSharedHoursSummary(simGroups, movedIds);
-    if (hasSharedClash || returnByMin != null) {
-      const sharedCheck = verifyPlannedSharedDay({
-        stops: sharedStopsForHorizon(flatRows, numbered, destDate, runNow),
-        origin, departureMin, blockedIntervals: blocks, returnByMin, touchedHours,
-      });
-      if (!sharedCheck.ok) return { ok: false, reason: sharedCheck.reason };
-    }
+    const sharedCheck = verifyPlannedSharedDay({
+      stops: sharedStopsForHorizon(flatRows, numbered, destDate, runNow),
+      origin, departureMin, blockedIntervals: blocks, returnByMin, touchedHours: movedTouchedHours(simGroups, movedIds),
+    });
+    if (!sharedCheck.ok) return { ok: false, reason: sharedCheck.reason };
   }
   return {
     ok: true,

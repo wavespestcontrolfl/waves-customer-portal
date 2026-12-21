@@ -564,6 +564,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       now,
       verifyReturnCutoff: true,
       includeBookedExpiredHolds: true,
+      includeInterviews: true,
     }));
     expect(writeRouteOrderSpy).toHaveBeenCalledTimes(1);
     expect(writeRouteOrderSpy).toHaveBeenCalledWith(expect.anything(), deps, expect.objectContaining({
@@ -1461,9 +1462,11 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
         now: new Date('2026-12-20T12:00:00Z'),
         verifyReturnCutoff: true,
         includeBookedExpiredHolds: true,
+        includeInterviews: true,
       };
       await expect(dayReplanApply._internals.assertNoClash({}, deps, args))
         .rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+      expect(deps.findConflicts).toHaveBeenCalledWith(expect.objectContaining({ includeInterviews: true }));
       expect(deps.loadDayRows).toHaveBeenCalledTimes(1);
       expect(deps.loadDayRows).toHaveBeenCalledWith(expect.anything(), '2026-12-26', true);
 
@@ -1559,7 +1562,19 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
       origin: { lat: 27.36, lng: -82.51 },
       departureMin: 8 * 60 + 30,
       returnByMin: 15 * 60,
+      shift: { startMin: 8 * 60, endMin: 15 * 60 },
     });
+    // Live shift start/end guard rejects a shifted neighbor landing before a later live shift start
+    expect(() => A.assertNeighborsInsideLiveShift(
+      { startMin: 10 * 60, endMin: 18 * 60 },
+      [{ id: 'n1', start: '08:00', end: '09:00' }],
+      [{ id: 'n1', estimated_duration_minutes: 60 }],
+    )).toThrow(/live shift/);
+    expect(() => A.assertNeighborsInsideLiveShift(
+      { startMin: 10 * 60, endMin: 18 * 60 },
+      [{ id: 'n1', start: '10:00', end: '11:00' }],
+      [{ id: 'n1', estimated_duration_minutes: 60 }],
+    )).not.toThrow();
     expect(shiftSpy).toHaveBeenCalledWith(expect.any(Function), { technicianIds: ['t1'] });
     expect(depSpy).toHaveBeenCalledWith(expect.any(Function));
     expect(homeSpy).toHaveBeenCalledWith(expect.any(Function), ['t1']);

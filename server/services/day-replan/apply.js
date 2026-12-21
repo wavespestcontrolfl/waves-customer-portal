@@ -470,7 +470,7 @@ function excludeIdsForWrittenRow(w, callerExcluded) {
 
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
 async function assertNoClash(trx, deps, opts) {
-  const { dateStr, techId, written, route, fresh, env, excludeServiceIds, verifyReturnCutoff, includeBookedExpiredHolds, now } = opts;
+  const { dateStr, techId, written, route, fresh, env, excludeServiceIds, verifyReturnCutoff, includeBookedExpiredHolds, includeInterviews, now } = opts;
   const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
   const sharedLive = sharedArrivalWindowsLive() && Boolean(route);
   const allowedIds = sharedLive ? new Set((route.order || []).map(String)) : null;
@@ -481,6 +481,7 @@ async function assertNoClash(trx, deps, opts) {
       db: trx, date: dateStr, windowStart: w.start, windowEnd: w.end,
       excludeServiceIds: excludeIdsForWrittenRow(w, callerExcluded),
       technicianId: techId, excludeStatuses: deps.occupancyExcludeStatuses,
+      ...(includeInterviews === true ? { includeInterviews: true } : {}),
     });
     if (!clashes.length) continue;
     if (!sharedLive || clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
@@ -488,8 +489,8 @@ async function assertNoClash(trx, deps, opts) {
     }
     sharedClashSeen = true;
   }
-  const mustVerifyReturn = sharedLive && verifyReturnCutoff === true && effectiveSharedReturnByMin(fresh) != null;
-  if ((sharedClashSeen || mustVerifyReturn) && !(await verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env, written, includeBookedExpiredHolds, now }))) {
+  const mustVerifySharedDay = sharedLive && verifyReturnCutoff === true;
+  if ((sharedClashSeen || mustVerifySharedDay) && !(await verifyPostWriteSharedRoute(trx, deps, { dateStr, techId, route, fresh, env, written, includeBookedExpiredHolds, now }))) {
     throw coded('SLOT_TAKEN', 'shared arrival window failed route verification');
   }
 }

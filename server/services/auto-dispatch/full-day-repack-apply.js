@@ -199,22 +199,38 @@ async function loadLiveDestMeta(trx, deps, { techId, destDate, fallbackOrigin = 
     const techRow = await trx('technicians').where({ id: techId }).first('role');
     if (!techRow) throw new Error(`technician ${techId} not found`);
     const shiftOf = await techEligibility.loadTechShifts(trx, { technicianIds: [techId] });
+    const shift = shiftOf(techId, destDate);
     const departureMin = await departureTime.dayDepartureMinutes(trx);
     const techHomes = await techStartPoint.loadTechStartPoints(trx, [techId]);
     return {
       origin: techStartPoint.homeFromMap(techHomes, techId) || fallbackOrigin,
       departureMin,
-      returnByMin: packingPolicyForTech({ role: techRow.role, shift: shiftOf(techId, destDate) }).returnByMin,
+      returnByMin: packingPolicyForTech({ role: techRow.role, shift }).returnByMin,
+      shift,
     };
   } catch (err) {
     throw coded('SLOT_TAKEN', `live technician day settings unreadable during repack commit (${err.message})`);
   }
 }
 
-async function verifyRepackDestPostWrite(trx, deps, { destDate, techId, written, plan, env, runNow }) {
+function assertNeighborsInsideLiveShift(shift, writtenNeighbors, destRows) {
+  if (!shift || !writtenNeighbors?.length) return;
+  const { shiftBlockMinutes } = require('../scheduling/window-rules');
+  const byId = new Map((destRows || []).map((r) => [String(r.id), r]));
+  for (const w of writtenNeighbors) {
+    const base = byId.get(String(w.id)) || {};
+    const landing = shiftBlockMinutes({ ...base, window_start: w.start, window_end: w.end });
+    if (landing.startMin == null || landing.endMin == null || landing.startMin < shift.startMin || landing.endMin > shift.endMin) {
+      throw coded('SLOT_TAKEN', `shifted neighbor ${w.id} falls outside technician live shift`);
+    }
+  }
+}
+
+async function verifyRepackDestPostWrite(trx, deps, { destDate, techId, written, writtenNeighbors, destRows, plan, env, runNow }) {
   const liveMeta = await loadLiveDestMeta(trx, deps, {
     techId, destDate, fallbackOrigin: plan.destFreshMeta?.origin ?? null,
   });
+  assertNeighborsInsideLiveShift(liveMeta.shift, writtenNeighbors, destRows);
   await dayReplanApply._internals.assertNoClash(trx, deps, {
     dateStr: destDate,
     techId,
@@ -225,6 +241,7 @@ async function verifyRepackDestPostWrite(trx, deps, { destDate, techId, written,
     now: runNow,
     verifyReturnCutoff: true,
     includeBookedExpiredHolds: true,
+    includeInterviews: true,
   });
 }
 
@@ -288,7 +305,7 @@ async function executeRepackTrx(trx, { entry, best, spec, plan, deps, env, runNo
     end: best.end_time,
   };
   await verifyRepackDestPostWrite(trx, deps, {
-    destDate, techId, written: [...writtenNeighbors, movedEntry], plan, env, runNow,
+    destDate, techId, written: [...writtenNeighbors, movedEntry], writtenNeighbors, destRows, plan, env, runNow,
   });
 
   await persistDestRouteOrder(trx, deps, { destDate, techId, destRoute: plan.destRoute, runNow });
@@ -378,6 +395,7 @@ module.exports = {
     persistDestRouteOrder,
     tidyOriginRouteOrder,
     loadLiveDestMeta,
+    assertNeighborsInsideLiveShift,
     sharesCustomerOrSeries,
   },
 };
