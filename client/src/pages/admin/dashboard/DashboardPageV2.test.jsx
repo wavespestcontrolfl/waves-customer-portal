@@ -372,10 +372,12 @@ describe("DashboardPageV2 sections", () => {
     renderPage();
     await screen.findByRole("heading", { name: "Dashboard", level: 1 });
 
-    // TODAY — consolidated Alerts handoff + completion + collapsible extra reports
+    // TODAY — consolidated Alerts handoff + the completion tile + collapsible extra reports.
+    // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Today's Completion"),
+      screen.getByText("Service Completion"),
     );
+    expect(screen.queryByText("Today's Completion")).not.toBeInTheDocument();
     expect(document.getElementById("today")).toContainElement(
       screen.getByRole("link", { name: "Open alerts" }),
     );
