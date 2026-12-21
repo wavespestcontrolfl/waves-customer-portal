@@ -13321,20 +13321,23 @@ router.put('/:token/accept', logAcceptRefusals, acceptDeclineLimiter, async (req
         throw err;
       }
 
-      // Commercial identity for a ONE-TIME accept (codex #3594 r2 P1): the
-      // one-time path below skips EstimateConverter entirely (`treatAsOneTime`),
-      // so the converter's one-way commercial stamp never runs for a
+      // Two writes a ONE-TIME accept makes itself, because the one-time path
+      // below skips EstimateConverter entirely (`treatAsOneTime`).
+      // First a one-time lawn's grass type and size (owner 2026-12-21), ahead
+      // of the customers write: withTurfProfileFence takes the preferences
+      // advisory lock, then that row. Then commercial identity (codex #3594 r2 P1): the
+      // converter's one-way commercial stamp never runs for a
       // structurally one-time-only scoped estimate (the motivating pre-slab
       // case) — an existing customer stayed residential and a newly minted one
       // got no property_type, and InvoiceService then zeroed the FL tax on the
       // accepted taxable line. Same one-way rule as the converter: only ever
       // SET commercial, inside this accept transaction.
-      if (customerId && treatAsOneTime
-        && require('../services/estimate-converter').estimateHasCommercialOneTime(estData)) {
-        await trx('customers')
-          .where({ id: customerId })
-          .whereRaw("coalesce(property_type, '') <> 'commercial'")
-          .update({ property_type: 'commercial' });
+      if (customerId && treatAsOneTime) {
+        const converter = require('../services/estimate-converter');
+        await converter.saveLawnProfileFromEstimate(trx, { customerId, estimate, estimateData: estData });
+        if (converter.estimateHasCommercialOneTime(estData)) {
+          await trx('customers').where({ id: customerId }).whereRaw("coalesce(property_type, '') <> 'commercial'").update({ property_type: 'commercial' });
+        }
       }
 
       // Acceptance record (GATE_ESTIMATE_ACCEPTANCE_TERMS): the verbatim

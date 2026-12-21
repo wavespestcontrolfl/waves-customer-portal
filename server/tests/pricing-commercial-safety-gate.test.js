@@ -1435,8 +1435,10 @@ describe('codex #3594 r2 — public one-time accept stamp + display-only copy fl
   test('the one-time accept path stamps commercial identity inside the accept transaction', () => {
     // The converter is skipped whenever treatAsOneTime — the route must carry
     // the same one-way stamp itself, keyed on estimateHasCommercialOneTime.
+    // (The lawn facts a one-time accept saves share the block; the stamp's behavior is run for real in
+    // estimate-accept-new-customer-billing-mode.postgres.test.js.)
     expect(routeSrc).toMatch(
-      /if \(customerId && treatAsOneTime\s*\n\s*&& require\('\.\.\/services\/estimate-converter'\)\.estimateHasCommercialOneTime\(estData\)\) \{\s*\n\s*await trx\('customers'\)\s*\n\s*\.where\(\{ id: customerId \}\)\s*\n\s*\.whereRaw\("coalesce\(property_type, ''\) <> 'commercial'"\)\s*\n\s*\.update\(\{ property_type: 'commercial' \}\);/
+      /if \(customerId && treatAsOneTime\) \{\s*\n\s*const converter = require\('\.\.\/services\/estimate-converter'\);\s*\n\s*await converter\.saveLawnProfileFromEstimate\(trx, [^\n]*\);\s*\n\s*if \(converter\.estimateHasCommercialOneTime\(estData\)\) \{\s*\n\s*await trx\('customers'\)\.where\(\{ id: customerId \}\)\.whereRaw\("coalesce\(property_type, ''\) <> 'commercial'"\)\.update\(\{ property_type: 'commercial' \}\);/
     );
     // …and it lands BEFORE the converter bypass, i.e. inside the trx.
     const stampAt = routeSrc.indexOf("estimateHasCommercialOneTime(estData)");

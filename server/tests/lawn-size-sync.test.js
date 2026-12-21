@@ -364,6 +364,29 @@ describe('lawn-area confirmation for the weekly plan (codex #6498 r1 P2)', () =>
   });
 });
 
+describe('a one-time lawn line carries no size: the property it was priced from does (owner 2026-12-21)', () => {
+  const property = (over = {}) => ({ lawnSqFt: 4200, turfSf: 4200, turfBasis: 'measuredTurfSf', turfEstimated: false, ...over });
+  const satellite = { lawnSqFt: 5100, turfBasis: 'estimatedTurfSf', turfEstimated: true };
+  const oneTime = (over) => ({ result: { oneTime: { items: [{ service: 'one_time_lawn' }] }, property: property(over) } });
+
+  test('a confirmed size, from the office form\'s save or an engine-shaped one', () => {
+    expect(sync.confirmedLawnSqftFromEstimate(oneTime())).toMatchObject({ sqft: 4200, basis: 'measuredTurfSf', source: 'priced_line' });
+    expect(sync.confirmedLawnSqftFromEstimate({ engineResult: { lineItems: [{ service: 'one_time_lawn' }], property: property() } }).sqft).toBe(4200);
+  });
+
+  test('a satellite size stays a guess, with the same bounds', () => {
+    expect(sync.confirmedLawnSqftFromEstimate(oneTime(satellite))).toMatchObject({ sqft: null, reason: 'unconfirmed_estimate' });
+    expect(sync.unconfirmedLawnGuessFromEstimate(oneTime(satellite))).toMatchObject({ sqft: 5100, flag: null });
+    expect(sync.unconfirmedLawnGuessFromEstimate(oneTime({ ...satellite, lawnSqFt: 300 }))).toMatchObject({ sqft: 300, flag: 'under_500' });
+  });
+
+  test('the property is not read when a recurring lawn says its own size, or when no lawn is sold', () => {
+    const both = { ...adminEstimate({ lawnSqFt: 6100 }), result: { ...oneTime().result } };
+    expect(sync.confirmedLawnSqftFromEstimate(both).sqft).toBe(6100);
+    expect(sync.confirmedLawnSqftFromEstimate({ result: { oneTime: { items: [{ service: 'one_time_pest' }] }, property: property() } })).toMatchObject({ sqft: null, reason: 'no_lawn_size' });
+  });
+});
+
 describe('estimate acceptance syncLawnSizeFromEstimate (real callee, owner 2026-12-03)', () => {
   const { syncLawnSizeFromEstimate } = require('../services/estimate-converter');
   const estimate = { id: 'e-ai-1', property_id: null, address: '100 Main St, Bradenton, FL 34205' };
