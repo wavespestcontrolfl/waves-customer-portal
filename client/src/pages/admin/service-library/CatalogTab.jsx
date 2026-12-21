@@ -4,6 +4,7 @@ import { ChevronLeft } from "lucide-react";
 import { ActionFeedback, Button, Card } from "../../../components/ui";
 import CatalogList from "./CatalogList";
 import { fetchCatalog, request } from "./request";
+import { assertWholeCents } from "./servicePrices";
 import useOpenService, { NEW } from "./useOpenService";
 import useRecords from "./useRecords";
 
@@ -26,14 +27,13 @@ function OpenRecord({ onBack, children }) {
 }
 
 // One list of services at every width. The open service takes the list's place.
-export default function CatalogTab({ onNotice, DetailPane }) {
+// While a service saves, is made or is archived, nothing here can be tapped, so its answer always
+// finds the same service and form. The page holds that lock: it covers the tabs and Add Service too.
+export default function CatalogTab({ saving, setSaving, onNotice, DetailPane }) {
   const { openId, open, replace, close } = useOpenService();
   const { records: services, loading, error, reload, showSaved } = useRecords(fetchCatalog);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
-  // While a service saves, is made or is archived, nothing else here can be tapped, so its answer
-  // always finds the same service and form.
-  const [saving, setSaving] = useState(false);
   const lastOpen = useRef(null);
   useEffect(() => {
     if (openId) lastOpen.current = openId;
@@ -52,6 +52,7 @@ export default function CatalogTab({ onNotice, DetailPane }) {
     onNotice(message);
   };
   const create = async (data) => {
+    assertWholeCents(data);
     const created = await request("/admin/services", { method: "POST", body: JSON.stringify(data) });
     // The list holds the new service before its record opens.
     await reload();

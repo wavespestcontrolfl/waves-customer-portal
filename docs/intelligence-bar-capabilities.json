@@ -6170,7 +6170,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 502,
+        "line": 505,
         "handler": "write"
       },
       "operation": {
@@ -8904,7 +8904,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 510,
+        "line": 513,
         "handler": "archive"
       },
       "operation": {
@@ -8913,14 +8913,14 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "beAjbFXScJX7K0Rn2FKCXGhZ6rPlap49TT2ozEouNvw",
+      "reviewedFingerprint": "-OR5NxqrqpggP4QQBMSezEBfMFgUGeV3dkPzYv-44Jc",
       "evidence": [
         "client/src/pages/admin/ServiceLibraryPage.status-sync.test.jsx",
         "server/tests/service-library-guardrails.test.js",
         "server/tests/service-library-stale-save-postgres.test.js"
       ],
       "exception": {
-        "review": "Services -> Catalog -> Archive service: one admin-only DELETE after a confirm, sent in turn with the saves of the same service. The phone shows the same record, so it has the same button (it had none). The body carries expected_updated_at, and the server answers 409 record_changed when the service changed since it was opened, or 409 with references while it is still in use. Sent through service-library/request.js; the request is unchanged.",
+        "review": "Services -> Catalog -> Archive service: one admin-only DELETE after a confirm, sent in turn with the saves of the same service. The phone shows the same record, so it has the same button (it had none). The body carries expected_updated_at: the version that was on the screen when the archive question was asked, so a newer copy that arrives behind the question is refused. The server answers 409 record_changed when the service changed since then, or 409 with references while it is still in use. Sent through service-library/request.js; same route and body field as before.",
         "reason": "Admin-only archive of a catalog service. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
       }
     },
@@ -12366,7 +12366,7 @@
       "module": "ServiceLibraryPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/ServiceLibraryPage.jsx",
-        "line": 785,
+        "line": 797,
         "handler": "ServiceLibraryPage"
       },
       "operation": {
@@ -35949,7 +35949,7 @@
       "module": "service-library",
       "ui": {
         "file": "client/src/pages/admin/service-library/CatalogTab.jsx",
-        "line": 53,
+        "line": 56,
         "handler": "create"
       },
       "operation": {

@@ -32,15 +32,18 @@ export function billingLabel(billing) {
   return billing || "—";
 }
 
+// Whole dollars read "$99". A price with cents keeps them, so the price shown is the price a search finds.
+const dollars = (price) => "$" + (Number.isInteger(price) ? price : price.toFixed(2));
+
 export function priceLabel(service) {
   const price = Number(service?.base_price || 0);
   if (
     service?.pricing_type === "variable" ||
     service?.pricing_type === "quoted"
   ) {
-    return price ? "$" + price.toFixed(0) : "Variable";
+    return price ? dollars(price) : "Variable";
   }
-  return price ? "$" + price.toFixed(0) : "—";
+  return price ? dollars(price) : "—";
 }
 
 // A base price on a variable service is a starting point, so the label keeps saying so.

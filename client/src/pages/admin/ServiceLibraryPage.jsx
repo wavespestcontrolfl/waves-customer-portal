@@ -1,4 +1,5 @@
 import { Suspense, useEffect, useId, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import { useSearchParams } from "react-router-dom";
 import { Library, Plus } from "lucide-react";
@@ -34,6 +35,7 @@ import {
 } from "./service-library/catalogLabels";
 import { request } from "./service-library/request";
 import SaveActions from "./service-library/SaveActions";
+import { assertWholeCents } from "./service-library/servicePrices";
 import useOpenService, { NEW } from "./service-library/useOpenService";
 
 const TREATMENT_SCREENS = {
@@ -499,6 +501,7 @@ function useServiceWrites(id, onWritten) {
   // updated_at of that copy. The server refuses a write made on an older one.
   const version = useRef(null);
   const write = async (data) => {
+    assertWholeCents(data);
     const row = await request(`/admin/services/${id}`, {
       method: "PUT",
       body: JSON.stringify({ ...data, expected_updated_at: version.current }),
@@ -506,10 +509,10 @@ function useServiceWrites(id, onWritten) {
     version.current = row.updated_at;
     onWritten(row);
   };
-  const archive = () =>
+  const archive = (asked) =>
     request(`/admin/services/${id}`, {
       method: "DELETE",
-      body: JSON.stringify({ expected_updated_at: version.current }),
+      body: JSON.stringify({ expected_updated_at: asked }),
     });
   return { version, write, archive };
 }
@@ -673,9 +676,16 @@ function DetailPane({
   ].filter((section) => section.visible);
 
   const handleDelete = async () => {
+    // The question is about the copy on screen now: a newer one arriving behind it is refused, not archived.
+    const asked = version.current;
     const question = `Archive "${cleanName(svc)}"?\n\nThis removes it from the active service catalog. The archive will be blocked if this service is still referenced by live schedules, packages, add-ons, or discount rules.`;
     if (!(await confirm(question, { confirmLabel: "Archive" }))) return;
-    sendFromPane(archive, onDeleted, "Archive failed", "record");
+    sendFromPane(() => archive(asked), leaveArchived, "Archive failed", "record");
+  };
+  // The archive was the answer about unsaved edits. The form starts clean, so leaving asks nothing.
+  const leaveArchived = () => {
+    flushSync(() => setFormKey((key) => key + 1));
+    onDeleted();
   };
 
   // Once the latest copy is here, the form starts again from it.
@@ -781,13 +791,15 @@ export default function ServiceLibraryPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const tab = tabFromUrl(searchParams);
   const { openId, open } = useOpenService();
+  // A write locks the whole section, the tabs and Add Service included: its answer finds the screen it left.
+  const [saving, setSaving] = useState(false);
 
   useRenderedTabBeacon("/admin/service-library", tab, [searchParams]);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const setTab = (nextTab) => {
     // Unsaved edits to the open service are asked about before another tab takes its place.
-    if (!confirmLeaveIfGuarded()) return;
+    if (saving || !confirmLeaveIfGuarded()) return;
     const next = new URLSearchParams(searchParams);
     for (const key of ["tab", "protocolTab", "service"]) next.delete(key);
     if (nextTab !== "catalog") next.set("tab", nextTab);
@@ -801,7 +813,7 @@ export default function ServiceLibraryPage() {
   };
   const { actions: secondaryActions } = secondary ?? {};
   // The list has the one way to add a service. An open service has Back.
-  const headerAction = tab === "catalog" && !openId && { label: "Add Service", icon: Plus, onClick: () => open(NEW) };
+  const headerAction = tab === "catalog" && !openId && { label: "Add Service", icon: Plus, onClick: () => open(NEW), disabled: saving };
 
   return (
     <UiSurface
@@ -830,7 +842,7 @@ export default function ServiceLibraryPage() {
         isMobile={isMobile} tab={tab}
         onBackToCatalog={() => setTab("catalog")} onSecondaryNav={setSecondary}
       />
-      {tab === "catalog" && <CatalogTab onNotice={showToast} DetailPane={DetailPane} />}
+      {tab === "catalog" && <CatalogTab saving={saving} setSaving={setSaving} onNotice={showToast} DetailPane={DetailPane} />}
     </UiSurface>
   );
 }

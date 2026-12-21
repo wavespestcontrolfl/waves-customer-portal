@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { BrowserRouter, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
@@ -374,6 +374,44 @@ describe("ServiceLibraryPage status sync", () => {
     const archived = await screen.findByRole("region", { name: /^Archived/ });
     expect(within(archived).getByRole("button", { name: new RegExp(base.name) })).toBeInTheDocument();
     expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+  });
+
+  it("archives the copy its question was about: a newer one that arrives behind the question is refused", async () => {
+    stubCatalog(base);
+    await openService();
+    const requests = holdRequests();
+    // A status switch, whose list reload is still under way when the archive is asked about.
+    await tap(/Active/);
+    await requests[0].release();
+    await tap("Archive service");
+    writeRow({ name: "Renamed Elsewhere" });
+    await requests[1].release();
+    expect(screen.getByRole("heading", { level: 2, name: "Renamed Elsewhere" })).toBeInTheDocument();
+    await inDialog("Archive");
+    await requests[2].release();
+
+    expect(screen.getByText("Archive failed: " + STALE)).toBeInTheDocument();
+    expect(rows[0].is_archived).toBe(false);
+  });
+
+  // The archive was the answer: the edit that was never saved goes with the record.
+  it.each(["a link", "the list"])("leaves an archived service without asking about its unsaved edits, opened from %s", async (from) => {
+    stubCatalog(base);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    if (from === "a link") {
+      render(<MemoryRouter initialEntries={["/admin/service-library?service=" + base.id]}><ServiceLibraryPage /></MemoryRouter>);
+    } else {
+      window.history.replaceState(null, "", "/admin/service-library");
+      render(<BrowserRouter><ServiceLibraryPage /></BrowserRouter>);
+      fireEvent.click(await screen.findByText(base.name));
+    }
+    fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), { target: { value: "Never Saved" } });
+    await archiveService();
+
+    const archived = await screen.findByRole("region", { name: /^Archived/ });
+    expect(within(archived).getByRole("button", { name: new RegExp(base.name) })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Name" })).not.toBeInTheDocument();
+    expect(confirm).not.toHaveBeenCalled();
   });
 
   it("locks a new service while it is being created, so nothing typed then is lost", async () => {

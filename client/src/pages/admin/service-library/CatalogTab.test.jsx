@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -60,6 +60,16 @@ const sections = () =>
     within(section).getAllByRole("button").map((button) => button.textContent),
   ]);
 const headings = () => sections().map(([heading]) => heading);
+// The next write waits until the test lets its answer arrive.
+function holdWrite() {
+  const server = fetch;
+  let answer;
+  vi.stubGlobal("fetch", vi.fn((url, options) => {
+    if (!options?.method) return server(url, options);
+    return new Promise((resolve) => { answer = () => act(async () => resolve(await server(url, options))); });
+  }));
+  return () => answer();
+}
 
 function renderPage(entry = "/admin/service-library") {
   render(
@@ -169,6 +179,52 @@ describe("service catalog", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(await row("Ant Trail")).toHaveFocus();
     expect(confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores the other tabs while a write runs, so its answer finds the service it left", async () => {
+    renderPage("/admin/service-library?service=wasp");
+    await waitFor(() => expect(nameBox()).toHaveValue("Wasp Visit"));
+    const answer = holdWrite();
+    fireEvent.click(screen.getByRole("button", { name: "○ Inactive" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
+    expect(address()).toBe("?service=wasp");
+    expect(screen.queryByText("Discounts screen")).not.toBeInTheDocument();
+
+    await answer();
+    expect(await screen.findByRole("button", { name: "● Active" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Discounts" }));
+    expect(screen.getByText("Discounts screen")).toBeInTheDocument();
+  });
+
+  it("keeps the list locked, Add Service included, when the phone's Back leaves a service whose write still runs", async () => {
+    window.history.replaceState(null, "", "/admin/service-library");
+    render(<BrowserRouter><ServiceLibraryPage /></BrowserRouter>);
+    fireEvent.click(await row("Wasp Visit"));
+    const answer = holdWrite();
+    fireEvent.click(screen.getByRole("button", { name: "○ Inactive" }));
+
+    act(() => window.history.back());
+    expect(await row("Wasp Visit")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add Service" })).toBeDisabled();
+
+    await answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add Service" })).toBeEnabled());
+    expect(await row("Wasp Visit")).toBeEnabled();
+  });
+
+  it.each([
+    ["an edit", "?service=roach", "Save Changes"],
+    ["a new service", "?service=new", "Create Service"],
+  ])("refuses a price finer than a cent on %s, before anything is sent", async (_what, link, save) => {
+    renderPage("/admin/service-library" + link);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Name" }), { target: { value: "Flea Visit" } });
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Price" }), { target: { value: "0.004" } });
+    fireEvent.click(screen.getByRole("button", { name: save }));
+
+    expect(await screen.findByText("Prices are in dollars and whole cents")).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([, options]) => options?.method)).toEqual([]);
+    expect(nameBox()).toHaveValue("Flea Visit");
   });
 
   it("creates a service, opens it, and Back goes to the list instead of the empty form", async () => {

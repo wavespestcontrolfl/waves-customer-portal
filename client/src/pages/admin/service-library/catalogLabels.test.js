@@ -11,6 +11,11 @@ it.each([
   expect(serviceSummary(service)).toBe(line);
 });
 
+// The list finds a service by the price it shows, so a price with cents is not rounded to the dollar.
+it("shows the cents of a price that has them", () => {
+  expect(serviceSummary({ billing_type: "one_time", pricing_type: "fixed", base_price: "1234.50" })).toBe("One-Time · $1234.50");
+});
+
 // A base price on a variable service is a starting point, never the whole answer.
 it("keeps saying a priced variable service is variable", () => {
   expect(serviceSummary({ billing_type: "one_time", pricing_type: "variable", base_price: "99" })).toContain("$99 · variable");
