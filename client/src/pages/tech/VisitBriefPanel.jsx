@@ -1378,9 +1378,9 @@ function SetTextRow({ options, line, customerName, onSend, onBusyChange, onSent,
   return (
     <div data-testid="set-text-row" style={{ marginTop: 8 }}>
       <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>Set texts from your line</div>
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 8 }}>
+      <div className="u-scroll-strip" style={{ display: 'flex', gap: 8 }}>
         {options.map((o) => (
-          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={setTextBtnStyle}>
+          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={{ ...setTextBtnStyle, flex: '0 0 160px', whiteSpace: 'nowrap' }}>
             {state.busyKind === o.kind ? 'Sending…' : o.label}
           </button>
         ))}
