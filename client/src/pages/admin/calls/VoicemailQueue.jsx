@@ -1,7 +1,7 @@
 // Communications -> Voicemail tab (owner 2026-12-21): every voicemail, Open or Done. Mark done and
 // Reopen (/admin/voicemail/:id/done) send nothing to a customer; a call back, text back or answered call
-// counts as done too (/admin/voicemail/returned). onChanged re-reads the tab count (/admin/voicemail/summary)
-// and the list (loadState, CallLogTabV2 useVoicemailList).
+// counts as done too (/admin/voicemail/returned). Each write re-reads the list (loadState, CallLogTabV2
+// useVoicemailList), which re-reads the tab count (/admin/voicemail/summary).
 import React, { useEffect, useState } from "react";
 import { ActionFeedback, Button, Card, CardBody } from "../../../components/ui";
 import { adminFetch } from "../../../utils/admin-fetch";
@@ -37,7 +37,7 @@ function useReturned(voicemails, refreshKey) {
 // A row's newest Mark done or Reopen, as ms.
 const writtenAt = (r) => Math.max(Date.parse(r?.voicemail_done_at) || 0, Date.parse(r?.voicemail_reopened_at) || 0);
 
-function useVoicemailDone(onChanged, returned, reload) {
+function useVoicemailDone(returned, reload) {
   // id -> { doneAt, at }: this screen's last write, kept only until the list catches up with it, so a later
   // return or another screen's change shows.
   const [overrides, setOverrides] = useState({});
@@ -56,7 +56,6 @@ function useVoicemailDone(onChanged, returned, reload) {
       const row = await adminFetch(`/admin/voicemail/${encodeURIComponent(c.id)}/done`, { method: done ? "POST" : "DELETE" });
       setOverrides((prev) => ({ ...prev, [c.id]: { doneAt: row?.voicemail_done_at || null, at: writtenAt(row) } }));
       setNotice(done ? { call: c, text: `Voicemail from ${name} marked done.` } : null);
-      onChanged?.();
       reload();
     } catch (err) {
       setNotice({ error: true, text: err?.message || "Could not save. Try again." });
@@ -68,12 +67,12 @@ function useVoicemailDone(onChanged, returned, reload) {
 }
 
 export default function VoicemailQueue({
-  voicemails, awaitingTranscript, deadAirCount, showDeadAir, onToggleDeadAir, displayName, renderRow, onChanged, refreshKey, loadState,
+  voicemails, awaitingTranscript, deadAirCount, showDeadAir, onToggleDeadAir, displayName, renderRow, refreshKey, loadState,
 }) {
   const [showDone, setShowDone] = useState(false);
   const [limit, setLimit] = useState(PAGE);
   const { returned, failed: returnsFailed } = useReturned(voicemails, refreshKey);
-  const { doneAt, setDone, savingId, notice } = useVoicemailDone(onChanged, returned, loadState.reload);
+  const { doneAt, setDone, savingId, notice } = useVoicemailDone(returned, loadState.reload);
   // A return shows only while it is what makes the row done (not after Reopen or a manual stamp).
   const returnLabel = (c) => (doneAt(c) === returned[c.id]?.at ? RETURN_LABEL[returned[c.id]?.via] : null);
   const open = voicemails.filter((c) => !doneAt(c));

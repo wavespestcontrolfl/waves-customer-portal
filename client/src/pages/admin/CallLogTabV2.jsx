@@ -621,15 +621,22 @@ export function SandyTransferCard({ handoff }) {
 // The Voicemail tab's own list (/ai/admin/calls?voicemail=1): every voicemail in the tab count's 30-day window
 // (voicemail-inbox.js WINDOW_DAYS), never the Calls search or page. Re-read with the call list (refreshKey) and each
 // minute while shown, so a return made anywhere (a text delivered after Text back) moves its voicemail to Done.
-function useVoicemailList(view, active, refreshKey) {
+// Each load also re-reads the tab count (onLoaded: the page's /admin/voicemail/summary).
+function useVoicemailList(view, active, refreshKey, onLoaded) {
   const [list, setList] = useState({ rows: null, error: false, version: 0 });
+  const onLoadedRef = useRef(onLoaded);
+  onLoadedRef.current = onLoaded;
   const [tick, setTick] = useState(0);
   const enabled = view === "voicemail" && active !== false;
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
     adminFetch("/ai/admin/calls?voicemail=1&days=30&limit=1000&include_month=0")
-      .then((d) => { if (live) setList((prev) => ({ rows: d?.calls || [], error: false, version: prev.version + 1 })); })
+      .then((d) => {
+        if (!live) return;
+        setList((prev) => ({ rows: d?.calls || [], error: false, version: prev.version + 1 }));
+        onLoadedRef.current?.();
+      })
       .catch(() => { if (live) setList((prev) => ({ ...prev, error: true })); });
     return () => { live = false; };
   }, [enabled, refreshKey, tick]);
@@ -658,12 +665,15 @@ function callDialogIdentity(call, action) {
   return JSON.stringify([call.id, call.customer_id, to, getCallBackFromNumber(call), getCallbackCustomerId(call, to), getCallDisplayName(call)]);
 }
 
-function useCallDialogs(active, { filteredCalls, historyRows, voicemailCalls, calls }) {
+// A question belongs to the view that asked it: leaving that view (Back/Forward between Calls and Voicemail) or the
+// tab cancels it.
+function useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCalls, calls }) {
+  const shown = active === false ? null : view === "voicemail" ? "voicemail" : "calls";
   // Sorted history and recent voicemails refresh independently, even for the same call.
   const agreesWith = (other) => (call, action) => other.every((row) =>
     row.id !== call.id || callDialogIdentity(row, action) === callDialogIdentity(call, action));
-  const { ask, dialog } = useRowDialogs(active === false ? [] : filteredCalls, callDialogIdentity, agreesWith(calls));
-  const voicemail = useRowDialogs(active === false ? [] : voicemailCalls, callDialogIdentity, agreesWith(historyRows));
+  const { ask, dialog } = useRowDialogs(shown === "calls" ? filteredCalls : [], callDialogIdentity, agreesWith(calls));
+  const voicemail = useRowDialogs(shown === "voicemail" ? voicemailCalls : [], callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
     `Call ${getCallDisplayName(call)} at ${to}?\n\nWaves will call your phone first — press 1 to connect.`,
     { confirmLabel: "Call" },
@@ -1129,7 +1139,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
   const isAnswered = (c) => c.answered_by === "human" || isAiHandled(c);
   const answered = calls.filter(isAnswered).length;
   const missed = calls.filter(isReallyMissed).length;
-  const voicemailList = useVoicemailList(view, active, calls);
+  const voicemailList = useVoicemailList(view, active, calls, onVoicemailChange);
   const deadAirVoicemails = voicemailList.rows.filter(isDeadAirVm);
   const voicemailCalls = voicemailList.rows.filter(
     (c) => isVoicemailCall(c) && (showDeadAir || !isDeadAirVm(c)),
@@ -1151,7 +1161,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
     if (callFilter === "missed") return isReallyMissed(c);
     return true;
   });
-  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, { filteredCalls, historyRows, voicemailCalls, calls });
+  const { confirmCall, askFeedback, dialog } = useCallDialogs(active, view, { filteredCalls, historyRows, voicemailCalls, calls });
   if (loading)
     return (
       <div className="p-10 text-center text-ink-tertiary text-14">
@@ -1172,7 +1182,6 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onVoice
           showDeadAir={showDeadAir}
           onToggleDeadAir={() => setShowDeadAir((v) => !v)}
           displayName={getCallDisplayName}
-          onChanged={onVoicemailChange}
           loadState={voicemailList}
           refreshKey={voicemailList.version}
           renderRow={(c, doneAction) => {

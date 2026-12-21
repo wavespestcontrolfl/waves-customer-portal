@@ -53,10 +53,13 @@ describe("CallLogTabV2 voicemail view", () => {
     expect(screen.queryByText("Call History")).not.toBeInTheDocument();
     expect(screen.getAllByText("Make a Call").length).toBeGreaterThan(0);
 
+    // Each list load re-reads the tab count; a write reloads the list.
+    await waitFor(() => expect(onVoicemailChange).toHaveBeenCalled());
+    const loadsBefore = onVoicemailChange.mock.calls.length;
     fireEvent.click(screen.getByRole("button", { name: "Mark done" }));
     expect(await screen.findByText("Voicemail from Nora Open marked done.")).toBeInTheDocument();
     expect(writes).toEqual(["POST /api/admin/voicemail/11111111-1111-4111-8111-111111111111/done"]);
-    expect(onVoicemailChange).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(onVoicemailChange.mock.calls.length).toBeGreaterThan(loadsBefore));
     expect(screen.getByText("No open voicemails.")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -162,11 +165,15 @@ describe("CallLogTabV2 voicemail view", () => {
     }));
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+      const onVoicemailChange = vi.fn();
+      render(<MemoryRouter><CallLogTabV2 active view="voicemail" onVoicemailChange={onVoicemailChange} /></MemoryRouter>);
       expect(await screen.findByText("1 open · 1 done")).toBeInTheDocument();
       returned = [{ id: CALLS[0].id, via: "text", at: new Date(Date.now() + 1000).toISOString() }];
+      const badgeReads = onVoicemailChange.mock.calls.length;
       await act(async () => { await vi.advanceTimersByTimeAsync(VOICEMAIL_POLL_MS); });
       expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
+      // The tab badge is re-read with the list, not only on Mark done.
+      expect(onVoicemailChange.mock.calls.length).toBeGreaterThan(badgeReads);
     } finally {
       vi.useRealTimers();
     }
@@ -187,6 +194,16 @@ describe("CallLogTabV2 voicemail view", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("0 open · 2 done")).toBeInTheDocument();
     expect(screen.queryByText(/Could not load all voicemail/)).not.toBeInTheDocument();
+  });
+
+  it("cancels a Call back confirmation when the view changes to Calls (Back/Forward), so it cannot be approved there", async () => {
+    stubFetch([]);
+    const { rerender } = render(<MemoryRouter><CallLogTabV2 active view="voicemail" /></MemoryRouter>);
+    const row = await screen.findByRole("group", { name: "Voicemail actions" });
+    fireEvent.click(within(row).getByRole("button", { name: "Call back" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    rerender(<MemoryRouter><CallLogTabV2 active view="calls" /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 
   it("keeps voicemail out of the Calls view: no voicemail card and no Voicemail filter", async () => {
