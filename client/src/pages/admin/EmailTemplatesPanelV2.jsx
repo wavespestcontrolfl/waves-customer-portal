@@ -548,8 +548,6 @@ function DeliverabilityPanel({ data, loading }) {
   const health = data?.health || {};
   const counts = data?.status_counts || {};
   const configItems = [
-    ["SendGrid API", provider.configured ? "Configured" : "Missing", provider.configured],
-    ["Webhook signing", provider.webhook_public_key_configured ? "Configured" : "Missing", provider.webhook_public_key_configured],
     ["Service ASM", provider.service_asm_group_id || "Not set", !!provider.service_asm_group_id],
     ["Newsletter ASM", provider.newsletter_asm_group_id || "Not set", !!provider.newsletter_asm_group_id],
   ];
@@ -569,32 +567,28 @@ function DeliverabilityPanel({ data, loading }) {
           ) : (
             <div className="space-y-5">
               <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">30d messages</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{health.total_messages || 0}</div>
-                </div>
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Delivery</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.delivery_rate)}</div>
-                </div>
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Bounce</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.bounce_rate)}</div>
-                </div>
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Complaint</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{rateText(rates.complaint_rate)}</div>
-                </div>
-                <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                  <div className="text-11 uppercase tracking-label text-ink-tertiary">Active suppressions</div>
-                  <div className="mt-1 text-22 font-medium text-zinc-900">{health.active_suppressions || 0}</div>
-                </div>
+                {[
+                  ["30d messages", health.total_messages || 0],
+                  ["Delivery", rateText(rates.delivery_rate)],
+                  ["Bounce", rateText(rates.bounce_rate)],
+                  ["Complaint", rateText(rates.complaint_rate)],
+                  ["Active suppressions", health.active_suppressions || 0],
+                ].map(([label, val]) => (
+                  <div key={label} className="rounded-sm border-hairline border-zinc-200 p-3">
+                    <div className="text-11 uppercase tracking-label text-ink-tertiary">{label}</div>
+                    <div className="mt-1 text-22 font-medium text-zinc-900">{val}</div>
+                  </div>
+                ))}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <div className="space-y-3">
                   <div className="text-11 uppercase tracking-label text-ink-tertiary">Provider Configuration</div>
                   <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-13 text-ink-secondary">
+                      <span>SendGrid status lives in Settings &gt; Integrations.</span>
+                      <a href="/admin/settings?tab=integrations&category=messaging" className="font-medium text-[var(--waves-ocean)] underline">Open Integrations</a>
+                    </div>
                     {configItems.map(([label, value, ok]) => (
                       <div key={label} className="flex items-center justify-between gap-3 px-3 py-2">
                         <span className="text-13 text-ink-secondary">{label}</span>

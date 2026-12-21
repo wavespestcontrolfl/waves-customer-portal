@@ -91,6 +91,16 @@ describe('Bouncie OAuth staff-session state wiring', () => {
     }));
   });
 
+  test('OAuth start returns JSON { url } when format=json is requested for SPA callers', async () => {
+    createStaffOAuthState.mockResolvedValue(STATE);
+    await withServer(async (server) => {
+      const response = await request(server, '/bouncie/auth?format=json');
+      expect(response.status).toBe(200);
+      const parsed = JSON.parse(response.body);
+      expect(new URL(parsed.url).searchParams.get('state')).toBe(STATE);
+    });
+  });
+
   test('callback claims the state before exchanging and never renders token material', async () => {
     withClaimedStaffOAuthState.mockImplementation(async ({ callback }) => callback());
     global.fetch.mockResolvedValue({

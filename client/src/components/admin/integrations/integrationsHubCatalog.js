@@ -29,23 +29,29 @@ const CURATED_ORDER = [
   "google_business_profile",
   "twilio",
   "sendgrid",
+  "gmail",
   "stripe",
+  "plaid",
+  "google_ads",
+  "google_lsa",
   "meta_ads",
   "facebook",
   "instagram",
   "linkedin",
+  "youtube",
   "anthropic",
   "openai",
   "gemini",
   "typesafe",
   "cloudflare_workers_ai",
   "google_apis",
+  "google_search_console",
   "dataforseo",
   "github",
   "bouncie",
 ];
 
-const STEP1_META = {
+const HUB_META = {
   google_business_profile: {
     name: "Google Business Profile",
     category: "social",
@@ -69,7 +75,17 @@ const STEP1_META = {
     logo: "/integrations/sendgrid.png",
     description: "Service emails and the Pest Insider newsletter.",
     tags: ["Service email", "Newsletter"],
-    usedBy: ["Newsletter", "Invoices"],
+    usedBy: ["Newsletter", "Invoices", "Email templates"],
+  },
+  gmail: {
+    name: "Gmail",
+    category: "messaging",
+    logo: "/integrations/gmail.svg",
+    description: "Shared admin inbox sync and replies.",
+    tags: ["Inbox", "Replies"],
+    usedBy: ["Email"],
+    signin: "gmail",
+    connectionLabel: "Waves shared inbox",
   },
   stripe: {
     name: "Stripe",
@@ -78,6 +94,33 @@ const STEP1_META = {
     description: "Card payments, invoices and Tap to Pay.",
     tags: ["Cards", "Invoices", "Tap to Pay"],
     usedBy: ["Invoices", "Recovery"],
+  },
+  plaid: {
+    name: "Bank feed",
+    category: "payments",
+    logo: "/integrations/plaid.png",
+    description: "Read-only bank and card sync via Plaid.",
+    tags: ["Bank sync"],
+    usedBy: ["Banking", "Taxes"],
+    externalRoute: { to: "/admin/tax", label: "Open Banking" },
+    connectionHint: "Bank sign-in stays on the Banking screen so Plaid can resume after bank login.",
+  },
+  google_ads: {
+    name: "Google Ads",
+    category: "ads",
+    logo: "/integrations/google-ads.svg",
+    description: "Search campaigns, spend sync and conversions.",
+    tags: ["Campaigns", "Conversions"],
+    usedBy: ["PPC"],
+  },
+  google_lsa: {
+    name: "Local Services Ads",
+    category: "ads",
+    logo: "/integrations/google-ads.svg",
+    description: "Local Services lead sync (last sync status only).",
+    tags: ["Last sync only"],
+    usedBy: ["PPC"],
+    syncOnly: true,
   },
   meta_ads: {
     name: "Meta Ads",
@@ -111,6 +154,14 @@ const STEP1_META = {
     tags: ["Posts"],
     usedBy: ["Social"],
     signin: "linkedin",
+  },
+  youtube: {
+    name: "YouTube",
+    category: "social",
+    logo: "/integrations/youtube.svg",
+    description: "Field clip Shorts uploads and channel stats.",
+    tags: ["Shorts", "Channel stats"],
+    usedBy: ["Social"],
   },
   anthropic: {
     name: "Claude (Anthropic)",
@@ -160,6 +211,14 @@ const STEP1_META = {
     tags: ["Maps", "Address search"],
     usedBy: ["Schedule", "Quotes", "Reviews"],
   },
+  google_search_console: {
+    name: "Search Console",
+    category: "data",
+    logo: "/integrations/google-search-console.svg",
+    description: "Organic search clicks, queries and sitemap health.",
+    tags: ["Clicks", "Queries"],
+    usedBy: ["SEO"],
+  },
   dataforseo: {
     name: "DataForSEO",
     category: "data",
@@ -183,6 +242,8 @@ const STEP1_META = {
     description: "Truck GPS and mileage.",
     tags: ["GPS", "Mileage"],
     usedBy: ["Dispatch", "Mileage"],
+    signin: "bouncie",
+    connectionLabel: "Bouncie fleet OAuth",
   },
 };
 
@@ -220,15 +281,17 @@ export function normalizeStatus(rawStatus) {
   return { state: "not_set_up", tone: "neutral", label: "Not set up" };
 }
 
-export function formatRelativeCheck(iso) {
-  if (!iso) return "Never checked";
+export function formatRelativeCheck(iso, checkMode = "probe") {
+  const isSync = checkMode === "sync";
+  if (!iso) return isSync ? "No sync yet" : "Never checked";
   const ms = new Date(iso).getTime();
-  if (!Number.isFinite(ms)) return "Never checked";
+  if (!Number.isFinite(ms)) return isSync ? "No sync yet" : "Never checked";
+  const prefix = isSync ? "Last synced" : "Checked";
   const diff = Math.max(0, Date.now() - ms);
-  if (diff < 60_000) return `Checked ${Math.round(diff / 1000)}s ago`;
-  if (diff < 3_600_000) return `Checked ${Math.round(diff / 60_000)}m ago`;
-  if (diff < 86_400_000) return `Checked ${Math.round(diff / 3_600_000)}h ago`;
-  return `Checked ${Math.round(diff / 86_400_000)}d ago`;
+  if (diff < 60_000) return `${prefix} ${Math.round(diff / 1000)}s ago`;
+  if (diff < 3_600_000) return `${prefix} ${Math.round(diff / 60_000)}m ago`;
+  if (diff < 86_400_000) return `${prefix} ${Math.round(diff / 3_600_000)}h ago`;
+  return `${prefix} ${Math.round(diff / 86_400_000)}d ago`;
 }
 
 function latestTimestamp(list) {
@@ -254,7 +317,7 @@ function dedupeEnv(envLists) {
 }
 
 function buildMetaGroupItem(metaEntries) {
-  const meta = STEP1_META.meta_ads;
+  const meta = HUB_META.meta_ads;
   const parts = metaEntries.map((entry) => {
     const norm = normalizeStatus(entry.health?.status);
     return {
@@ -496,7 +559,7 @@ function problemTextFor(state, reason) {
 }
 
 function resolveItemMeta(integration, gates) {
-  const curated = STEP1_META[integration.id];
+  const curated = HUB_META[integration.id];
   if (curated) {
     return {
       name: curated.name,
@@ -506,6 +569,10 @@ function resolveItemMeta(integration, gates) {
       tags: curated.tags,
       usedBy: curated.usedBy,
       signin: curated.signin || null,
+      connectionLabel: curated.connectionLabel || null,
+      externalRoute: curated.externalRoute || null,
+      connectionHint: curated.connectionHint || null,
+      syncOnly: Boolean(curated.syncOnly),
     };
   }
   return {
@@ -516,14 +583,50 @@ function resolveItemMeta(integration, gates) {
     tags: gates.map((g) => g.label),
     usedBy: [],
     signin: null,
+    connectionLabel: null,
+    externalRoute: null,
+    connectionHint: null,
+    syncOnly: false,
   };
+}
+
+function buildDirectOAuthParts(meta, norm, integration) {
+  if (meta.signin !== "gmail" && meta.signin !== "bouncie") return [];
+  const missingClientEnv = meta.signin === "gmail"
+    ? (integration.env || []).some((e) => e.required && !e.present)
+    : (integration.env || []).some((e) => e.key === "BOUNCIE_CLIENT_ID" && !e.present);
+  return [{
+    id: `${integration.id}-oauth`,
+    label: meta.connectionLabel || meta.name,
+    state: norm.state,
+    tone: norm.tone,
+    statusLabel: norm.label,
+    detail: integration.health?.reason || "",
+    canConnect: !missingClientEnv,
+    connected: norm.state === "connected",
+  }];
+}
+
+function resolveBadgeLabel(integration, norm) {
+  if (integration.id === "plaid" && norm.state === "connected" && integration.health?.totalChecks > 0) {
+    const n = integration.health.connectedChecks;
+    return `${n} ${n === 1 ? "bank" : "banks"} active`;
+  }
+  return norm.label;
+}
+
+function resolveItemParts(integration, meta, norm) {
+  const childParts = (integration.health?.children || []).map(mapHealthChild);
+  return childParts.length > 0 ? childParts : buildDirectOAuthParts(meta, norm, integration);
 }
 
 function buildSingleItem(integration, overrides) {
   const gates = integration.gates || [];
   const meta = resolveItemMeta(integration, gates);
-  const norm = normalizeStatus(integration.health?.status);
-  const lastCheckedAt = integration.health?.lastCheckedAt || null;
+  const health = integration.health || {};
+  const norm = normalizeStatus(health.status);
+  const lastCheckedAt = health.lastCheckedAt || null;
+  const checkMode = health.checkMode || (meta.syncOnly ? "sync" : "probe");
 
   const base = {
     id: integration.id,
@@ -531,12 +634,13 @@ function buildSingleItem(integration, overrides) {
     categoryLabel: CATEGORY_LABELS[meta.category],
     state: norm.state,
     badgeTone: norm.tone,
-    badgeLabel: norm.label,
-    healthReason: integration.health?.reason || "",
-    problemMessage: problemTextFor(norm.state, integration.health?.reason),
+    badgeLabel: resolveBadgeLabel(integration, norm),
+    healthReason: health.reason || "",
+    problemMessage: problemTextFor(norm.state, health.reason),
     lastCheckedAt,
-    footerText: formatRelativeCheck(lastCheckedAt),
-    parts: (integration.health?.children || []).map(mapHealthChild),
+    checkMode,
+    footerText: formatRelativeCheck(lastCheckedAt, checkMode),
+    parts: resolveItemParts(integration, meta, norm),
     gates,
     env: integration.env || [],
     loadError: null,
@@ -580,7 +684,7 @@ function collectCoveredPlatforms(integrations) {
 }
 
 function fallbackTokenMeta(platform, key) {
-  const curated = STEP1_META[key];
+  const curated = HUB_META[key];
   if (curated) {
     return { name: curated.name, category: curated.category, logo: curated.logo, description: curated.description, tags: curated.tags, usedBy: curated.usedBy };
   }
