@@ -3,6 +3,7 @@
 // after its OAuth fetch (fcm.js shouldContinue). A false answer skips that
 // device and every later one (codex #5421 r2/r3: a status change that commits
 // mid-send must not be followed by a stale lock-screen alert).
+jest.mock('web-push', () => { throw new Error('No web provider in this test'); });
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockApnsSend = jest.fn();
@@ -103,4 +104,33 @@ test('the per-device form gets each device row, so a caller can word a push for 
   await Push.sendToAdminUser('tech-1', forDevice);
   expect(platforms).toEqual(['ios', null]);
   expect(mockApnsSend).toHaveBeenCalledWith('t-a', { title: 'x', body: 'detail' });
+});
+
+test('configured devices only skips unavailable providers before reserving a push', async () => {
+  const apns = jest.spyOn(require('../services/apns'), 'status').mockReturnValue({ configured: false });
+  try {
+    primeSubs([IOS('a'), { id: 'w', platform: 'web', subscription_data: '{}' }]);
+    const beforeHandoff = jest.fn(async () => true);
+    await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { configuredOnly: true, beforeHandoff });
+    expect(beforeHandoff).not.toHaveBeenCalled();
+    expect(mockApnsSend).not.toHaveBeenCalled();
+  } finally { apns.mockRestore(); }
+});
+
+test('the last guard receives the actual device for a configured staff push', async () => {
+  primeSubs([IOS('one')]);
+  const beforeHandoff = jest.fn(async () => true);
+  await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { configuredOnly: true, beforeHandoff });
+  expect(beforeHandoff).toHaveBeenCalledWith(IOS('one'));
+});
+
+test('an unverified device cannot suppress a push-only win on a later verified device', async () => {
+  primeSubs([IOS('other'), IOS('verified')]);
+  const beforeHandoff = jest.fn(async (sub) => sub?.id === 'verified');
+  await Push.sendToAdminUser('tech-1', { title: 'Estimate accepted' }, {
+    configuredOnly: true, permittedDevices: new Set(['verified']), beforeHandoff,
+  });
+  expect(beforeHandoff).toHaveBeenCalledTimes(1);
+  expect(beforeHandoff).toHaveBeenCalledWith(IOS('verified'));
+  expect(mockApnsSend).toHaveBeenCalledTimes(1);
 });

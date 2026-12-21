@@ -18,7 +18,7 @@ const log = require('../services/logger');
   const device = { id: randomUUID(), platform: 'ios', device_token: 'sample-token',
     subscription_data: { topic: 'com.wavespestcontrol.wavespay', session_exp: 4102444800 } };
   const deliver = async (tech, content, options) => {
-    if (!(await options.beforeHandoff())) return { superseded: true };
+    if (!(await options.beforeHandoff(device))) return { superseded: true };
     banners.push(typeof content === 'function' ? content(tech, device) : content);
     return { sent: 1 };
   };
@@ -54,6 +54,7 @@ const log = require('../services/logger');
     await conn.raw(`
       create temp table push_subscriptions(id uuid, device_token text, subscription_data jsonb, platform text, admin_user_id uuid, active boolean, customer_id uuid, staff_token_version int);
       create temp table technicians(id uuid, active boolean default true, auth_token_version int default 1, role text, employment_type text, employment_status text, field_dispatchable boolean);
+      create temp table tech_status(tech_id uuid, status text, location_updated_at timestamptz);
       create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
       create temp table scheduled_services(id serial, source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
       create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean);
@@ -120,6 +121,45 @@ const log = require('../services/logger');
     expect(await first[2].beforeHandoff()).toBe(true);
     expect(await second[2].beforeHandoff()).toBe(false);
     expect(await cards()).toHaveLength(1);
+  });
+
+  test('a dismissed pending alert never takes the slot of a fresh milestone', async () => {
+    await addSale();
+    push.sendToAdminUser.mockResolvedValueOnce({ sent: 0 });
+    await sweep();
+    await conn('tech_notifications').update({ dismissed_at: now });
+    await addSale();
+    await sweep();
+    expect(banners).toHaveLength(1);
+    expect(await cards()).toHaveLength(1);
+  });
+
+  test('push-only settings do not open a generic alert with no card', async () => {
+    await conn('notification_preferences').insert({ admin_user_id: id, trigger_key: 'tech_wins', push_enabled: true, bell_enabled: false });
+    await addSale();
+    push.sendToAdminUser.mockImplementationOnce(async (tech, content, options) => {
+      const web = { id: 'browser', platform: 'web' };
+      if (await options.beforeHandoff(web)) banners.push(content(tech, web));
+    });
+    await sweep();
+    expect(banners).toHaveLength(0);
+    expect(await cards()).toHaveLength(0);
+    await sweep();
+    expect(banners[0].title).toBe('Estimate accepted');
+  });
+
+  test('GPS movement between stops holds cards and pushes through every device handoff', async () => {
+    await addSale();
+    await conn('tech_status').insert({ tech_id: id, status: 'driving', location_updated_at: now });
+    await sweep();
+    expect(await cards()).toHaveLength(0);
+    expect(banners).toHaveLength(0);
+    await conn('tech_status').update({ location_updated_at: yesterday });
+    await sweep();
+    expect(banners).toHaveLength(1);
+    await conn('tech_status').update({ location_updated_at: now });
+    expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff(device)).toBe(false);
+    expect(await filterWinCards(conn, id, await cards(), now)).toEqual([]);
   });
 
   test('a pre-handoff drive defers the banner and frees the budget without duplicating the card', async () => {

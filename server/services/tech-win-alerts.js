@@ -37,6 +37,9 @@ async function ready(conn, id, now) {
     .whereExists(active().where('entry_type', 'shift'))
     .whereNotExists(active().whereIn('entry_type', ['break', 'drive', 'job']))
     .whereNotExists(stop)
+    // GPS can detect a trip before the next visit starts. Match GPS arrival freshness.
+    .whereNotExists(conn('tech_status').where('tech_id', id).whereIn('status', ['driving', 'en_route'])
+      .where('location_updated_at', '>=', new Date(now.getTime() - 10 * 60 * 1000)))
     .leftJoin('notification_preferences as prefs', function () {
       this.on('prefs.admin_user_id', 'technicians.id').andOnVal('prefs.trigger_key', 'tech_wins');
     })
@@ -56,7 +59,8 @@ async function stage(conn, id, now) {
     if (!events.length) return null;
     const seen = await trx('tech_notifications').whereIn('dedupe_key', events.map((e) => keyFor(id, e)))
       .select('id', 'type', 'payload', 'dedupe_key', 'dismissed_at');
-    const pending = seen.find((r) => r.type === 'tech_win' && r.payload.pushPending);
+    const pending = seen.find((r) => r.type === 'tech_win' && r.payload.pushPending
+      && (!r.dismissed_at || r.payload.pushOnly));
     const fresh = events.filter((e) => !seen.some((r) => r.dedupe_key === keyFor(id, e)));
     if (!pending && !fresh.length) return null;
     const { todayPushCount } = await readTechPushState(trx, id, etDateString(now));
@@ -71,7 +75,7 @@ async function stage(conn, id, now) {
       .returning(['id', 'payload', 'dedupe_key', 'dismissed_at']) : [];
     const row = pending || saved.find((r) => r.payload.pushPending);
     if (!row) return null;
-    if (!enabled || (row.dismissed_at && !row.payload.pushOnly)) {
+    if (!enabled) {
       await trx('tech_notifications').where({ id: row.id }).update({ payload: { ...row.payload, pushPending: false } });
       return null;
     }
@@ -94,7 +98,8 @@ async function startBanner(trx, id, row, clock) {
 }
 
 function canSend(state, row) {
-  return Boolean(state && state.push_enabled !== false && (state.sound_enabled !== false || row.silent));
+  return Boolean(state && state.push_enabled !== false && (row.payload.pushOnly || state.bell_enabled !== false)
+    && (state.sound_enabled !== false || row.silent));
 }
 
 async function notify(conn, id, push, clock) {
@@ -102,12 +107,14 @@ async function notify(conn, id, push, clock) {
   if (!row) return;
   let verified = new Map();
   let started = false;
-  const beforeHandoff = async () => {
+  const beforeHandoff = async (sub) => {
     const allowed = await conn.transaction(async (trx) => {
       await lock(trx, id);
       const events = await recent(trx, id, clock());
       if (!events.some((e) => keyFor(id, e) === row.dedupe_key)) return false;
       verified = await namedDevices(id, trx);
+      // Without an in-app card, only a verified device can explain the alert.
+      if (row.payload.pushOnly && content(id, sub) !== details) return false;
       if (started) return canSend(await ready(trx, id, clock()), row);
       return startBanner(trx, id, row, clock);
     });
@@ -116,10 +123,13 @@ async function notify(conn, id, push, clock) {
   };
   const board = techRewardsScoreboardLive();
   const common = { tag: `tech-win-${row.id}`, priority: 'low', ephemeral: true, silent: row.silent };
-  const details = { ...common, title: COPY[row.payload.kind][0], body: 'Open Waves for details.',
+  const details = { ...common, title: COPY[row.payload.kind][0],
+    body: row.payload.pushOnly ? '' : 'Open Waves for details.',
     url: board ? '/admin/timetracking?tab=scoreboard' : '/admin/today' };
   const generic = { ...common, title: 'New activity', body: 'Open Waves for details.', url: '/admin/today' };
-  await push.sendToAdminUser(id, forDevice(details, () => verified, generic), { beforeHandoff });
+  const content = forDevice(details, () => verified, generic);
+  const permittedDevices = row.payload.pushOnly ? await namedDevices(id, conn) : null;
+  await push.sendToAdminUser(id, content, { beforeHandoff, configuredOnly: true, permittedDevices });
 }
 
 async function dispatchTechWins({ conn = db, push = pushService, clock = () => new Date() } = {}) {
