@@ -32,7 +32,7 @@ const ASSESSMENT_ID = randomUUID();
 const SENT = { sent: true, providerMessageId: `SM${'a1'.repeat(16)}`, deliveryOutcome: 'accepted' };
 const NOT_SENT = { sent: false, blocked: true, code: 'INVALID_NUMBER', reason: 'Not a mobile number.', deliveryOutcome: 'not_sent' };
 const OPTED_OUT = { ok: false, blocked: true, code: 'SMS_OPTED_OUT', error: 'This number has opted out of texts.' };
-const JUST_SENT = { ok: false, blocked: true, code: 'JUST_SENT', error: 'This report was just texted to this number. Wait a minute before sending it again.' };
+const JUST_SENT = { ok: false, uncertain: true, code: 'JUST_SENT', error: 'A text of this report to this number was started in the last minute. Check the conversation before sending it again.' };
 
 // A customer who holds `phone` exactly as stored; smsEnabled leaves no preferences row when omitted.
 async function addCustomer(phone, smsEnabled) {
@@ -111,7 +111,7 @@ describeDb('the assessment report text (PostgreSQL)', () => {
   });
 
   describe('one assessment is texted to one number at most once a minute', () => {
-    test('a second send inside the minute is refused before the sender, and one after the minute goes', async () => {
+    test('a second send inside the minute stops before the sender, and one after the minute goes', async () => {
       expect(await send()).toEqual({ ok: true });
       expect(await send()).toEqual(JUST_SENT);
       expect(mockSend).toHaveBeenCalledTimes(1);

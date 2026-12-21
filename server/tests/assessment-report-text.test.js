@@ -194,11 +194,10 @@ describe('what reaches the recipient, and on whose word', () => {
 describe('one assessment is texted to one number at most once a minute', () => {
   const CLAIM_KEY = `assessment_report_text:lawn:${ASSESSMENT_ID}:${PHONE}`;
 
-  test('a send while another send holds the minute is refused before the provider, and leaves that claim alone', async () => {
+  // The holder of the claim may have sent, be sending, or be unsure: the answer is never worded as sent or as failed.
+  test('a send while another send holds the minute stops before the provider, tells staff to check, and leaves that claim alone', async () => {
     mockFixtures.claimHeld = true;
-    expect(await toCustomer()).toEqual({
-      ok: false, blocked: true, code: 'JUST_SENT', error: 'This report was just texted to this number. Wait a minute before sending it again.',
-    });
+    expect(await toCustomer()).toEqual({ ok: false, uncertain: true, code: 'JUST_SENT', error: 'A text of this report to this number was started in the last minute. Check the conversation before sending it again.' });
     expect(TwilioService.sendSMS).not.toHaveBeenCalled();
     expect(mockFixtures.claimKeys).toEqual([CLAIM_KEY]);
     expect(mockFixtures.released).toEqual([]);

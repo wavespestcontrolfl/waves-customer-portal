@@ -743,6 +743,11 @@ describe('POST /:type/:id/send-report — text (GATE_ASSESSMENT_ESTIMATE_PAGE)',
   test.each([
     ['a number instead of text for the phone', { method: 'sms', phone: 9415550142 }, /No valid phone number to text/],
     ['a list instead of text for the email', { method: 'both', email: ['dana@example.com'] }, /No valid recipient email/],
+    // Only an absent field means the stored contact.
+    ['a blank phone', { method: 'sms', phone: '   ' }, /No valid phone number to text/],
+    ['a null phone', { method: 'sms', phone: null }, /No valid phone number to text/],
+    ['an empty email', { method: 'both', email: '' }, /No valid recipient email/],
+    ['a null email on the email-only request', { email: null }, /No valid recipient email/],
   ])('%s is a 400: the stored contact never stands in for a malformed request', async (_label, body, error) => {
     mockTextGate.mockReturnValue(true);
     mockRows.lawn_diagnostics = [withPhone()];

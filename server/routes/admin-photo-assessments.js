@@ -489,11 +489,10 @@ async function customerStillHolds(channel, customerId, value) {
 // created/linked the lead, so it attributes to the lead when one exists.
 //
 // A snapshot NUMBER is the linked customer's only while it is still the
-// number on that customer's record. One typed for someone else when the
-// assessment was created, or left behind when the customer changed numbers,
-// is sent without linkage: the customer's sms_enabled must not answer for a
-// number that is not theirs. The sender's own phone match then finds whoever
-// holds it, and that person's opt-out decides.
+// number on that customer's record. One typed for someone else at creation,
+// or left behind when the customer changed numbers, is sent without linkage:
+// the customer's sms_enabled must not answer for a number that is not theirs
+// (assessment-report-text.js then checks whoever does hold it).
 async function ownRecipient(row, contact, channel) {
   const { field } = channel;
   const firstName = contact.first_name || null;
@@ -514,13 +513,11 @@ async function ownRecipient(row, contact, channel) {
 }
 
 // Who one channel of a send goes to: a value posted with the request, else
-// the assessment's own. A posted value belongs to no linked entity and is
-// sent without linkage — except a posted NUMBER that is the assessment's own
-// number: that linkage decides whose conversation the text lands in and
-// whose sms_enabled answers for it, and staff confirming the number on
-// screen must not lose it. (A posted email is logged without linkage, as it
-// always has been.) enteredAtSend marks a value staff typed into the dialog:
-// it was given to them at the send, not captured with the assessment.
+// the assessment's own. A posted value is sent without linkage — except a
+// posted NUMBER that is the assessment's own: that linkage decides whose
+// conversation the text lands in and whose sms_enabled answers for it. (A
+// posted email is logged without linkage, as it always has been.)
+// enteredAtSend marks a value staff typed into the dialog at the send.
 async function resolveRecipient(row, contact, channel, posted) {
   if (!posted) return ownRecipient(row, contact, channel);
   if (channel.linksOwnValue) {
@@ -539,10 +536,10 @@ async function resolveReportRecipients(row, body, legs) {
   const recipients = {};
   for (const leg of legs) {
     const channel = REPORT_CHANNELS[leg];
-    // A posted value that is not text is refused, never read as "none given":
-    // the stored contact must not stand in for a malformed request.
+    // Only an absent field means the stored contact. A posted value that is
+    // blank, null or not text is refused: it never stands in for "none given".
     const posted = body[channel.field];
-    if (posted != null && typeof posted !== 'string') return { error: channel.missing };
+    if (posted !== undefined && !(typeof posted === 'string' && posted.trim())) return { error: channel.missing };
     const recipient = await resolveRecipient(row, contact, channel, cleanString(posted, 254) || null);
     const to = channel.accept(recipient.value);
     if (!to) return { error: channel.missing };

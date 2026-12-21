@@ -115,6 +115,35 @@ describe("switch on (can_text_report true)", () => {
     expect(dialog.queryByText(/did not go out/)).not.toBeInTheDocument();
   });
 
+  // A send refreshes the sheet's details. When that read fails, the result must stay on screen.
+  it("a detail refresh that fails after the send does not erase the result or its warning", async () => {
+    const sendResult = ok({
+      success: true, sent: false, reportUrl: REPORT_URL,
+      channels: { sms: outcome({ sent: false, uncertain: true, error: "The text may have gone out. Check the conversation before sending it again." }) },
+    });
+    const dialog = await openSendDialog({ canText: true, sendResult });
+    fireEvent.click(dialog.getByRole("radio", { name: "Text message" }));
+    adminFetch.mockImplementation((path) => Promise.resolve(path === SEND ? sendResult : { ok: false, status: 500, json: async () => ({}) }));
+    await submit(dialog);
+    await act(async () => {});
+    expect(adminFetch.mock.calls.filter(([path]) => path !== SEND).length).toBeGreaterThan(1);
+    expect(dialog.getByText("The text may have gone out. Check the conversation before sending it again.")).toBeInTheDocument();
+    expect(dialog.getByDisplayValue(REPORT_URL)).toBeInTheDocument();
+    expect(dialog.queryByLabelText("Mobile number")).not.toBeInTheDocument();
+  });
+
+  it("opening the dialog again after a send starts from the form, not the last result", async () => {
+    const dialog = await openSendDialog({ canText: true });
+    await submit(dialog);
+    expect(dialog.getByText("Report emailed to dana@example.invalid.")).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Done" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: "Send report" }));
+    const again = within(screen.getByRole("dialog", { name: "Send report to customer" }));
+    expect(again.getByLabelText("Recipient email")).toHaveValue("dana@example.invalid");
+    expect(again.queryByText(/Report emailed/)).not.toBeInTheDocument();
+  });
+
   it("a number with no email on file preselects Text message; the linked customer's number prefills", async () => {
     const dialog = await openSendDialog({ canText: true, contact: { first_name: "Dana" }, customer: { id: "c1", first_name: "Dana", phone: "+19415550188", email: null } });
     expect(dialog.getByRole("radio", { name: "Text message" })).toBeChecked();

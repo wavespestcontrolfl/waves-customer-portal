@@ -35,7 +35,7 @@ const ENTRY_POINT = 'admin_assessment_report_send';
 // given to them at the send, not captured with the assessment.
 const STAFF_ENTERED_SOURCE = `${ENTRY_POINT}_staff_entered`;
 const CLAIM_PREFIX = 'assessment_report_text:';
-const JUST_SENT = 'This report was just texted to this number. Wait a minute before sending it again.';
+const JUST_SENT = 'A text of this report to this number was started in the last minute. Check the conversation before sending it again.';
 const ASSESSMENT_LABELS = { lawn: 'lawn assessment', pest: 'pest identification report' };
 const OPTED_OUT = 'This number has opted out of texts.';
 const REFUSALS = { SMS_OPTED_OUT: OPTED_OUT, SUPPRESSED_OPT_OUT: OPTED_OUT };
@@ -55,7 +55,7 @@ function textOutcome(result) {
 }
 
 // This call's claim on one assessment and number: its own token when it holds
-// the claim, null when another send took it inside the last minute.
+// the claim, null when another send (sent, sending or unsure) took it inside the last minute.
 async function claimSend(claimKey) {
   const token = crypto.randomBytes(8).toString('hex');
   const claim = await db.raw(
@@ -121,7 +121,7 @@ async function sendAssessmentReportText({ type, assessmentId, to, firstName, rep
 
   const claimKey = `${CLAIM_PREFIX}${type}:${assessmentId}:${to}`;
   const claim = await claimSend(claimKey);
-  if (!claim) return refused('JUST_SENT', JUST_SENT);
+  if (!claim) return { ok: false, uncertain: true, code: 'JUST_SENT', error: JUST_SENT };
 
   let outcome;
   try {

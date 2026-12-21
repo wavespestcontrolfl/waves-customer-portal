@@ -103,24 +103,23 @@ function SendReportResult({ result, to }) {
   );
 }
 
-function SendReportDialog({ open, onClose, type, id, data, onSent }) {
+// A new form for each open: nothing resets its state, so the detail refresh a
+// send triggers (it can fail) cannot clear the result or its warning.
+function SendReportDialog(props) {
+  return props.open ? <SendReportForm {...props} /> : null;
+}
+
+function SendReportForm({ open, onClose, type, id, data, onSent }) {
   const canText = data?.assessment?.can_text_report === true;
   const email = ownContact(data, "email");
   const phone = ownContact(data, "phone");
-  const [method, setMethod] = useState("email");
+  // Email stays the default; Text is preselected only when a number is the one contact on file.
+  const [method, setMethod] = useState(canText && phone && !email ? "sms" : "email");
   const [to, setTo] = useState({ email, phone });
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const [error, setError] = useState("");
   const fieldId = useId();
-
-  useEffect(() => {
-    if (!open) return;
-    // Email stays the default; Text is preselected only when a number is
-    // the one contact on file.
-    setMethod(canText && phone && !email ? "sms" : "email");
-    setTo({ email, phone }); setBusy(false); setResult(null); setError("");
-  }, [open, canText, email, phone]);
 
   const channels = SEND_METHODS[method].channels;
   const send = async () => {
