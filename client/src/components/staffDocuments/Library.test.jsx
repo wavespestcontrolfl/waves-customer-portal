@@ -175,7 +175,13 @@ test('field staff view uses compact Staff documents header and hides the admin h
   expect(screen.queryByLabelText(/In force at/i)).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /History filter/i })).not.toBeInTheDocument();
   expect(await screen.findByRole('button', { name: /Vehicle Policy/ })).toHaveClass('tf-docs-row');
-  expect(screen.getByRole('searchbox', { name: 'Search documents' })).toHaveClass('tf-input');
+  const search = screen.getByRole('searchbox', { name: 'Search documents' });
+  expect(search.closest('.tf-docs-filter-grid')).not.toBeNull();
+  expect(search).toHaveClass('tf-input');
+  expect(search).toHaveAttribute('inputmode', 'search');
+  expect(search).not.toHaveAttribute('placeholder');
+  expect(search.parentElement.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+  expect(screen.queryByText('Search documents')).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Document type'), { target: { value: 'form' } });
   expect(screen.getByText('No issued documents are available for this view.')).toBeInTheDocument();
   expect(screen.queryByText('Vehicle Policy')).not.toBeInTheDocument();
@@ -189,7 +195,12 @@ test('admin manage view tucks the In force at picker behind a collapsible Histor
     return Promise.resolve({ documents: [] });
   });
   render(<MemoryRouter initialEntries={['/']}><Library manage /></MemoryRouter>);
-  expect(screen.getByRole('searchbox', { name: 'Search documents' })).not.toHaveClass('tf-input');
+  const search = screen.getByRole('searchbox', { name: 'Search documents' });
+  expect(search).toHaveStyle({ minHeight: '44px', fontSize: '16px', paddingLeft: '40px' });
+  expect(search).toHaveAttribute('enterkeyhint', 'search');
+  expect(search).not.toHaveAttribute('placeholder');
+  expect(search).not.toHaveClass('tf-input');
+  expect(screen.getByLabelText('Document type')).toHaveStyle({ fontSize: '16px' });
   const toggle = await screen.findByRole('button', { name: 'History filter' });
   expect(screen.getByTestId('staff-document-library').querySelector('[class*="tf-"]')).toBeNull();
   expect(toggle).toHaveAttribute('aria-expanded', 'false');

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -37,7 +37,10 @@ it.each([
   render(<SmsTab active />, { wrapper: MemoryRouter });
   expect(await screen.findByText("Please quote pest control")).toBeInTheDocument();
   expect(screen.queryByText("Blocked vendor pitch")).not.toBeInTheDocument();
-  expect(screen.getByRole("option", { name: "Unanswered (1)" })).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("tab", { name: "Unanswered" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("needsResponse"))).toBe(true));
+  expect(await screen.findByText("Please quote pest control")).toBeInTheDocument();
+  expect(screen.queryByText("Blocked vendor pitch")).not.toBeInTheDocument();
 });
 
 it("silent_voicemail voice-only blocks do not hide SMS threads in the inbox", async () => {

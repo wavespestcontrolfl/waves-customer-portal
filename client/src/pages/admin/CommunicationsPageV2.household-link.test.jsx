@@ -189,7 +189,8 @@ it("resolves header name and profile customerId from the same newer household id
   fireEvent.click(await screen.findByText("New household message"));
   const profileBtn = await screen.findByRole("button", { name: "Jordan Rivera (Alex Rivera)" });
   fireEvent.click(profileBtn);
-  await vi.waitFor(() => expect(calls.some((c) => c.path.includes(CUST_ID))).toBe(true));
+  // The profile panel is a large lazy module: its first load can take over a second.
+  await vi.waitFor(() => expect(calls.some((c) => c.path.includes(CUST_ID))).toBe(true), { timeout: 4000 });
   expect(calls.some((c) => c.path.includes(OLD_CUST_ID))).toBe(false);
 });
 

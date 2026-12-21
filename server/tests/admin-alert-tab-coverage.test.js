@@ -26,7 +26,7 @@ const ACCEPTED_PAGE_TABS = {
   contracts: new Set(['templates', 'requests']),
   customers: new Set(['directory', 'map', 'intelligence', 'comms']),
   dispatch: new Set(['board', 'schedule', 'protocols', 'gate-codes']),
-  equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage', 'truck-photos']),
+  equipment: new Set(['assets', 'maintenance', 'analytics', 'tank-mixes', 'job-costs', 'calibrations', 'equipment', 'fleet', 'vehicles', 'mileage']),
   inventory: new Set(['products', 'price-sync', 'approvals', 'vendors', 'forecast', 'limits', 'unit-review', 'restock', 'registry', 'lawnFacts', 'lawnContent', 'protocols']),
   knowledge: new Set(['articles', 'company-facts', 'health']),
   'lawn-assessments': new Set(['funnel', 'field']),

@@ -192,12 +192,13 @@ describe("Ads page Advisor tab", () => {
     expect(screen.queryByText(/nothing worth changing/)).not.toBeInTheDocument();
   });
 
-  it("places the report and recommendations before the keyword tools", async () => {
+  it("removes the broken SWFL Keyword Planner and renders stacked waste alerts without a table", async () => {
     stubFetch();
     await openAdvisor();
-    const recommendation = await screen.findByText("Add a negative keyword");
-    const planner = screen.getByText("SWFL Keyword Planner");
-    expect(recommendation.compareDocumentPosition(planner) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await screen.findByText("Add a negative keyword")).toBeInTheDocument();
+    expect(screen.getByText("synthetic waste term")).toBeInTheDocument();
+    expect(screen.queryByText("SWFL Keyword Planner")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
   it("formats ISO timestamps and plain calendar dates in the header and history without Invalid Date", async () => {
