@@ -31570,9 +31570,9 @@ router.get('/blackout-dates', requireAdmin, async (req, res, next) => {
       .select('id', 'date', 'reason', 'created_at');
     const { getWeeklyDaysOff, getClosedHolidays } = require('../services/scheduling/blackout-dates');
     const { upcomingHolidays } = require('../services/scheduling/holidays');
-    const weekly = await getWeeklyDaysOff();
-    // Strict: a failed read must not show every holiday as open, or the next
-    // whole-list save would silently reopen the closed ones.
+    // Strict: a failed read must not show weekly days off or holidays as all open,
+    // or the next whole-list save would silently overwrite stored closures.
+    const weekly = await getWeeklyDaysOff(db, { strict: true });
     const closedHolidays = await getClosedHolidays(db, { strict: true });
     res.json({
       blackouts: rows.map((r) => ({

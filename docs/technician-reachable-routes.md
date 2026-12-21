@@ -547,7 +547,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/job-forms/templates` | admin-job-forms |
 | PUT | `/api/admin/job-forms/templates/:id` | admin-job-forms |
 | GET | `/api/admin/job-forms/templates/by-service/:serviceType` | admin-job-forms |
-| GET | `/api/admin/kb/tokens/status` | admin-kb |
 | POST | `/api/admin/knowledge-bridge/auto-link` | admin-knowledge-bridge |
 | GET | `/api/admin/knowledge-bridge/enrich/kb/:id` | admin-knowledge-bridge |
 | GET | `/api/admin/knowledge-bridge/enrich/wiki/:id` | admin-knowledge-bridge |
