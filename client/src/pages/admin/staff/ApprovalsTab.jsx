@@ -5,7 +5,7 @@ import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addStaffCalendarDays as addDays, staffMondayET as getMonday } from "../../../lib/staffTimeDate";
 import { Badge, Button, Card, Checkbox, UiSurface } from "../../../components/ui";
 import { ApprovalsWeekDetail } from "./ApprovalsWeekDetail";
-import { API_BASE, STATUS_TONE, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
+import { API_BASE, STATUS_TONE, StatList, adminFetch, errMessage, fmt, fmtPct, sentenceCase, weekWords } from "./staffShared";
 
 // Minutes from the server as hours; a missing value counts as none.
 const hours = (minutes) => (parseFloat(minutes) || 0) / 60;
@@ -373,19 +373,10 @@ function WeekStats({ t }) {
   const stats = [
     [lunch > 0 ? "Paid hours" : "Hours", lunch > 0 ? hours(t.regular_minutes) + overtime : hours(t.total_shift_minutes)],
     lunch > 0 && ["Unpaid lunch", lunch],
-    ["OT", overtime, overtime > 0],
-  ].filter(Boolean).map(([label, value, warn]) => [label, `${value.toFixed(1)}h`, warn]);
+    ["OT", overtime, overtime > 0 && "warn"],
+  ].filter(Boolean).map(([label, value, tone]) => [label, `${value.toFixed(1)}h`, tone]);
   stats.push(["Jobs", t.job_count || 0], ["Revenue", fmt(t.total_revenue)], ["RPMH", fmt(t.avg_rpmh)], ["Util %", fmtPct(t.utilization_pct)]);
-  return (
-    <dl className="m-0 grid grid-cols-3 gap-x-4 gap-y-3 sm:grid-cols-[repeat(auto-fill,minmax(104px,1fr))]">
-      {stats.map(([label, value, warn]) => (
-        <div key={label} className="grid gap-0.5">
-          <dt className="text-ui-caption text-ink-secondary">{label}</dt>
-          <dd className={`m-0 u-nums font-semibold ${warn ? "text-warn-fg" : ""}`}>{value}</dd>
-        </div>
-      ))}
-    </dl>
-  );
+  return <StatList stats={stats} />;
 }
 
 // One tech's week: tick it for bulk approval, read its numbers, then Details and Approve or Unlock.
