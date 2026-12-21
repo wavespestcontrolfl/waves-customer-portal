@@ -504,8 +504,8 @@ router.get('/admin/calls', adminAuthenticate, requireAdmin, async (req, res, nex
       )
       // Voice-agent sandbox calls (the dead GA# test number) are test
       // records, never customer calls — same exclusion the unified inbox
-      // applies in conversations.syncVoiceMessageForCall.
-      .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb, 'cl.source'));
+      // applies in conversations.syncVoiceMessageForCall. ?voicemail=1: the Voicemail tab's list.
+      .modify((qb) => require('../services/voice-agent/relay-protocol').whereNotSandboxCall(qb, 'cl.source')).modify(require('../services/voicemail-inbox').whereVoicemailList, req.query);
     q = addSourceRegistryJoin(q, db, 'cl');
 
     if (exactId) {

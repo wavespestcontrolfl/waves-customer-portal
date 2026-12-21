@@ -21,7 +21,6 @@ const LEAN_V3 = {
     date: '2027-07-16',
     clockStatus: 'paused_clocked_out',
     pausedAtClockOut: true,
-    drivingNow: false,
     perfectDay: false,
     route: { done: 8, target: 9, pct: 89, cancelledExemptCount: 2 },
     quality: { done: 8, target: 8, pct: 100, status: 'measured' },

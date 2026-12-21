@@ -1624,7 +1624,7 @@ describe('customer-contact classes', () => {
     const items = mockLoadContactBundles.mock.calls[0][0];
     expect(items.map((i) => [i.kind, i.refs])).toEqual([
       ['sms', { sid: SID, customerId: CUST }],
-      ['voice', { callLogId: CALL, customerId: CUST, phone: '+15555550101' }],
+      ['voice', { callLogId: CALL, customerId: CUST, phone: '+15555550101', holdCallLogId: null }],
       ['email', { emailId: EMAIL, customerId: CUST }],
       ['lead', { customerId: CUST, phone: '+15555550102' }],
       // A tracking-line text: its text names the sender (no customer on file).
@@ -1647,9 +1647,10 @@ describe('customer-contact classes', () => {
     expect(classify(note({ category: 'voicemail_callback', metadata: { dedupeKey: 'something-else:1' } }))).toBeNull();
     mockBundles = new Map();
     await loadSubjects([holdVoicemail()]);
-    // No call id reaches the witnesses: the bell's own time is the anchor (the held call was answered by a person).
+    // No anchor call id reaches the witnesses: the bell's own time is the anchor (the held call was answered by a
+    // person). The call rides as holdCallLogId, read only for the Voicemail tab's Mark done / Reopen stamps.
     expect(mockLoadContactBundles.mock.calls.at(-1)[0].map((i) => [i.kind, i.refs]))
-      .toEqual([['voice', { callLogId: null, customerId: CUST, phone: '+15555550101' }]]);
+      .toEqual([['voice', { callLogId: null, customerId: CUST, phone: '+15555550101', holdCallLogId: CALL }]]);
     expect((await verdictFor(holdVoicemail(), { backAt: at(10) })).reason).toBe('A person called back');
     expect((await verdictFor(holdVoicemail(), { inAt: at(10) })).reason).toBe('A person answered their call');
     expect((await verdictFor(holdVoicemail(), { textAt: at(10) })).reason).toBe('Answered by text');

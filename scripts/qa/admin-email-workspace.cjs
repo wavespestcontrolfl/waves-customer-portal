@@ -113,6 +113,7 @@ async function main() {
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
       // The Communications page reads the Portal and Messenger tab counts.
       else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
+      else if (api === '/admin/voicemail/summary') body = { count: 0 };
       else if (api === '/admin/messenger/summary') body = { enabled: true, unanswered: 0 };
       // The live call panel polls for calls with live text (GATE_LIVE_CALL_TRANSCRIPTION, off here).
       else if (api === '/admin/call-recordings/live') body = { enabled: false, calls: [] };
