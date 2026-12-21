@@ -73,7 +73,8 @@ const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const RETAKE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_NOTE_CHARS = 500;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ADMIN_QUEUE_LINK = '/admin/equipment?tab=truck-photos';
+// Flagged checks are resolved in the "Waiting on you" panel on Staff > Scoreboard preview.
+const ADMIN_QUEUE_LINK = '/admin/timetracking?tab=scoreboard-preview';
 
 const TRUCK_PHOTO_SYSTEM_PROMPT = [
   'You are checking a pest control technician\'s work truck for Waves Pest Control, a small company in Southwest Florida. Every payday the technician photographs the truck from seven set angles. Your result decides part of a monthly pay bonus, and the technician reads your reasons on their phone. So be fair, be specific, and judge only what the photos show.',
