@@ -40,10 +40,10 @@ router.get('/week-detail', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// POST /approve { technicianId, weekStart, reviewToken, notes? }
+// POST /approve { technicianId, weekStart, reviewToken, notes?, allowZeroHours? }
 router.post('/approve', async (req, res, next) => {
   try {
-    const { technicianId, weekStart, reviewToken, notes } = req.body || {};
+    const { technicianId, weekStart, reviewToken, notes, allowZeroHours } = req.body || {};
     if (!technicianId || !weekStart || !reviewToken) {
       return res.status(400).json({
         error: 'technicianId, weekStart, and reviewToken required',
@@ -51,6 +51,7 @@ router.post('/approve', async (req, res, next) => {
     }
     const result = await approval.approveWeek({
       technicianId, weekStart, adminId: req.technicianId, notes, reviewToken,
+      allowZeroHours: allowZeroHours === true,
     });
     res.json({ success: true, ...result });
   } catch (err) { next(err); }
