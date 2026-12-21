@@ -372,6 +372,25 @@ postgres('payroll minimum paid week', () => {
     expect(created.status === 201 ? created.body.run.checks : []).toEqual([]);
   });
 
+  it('a full storm-closure week with an approved 0-hour timesheet pays the full 40-hour minimum (and creates no $0 check for techs without a floor)', async () => {
+    const guaranteed = await tech('Sample StormTech', { pay_rate: '23.00' });
+    const hourlyOnly = await tech('Sample NoFloor', { minimum: null, pay_rate: '23.00' });
+    const unpaidAllWeek = await tech('Sample UnpaidWeek', { pay_rate: '23.00' });
+    await worked(guaranteed, W1, 0);
+    await worked(hourlyOnly, W1, 0);
+    await worked(unpaidAllWeek, W1, 0);
+    for (let d = 0; d < 4; d += 1) await offDay(unpaidAllWeek, addDays(W1, d), 10, 'unpaid');
+
+    const created = (await draft(W1)).body.run;
+    expect(created.checks).toHaveLength(1);
+    expect(byName(created, 'Sample StormTech')).toMatchObject({
+      regularHours: '0.00', overtimeHours: '0.00', minimumWeekHours: '40.00',
+      regularPayCents: 0, minimumWeekPayCents: 92000, grossCents: 92000,
+    });
+    expect(byName(created, 'Sample NoFloor')).toBeUndefined();
+    expect(byName(created, 'Sample UnpaidWeek')).toBeUndefined();
+  });
+
   it('the setting: owner account only, 0 to 40 hours, each change applies from the week it is saved in, and audited', async () => {
     const id = await tech('Sample Alpha', { minimum: null });
     await worked(id, W1, 30);

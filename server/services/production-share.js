@@ -313,7 +313,9 @@ function jobPartCents(priceCents, planned, nth) {
 
 const daysBetween = (from, to) => Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86400000);
 
-const shiftDays = (rows) => [...new Set(rows.map((row) => row.workDate))].sort();
+// Offer Letter v11: only days with at least one stop credited above $0 count as stop days for the weekly bar.
+const isCreditedStop = (row) => Boolean(row) && (row.creditCents === undefined || Number(row.creditCents) > 0);
+const shiftDays = (rows) => [...new Set((rows || []).filter(isCreditedStop).map((row) => row.workDate))].sort();
 
 // ---------------------------------------------------------------- settings
 

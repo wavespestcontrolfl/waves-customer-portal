@@ -340,8 +340,28 @@ describe('jobPartCents', () => {
 });
 
 describe('shiftDays', () => {
-  it('counts each work date once, whatever the number of stops', () => {
+  it('counts each work date with credited production > $0 once, and excludes $0-only days (Offer v11)', () => {
     expect(shiftDays([{ workDate: '2026-11-17' }, { workDate: '2026-11-16' }, { workDate: '2026-11-17' }])).toEqual(['2026-11-16', '2026-11-17']);
+    const stops = [
+      { workDate: '2027-01-18', creditCents: 0, kind: 'free_assessment' },
+      { workDate: '2027-01-19', creditCents: 0, kind: 'callback_own' },
+      { workDate: '2027-01-19', creditCents: 150000, kind: 'priced' },
+      { workDate: '2027-01-20', creditCents: 150000, kind: 'priced' },
+      { workDate: '2027-01-21', creditCents: 150000, kind: 'priced' },
+    ];
+    // Mon (free assessment only) adds 0 shift days; Tue-Thu = 3 credited stop days -> bar & tier caps scale to 3 days.
+    expect(shiftDays(stops)).toEqual(['2027-01-19', '2027-01-20', '2027-01-21']);
+    const result = shareForWeek({
+      credits: stops,
+      shifts: shiftDays(stops).length,
+      settings: {
+        rateBps: 2200, barType: 'per_shift', barCents: 104545,
+        tier1CapCents: 125000, tier2RateBps: 1500, tier2CapCents: 162500, tier3RateBps: 1000,
+      },
+    });
+    expect(result).toMatchObject({
+      shifts: 3, barShifts: 3, barCents: 313635, tier1CapCents: 375000, tier2CapCents: 487500, shareCents: 24750,
+    });
   });
 });
 

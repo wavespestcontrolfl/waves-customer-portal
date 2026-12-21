@@ -24,10 +24,11 @@ const RING_RADIUS = 44;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 const STAY_FALLBACKS = {
-  no_hire_date: { value: 'Hire date not on file', note: 'Add a hire date on file to track the $1,500 / $3,000 / $5,000 stay bonuses.' },
-  hire_date_invalid: { value: 'Hire date needs correction', note: 'Update the hire date on the staff profile so payroll can schedule stay bonuses.' },
-  hired_future: { value: 'Starts after hire date', note: 'The 1, 3 and 5 year stay bonuses begin once employment starts.' },
-  all_complete: { value: 'All milestones earned', note: 'All 1, 3 and 5 year stay bonuses are settled.' },
+  no_hire_date: { value: 'Hire date not on file', note: 'Add a hire date on file to track anniversary dates.' },
+  hire_date_invalid: { value: 'Hire date needs correction', note: 'Update the hire date on the staff profile.' },
+  hired_future: { value: 'Starts after hire date', note: 'Starts once employment begins.' },
+  all_complete: { value: 'All milestones earned', note: 'All anniversary milestones are settled.' },
+  retired: { value: 'Not active', note: 'Anniversary stay bonuses are not part of the current pay plan.' },
 };
 
 function fmtScore(value) {
@@ -218,16 +219,13 @@ function StreakAndSeasonCard({ streak, planPending, busySeason, onSelectPrizeCho
     ? 'Three qualifying Gold months unlocked the $300 monthly rate.'
     : 'Score 90+ for three straight months under the signed plan to unlock $300 per month.';
 
-  const canChoosePrize = onSelectPrizeChoice && busySeason.eligible === true && busySeason.paidCents == null;
   const prizeStatus = busySeason.planPending ? 'Seasonal award pending a signed rewards plan.' : busySeason.eligible === false
-    ? 'Busy-season top prize starts Mar 2027 ($500 flat or 2 paid days off for Gold in 5 of 6 months).'
+    ? 'Busy-season top prize starts Mar 2027 ($500 flat for Gold in 5 of 6 months).'
     : busySeason.paidCents != null
       ? `Paid ${centsToDollars(busySeason.paidCents)} on paycheck.`
-      : busySeason.choice === 'paid_days_off'
-        ? 'Elected: 2 paid days off (cash payout skipped).'
-        : busySeason.qualified && busySeason.payDate
-          ? `Qualified! $500 flat (or 2 paid days off) due ${dayLabel(busySeason.payDate)}.`
-          : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug).`;
+      : busySeason.qualified && busySeason.payDate
+        ? `Qualified! $500 flat due ${dayLabel(busySeason.payDate)}.`
+        : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug).`;
 
   return <div className="grid gap-4 lg:grid-cols-2">
     <Card className="grid gap-3 p-4" aria-label="Gold streak">
@@ -250,32 +248,16 @@ function StreakAndSeasonCard({ streak, planPending, busySeason, onSelectPrizeCho
       <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
         {busySeason.months.map(chip => <MonthChip key={chip.month} chip={chip} />)}
       </div>
-      {canChoosePrize && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-2">
-          <span className="text-ui-caption text-ink-secondary">Top prize choice:</span>
-          {Object.entries({ cash: '$500 flat cash', paid_days_off: '2 paid days off' }).map(([choice, label]) => (
-            <Button
-              key={choice}
-              type="button"
-              aria-pressed={busySeason.choice === choice}
-              disabled={prizeBusy || busySeason.choice === choice}
-              onClick={() => onSelectPrizeChoice(busySeason.year, choice)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-      )}
     </Card>
   </div>;
 }
 
 function StayBonusCard({ stayBonus }) {
+  if (stayBonus?.reason === 'retired') return null;
   const fallback = stayBonus?.reason ? (STAY_FALLBACKS[stayBonus.reason] || STAY_FALLBACKS.all_complete) : null;
   return <Card className="grid gap-2 p-4" aria-label="Anniversary stay bonus">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h3 className="m-0 text-ui-title font-semibold waves-heading">Anniversary stay bonus</h3>
-      <span className="text-ui-caption text-ink-secondary">Flat milestones: $1,500 Yr 1 · $3,000 Yr 3 · $5,000 Yr 5</span>
     </div>
     {fallback
       ? <Stat label="Next milestone" value={fallback.value} note={fallback.note} />
@@ -415,14 +397,6 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
             onClick={() => onSavePrizeChoice(item.technicianId, item.seasonYear, 'cash')}
           >
             $500 cash
-          </Button>
-          <Button
-            type="button"
-            aria-pressed={item.choice === 'paid_days_off'}
-            disabled={busyId === item.technicianId || item.choice === 'paid_days_off'}
-            onClick={() => onSavePrizeChoice(item.technicianId, item.seasonYear, 'paid_days_off')}
-          >
-            2 paid days off
           </Button>
         </div>
       </div>)}
