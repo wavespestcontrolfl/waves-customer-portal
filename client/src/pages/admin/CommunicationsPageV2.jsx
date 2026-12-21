@@ -172,6 +172,7 @@ import {
   Input,
   Textarea,
   Select,
+  UiSurface,
   cn,
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
@@ -4802,7 +4803,7 @@ export default function CommunicationsPageV2() {
   };
 
   return (
-    <div className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
+    <UiSurface density="comfortable" className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
       {isAdminRole && <LiveCallPanelV2 />}
       <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
@@ -4822,6 +4823,6 @@ export default function CommunicationsPageV2() {
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>
-    </div>
+    </UiSurface>
   );
 }

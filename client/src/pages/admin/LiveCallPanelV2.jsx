@@ -453,7 +453,7 @@ export function pickTwoSlotLabels(call) {
   return routeSlots.length >= 2 ? routeSlots.slice(0, 2) : [];
 }
 
-const BOOK_LINK_CLASS = buttonStyles({ size: "sm", className: "no-underline" });
+const BOOK_LINK_CLASS = buttonStyles({ density: "comfortable", className: "no-underline" });
 
 function etDateOffset(offsetDays = 0, now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {

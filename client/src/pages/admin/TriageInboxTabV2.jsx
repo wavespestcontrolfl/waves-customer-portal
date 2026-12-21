@@ -1717,7 +1717,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                               Dismiss
                             </Button>
                           )}
-                          {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ size: "sm" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
+                          {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "no-underline" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
                             isAdmin ? (
                               <Button
                                 size="sm"
