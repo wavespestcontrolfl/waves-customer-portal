@@ -544,14 +544,20 @@ function legacyFallbackRecurringLine(estimate, estimateData) {
 }
 
 function reconciledLegacyQuarterlyLine(estimate, estimateData) {
-  const repaired = repairedFallbackBundleForProposal(estimateData?.sendSnapshot?.pricingBundle || null, estimate, estimateData);
-  const rows = repaired?.frequencies?.[0]?.perServiceTreatments;
-  if (!Array.isArray(rows) || rows.length !== 1) return null;
+  const snap = estimateData && estimateData.sendSnapshot ? estimateData.sendSnapshot.pricingBundle : null;
+  const repaired = repairedFallbackBundleForProposal(snap, estimate, estimateData);
+  if (!repaired || repaired.fallback !== 'no_engine_inputs') return null;
+  const first = Array.isArray(repaired.frequencies) ? repaired.frequencies[0] : null;
+  const rows = first && Array.isArray(first.perServiceTreatments) ? first.perServiceTreatments : [];
+  if (rows.length !== 1) return null;
   const row = rows[0];
-  if (!(num(row.displayPrice) > 0) || Math.round(num(row.visitsPerYear)) !== 4) return null;
+  const price = num(row.displayPrice);
+  const annualTotal = num(estimate.annual_total);
+  if (!(price > 0) || Math.round(num(row.visitsPerYear)) !== 4) return null;
+  if (annualTotal > 0 && Math.abs(roundMoney(price * 4) - annualTotal) >= 0.01) return null;
   return normalizeLineItem({
     description: `${row.label || row.service || 'Recurring service'} — 4 applications/yr`,
-    unitPrice: num(row.displayPrice),
+    unitPrice: price,
     frequency: 'quarterly',
     taxable: false,
   });
@@ -639,24 +645,24 @@ function candidateRowDraft(row, candidate, hasRows, rowlessName) {
   // Combo rows never carry the flag (the backfill walks only frequencies)
   // and every real combo carries a mandatory pest row, so inferring from
   // the row alone is what makes combos describable at all (codex #3120 r2).
+  const hasPerApp = perApplication > 0 && visits > 0;
   const provable = !AMBIGUOUS_CADENCE_SECTION_KEYS.has(section) || row.billedPerApplication === true;
-  if (perApplication > 0 && visits > 0) {
-    if (!provable) return null;
+  if (hasPerApp && provable) {
     const name = candidateRowName(row, hasRows, rowlessName);
     return { draft: { name, visits, perApplication, annual: roundMoney(perApplication * visits) } };
   }
-  if (monthly > 0) {
+  if (monthly > 0 && hasRows && isFlatMonthlySection(section)) {
     // Flat-monthly rows (termite bait monitoring) genuinely charge a
-    // monthly amount on accept — keep the honest label. Never turn a
+    // monthly amount on accept — keep the honest label, even when an unflagged
+    // legacy row also carries derived per-treatment fields. Never turn a
     // rowless/unitemized fallback billing month into a monthly cadence.
-    if (!hasRows || !isFlatMonthlySection(section)) return null;
     const name = candidateRowName(row, hasRows, rowlessName);
     return { draft: { name, monthly, annual: roundMoney(monthly * 12) } };
   }
-  // Rows with neither price are display-only (the estimate page filters
-  // them the same way); dropping one that DID carry dollars fails the
-  // reconcile below.
-  return { skip: true };
+  // Priced, but missing a provable per-application or flat-monthly cadence.
+  // Rows with neither price are display-only; dropping one that DID carry
+  // dollars fails the reconcile below.
+  return (hasPerApp || monthly > 0) ? null : { skip: true };
 }
 
 // One candidate cadence (a top-level frequency or a serviceCadenceCombo) →

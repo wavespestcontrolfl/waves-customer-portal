@@ -427,4 +427,95 @@ describe('PDF and customer document synthesis for website lead quarterly quotes'
     const legacyProposal = normalizeProposal(badRow);
     expect(legacyProposal.buildings[0].lineItems.some((li) => li.frequency === 'monthly')).toBe(false);
   });
+
+  test('legacy mode ignores a stale non-fallback snapshot whose quarterly rows disagree with authoritative totals', () => {
+    const staleEstimate = {
+      id: 'est-stale-snap',
+      status: 'accepted',
+      service_interest: 'Recurring Pest Control',
+      monthly_total: 45,
+      annual_total: 540,
+      onetime_total: 0,
+      estimate_data: {
+        sendSnapshot: {
+          pricingBundle: {
+            source: 'v1_engine_shape',
+            frequencies: [{
+              key: 'quarterly',
+              monthly: 33.33,
+              annual: 400,
+              perServiceTreatments: [{
+                service: 'pest_control',
+                label: 'Pest Control',
+                displayPrice: 100,
+                perTreatment: 100,
+                visitsPerYear: 4,
+              }],
+            }],
+          },
+        },
+      },
+    };
+    const legacyProposal = normalizeProposal(staleEstimate);
+    expect(legacyProposal.buildings[0].lineItems).toEqual([
+      expect.objectContaining({
+        description: 'Recurring service plan',
+        unitPrice: 45,
+        frequency: 'monthly',
+      }),
+    ]);
+  });
+
+  test('per-application mode preserves flat-monthly fallback for unflagged termite_bait rows carrying derived per-treatment fields', () => {
+    const mixedEstimate = {
+      id: 'est-pest-plus-termite',
+      status: 'accepted',
+      service_interest: 'Pest Control + Termite Bait',
+      monthly_total: 65,
+      annual_total: 780,
+      onetime_total: 0,
+      estimate_data: {
+        sendSnapshot: {
+          pricingBundle: {
+            source: 'v1_engine_shape',
+            frequencies: [{
+              key: 'quarterly',
+              monthly: 65,
+              annual: 780,
+              perServiceTreatments: [
+                {
+                  service: 'pest_control',
+                  label: 'Pest Control',
+                  displayPrice: 135,
+                  perTreatment: 135,
+                  visitsPerYear: 4,
+                },
+                {
+                  service: 'termite_bait',
+                  label: 'Termite Bait',
+                  displayPrice: 60,
+                  perTreatment: 60,
+                  visitsPerYear: 4,
+                  monthly: 20,
+                },
+              ],
+            }],
+          },
+        },
+      },
+    };
+    const resolved = perApplicationRecurringResolution(mixedEstimate, mixedEstimate.estimate_data, null);
+    expect(resolved).not.toBeNull();
+    expect(resolved.lines).toHaveLength(2);
+    expect(resolved.lines[0]).toEqual(expect.objectContaining({
+      frequency: 'per_application',
+      unitPrice: 135,
+      visitsPerYear: 4,
+    }));
+    expect(resolved.lines[1]).toEqual(expect.objectContaining({
+      description: 'Termite Bait',
+      frequency: 'monthly',
+      unitPrice: 20,
+    }));
+  });
 });

@@ -185,8 +185,9 @@ describe('Website lead fallback per-application price parity', () => {
     expect(c1.textContent).not.toContain('Protected 12× a year');
     unmount();
 
-    // Defense in depth: even if a synthesized legacy document carries a billing-month line (no visitsPerYear),
-    // EstimateProposalDocument must NEVER print "Protected 12× a year".
+    // Defense in depth: even if a synthesized legacy document carries an unverified billing-month line
+    // (no visitsPerYear and no pricing cadence), EstimateProposalDocument omits the visit-count claim
+    // rather than fabricating either 12× or 4×.
     const legacyMonthlyBillingDoc = {
       ...baseDoc,
       proposal: {
@@ -206,7 +207,23 @@ describe('Website lead fallback per-application price parity', () => {
         }],
       },
     };
-    const { container: c2 } = render(<EstimateProposalDocument data={legacyMonthlyBillingDoc} token="tok-synth" />);
+    const { container: c2, unmount: unmount2 } = render(<EstimateProposalDocument data={legacyMonthlyBillingDoc} token="tok-synth" />);
     expect(c2.textContent).not.toContain('Protected 12× a year');
+    expect(c2.textContent).not.toContain('Protected 4× a year');
+    unmount2();
+
+    // Genuine 12-application monthly pest plan in legacy mode (e.g. annual prepay) preserves Protected 12× a year.
+    const genuineMonthlyDoc = {
+      ...legacyMonthlyBillingDoc,
+      estimate: { ...baseDoc.estimate, acceptedFrequencyKey: 'monthly' },
+      pricing: {
+        frequencies: [
+          { key: 'quarterly', annual: 540, perServiceTreatments: [{ service: 'pest_control', visitsPerYear: 4 }] },
+          { key: 'monthly', annual: 1263.6, perServiceTreatments: [{ service: 'pest_control', visitsPerYear: 12 }] },
+        ],
+      },
+    };
+    const { container: c3 } = render(<EstimateProposalDocument data={genuineMonthlyDoc} token="tok-synth" />);
+    expect(c3.textContent).toContain('Protected 12× a year');
   });
 });
