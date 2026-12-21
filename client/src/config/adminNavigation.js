@@ -120,9 +120,9 @@ export const ADMIN_NAV_ITEMS = {
   },
   jobs: {
     id: "jobs",
-    keywords: ["service reports", "operations"],
+    keywords: ["state forms", "wdo", "pre-treat", "certificates", "reports", "service reports", "fdacs", "operations"],
     path: "/admin/projects",
-    label: "Reports",
+    label: "State Forms",
     icon: FileText,
   },
   contracts: {

@@ -1,5 +1,7 @@
+// admin-ui-standard: v1
 import { useState } from "react";
 import { adminFetch } from "../../lib/adminFetch";
+import { ActionFeedback, Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Textarea } from "../ui";
 
 /**
  * "Sent another way" — records that a signed WDO report went out by some
@@ -24,18 +26,6 @@ function fmtMarkedDate(value) {
   });
 }
 
-const BUTTON = {
-  minHeight: 44,
-  padding: "0 16px",
-  borderRadius: 4,
-  fontSize: 14,
-  fontWeight: 500,
-  background: "#FFFFFF",
-  color: "#18181B",
-  border: "1px solid #D4D4D8",
-  cursor: "pointer",
-};
-
 export default function SentAnotherWayAction({ project, onMarked }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
@@ -47,7 +37,7 @@ export default function SentAnotherWayAction({ project, onMarked }) {
   if (savedAt) {
     const when = fmtMarkedDate(savedAt);
     return (
-      <span data-testid="sent-another-way-done" style={{ fontSize: 13, color: "#3F3F46" }}>
+      <span data-testid="sent-another-way-done" className="self-center text-14 text-ink-secondary">
         {when ? `Sent outside the portal on ${when}` : "Sent outside the portal"}
       </span>
     );
@@ -75,76 +65,26 @@ export default function SentAnotherWayAction({ project, onMarked }) {
     }
   }
 
-  if (!open) {
-    return (
-      <button type="button" onClick={() => setOpen(true)} style={BUTTON}>
-        Sent another way
-      </button>
-    );
-  }
-
   return (
-    <div
-      role="group"
-      aria-label="Mark report as sent another way"
-      style={{
-        flexBasis: "100%",
-        padding: 12,
-        border: "1px solid #E4E4E7",
-        borderRadius: 6,
-        background: "#FAFAFA",
-        display: "flex",
-        flexDirection: "column",
-        gap: 8,
-        textAlign: "left",
-      }}
-    >
-      <div style={{ fontSize: 13, color: "#3F3F46", lineHeight: 1.45 }}>
-        Mark this signed report as sent another way? This only records that you sent it yourself.
-        Nothing goes to the customer, and the nightly check stops flagging this report.
-      </div>
-      <label htmlFor={`sent-another-way-note-${project.id}`} style={{ fontSize: 12, color: "#52525B" }}>
-        Note (optional): how or to whom
-      </label>
-      <textarea
-        id={`sent-another-way-note-${project.id}`}
-        value={note}
-        onChange={(e) => setNote(e.target.value)}
-        maxLength={NOTE_MAX}
-        rows={2}
-        disabled={busy}
-        style={{
-          width: "100%",
-          boxSizing: "border-box",
-          padding: "8px 10px",
-          border: "1px solid #D4D4D8",
-          borderRadius: 4,
-          fontSize: 14,
-          fontFamily: "'Roboto', Arial, sans-serif",
-          resize: "vertical",
-        }}
-      />
-      {error && (
-        <div role="alert" style={{ fontSize: 12, color: "#991B1B" }}>{error}</div>
-      )}
-      <div style={{ display: "flex", gap: 10, flexWrap: "wrap", justifyContent: "flex-end" }}>
-        <button
-          type="button"
-          onClick={() => { setOpen(false); setError(""); }}
-          disabled={busy}
-          style={{ ...BUTTON, opacity: busy ? 0.5 : 1 }}
-        >
-          Cancel
-        </button>
-        <button
-          type="button"
-          onClick={submit}
-          disabled={busy}
-          style={{ ...BUTTON, background: "#18181B", color: "#fff", border: "none", opacity: busy ? 0.5 : 1 }}
-        >
-          {busy ? "Saving…" : "Mark as sent"}
-        </button>
-      </div>
-    </div>
+    <>
+      <Button onClick={() => { setError(""); setOpen(true); }}>Sent another way</Button>
+      <Dialog open={open} onClose={() => { if (!busy) setOpen(false); }} size="sm" aria-label="Mark report as sent another way">
+        <DialogHeader><DialogTitle>Sent another way</DialogTitle></DialogHeader>
+        <DialogBody className="grid gap-4">
+          <p className="m-0">
+            Mark this signed report as sent another way? This only records that you sent it yourself.
+            Nothing goes to the customer, and the nightly check stops flagging this report.
+          </p>
+          <Field id={`sent-another-way-note-${project.id}`} label="Note (optional): how or to whom">
+            <Textarea value={note} onChange={(e) => setNote(e.target.value)} maxLength={NOTE_MAX} rows={3} disabled={busy} />
+          </Field>
+          {error && <ActionFeedback error>{error}</ActionFeedback>}
+        </DialogBody>
+        <DialogFooter>
+          <Button variant="ghost" onClick={() => setOpen(false)} disabled={busy}>Cancel</Button>
+          <Button onClick={submit} disabled={busy}>{busy ? "Saving…" : "Mark as sent"}</Button>
+        </DialogFooter>
+      </Dialog>
+    </>
   );
 }

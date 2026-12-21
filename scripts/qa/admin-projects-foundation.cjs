@@ -90,14 +90,14 @@ async function main() {
   // The list as the phone-first standard wants it: one blank search, no filters, readable plain-case text.
   async function assertTokenPass(page) {
     const result = await page.evaluate(() => {
-      const heading = Array.from(document.querySelectorAll('h1')).find((element) => element.textContent.trim() === 'Reports');
+      const heading = Array.from(document.querySelectorAll('h1')).find((element) => element.textContent.trim() === 'State Forms');
       const rootElement = heading?.closest('.max-w-\\[1300px\\]');
-      if (!rootElement) return { error: 'Reports root was not found' };
+      if (!rootElement) return { error: 'State Forms root was not found' };
       const search = rootElement.querySelector('input[type="search"]');
       const row = Array.from(rootElement.querySelectorAll('button')).find((element) => element.textContent.includes('Synthetic customer'));
-      const action = Array.from(rootElement.querySelectorAll('button')).find((element) => element.textContent.trim() === 'New report');
-      if (!search || !row || !action) return { error: `missing part: ${JSON.stringify({ search: !!search, row: !!row, action: !!action })}` };
-      const texts = [action, row, ...row.querySelectorAll('*')].filter((element) => Array.from(element.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()));
+      const newReportAction = Array.from(rootElement.querySelectorAll('button')).find((element) => element.textContent.trim() === 'New report');
+      if (!search || !row || newReportAction) return { error: `unexpected part: ${JSON.stringify({ search: !!search, row: !!row, newReportAction: !!newReportAction })}` };
+      const texts = [row, ...row.querySelectorAll('*')].filter((element) => Array.from(element.childNodes).some((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim()));
       return {
         // The open report beside the list keeps its own choices.
         filters: [...rootElement.children].filter((part) => !part.contains(row)).concat(row.parentElement).flatMap((part) => [...part.querySelectorAll('select')]).length,
@@ -134,8 +134,8 @@ async function main() {
     const desktop = await openPage(1440);
     await scenario('desktop directory, report edit and delivery parity', async () => {
       await desktop.goto(`${server.baseUrl}/admin/projects?projectId=project-1`);
-      await desktop.getByRole('heading', { name: 'Reports', level: 1 }).waitFor();
-      await desktop.getByText('Customer report preview', { exact: true }).waitFor();
+      await desktop.getByRole('heading', { name: 'State Forms', level: 1 }).waitFor();
+      await desktop.getByRole('button', { name: 'Preview report', exact: true }).waitFor();
       await assertTokenPass(desktop);
       console.log('Desktop token pass verified');
       await shot(desktop, 'projects-desktop-1440');
@@ -191,17 +191,14 @@ async function main() {
       ]);
       await desktop.getByText(/Report delivered/).waitFor();
       console.log('Desktop report delivery passed');
-      await desktop.getByRole('button', { name: 'New report', exact: true }).click();
-      const createDialog = desktop.getByRole('dialog', { name: 'Create Project Report' });
-      await createDialog.waitFor();
-      await createDialog.getByRole('button', { name: 'Close', exact: true }).click();
-      console.log('Desktop create-report action passed');
+      assert.equal(await desktop.getByRole('button', { name: 'New report', exact: true }).count(), 0);
+      console.log('Desktop verified no standalone New report button');
     });
 
     const mobile = await openPage(390);
     await scenario('mobile detail and directory return without overflow', async () => {
       await mobile.goto(`${server.baseUrl}/admin/projects?projectId=project-1`);
-      await mobile.getByText('Customer report preview', { exact: true }).waitFor();
+      await mobile.getByRole('button', { name: 'Preview report', exact: true }).waitFor();
       assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
       await mobile.getByRole('button', { name: 'Close', exact: true }).click();
       await mobile.getByText('Synthetic customer', { exact: true }).waitFor();
