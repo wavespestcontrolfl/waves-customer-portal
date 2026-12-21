@@ -26,6 +26,7 @@ const { dispatchWithFallback } = require('./llm/call');
 const PhotoService = require('./photos');
 const { uploadFunnelPhotoToS3 } = require('../utils/funnel-photos');
 const { truckForTechnician } = require('./truck-kit');
+const { stripAlert } = require('./equipment-tech-projection');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { tidyName } = require('./admin-alert-names');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
@@ -403,7 +404,8 @@ async function loadOpenVehicleDefects(vehicleId, conn) {
     .select('a.title', 'a.description', 'e.name as equipment_name');
   return rows.map((r) => {
     const title = String(r.title || r.equipment_name || '').trim();
-    const desc = String(r.description || '').trim();
+    // The technician reads the model's answer: the alert text goes in without its cost.
+    const desc = String(stripAlert(r).description || '').trim();
     return desc && !title.includes(desc) ? `${title} (${desc.slice(0, 120)})` : title;
   }).filter(Boolean);
 }
