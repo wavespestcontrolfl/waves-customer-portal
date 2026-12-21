@@ -58,7 +58,7 @@ const log = require('../services/logger');
       create temp table vehicle_locations(bouncie_imei text, speed_mph numeric, ignition boolean, reported_at timestamptz, updated_at timestamptz);
       create temp table tech_status(tech_id uuid, status text, location_updated_at timestamptz);
       create temp table time_entries(id serial, technician_id uuid, entry_type text, status text);
-      create temp table scheduled_services(id uuid default gen_random_uuid(), scheduled_date date, customer_pick_by date, window_start time, arrived_at timestamptz, source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
+      create temp table scheduled_services(id uuid default gen_random_uuid(), scheduled_date date, customer_pick_by date, window_start time, en_route_at timestamptz, arrived_at timestamptz, updated_at timestamptz default '2027-01-11T16:00:00Z', source_estimate_id uuid, created_at timestamptz, technician_id uuid, status text, track_state text);
       create temp table notification_preferences(admin_user_id uuid, trigger_key text, push_enabled boolean, sound_enabled boolean, bell_enabled boolean);
       create temp table tech_notifications(id uuid default gen_random_uuid(), read boolean default false, technician_id uuid, type text, payload jsonb, message text, dedupe_key varchar(160) unique, created_at timestamptz default '2027-01-11T16:00:00Z', dismissed_at timestamptz);
       create temp table estimates(id uuid, source text, customer_id uuid, sold_by_technician_id uuid, sold_by_set_at timestamptz, status text, accepted_at timestamptz, archived_at timestamptz);
@@ -402,6 +402,19 @@ const log = require('../services/logger');
     expect(await cards()).toHaveLength(1);
     await conn('scheduled_services').update({ status: 'no_show' });
     expect(await push.sendToAdminUser.mock.calls[0][2].beforeHandoff()).toBe(true);
+  });
+
+  test('a stop nobody closed stops holding wins four hours after it started, whatever its date', async () => {
+    const hoursAgo = (hours) => new Date(now.getTime() - hours * 60 * 60 * 1000);
+    await addSale();
+    await conn('scheduled_services').insert({ technician_id: id, status: 'on_site', track_state: 'on_property',
+      scheduled_date: '2026-12-01', en_route_at: hoursAgo(5), arrived_at: hoursAgo(3), updated_at: hoursAgo(3) });
+    await sweep();
+    expect(await cards()).toHaveLength(0);
+    // A late office edit to the old stop is not field work.
+    await conn('scheduled_services').update({ arrived_at: hoursAgo(5), updated_at: now });
+    await sweep();
+    expect(await cards()).toHaveLength(1);
   });
 
   test('the twentieth higher-priority notice defers the push until a feed slot opens', async () => {
