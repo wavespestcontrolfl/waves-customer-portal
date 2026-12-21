@@ -1,5 +1,4 @@
-import { UiSurface } from "../../components/ui/UiSurface";
-import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import { useVisitDialogs } from "../../hooks/useVisitDialogs";
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
 import {
   STATION_DRAG_SLOP,
@@ -1192,11 +1191,6 @@ export function completionPromiseMarksPrompt(error) {
   if (error?.code !== "promise_marks_changed") return null;
   const lead = String(error?.message || "").trim();
   return `${lead}\n\nOK — send as is.\nCancel — go back (the promise list reloads).`;
-}
-
-function useVisitDialogs(visitId) {
-  const { ask, inform, dialog } = useAdminDialogs(visitId);
-  return { ask, inform, dialog: dialog && <UiSurface density="touch">{dialog}</UiSurface> };
 }
 
 // A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
