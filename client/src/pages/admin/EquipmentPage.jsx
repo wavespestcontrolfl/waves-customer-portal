@@ -8,6 +8,7 @@ import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
 import EquipmentCalibrationPanel from "./EquipmentCalibrationPanel";
 import EquipmentListFilters, { matchesEquipmentSearch } from "./EquipmentListFilters";
+// admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 // V2 token pass: teal/purple fold to zinc-900. Semantic green/amber/red preserved.
 // STATUS_COLORS folds cleanly while keeping semantic green/amber/red distinct.
@@ -67,12 +68,12 @@ function normalizeJobCostSummary(summary) {
   };
 }
 const EQ = {
-  ink: "var(--text-primary, #09090B)",
-  strong: "var(--text-primary, #18181B)",
-  secondary: "var(--text-secondary, #52525B)",
-  muted: "var(--text-tertiary, #71717A)",
-  border: "var(--border-default, #E4E4E7)",
-  red: "var(--status-red, #C8312F)"
+  ink: "var(--text-primary)",
+  strong: "var(--text-primary)",
+  secondary: "var(--text-secondary)",
+  muted: "var(--text-tertiary)",
+  border: "var(--border-default)",
+  red: "var(--waves-ring-alert)"
 };
 const STATUS_COLORS = {
   active: EQ.strong,
@@ -786,7 +787,7 @@ function TankMixTab({
                   <div>
                     {" "}
                     <div style={{
-              fontSize: 15,
+              fontSize: 16,
               fontWeight: 500,
               color: EQ.ink
             }}>
@@ -977,7 +978,7 @@ function JobCostTab() {
       {summary?.byServiceType && <Card className="p-4 mb-3">
           {" "}
           <div style={{
-        fontSize: 15,
+        fontSize: 16,
         fontWeight: 500,
         color: EQ.ink,
         marginBottom: 12

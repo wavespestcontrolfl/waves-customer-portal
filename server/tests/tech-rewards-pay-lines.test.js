@@ -117,26 +117,17 @@ describe('seasonSpanOf: Mar 1 to Aug 31 clipped at hireDate', () => {
   });
 });
 
-describe('stayDueInRun & staySpanOf: flat 1/3/5 year anniversary stay bonus', () => {
-  const keys = (payDate, hireDate) => stayDueInRun(payDate, hireDate).map((d) => `${d.kind}:${d.key}`);
-
-  test('due from anniversary through +60 days for 1, 3, and 5 years (never before FIRST_STAY_DATE)', () => {
+describe('stayDueInRun & staySpanOf: retired stay bonuses return no due milestones', () => {
+  test('never schedules stay bonuses now that STAY_BONUS_FLAT_MILESTONES is empty', () => {
     expect(FIRST_STAY_DATE).toBe('2026-11-20');
-    expect(keys('2026-11-27', '2025-11-19')).toEqual([]);
-    expect(keys('2026-11-27', '2025-11-20')).toEqual(['stay_bonus:1']);
-    expect(keys('2028-01-11', '2027-01-12')).toEqual([]);
-    expect(keys('2028-01-12', '2027-01-12')).toEqual(['stay_bonus:1']);
-    expect(keys('2028-03-12', '2027-01-12')).toEqual(['stay_bonus:1']);
-    expect(keys('2028-03-13', '2027-01-12')).toEqual([]);
-    expect(keys('2030-01-18', '2027-01-12')).toEqual(['stay_bonus:3']);
-    expect(keys('2032-02-01', '2027-01-12')).toEqual(['stay_bonus:5']);
-    expect(keys('2029-01-12', '2027-01-12')).toEqual([]);
-    expect(keys('2029-02-28', '2028-02-29')).toEqual([]);
-    expect(keys('2029-03-01', '2028-02-29')).toEqual(['stay_bonus:1']);
+    expect(stayDueInRun('2026-11-27', '2025-11-20')).toEqual([]);
+    expect(stayDueInRun('2028-01-12', '2027-01-12')).toEqual([]);
+    expect(stayDueInRun('2030-01-18', '2027-01-12')).toEqual([]);
+    expect(stayDueInRun('2032-02-01', '2027-01-12')).toEqual([]);
     expect(stayDueInRun('2028-01-12', null)).toEqual([]);
   });
 
-  test('covers prior 12 months before anniversary date', () => {
+  test('staySpanOf still computes prior 12 months for historical span checks', () => {
     expect(staySpanOf('2028-01-12', '2028-01-17')).toEqual({
       earnedWeekStart: '2028-01-17', coversFrom: '2027-01-12', coversTo: '2028-01-11',
     });

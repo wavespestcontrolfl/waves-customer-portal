@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { Badge, cn } from "../../../components/ui";
 import { confidenceTier } from "./scorecard-metrics";
 

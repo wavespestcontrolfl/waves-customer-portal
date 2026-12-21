@@ -2,9 +2,8 @@ import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { Button, Field, Input, Select, Textarea, Card, ActionFeedback } from "../../components/ui";
 import { useState, useEffect, useMemo, useCallback, useRef } from "react";
 import { etDateString, etDatetimeLocalToISO, formatETDate, formatETTime } from "../../lib/timezone";
+// admin-ui-standard: v1
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-// Match LawnAssessmentPanel's V2 token pass for visual consistency.
-
 // Match LawnAssessmentPanel's V2 token pass for visual consistency.
 
 function adminFetch(path, options = {}) {
@@ -52,7 +51,7 @@ function CalibrationExpiry({ expiresAt }) {
   return <div>
       {" "}
       <span style={{
-      color: "#71717A"
+      color: "var(--text-tertiary)"
     }}>
         expires:
       </span>{" "}
@@ -268,14 +267,6 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
       {reconciliationError && <ActionFeedback error onRetry={loadReconciliation} className="mb-4">
           Could not load equipment reconciliation: {reconciliationError}
         </ActionFeedback>}
-      <h2 style={{
-      fontSize: 18,
-      fontWeight: 500,
-      color: "#09090B",
-      marginBottom: 16
-    }}>
-        Equipment Calibration
-      </h2>{" "}
       <Card style={{
       marginBottom: 16
     }} className="p-4 mb-3">
@@ -287,7 +278,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
             {" "}
             <option value="">— select a spray rig —</option>
             {systems.map(s => <option key={s.id} value={s.id}>
-                {s.name} ({s.system_type}
+                {s.name} ({s.system_type?.replace(/_/g, " ")}
                 {s.tank_capacity_gal ? `, ${s.tank_capacity_gal} gal` : ""})
               </option>)}
           </Select>
@@ -307,7 +298,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         {/* Current active calibration — what we'll supersede on save */}
         {selectedSystemId && (loading ? <div style={{
         marginTop: 12,
-        color: "#71717A",
+        color: "var(--text-tertiary)",
         fontSize: 14
       }}>
               Loading current calibration…
@@ -339,13 +330,13 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
                 <div>
                   {" "}
                   <span style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     status:
                   </span>{" "}
                   <span style={{
               fontWeight: 500,
-              color: activeCalibration.calibration_status === "field_verified" ? "#18181B" : "#52525B"
+              color: activeCalibration.calibration_status === "field_verified" ? "var(--text-primary)" : "var(--text-secondary)"
             }}>
                     {calibrationStatusLabel(activeCalibration.calibration_status)}
                   </span>{" "}
@@ -353,7 +344,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
                 <div>
                   {" "}
                   <span style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     carrier:
                   </span>{" "}
@@ -363,7 +354,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
                     {activeCalibration.carrier_gal_per_1000}
                   </span>{" "}
                   <span style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     gal/1,000 sqft
                   </span>{" "}
@@ -372,7 +363,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
               </div>{" "}
               {activeCalibration.verified_at && <div style={{
           marginTop: 6,
-          color: "#71717A"
+          color: "var(--text-tertiary)"
         }}>
                   Verified{" "}
                   {formatETDate(activeCalibration.verified_at)}
@@ -382,9 +373,11 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
               {!readOnly && promptsVerify(activeCalibration) && <div style={{
           marginTop: 10
         }}>
-                  <Button type="button" onClick={() => setVerifyOpen(v => !v)} variant="primary" className="min-w-11" disabled={busy}>
-                    {verifyOpen ? "Close verification" : "Verify Calibration"}
-                  </Button>
+                  {verifyOpen ? <Button type="button" onClick={() => setVerifyOpen(false)} variant="ghost" className="min-w-11" disabled={busy}>
+                      Close verification
+                    </Button> : <Button type="button" onClick={() => setVerifyOpen(true)} variant="primary" className="min-w-11" disabled={busy}>
+                      Verify Calibration
+                    </Button>}
                 </div>}
               {!readOnly && verifyOpen && <Card style={{
           marginTop: 10,
@@ -438,13 +431,6 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
               }} disabled={busy} />
                     </Field>
                   </div>
-                  <div style={{
-            color: "#71717A",
-            marginBottom: 10
-          }}>
-                    Tech is recorded from the signed-in admin/technician
-                    account.
-                  </div>
                   <Button type="button" onClick={handleVerifyCalibration} disabled={!canVerify} style={{
             width: "100%"
           }} variant="primary" loading={verifying} className="min-w-11">
@@ -471,7 +457,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         <div style={{
         fontSize: 14,
         fontWeight: 500,
-        color: "#09090B",
+        color: "var(--text-primary)",
         marginBottom: 12
       }}>
           New calibration test
@@ -505,7 +491,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
           fontSize: 14,
           color: "var(--text-secondary)"
         }}>
-            COMPUTED CARRIER RATE
+            Computed carrier rate
           </div>{" "}
           <div style={{
           fontSize: 24,
@@ -554,7 +540,7 @@ export default function EquipmentCalibrationPanel({ readOnly = false } = {}) {
         {savedAt && <div style={{
         marginTop: 10,
         fontSize: 14,
-        color: "#18181B",
+        color: "var(--text-primary)",
         textAlign: "center"
       }}>
             Calibration saved at {formatETTime(savedAt, {
@@ -595,13 +581,13 @@ function SystemLinkSummary({
       </div>
       {system.primary_equipment ? <div>
           <span style={{
-        color: "#71717A"
+        color: "var(--text-tertiary)"
       }}>
             Primary:
           </span>{" "}
           {assetName(system.primary_equipment)}
         </div> : <div style={{
-      color: "#52525B"
+      color: "var(--text-secondary)"
     }}>
           No primary equipment linked
         </div>}
@@ -609,7 +595,7 @@ function SystemLinkSummary({
       marginTop: 4
     }}>
           <span style={{
-        color: "#71717A"
+        color: "var(--text-tertiary)"
       }}>
             Components:
           </span>{" "}
@@ -620,7 +606,7 @@ function SystemLinkSummary({
         </div>}
       {!system.primary_equipment && suggestions.length > 0 && <div style={{
       marginTop: 4,
-      color: "#71717A"
+      color: "var(--text-tertiary)"
     }}>
           Suggested: {suggestions.map(s => assetName(s)).join(", ")}
         </div>}
@@ -638,33 +624,17 @@ function ReconciliationPanel({
     marginBottom: 16
   }} className="p-4 mb-3">
       <div style={{
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: 12,
+      fontSize: 14,
+      fontWeight: 500,
+      color: "var(--text-primary)",
       marginBottom: 12
     }}>
-        <div>
-          <div style={{
-          fontSize: 14,
-          fontWeight: 500,
-          color: "#09090B"
-        }}>
-            Equipment reconciliation
-          </div>
-          <div style={{
-          fontSize: 14,
-          color: "#71717A",
-          marginTop: 2
-        }}>
-            Links calibrated systems, operational assets, and tax register rows.
-          </div>
-        </div>
+        Equipment reconciliation
       </div>
 
       {!report && <div style={{
       fontSize: 14,
-      color: loading ? "#71717A" : "#52525B"
+      color: loading ? "var(--text-tertiary)" : "var(--text-secondary)"
     }}>
           {loading ? "Loading reconciliation report..." : "Reconciliation report unavailable."}
         </div>}
@@ -677,9 +647,9 @@ function ReconciliationPanel({
         marginBottom: 14
       }}>
             <SummaryTile label="Systems linked" value={`${summary.systems_with_any_equipment_link ?? 0}/${summary.systems_active ?? 0}`} />
-            <SummaryTile label="No system link" value={summary.systems_without_equipment_link ?? 0} color={summary.systems_without_equipment_link > 0 ? "#52525B" : "#18181B"} />
+            <SummaryTile label="No system link" value={summary.systems_without_equipment_link ?? 0} color={summary.systems_without_equipment_link > 0 ? "var(--text-secondary)" : "var(--text-primary)"} />
             <SummaryTile label="Equipment tax links" value={`${summary.equipment_with_tax_link ?? 0}/${summary.equipment_active ?? 0}`} />
-            <SummaryTile label="Tax rows unlinked" value={summary.tax_register_unlinked ?? 0} color={summary.tax_register_unlinked > 0 ? "#52525B" : "#18181B"} />
+            <SummaryTile label="Tax rows unlinked" value={summary.tax_register_unlinked ?? 0} color={summary.tax_register_unlinked > 0 ? "var(--text-secondary)" : "var(--text-primary)"} />
           </div>
 
           {unlinkedSystems.length > 0 && <IssueSection title="Systems needing operational links" rows={unlinkedSystems.slice(0, 5).map(s => ({
@@ -696,7 +666,7 @@ function ReconciliationPanel({
 
           {issues.length === 0 && !loading && <div style={{
         fontSize: 14,
-        color: "#18181B"
+        color: "var(--text-primary)"
       }}>
               No reconciliation issues detected.
             </div>}
@@ -706,17 +676,17 @@ function ReconciliationPanel({
 function SummaryTile({
   label,
   value,
-  color = "#09090B"
+  color = "var(--text-primary)"
 }) {
   return <div style={{
-    border: `1px solid ${"#E4E4E7"}`,
+    border: "1px solid var(--border-default)",
     borderRadius: 8,
     padding: 10,
     minHeight: 64
   }}>
       <div style={{
       fontSize: 14,
-      color: "#71717A",
+      color: "var(--text-tertiary)",
       marginBottom: 4
     }}>
         {label}
@@ -740,7 +710,7 @@ function IssueSection({
       <div style={{
       fontSize: 14,
       fontWeight: 500,
-      color: "#09090B"
+      color: "var(--text-primary)"
     }}>
         {title}
       </div>
@@ -750,19 +720,19 @@ function IssueSection({
       gap: 6
     }}>
         {rows.map(row => <div key={row.id} style={{
-        border: `1px solid ${"#E4E4E7"}`,
+        border: "1px solid var(--border-default)",
         borderRadius: 8,
         padding: "8px 10px",
         fontSize: 14
       }}>
             <div style={{
-          color: "#27272A",
+          color: "var(--text-primary)",
           fontWeight: 500
         }}>
               {row.label}
             </div>
             <div style={{
-          color: "#71717A",
+          color: "var(--text-tertiary)",
           marginTop: 2
         }}>
               {row.detail}

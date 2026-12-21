@@ -25,6 +25,7 @@ const { balanceOf } = require('./irrigation-advice');
 const { instructionCarriesWatering, sodIsEstablished } = require('./lawn-longer-cycles');
 const { scheduleUnconfirmedAfterMove, rainSensorConfirmedAfterMove } = require('../irrigation-schedule-confirmation');
 const { liveRateTable } = require('../irrigation-rates');
+const { currentRestrictionPolicy } = require('../../config/irrigation-restrictions');
 const COPY = require('../../../shared/lawn-water-rain-copy.json');
 const { wiltSigns: WILT_SIGNS } = require('../../../shared/watering-copy.json');
 
@@ -37,8 +38,12 @@ const round2 = (value) => Math.round(value * 100) / 100;
 
 const fill = (text, values) => text.replace(/\{(\w+)\}/g, (_, key) => values[key]);
 
+const applyPolicyWording = (text) => (currentRestrictionPolicy()?.unrestricted === true
+  ? text.replace('on an allowed watering day.', 'on a watering day.').replace('on your next allowed watering day.', 'on your next watering day.')
+  : text);
+
 // The deficit advice alone (the insight card says it too, so the card and the insight never differ).
-const deficitAction = () => fill(COPY.deficitAction, { wiltSigns: WILT_SIGNS });
+const deficitAction = () => applyPolicyWording(fill(COPY.deficitAction, { wiltSigns: WILT_SIGNS }));
 
 // The root cause line for the same week: the plain finding, then the card's own advice, so the three never differ.
 const deficitRootCause = () => `${COPY.deficitRootCauseLead} ${deficitAction()}`;
@@ -111,7 +116,7 @@ function applyRainCard(water, { rainAdvice, allowed, targetLabel, prefix = '' })
   if (rain != null && target != null && target > 0 && rain >= target) {
     Object.assign(water, {
       status: 'rain_covered',
-      explanation: fill(COPY.covered, values),
+      explanation: applyPolicyWording(fill(COPY.covered, values)),
       rainCard: true,
       ...(rainAdvice.sensorLine === true ? { rainSensorLine: true } : {}),
     });

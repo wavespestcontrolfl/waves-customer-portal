@@ -488,15 +488,15 @@ async function main() {
         "Product usage": "New service type",
         Limits: "No products with use to suggest limits for.",
         Facts: "No products match this status.",
-        Lawn: "Lawn Outline Content Library",
+        Lawn: "No lawn content yet.",
       };
       for (const [leaf, key] of [...sections.slice(1), ...bookmarks]) {
         await openInventoryView(page, server.baseUrl, strip, current, leaf, key);
         if (readyText[leaf]) await page.getByText(readyText[leaf], { exact: true }).first().waitFor();
         if (hasTouch && leaf === "Approvals") await checkPhoneDecisions(page);
         if (leaf === "Prices" || leaf === "Registry") {
-          const initialButton = page.getByRole("button", leaf === "Prices" ? { name: "Status", exact: true } : { name: /^All \d/ });
-          const nextButton = page.getByRole("button", leaf === "Prices" ? { name: "Mapping", exact: true } : { name: /^Public/ });
+          const initialButton = page.getByRole("button", { name: leaf === "Prices" ? /^Vendors \d/ : /^All \d/ });
+          const nextButton = page.getByRole("button", { name: leaf === "Prices" ? /^Needs mapping/ : /^Public/ });
           await initialButton.waitFor();
           assert.equal(await initialButton.getAttribute("aria-pressed"), "true");
           await nextButton.click();

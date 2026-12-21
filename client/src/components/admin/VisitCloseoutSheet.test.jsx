@@ -2,7 +2,7 @@
 import 'fake-indexeddb/auto';
 import { IDBFactory } from 'fake-indexeddb';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import VisitCloseoutSheet from './VisitCloseoutSheet';
 import { adminFetch } from '../../utils/admin-fetch';
@@ -28,6 +28,7 @@ let packet;
 const scope = 'tech-a';
 const mount = () => render(<VisitCloseoutSheet visitId="visit" products={[]} onClose={vi.fn()} onSaved={vi.fn()} />);
 beforeEach(() => {
+  vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
   globalThis.indexedDB = new IDBFactory();
   localStorage.clear();
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: scope, role: 'technician' }));
@@ -136,8 +137,14 @@ it('does not restore another signed-in operator\'s prepared visit forms', async 
   expect(await getVisitCompletionDraft('visit', 'tech-b')).toBeNull();
 });
 
+async function answerResubmit(message, confirmed) {
+  await screen.findByText(message);
+  expect(adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  const dialog = within(screen.getByRole('dialog', { name: 'Confirmation' }));
+  fireEvent.click(dialog.getByRole('button', { name: confirmed ? 'Resubmit' : 'Cancel' }));
+}
+
 it.each([true, false])('preserves member reconciliation confirmation (confirmed=%s)', async (confirmed) => {
-  vi.spyOn(window, 'confirm').mockReturnValue(confirmed);
   mount();
   await prepareBoth();
   const saved = await getVisitCompletionDraft('visit', scope);
@@ -153,7 +160,7 @@ it.each([true, false])('preserves member reconciliation confirmation (confirmed=
     return { packetId: 'packet', state: 'effects_pending' };
   });
   fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalledWith('Confirm recorded values'));
+  await answerResubmit('Confirm recorded values', confirmed);
   if (confirmed) await screen.findByRole('button', { name: 'Resume closeout' });
   else await waitFor(() => expect(screen.getByRole('button', { name: 'Complete visit' })).toBeEnabled());
   const posts = adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST');
@@ -163,7 +170,6 @@ it.each([true, false])('preserves member reconciliation confirmation (confirmed=
 });
 
 it.each([true, false])('preserves the member edit heads-up confirmation (confirmed=%s)', async (confirmed) => {
-  vi.spyOn(window, 'confirm').mockReturnValue(confirmed);
   mount();
   await prepareBoth();
   const saved = await getVisitCompletionDraft('visit', scope);
@@ -179,7 +185,7 @@ it.each([true, false])('preserves the member edit heads-up confirmation (confirm
     return { packetId: 'packet', state: 'effects_pending' };
   });
   fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
-  await waitFor(() => expect(window.confirm).toHaveBeenCalledWith('Send report as is'));
+  await answerResubmit('Send report as is', confirmed);
   if (confirmed) await screen.findByRole('button', { name: 'Resume closeout' });
   else await waitFor(() => expect(screen.getByRole('button', { name: 'Complete visit' })).toBeEnabled());
   const posts = adminFetch.mock.calls.filter(([, options]) => options?.method === 'POST');
@@ -195,7 +201,6 @@ it('a member whose marked promise changed asks: OK sends it as is, Cancel opens 
       if (path.startsWith('/admin/schedule?')) return { services };
       return { visitId: 'visit', serviceDate: '2020-01-01', members: services, packet };
     });
-    vi.spyOn(window, 'confirm').mockReturnValue(confirmed);
     mount();
     await prepareBoth();
     const saved = await getVisitCompletionDraft('visit', scope);
@@ -211,7 +216,7 @@ it('a member whose marked promise changed asks: OK sends it as is, Cancel opens 
       return { packetId: 'packet', state: 'effects_pending' };
     });
     fireEvent.click(screen.getByRole('button', { name: 'Complete visit' }));
-    await waitFor(() => expect(window.confirm).toHaveBeenCalledWith('A promise you marked changed'));
+    await answerResubmit('A promise you marked changed', confirmed);
     if (confirmed) {
       await screen.findByRole('button', { name: 'Resume closeout' });
     } else {

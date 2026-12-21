@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -86,6 +86,24 @@ describe('AdminLayoutV2 — arrival alert tap protection & merge', () => {
     expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a');
     act(() => { mocks.alertTapHandler('/admin/today?alertVisit=stop-b'); });
     expect(screen.getByTestId('loc-probe')).toHaveTextContent('/admin/today?visit=row%3Astop-a&alertVisit=stop-b');
+  });
+
+  it('offers touch-sized Open and Dismiss while busy and dismisses without navigating', async () => {
+    mocks.fieldBusy = true;
+    renderShell('/admin/today');
+    expect(await screen.findByTestId('loc-probe')).toHaveTextContent('/admin/today');
+    act(() => { mocks.alertTapHandler('/admin/schedule'); });
+
+    const banner = screen.getByTestId('pending-arrival-alert-banner');
+    expect(banner).toHaveTextContent(/Notification waiting/i);
+    const open = within(banner).getByRole('button', { name: 'Open' });
+    const dismiss = within(banner).getByRole('button', { name: 'Dismiss' });
+    expect(open).toHaveClass('ui-btn-primary', 'ui-control-touch');
+    expect(dismiss).toHaveClass('ui-control-touch');
+    expect(dismiss).not.toHaveClass('ui-btn-primary');
+    fireEvent.click(dismiss);
+    expect(screen.queryByTestId('pending-arrival-alert-banner')).not.toBeInTheDocument();
+    expect(screen.getByTestId('loc-probe')).toHaveTextContent(/^\/admin\/today$/);
   });
 
   it('holds 1 pending alert banner during active dictation or fieldBusy and opens merged overlay when ready', async () => {

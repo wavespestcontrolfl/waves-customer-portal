@@ -5,10 +5,9 @@
 // the badge opens the review modal, and the modal shows every section.
 import React from "react";
 import "@testing-library/jest-dom/vitest";
-import { MemoryRouter } from "react-router-dom";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { EngineReviewModal, MobileEstimateRow } from "./EstimatesPageV2";
+import { EngineReviewBadge, EngineReviewModal } from "./EstimatesPageV2";
 
 const AGENT_REVIEW = {
   reasoning: "Quarterly pest fits the request and the home size.",
@@ -36,58 +35,29 @@ const ESTIMATE = {
 
 afterEach(() => cleanup());
 
+// The badge sits on the desktop list row.
 describe("agent draft review badge", () => {
-  it("shows the review badge for an ai_agent draft (no estimatorEngine lane) and opens the review", () => {
-    const onEngineReview = vi.fn();
-    render(
-      <MemoryRouter>
-        <MobileEstimateRow estimate={ESTIMATE} onEngineReview={onEngineReview} v3Flag />
-      </MemoryRouter>,
-    );
-
-    // Uncertainty + below-target margin flag it for review.
-    const badge = screen.getByText("AI Review");
-    fireEvent.click(badge.closest("button"));
-    expect(onEngineReview).toHaveBeenCalledWith(expect.objectContaining({ id: "estimate-1" }));
+  it("flags an ai_agent draft with uncertainty or a below-target margin, and opens the review", () => {
+    const onOpen = vi.fn();
+    render(<EngineReviewBadge agentReview={AGENT_REVIEW} onOpen={onOpen} />);
+    fireEvent.click(screen.getByText("AI Review").closest("button"));
+    expect(onOpen).toHaveBeenCalledTimes(1);
   });
 
-  it("renders an unflagged AI Draft badge when there is nothing to warn about", () => {
-    render(
-      <MemoryRouter>
-        <MobileEstimateRow
-          estimate={{
-            ...ESTIMATE,
-            agentDraftReview: { ...AGENT_REVIEW, uncertainty: [], belowTargetServices: [] },
-          }}
-          onEngineReview={vi.fn()}
-          v3Flag
-        />
-      </MemoryRouter>,
-    );
-
+  it("shows an unflagged AI Draft badge when there is nothing to warn about", () => {
+    render(<EngineReviewBadge agentReview={{ ...AGENT_REVIEW, uncertainty: [], belowTargetServices: [] }} onOpen={vi.fn()} />);
     expect(screen.getByText("AI Draft")).toBeInTheDocument();
   });
 
   it("flags the badge when priced-line margins could not be verified", () => {
-    render(
-      <MemoryRouter>
-        <MobileEstimateRow
-          estimate={{
-            ...ESTIMATE,
-            agentDraftReview: {
-              ...AGENT_REVIEW,
-              uncertainty: [],
-              belowTargetServices: [],
-              unverifiedLineCount: 2,
-            },
-          }}
-          onEngineReview={vi.fn()}
-          v3Flag
-        />
-      </MemoryRouter>,
-    );
-
+    const review = { ...AGENT_REVIEW, uncertainty: [], belowTargetServices: [], unverifiedLineCount: 2 };
+    render(<EngineReviewBadge agentReview={review} onOpen={vi.fn()} />);
     expect(screen.getByText("AI Review")).toBeInTheDocument();
+  });
+
+  it("shows nothing for an estimate without engine or agent notes", () => {
+    const { container } = render(<EngineReviewBadge onOpen={vi.fn()} />);
+    expect(container).toBeEmptyDOMElement();
   });
 });
 

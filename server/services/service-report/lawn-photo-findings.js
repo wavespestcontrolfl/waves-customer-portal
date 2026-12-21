@@ -175,12 +175,21 @@ function buildPhotoFindings({ run, assessment, photoRows, photoSet }) {
  * `findings` are block entries
  * ({ label } capitalized by buildPhotoFindings).
  */
+function cardAllowsFinding(card, finding) {
+  if (!card) return false;
+  if (CARD_STATUSES_THAT_PRINT.includes(card.status)) return true;
+  // A 70-84 "healthy" overall category ("good overall with minor thinning") can carry a
+  // localized, technician-kept symptom finding when directly linked to customer-visible photo(s).
+  // Never contradict a "strong" (85+) category, tracking/unknown status, or unlinked finding.
+  return card.status === 'healthy' && Array.isArray(finding?.photos) && finding.photos.length > 0;
+}
+
 function filterByCardStatus(findings, diagnosis) {
   const cards = Array.isArray(diagnosis) ? diagnosis : [];
   const kept = (Array.isArray(findings) ? findings : []).filter((finding) => {
     const key = typeof finding?.label === 'string' ? CARD_FOR_LABEL[finding.label.toLowerCase()] : null;
     const card = key ? cards.find((c) => c && c.key === key) : null;
-    return !!card && CARD_STATUSES_THAT_PRINT.includes(card.status);
+    return cardAllowsFinding(card, finding);
   });
   return kept.slice(0, MAX_FINDINGS);
 }

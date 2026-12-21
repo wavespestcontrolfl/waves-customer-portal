@@ -83,6 +83,31 @@ const { etParts, etDateString } = require('../../utils/datetime-et');
 const { customerCopyViolations } = require('./technician-report-copy');
 const { detectServiceLine } = require('./service-line-configs');
 const { FACTS: REGISTER_FACTS } = require('../email-division/fact-register-data');
+const { currentRestrictionPolicy } = require('../../config/irrigation-restrictions');
+
+// Owner 2026-12-21: when IRRIGATION_RESTRICTION_POLICY=none (unrestricted),
+// hide SWFWMD one-day order tips, drop SWFWMD citations, and remove county/
+// water-shortage clauses from watering tips so reports match 4-6 AM guidance.
+const UNRESTRICTED_HIDDEN_TIP_IDS = new Set(['lawn_watering_day']);
+const UNRESTRICTED_DROPPED_FACTS = new Set(['fact-swfwmd-modified-phase-iii-water-shortage']);
+const UNRESTRICTED_TIP_COPY = Object.freeze({
+  lawn_water_morning: 'Water in the early-morning hours. UF/IFAS says dew is already on the grass from about 2 to 8 a.m., so starting between 4 and 6 a.m. adds the least wet time, while evening watering invites disease.',
+  lawn_deep_water: 'Short, frequent runs keep the top of the soil wet and the roots shallow. Longer runs on fewer days send water deeper and give the roots a reason to follow it.',
+  ts_new_plantings_water: 'New trees and shrubs need extra water at first. UF/IFAS says a small new tree needs daily water for its first 2 weeks, and full establishment takes 3 to 4 months per inch of trunk thickness.',
+  plug_light_water: 'New plugs have short roots and dry out fast. UF/IFAS says to water lightly once or twice a day for a week or two after planting.',
+});
+
+function isUnrestrictedWatering(date) {
+  const ref = date instanceof Date ? date : new Date();
+  return currentRestrictionPolicy(ref)?.unrestricted === true;
+}
+
+function effectiveTipCopy(tip, unrestricted) {
+  if (unrestricted && Object.prototype.hasOwnProperty.call(UNRESTRICTED_TIP_COPY, tip.id)) {
+    return UNRESTRICTED_TIP_COPY[tip.id];
+  }
+  return tip.sourcedCopy || tip.copy;
+}
 
 const SERVICE_LINES = Object.freeze(['pest', 'lawn', 'mosquito', 'termite', 'rodent', 'tree_shrub']);
 const SEASONS = Object.freeze(['wet', 'dry', 'all']);
@@ -1888,10 +1913,11 @@ const TIPS_BY_ID = new Map(TIPS.map((tip) => [tip.id, tip]));
 // words and the citations the completion would freeze on `day` (the office
 // form prints their labels on the tip's chip), frozen like the registry. A
 // tip with neither is the registry's own entry.
-function sourcedView(tip, day) {
-  const citations = citationsFor(tip, day);
-  if (!tip.sourcedCopy && !citations.length) return tip;
-  return deepFreeze({ ...tip, copy: tip.sourcedCopy || tip.copy, ...(citations.length ? { citations } : {}) });
+function sourcedView(tip, day, { unrestricted = false } = {}) {
+  const citations = citationsFor(tip, day, { unrestricted });
+  const copy = effectiveTipCopy(tip, unrestricted);
+  if (copy === tip.copy && !citations.length) return tip;
+  return deepFreeze({ ...tip, copy, ...(citations.length ? { citations } : {}) });
 }
 
 // A schedule day stays that calendar day; a Date is read in ET.
@@ -1932,9 +1958,10 @@ function tipsForVisit({ serviceLine, serviceKey = null, serviceKeys = [], date =
   // search included.
   const month = monthForDate(date);
   const day = etDay(date);
+  const unrestricted = isUnrestrictedWatering(date);
   const fits = (tip) => yardMatches(tip.yard, yard)
     && (!tip.showMonths || tip.showMonths.includes(month))
-    && tipAvailable(tip, { day });
+    && tipAvailable(tip, { day, unrestricted });
   const TIPS_HERE = TIPS.filter(fits);
   // Within a group the best fit leads: this visit's confirmed findings, then
   // the month, then the season; ties keep registry order (the sort is stable).
@@ -1956,7 +1983,7 @@ function tipsForVisit({ serviceLine, serviceKey = null, serviceKeys = [], date =
   // The picker shows what the completion will freeze (a sourced tip's
   // sourcedCopy and its citations), so the technician approves exactly what
   // the customer reads.
-  const shown = (tip) => sourcedView(tip, day);
+  const shown = (tip) => sourcedView(tip, day, { unrestricted });
   const allGroups = forService.length ? [{ ...FOR_SERVICE_GROUP, primary: true, tips: forService }, ...groups] : groups;
   return {
     line,
@@ -2012,8 +2039,9 @@ const FACTS_BY_SLUG = new Map(REGISTER_FACTS.map((fact) => [fact.slug, fact]));
 // unexpired on `day` (YYYY-MM-DD, ET; expiresOn is the first day it is not,
 // as the register reads it), the link defaults to the fact's first page.
 // The lint keeps the registry clean; this is the runtime guard.
-function citationsFor(tip, day) {
+function citationsFor(tip, day, { unrestricted = false } = {}) {
   return printableCitations((tip.sources || []).flatMap((source) => {
+    if (unrestricted && UNRESTRICTED_DROPPED_FACTS.has(source.fact)) return [];
     const fact = FACTS_BY_SLUG.get(source.fact);
     if (!fact || (fact.expiresOn && fact.expiresOn <= day)) return [];
     return [{ label: source.label, url: source.url || (fact.sourceUrls || [])[0] }];
@@ -2024,8 +2052,9 @@ function citationsFor(tip, day) {
 // for tips with facts (`sourcedOnly`) needs every fact it cites unexpired
 // that day: its words are the fact's, and an expired fact leaves nothing to
 // print. Every other tip is available.
-function tipAvailable(tip, { day }) {
+function tipAvailable(tip, { day, unrestricted = false }) {
   if (!tip) return false;
+  if (unrestricted && UNRESTRICTED_HIDDEN_TIP_IDS.has(tip.id)) return false;
   if (!tip.sourcedOnly) return true;
   return (tip.sources || []).every((source) => {
     const fact = FACTS_BY_SLUG.get(source.fact);
@@ -2041,6 +2070,7 @@ function tipAvailable(tip, { day }) {
  */
 function resolveTipIds(ids, { date = new Date() } = {}) {
   const day = etDay(date);
+  const unrestricted = isUnrestrictedWatering(date);
   const seen = new Set();
   const resolved = [];
   for (const raw of Array.isArray(ids) ? ids : []) {
@@ -2048,14 +2078,14 @@ function resolveTipIds(ids, { date = new Date() } = {}) {
     const tip = TIPS_BY_ID.get(id);
     // A tip written for tips with facts never freezes once a fact it cites
     // has expired.
-    if (seen.has(id) || !tipAvailable(tip, { day })) continue;
+    if (seen.has(id) || !tipAvailable(tip, { day, unrestricted })) continue;
     seen.add(id);
     // The link is a snapshot, never the registry's own object — a caller
     // that edits its payload must not edit the registry for every later call.
-    const citations = citationsFor(tip, day);
+    const citations = citationsFor(tip, day, { unrestricted });
     resolved.push({
       id,
-      copy: tip.sourcedCopy || tip.copy,
+      copy: effectiveTipCopy(tip, unrestricted),
       source: 'library',
       ...(tip.aftercare ? { aftercare: true } : {}),
       ...(tip.link ? { link: { ...tip.link } } : {}),

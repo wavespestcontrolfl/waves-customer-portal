@@ -4,7 +4,7 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { MemoryRouter, Outlet, Route, Routes, useLocation } from 'react-router-dom';
-import IntelligenceBarShell from './IntelligenceBarShell';
+import IntelligenceBarShell, { QuickChip } from './IntelligenceBarShell';
 
 const ok = body => ({ ok: true, json: async () => body });
 const target = { customer_id: 'customer-a', label: 'Synthetic Selected', address: '100 Test Street', href: '/admin/customers?customerId=customer-a' };
@@ -190,4 +190,13 @@ it('answer text and controls are at least 14px', async () => {
   await screen.findByText('Fixture heading');
   expect(screen.getByRole('textbox', { name: 'Follow-up question' })).toBeInTheDocument();
   expect(small()).toEqual([]);
+});
+
+it('keeps the promoted prompt name and invokes its action once', () => {
+  const run = vi.fn();
+  render(<QuickChip label="Open tasks" title="Suggested" promoted onClick={run} />);
+  const prompt = screen.getByRole('button', { name: 'Open tasks — Suggested' });
+  expect(prompt).toHaveClass('ui-btn-primary', 'ui-control-comfortable');
+  fireEvent.click(prompt);
+  expect(run).toHaveBeenCalledTimes(1);
 });

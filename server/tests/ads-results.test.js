@@ -349,3 +349,24 @@ describe('adResults', () => {
     expect(out.totals).toMatchObject({ leads: 0, paid_customers: 0 });
   });
 });
+
+test('a missing response source leaves the campaign results available and timing unavailable', async () => {
+  const conn = fakeConn({ ad_service_attribution: [lead({ lead_id: 'a', funnel_stage: 'booked' })] });
+  const fail = name => {
+    if (name === 'leads') throw new Error('fixture outage');
+    return conn(name);
+  };
+  fail.raw = conn.raw;
+  const result = await adResults({ ...WINDOW, conn: fail, includeResponse: true });
+  expect(result.rows[0]).toMatchObject({ leads: 1, booked: 1, response: null });
+  expect(result.totals).toMatchObject({ leads: 1, booked: 1, response: null });
+});
+
+test('unlinked leads have unknown timing, repeat bookings do not add response observations', async () => {
+  const conn = fakeConn({ ad_service_attribution: [
+    lead({ lead_id: null }),
+    lead({ id: 'repeat', lead_id: null, self_booked_appointment_id: 'again', gclid: 'click', funnel_stage: 'booked' }),
+  ] });
+  const out = await adResults({ ...WINDOW, conn, includeResponse: true });
+  expect(out.totals).toMatchObject({ leads: 1, booked: 1, response: { unknown: 1, noContact: 0, within: 0, later: 0 } });
+});

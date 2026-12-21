@@ -54,9 +54,9 @@ describe('tech-scorecard-v2-monthly', () => {
     readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'scored', score: 90 });
 
     const res = await readMonthlyScorecard(TECH_ID, '2027-05', { consecutiveGoldPrior: 2 }, mockConn);
-    // (100*25 + 95*20 + 100*20 + 100*15 + 90*10 + 100*10) / 100 = 9800 / 100 = 98
+    // (100*33 + 95*27 + 100*27 + 90*13) / 100 = 9735 / 100 = 97.35 (truck and reviews carry 0 weight)
     expect(res.complete).toBe(true);
-    expect(res.score).toBe(98);
+    expect(res.score).toBe(97.35);
     expect(res.tier).toBe('gold');
     expect(res.bonusCents).toBe(30000);
     expect(res.rollingWindow).toEqual({ month: '2027-05', from: '2027-03-01', to: '2027-05-31' });
@@ -66,22 +66,22 @@ describe('tech-scorecard-v2-monthly', () => {
     const mockConn = {
       raw: jest.fn()
         .mockResolvedValueOnce({ rows: [{ visits: 50 }] })
-        .mockResolvedValueOnce({ rows: [{ total: 2 }] }), // 2 reviews -> 50
+        .mockResolvedValueOnce({ rows: [{ total: 2 }] }), // 2 reviews -> 50 (0 weight)
     };
     callbackCreditByTechnician.mockResolvedValueOnce(new Map([[TECH_ID, 1]])); // 2/100 -> 100
     readArrivalOnTime.mockResolvedValueOnce({ status: 'scored', score: 80 });
     readSiteOneProductUse.mockResolvedValueOnce({ status: 'low_volume', score: null });
-    readTruck.mockResolvedValueOnce(null); // low_volume
+    readTruck.mockResolvedValueOnce(null); // low_volume (0 weight)
     readCloseoutInTwoHours.mockResolvedValueOnce({ status: 'owner_missing', score: null });
 
     const res = await readMonthlyScorecard(TECH_ID, '2027-03', {}, mockConn);
-    // Active weights: callbacks 25 (100), arrival 20 (80), closeout 10 (100), reviews 10 (50) -> sum = 65
-    // Weighted = 2500 + 1600 + 1000 + 500 = 5600; 5600 / 65 = 86.1538 -> 86.15 (Silver -> $100)
+    // Active weights: callbacks 33 (100), arrival 27 (80), closeout 13 (100) -> sum = 73
+    // Weighted = 3300 + 2160 + 1300 = 6760; 6760 / 73 = 92.6027 -> 92.60 (Gold -> $200)
     expect(res.complete).toBe(true);
-    expect(res.activeWeightSum).toBe(65);
-    expect(res.score).toBe(86.15);
-    expect(res.tier).toBe('silver');
-    expect(res.bonusCents).toBe(10000);
+    expect(res.activeWeightSum).toBe(73);
+    expect(res.score).toBe(92.6);
+    expect(res.tier).toBe('gold');
+    expect(res.bonusCents).toBe(20000);
   });
 
   test('readSeasonScorecard tracks Gold streak across Mar-Aug and qualifies for $500 top prize at 5+ Gold', async () => {
@@ -108,7 +108,7 @@ describe('tech-scorecard-v2-monthly', () => {
       scoredMonths: 6,
       averageScore: 100,
       prizeCents: 50000,
-      altPaidDaysOff: 2,
+      altPaidDaysOff: 0,
     });
 
     // Preserving an existing Jan-Feb Gold streak (2 prior) awards $300 in March
@@ -139,8 +139,8 @@ describe('tech-scorecard-v2-monthly', () => {
       const res = await readMonthlyScorecard(TECH_ID, '2027-04', {}, mockConn);
       expect(readTruckPhotoMonthlyScore).toHaveBeenCalledTimes(1);
       expect(readTruck).not.toHaveBeenCalled();
-      // 100*85 + 50*15 = 9250 / 100 = 92.5 (Gold -> $200)
-      expect(res.score).toBe(92.5);
+      // Truck check detail is captured separately while truck carries 0 weight in the quality score.
+      expect(res.score).toBe(100);
       expect(res.bonusCents).toBe(20000);
       expect(res.details.truck).toMatchObject({ status: 'scored', score: 50, totalChecks: 2 });
     } finally {

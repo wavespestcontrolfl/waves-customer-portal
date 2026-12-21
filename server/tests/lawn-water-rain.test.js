@@ -419,6 +419,26 @@ describe('the customer copy', () => {
       expect(text.replace(/about 1\.25"\/wk/, '')).not.toMatch(/\d|monday|tuesday|wednesday|thursday|friday|saturday|sunday|minute/i);
     });
   });
+
+  test('IRRIGATION_RESTRICTION_POLICY=none drops "allowed" from rain-covered explanation, deficit action, insight, and root cause', () => {
+    const prev = process.env.IRRIGATION_RESTRICTION_POLICY;
+    process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+    try {
+      const covered = weekOf([0, 3, 3, 0, 0, 0, 0], { rainAdvice: ON }).water.explanation;
+      expect(covered).toContain('on a watering day.');
+      expect(covered).not.toMatch(/allowed watering day/i);
+
+      const action = rain.deficitAction();
+      const rootCause = rain.deficitRootCause();
+      expect(action).toContain('on your next watering day.');
+      expect(action).not.toMatch(/allowed watering day/i);
+      expect(rootCause).toContain('on your next watering day.');
+      expect(rootCause).not.toMatch(/allowed watering day/i);
+    } finally {
+      if (prev === undefined) delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      else process.env.IRRIGATION_RESTRICTION_POLICY = prev;
+    }
+  });
 });
 
 describe('the gate readers', () => {

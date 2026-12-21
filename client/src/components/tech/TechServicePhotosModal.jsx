@@ -30,6 +30,7 @@ import { ensureCurrentDeviceIdentity, getServicePhotos } from '../../lib/service
 import { DVH } from '../../lib/viewportUnits';
 import TechPhotoMarksModal from './TechPhotoMarksModal';
 import { UiSurface, Button, Field, Input, ActionFeedback, cn } from '../ui';
+import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -238,12 +239,10 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   });
   const anyUploading = [uploading, batchUploading].some(Boolean);
 
-  const close = () => {
-    if ([uploadInFlight.current, batchUploading].some(Boolean)) return;
-    if (closeNeedsConfirmation
-      && !window.confirm(closeConfirmationMessage(pendingPhoto))) return;
-    onClose?.();
-  };
+  const [confirmAndRun, confirmDialog] = useLockedConfirm();
+  const close = () => (!uploadInFlight.current && !batchUploading && (closeNeedsConfirmation
+    ? void confirmAndRun(closeConfirmationMessage(pendingPhoto), { title: 'Close photos?', confirmLabel: 'Close anyway', cancelLabel: 'Keep open' }, () => onClose?.())
+    : onClose?.()));
 
   // Probe whether this lane takes treated-point marks. Fail-soft in both
   // directions: gate off returns 404 and any error leaves the affordance
@@ -357,6 +356,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
         </div>
       </section>
       {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} darkSurface={darkSurface} onClose={() => setMarkTarget(null)} />}
+      {confirmDialog}
     </UiSurface>, document.body,
   );
 }
