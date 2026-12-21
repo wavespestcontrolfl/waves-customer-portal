@@ -10,7 +10,7 @@ const path = require('path');
 
 const MAX_APPROVED_SPEND_CAP_USD = 1.50;
 const MICRO = 1_000_000;
-const UNKNOWN_DURATION_FALLBACK_SEC = 15;
+const MAX_CLIP_DURATION_SEC = 300;
 const ELEVENLABS_KEYTERMS_MIN_SEC = 20;
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 
@@ -39,7 +39,10 @@ function estimateCallCostMicro(arm, durationSeconds, { keytermsCount = 0 } = {})
   const rate = ARM_PRICING_PER_MIN_USD[arm];
   if (!rate) throw new Error(`Unknown score-test arm: ${arm}`);
   const rawSec = Number(durationSeconds);
-  let billableSec = Number.isFinite(rawSec) && rawSec > 0 ? Math.max(1, rawSec) : UNKNOWN_DURATION_FALLBACK_SEC;
+  if (!Number.isFinite(rawSec) || rawSec <= 0 || rawSec > MAX_CLIP_DURATION_SEC) {
+    throw new Error(`Clip durationSeconds must be measured (> 0 and <= ${MAX_CLIP_DURATION_SEC}s) before paid transcription`);
+  }
+  let billableSec = Math.max(1, rawSec);
   if (arm === 'elevenlabs_keyterms' && Number(keytermsCount) > 100) {
     billableSec = Math.max(billableSec, ELEVENLABS_KEYTERMS_MIN_SEC);
   }
@@ -76,6 +79,64 @@ function createSpendCapGuard(capUsd = MAX_APPROVED_SPEND_CAP_USD) {
   };
 }
 
+const isIntTok = (t) => /^\d+$/.test(String(t || ''));
+const isSingleDigitTok = (t) => /^[0-9]$/.test(String(t || ''));
+
+function collapseMagnitude(tokens, idx) {
+  let total = isIntTok(tokens[idx]) ? Number(tokens[idx]) : 1;
+  let cur = isIntTok(tokens[idx]) ? idx + 1 : idx;
+  if (tokens[cur] === 'thousand') {
+    total *= 1000;
+    cur += 1;
+    if (isIntTok(tokens[cur]) && tokens[cur + 1] === 'hundred') {
+      total += Number(tokens[cur]) * 100;
+      cur += 2;
+    }
+  } else if (tokens[cur] === 'hundred') {
+    total *= 100;
+    cur += 1;
+  } else {
+    return null;
+  }
+  if (tokens[cur] === 'and' && isIntTok(tokens[cur + 1])) cur += 1;
+  if (isIntTok(tokens[cur]) && Number(tokens[cur]) < 100) {
+    total += Number(tokens[cur]);
+    cur += 1;
+  }
+  return { value: String(total), next: cur };
+}
+
+function collapsePointDecimal(tokens, idx) {
+  const hasInt = isIntTok(tokens[idx]) && tokens[idx + 1] === 'point';
+  const pointIdx = hasInt ? idx + 1 : (tokens[idx] === 'point' ? idx : -1);
+  if (pointIdx < 0 || !isSingleDigitTok(tokens[pointIdx + 1])) return null;
+  let digits = '';
+  let cur = pointIdx + 1;
+  while (cur < tokens.length && isSingleDigitTok(tokens[cur]) && digits.length < 4) {
+    digits += tokens[cur];
+    cur += 1;
+  }
+  const intPart = hasInt ? tokens[idx] : '0';
+  return { value: `${intPart}.${digits}`, next: cur };
+}
+
+function collapseCompoundNumbers(tokens) {
+  const out = [];
+  for (let i = 0; i < tokens.length; i += 1) {
+    const dec = collapsePointDecimal(tokens, i);
+    if (dec) { out.push(dec.value); i = dec.next - 1; continue; }
+    const mag = collapseMagnitude(tokens, i);
+    if (mag) { out.push(mag.value); i = mag.next - 1; continue; }
+    if (tokens[i] === 'half' && tokens[i + 1] === 'an') { out.push('0.5'); i += 1; continue; }
+    if (tokens[i] === 'dollars' && out.length && /^\d+(?:\.\d+)?$/.test(out[out.length - 1])) {
+      out[out.length - 1] = `$${out[out.length - 1]}`;
+      continue;
+    }
+    out.push(tokens[i]);
+  }
+  return out;
+}
+
 function normalizeTokens(text) {
   const cleaned = String(text || '')
     .toLowerCase()
@@ -100,7 +161,7 @@ function normalizeTokens(text) {
       out.push(w);
     }
   }
-  return out;
+  return collapseCompoundNumbers(out);
 }
 
 function levenshtein(a, b) {

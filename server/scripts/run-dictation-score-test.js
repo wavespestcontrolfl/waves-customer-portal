@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Mac CLI runner for the 3-engine dictation score test (PR B1).
+ * Mac CLI runner for the 3-engine dictation score test (PR B2).
  * Hard spend cap: $1.50 total, enforced before every paid API call.
  * ElevenLabs key is read ONLY from a local file outside the repo.
  */
@@ -15,6 +15,7 @@ const {
 } = require('../services/dictation-score-runner');
 
 const ALL_ARMS = Object.keys(ARM_PRICING_PER_MIN_USD);
+const BANK_ARMS = new Set(['openai_bank', 'gemini_bank', 'elevenlabs_keyterms']);
 const LINE_BY_NUM = new Map(SCORE_SCRIPT.lines.map((l) => [l.n, l]));
 
 function parseArgs(argv) {
@@ -32,68 +33,86 @@ function parseArgs(argv) {
   return out;
 }
 
-async function loadBankContext() {
-  try {
-    const { getDictationWordBank } = require('../services/dictation-word-bank');
-    const bank = await getDictationWordBank();
-    return (bank?.terms || []).map((t) => t.term).filter(Boolean);
-  } catch {
-    return [];
+async function loadBankContext({ requireBank = false, getBank } = {}) {
+  const loader = getBank || require('../services/dictation-word-bank').getDictationWordBank;
+  const bank = await loader();
+  const terms = (bank?.terms || []).map((t) => t?.term || t).filter(Boolean);
+  if (requireBank && !terms.length) {
+    throw new Error('Dictation word bank returned 0 terms; refusing to run bank/keyterms arms without real vocabulary');
   }
+  return terms;
 }
 
-async function runArmOnClip({ arm, clip, buffer, bankTerms, elevenKey, guard }) {
+async function resolveOpenAiPrompt(arm, line, bankTerms, buildHints) {
+  if (arm !== 'openai_bank') return 'Waves Pest Control staff dictation.';
+  if (typeof buildHints === 'function') {
+    const channel = line?.channel === 'text' ? 'sms' : 'tech_note';
+    const built = await buildHints({ channel });
+    if (built?.prompt) return built.prompt;
+  }
+  if (!bankTerms.length) throw new Error('Missing bank vocabulary for openai_bank arm');
+  return `Waves Pest Control staff dictation. Terms: ${bankTerms.slice(0, 120).join(', ')}.`;
+}
+
+async function runOpenAiArm({ arm, clip, line, buffer, bankTerms, deps }) {
+  const transcribeOpenAI = deps.transcribeWithOpenAI || require('../services/call-recording-processor').transcribeWithOpenAI;
+  const model = process.env.OPENAI_VOICE_FILL_TRANSCRIBE_MODEL
+    || deps.defaultOpenAiModel
+    || require('../services/fast-complete-voice-fill').VOICE_FILL_TRANSCRIBE_MODEL;
+  const buildHints = deps.buildDictationHints || require('../services/dictation-word-list').buildDictationHints;
+  const prompt = await resolveOpenAiPrompt(arm, line, bankTerms, buildHints);
+  const res = await transcribeOpenAI(buffer, {
+    model, prompt, mimeType: clip.mimeType, filename: `line-${clip.lineNumber}.${clip.ext || 'webm'}`, emptyOk: true,
+  });
+  if (!res || typeof res.text !== 'string') {
+    throw new Error(`OpenAI transcription request failed for ${arm} line ${clip.lineNumber}`);
+  }
+  return { text: res.text.trim(), hasWordConfidence: false };
+}
+
+async function runArmOnClip({ arm, clip, line, buffer, bankTerms, elevenKey, guard, deps = {} }) {
   const keyterms = arm === 'elevenlabs_keyterms' ? sanitizeElevenLabsKeyterms(bankTerms) : [];
   const costUsd = guard.reserve(arm, clip.durationSeconds, { keytermsCount: keyterms.length });
   const t0 = Date.now();
+  let res;
   if (arm === 'openai_today' || arm === 'openai_bank') {
-    const { transcribeWithOpenAI } = require('../services/call-recording-processor');
-    const { VOICE_FILL_TRANSCRIBE_MODEL } = require('../services/fast-complete-voice-fill');
-    const prompt = arm === 'openai_bank' && bankTerms.length
-      ? `Waves Pest Control staff dictation. Terms: ${bankTerms.slice(0, 120).join(', ')}.`
-      : 'Waves Pest Control staff dictation.';
-    const res = await transcribeWithOpenAI(buffer, {
-      model: process.env.OPENAI_VOICE_FILL_TRANSCRIBE_MODEL || VOICE_FILL_TRANSCRIBE_MODEL,
-      prompt,
-      mimeType: clip.mimeType,
-      filename: `line-${clip.lineNumber}.${clip.ext || 'webm'}`,
-      emptyOk: true,
-    });
-    return { text: String(res?.text || '').trim(), hasWordConfidence: false, latencyMs: Date.now() - t0, costUsd };
-  }
-  if (arm === 'gemini_plain' || arm === 'gemini_bank') {
+    res = await runOpenAiArm({ arm, clip, line, buffer, bankTerms, deps });
+  } else if (arm === 'gemini_plain' || arm === 'gemini_bank') {
     const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-    const res = await transcribeGeminiClip({
+    res = await transcribeGeminiClip({
       buffer, mimeType: clip.mimeType, customVocabulary: arm === 'gemini_bank' ? bankTerms.slice(0, 1000) : [], apiKey,
     });
-    return { ...res, latencyMs: Date.now() - t0, costUsd };
+  } else {
+    res = await transcribeElevenLabsClip({
+      buffer, mimeType: clip.mimeType, filename: `line-${clip.lineNumber}.${clip.ext || 'webm'}`, keyterms, apiKey: elevenKey,
+    });
   }
-  const res = await transcribeElevenLabsClip({
-    buffer, mimeType: clip.mimeType, filename: `line-${clip.lineNumber}.${clip.ext || 'webm'}`,
-    keyterms, apiKey: elevenKey,
-  });
   return { ...res, latencyMs: Date.now() - t0, costUsd };
+}
+
+function selectActiveArms(requestedArms, elevenKey) {
+  return requestedArms.filter((arm) => {
+    if (arm.startsWith('openai') && !process.env.OPENAI_API_KEY) return false;
+    if (arm.startsWith('gemini') && !(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)) return false;
+    if (arm.startsWith('elevenlabs') && !elevenKey) return false;
+    return Boolean(ARM_PRICING_PER_MIN_USD[arm]);
+  });
 }
 
 async function main() {
   const args = parseArgs(process.argv.slice(2));
   if (args.cleanupExpired) {
-    const res = await deleteExpiredScoreClips({ dryRun: args.dryRun });
-    console.log(JSON.stringify(res, null, 2));
+    console.log(JSON.stringify(await deleteExpiredScoreClips({ dryRun: args.dryRun }), null, 2));
     return;
   }
   if (!args.session) throw new Error('Pass --session <sessionId> or --cleanup-expired');
   const guard = createSpendCapGuard(Math.min(args.cap, MAX_APPROVED_SPEND_CAP_USD));
   const clips = await listSessionClips(args.session);
   if (!clips.length) throw new Error(`No clips found for session ${args.session}`);
-  const bankTerms = await loadBankContext();
   const elevenKey = loadElevenLabsApiKey(args.elevenLabsKeyFile);
-  const activeArms = args.arms.filter((arm) => {
-    if (arm.startsWith('openai') && !process.env.OPENAI_API_KEY) return false;
-    if (arm.startsWith('gemini') && !(process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY)) return false;
-    if (arm.startsWith('elevenlabs') && !elevenKey) return false;
-    return Boolean(ARM_PRICING_PER_MIN_USD[arm]);
-  });
+  const activeArms = selectActiveArms(args.arms, elevenKey);
+  const needsBank = activeArms.some((arm) => BANK_ARMS.has(arm));
+  const bankTerms = await loadBankContext({ requireBank: needsBank });
   if (args.dryRun) {
     const est = activeArms.reduce((sum, arm) => (
       sum + clips.reduce((s, c) => s + guard.estimateUsd(arm, c.durationSeconds, { keytermsCount: arm === 'elevenlabs_keyterms' ? Math.min(bankTerms.length, 1000) : 0 }), 0)
@@ -109,7 +128,7 @@ async function main() {
     for (const clip of clips) {
       const line = LINE_BY_NUM.get(clip.lineNumber);
       if (!line) continue;
-      const run = await runArmOnClip({ arm, clip, buffer: buffers.get(clip.audioKey), bankTerms, elevenKey, guard });
+      const run = await runArmOnClip({ arm, clip, line, buffer: buffers.get(clip.audioKey), bankTerms, elevenKey, guard });
       scores.push(scoreClipResult({ line, actualText: run.text, bankTerms, latencyMs: run.latencyMs, costUsd: run.costUsd, hasWordConfidence: run.hasWordConfidence }));
     }
     summaries.push(aggregateArmScores(arm, scores));
@@ -122,3 +141,5 @@ async function main() {
 if (require.main === module) {
   main().catch((err) => { console.error(err.message || err); process.exit(1); });
 }
+
+module.exports = { loadBankContext, runArmOnClip, resolveOpenAiPrompt };

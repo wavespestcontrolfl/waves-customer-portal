@@ -23,27 +23,27 @@ describe('dictation-score-runner', () => {
     expect(() => createSpendCapGuard(Number.NaN)).toThrow();
 
     const guard = createSpendCapGuard(MAX_APPROVED_SPEND_CAP_USD);
-    // ElevenLabs keyterms (>100 terms) charges $0.004/min with a 20s min billable duration.
-    const bigCallCost = guard.reserve('openai_bank', 60 * 300); // 300 min * $0.0045 = $1.35
-    expect(bigCallCost).toBeCloseTo(1.35, 4);
-    expect(guard.spentUsd()).toBeCloseTo(1.35, 4);
+    // Reserve 83 four-minute clips (83 * 4 min * $0.0045/min = $1.4940 <= $1.50).
+    for (let i = 0; i < 83; i += 1) guard.reserve('openai_bank', 240);
+    expect(guard.spentUsd()).toBeCloseTo(1.494, 4);
 
-    // Next 40-min call ($0.18) would push spend to $1.53 > $1.50 and MUST throw before calling API.
+    // 84th four-minute clip ($0.018) would push spend to $1.512 > $1.50 and MUST throw before calling API.
     let apiCalled = false;
     expect(() => {
-      guard.reserve('openai_bank', 60 * 40);
+      guard.reserve('openai_bank', 240);
       apiCalled = true;
     }).toThrow(/SPEND_CAP|exceed \$1\.50/i);
     expect(apiCalled).toBe(false);
     // Refused call must not mutate spentUsd.
-    expect(guard.spentUsd()).toBeCloseTo(1.35, 4);
+    expect(guard.spentUsd()).toBeCloseTo(1.494, 4);
 
-    // Unknown/0-second duration falls back conservatively (never $0) and >100 keyterms applies 20s minimum.
+    // Unmeasured/invalid durations must be rejected fail-closed before reserving paid spend, and >100 keyterms applies 20s min.
     const g2 = createSpendCapGuard(0.05);
     const elCost = g2.reserve('elevenlabs_keyterms', 4, { keytermsCount: 250 });
     expect(elCost).toBeGreaterThanOrEqual((20 / 60) * 0.004 - 0.00001);
-    const unknownDurCost = g2.reserve('gemini_plain', 0);
-    expect(unknownDurCost).toBeGreaterThan(0);
+    expect(() => g2.reserve('gemini_plain', 0)).toThrow(/measured/i);
+    expect(() => g2.reserve('gemini_plain', null)).toThrow(/measured/i);
+    expect(() => g2.reserve('gemini_plain', 999)).toThrow(/measured/i);
   });
 
   test('scores WER, exact Waves key recall, zero-edit, negations, and unspoken bank words', () => {
@@ -80,6 +80,9 @@ describe('dictation-score-runner', () => {
     });
     expect(misspelled.keyHits).toBe(1); // 1,500 square feet hits, Bora-Care misses
     expect(computeWordErrorRate('two dogs', '2 dogs').wer).toBe(0);
+    expect(computeWordErrorRate('about 1,500 square feet', 'about one thousand five hundred square feet').wer).toBe(0);
+    expect(computeWordErrorRate('at 0.8 ounces per gallon, about 200 linear feet', 'at point eight ounces per gallon, about two hundred linear feet').wer).toBe(0);
+    expect(computeWordErrorRate('Your balance is $125.', 'Your balance is one hundred twenty five dollars.').wer).toBe(0);
   });
 
   test('aggregates arms, picks winner avoiding negation failures, and renders Markdown table', () => {
@@ -142,5 +145,25 @@ describe('dictation-score-runner', () => {
       },
     });
     expect(elRes).toEqual({ text: 'Taurus SC applied', hasWordConfidence: true });
+  });
+
+  test('fails closed when word bank is empty for bank arms and distinguishes OpenAI request errors from silence', async () => {
+    const { loadBankContext, runArmOnClip } = require('../scripts/run-dictation-score-test');
+    await expect(loadBankContext({ requireBank: true, getBank: async () => ({ terms: [] }) })).rejects.toThrow(/0 terms/);
+    const terms = await loadBankContext({ requireBank: true, getBank: async () => ({ terms: [{ term: 'Taurus SC' }] }) });
+    expect(terms).toEqual(['Taurus SC']);
+
+    const guard = createSpendCapGuard(0.5);
+    const clip = { lineNumber: 1, durationSeconds: 8, mimeType: 'audio/webm', ext: 'webm' };
+    await expect(runArmOnClip({
+      arm: 'openai_today', clip, line: SCORE_SCRIPT.lines[0], buffer: Buffer.from('a'), bankTerms: [], guard,
+      deps: { transcribeWithOpenAI: async () => null, defaultOpenAiModel: 'gpt-transcribe', buildDictationHints: async () => ({ prompt: 'p' }) },
+    })).rejects.toThrow(/request failed/i);
+
+    const silent = await runArmOnClip({
+      arm: 'openai_bank', clip, line: SCORE_SCRIPT.lines[0], buffer: Buffer.from('a'), bankTerms: ['Taurus SC'], guard,
+      deps: { transcribeWithOpenAI: async () => ({ text: '' }), defaultOpenAiModel: 'gpt-transcribe', buildDictationHints: async () => ({ prompt: 'Terms: Taurus SC' }) },
+    });
+    expect(silent.text).toBe('');
   });
 });
