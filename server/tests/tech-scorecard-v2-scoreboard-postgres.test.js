@@ -497,8 +497,17 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     expect(board.leanV3.fridayPay.ownSoldPlanLines).toHaveLength(1);
     // Uses actual payroll rate_bps (1000 = 10%), NOT shadow locked_rate_bps (1300)
     expect(board.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({
-      planLabel: 'Pest plan', rateBps: 1000, countedCents: 15000, commissionCents: 1500, status: 'open',
+      planLabel: 'Pest plan', rateBps: 1000, status: 'open',
     });
+    expect(board.leanV3.fieldPaused).toBe(false);
+    expect(board.leanV3.dailyRings.perfectDay).toBe(false);
+    expect(JSON.stringify(board.leanV3.fridayPay.ownSoldPlanLines)).not.toMatch(/countedCents|commissionCents|refundCountedCents|paidCents|openCents|offsetSettledCents/);
+    const admin = await scoreboardV2.getScoreboardV2(techId, { now: new Date('2027-07-16T21:00:00Z'), includeAdminNotes: true });
+    expect(admin.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({ countedCents: 15000, commissionCents: 1500 });
+    await trx('scheduled_services').insert({ technician_id: techId, customer_id: custId,
+      service_type: 'Synthetic trip', scheduled_date: '2027-07-15', status: 'en_route' });
+    const past = await scoreboardV2.getScoreboardV2(techId, { month: '2027-06', now: new Date('2027-07-16T21:00:00Z') });
+    expect(past.leanV3).toMatchObject({ fieldPaused: true, dailyRings: null });
     // Zero customer PII or route-revenue dollars leak into weeklyPace / board
     expect(JSON.stringify(board.leanV3.weeklyPace)).not.toMatch(/creditedCents|barCents|shareCents/i);
     expect(JSON.stringify(board)).not.toMatch(/SecretCust|PrivateLast|999 Private Blvd|secret@example/i);

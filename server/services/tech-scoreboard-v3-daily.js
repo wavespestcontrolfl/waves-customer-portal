@@ -7,7 +7,8 @@
  * Dynamic Sales Ladder snapshot via authoritative rate resolver, and Paid-to-the-Cent Friday proof (zero customer PII).
  */
 const { readWeekShareSummary, MAX_PER_SHIFT_BAR_SHIFTS } = require('./production-share');
-const { readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, STARTER_FLOOR_BPS, darkFloorBpsForDate, resolveCommissionRateBps, newHireGrace } = require('./dynamic-sales-ladder');
+const { whereFieldIdle } = require('./tech-field-activity');
+const { LADDER_TIERS, OFFER_V11_EFFECTIVE_ON, readTechnicianLadderSnapshot, QUALITY_GATE_MIN_SCORE, STARTER_FLOOR_BPS, darkFloorBpsForDate, resolveCommissionRateBps, newHireGrace } = require('./dynamic-sales-ladder');
 const { readArrivalOnTime } = require('./tech-scorecard-arrival');
 const { readCloseoutInTwoHours } = require('./tech-scorecard-closeout');
 const v2Calc = require('./tech-scorecard-v2-calc');
@@ -99,6 +100,11 @@ function buildCareRing(closeout) {
   return { done: onTime, target: owed, pct: ringPct(onTime, owed), status: owed > 0 ? 'measured' : 'ready' };
 }
 
+function isPerfectDay(route, quality, care) {
+  return quality.status === 'measured' && care.status === 'measured'
+    && [route, quality, care].every(({ done, target }) => target > 0 && done === target);
+}
+
 async function readDailyRings(conn, technicianId, today) {
   const stopRows = await conn('scheduled_services').where({ technician_id: technicianId, scheduled_date: today }).select('id', 'visit_id', 'customer_id', 'property_id', 'window_start', 'status', 'completed_at', 'updated_at');
   const shiftRows = await conn('time_entries').where({ technician_id: technicianId, entry_type: 'shift' }).whereNot({ status: 'voided' })
@@ -110,7 +116,7 @@ async function readDailyRings(conn, technicianId, today) {
   const route = { done: stops.completed, target: stops.eligible, pct: ringPct(stops.completed, stops.eligible), cancelledExemptCount: stops.cancelledExempt };
   const quality = buildQualityRing(arrival);
   const care = buildCareRing(closeout);
-  const perfectDay = stops.eligible > 0 && route.pct === 100 && (quality.pct == null || quality.pct === 100) && (care.pct == null || care.pct === 100);
+  const perfectDay = isPerfectDay(route, quality, care);
   return { date: today, clockStatus, pausedAtClockOut: clockStatus === 'paused_clocked_out', pausedAt, drivingNow: stops.activeEnRoute, perfectDay, route, quality, care };
 }
 
@@ -178,27 +184,55 @@ async function readFridayPayProof(conn, technicianId, today, clockStatus) {
   return { routeOpen: clockStatus === 'clocked_in', latestCheck: formatFinalizedCheck(latestCheck), ownSoldPlanLines: classifyCommissionSettlements(allEntries, paidMap).slice(0, 10) };
 }
 
-async function readLeanV3Snapshot(conn, technicianId, { today, asOfDate, isCurrentMonth = true, priorMonthScore, isNewHireGrace = false, currentMonthScore }) {
+// Resolve each count band with the same rate rules used at acceptance. The client
+// can vary the plan count without submitting customer values or changing payroll.
+function salesSnapshot(ladder, { asOfDate, priorMonthQualityScore, isNewHireGrace, currentMonthScore }) {
+  const options = { asOfDate, priorMonthQualityScore, isNewHireGrace, serviceCategory: 'pest', isRecurring: true };
+  const resolve = (effectivePlans90d) => resolveCommissionRateBps({ ...options, effectivePlans90d });
+  const effective = (rate) => ladder.gateEnabled ? rate : { rateBps: darkFloorBpsForDate(asOfDate), cappedBy: 'gate_dark' };
+  const preview = resolve(ladder.effectivePlans90d);
+  const live = effective(preview);
+  const rateExamples = asOfDate < OFFER_V11_EFFECTIVE_ON ? [] : LADDER_TIERS.map(({ label, minPlans, maxPlans, rateBps }) => ({
+    label, minPlans: Math.max(1, minPlans), maxPlans, rateBps, appliedBps: effective(resolve(Math.max(1, minPlans))).rateBps,
+  }));
+  return {
+    ...ladder, rateExamples, isNewHireGrace,
+    hasLadderEvents: (ladder.activePlans90d + ladder.earlyCancels90d + ladder.exemptCancels90d) > 0,
+    effectiveRateBps: live.rateBps, effectiveCappedBy: live.cappedBy, previewRateBps: preview.rateBps,
+    pilotActive: preview.cappedBy !== 'pilot_ended', qualityGateMinScore: QUALITY_GATE_MIN_SCORE,
+    qualityGateMet: !preview.qualityFloorApplied, currentMonthScore: currentMonthScore ?? null,
+  };
+}
+
+function personalProof({ latestCheck, routeOpen, ownSoldPlanLines }) {
+  // A line amount together with its locked percentage can expose a customer's price.
+  return { latestCheck, routeOpen, ownSoldPlanLines: ownSoldPlanLines.map(
+    ({ id, paymentOn, acceptedOn, planLabel, milestoneLabel, rateBps, status }) =>
+      ({ id, paymentOn, acceptedOn, planLabel, milestoneLabel, rateBps, status }),
+  ) };
+}
+
+async function readLeanV3Snapshot(conn, technicianId, options) {
+  const { today, asOfDate, isCurrentMonth = true, now = new Date(), includeAdminNotes } = options;
   const effectiveAsOf = asOfDate || today;
   const dailyRings = isCurrentMonth ? await readDailyRings(conn, technicianId, today) : null;
   const weeklyPace = isCurrentMonth ? await readWeeklyPaceSummary(conn, technicianId, today) : null;
   const ladder = await readTechnicianLadderSnapshot(technicianId, { asOfDate: effectiveAsOf, todayDate: today }, conn);
   const fridayPay = await readFridayPayProof(conn, technicianId, today, dailyRings?.clockStatus || 'off_duty');
-  const rateArgs = { effectivePlans90d: ladder.effectivePlans90d, serviceCategory: 'pest', isRecurring: true, priorMonthQualityScore: priorMonthScore, isNewHireGrace, asOfDate: effectiveAsOf };
-  const previewRate = resolveCommissionRateBps(rateArgs);
-  const liveRate = ladder.gateEnabled ? previewRate : { rateBps: darkFloorBpsForDate(effectiveAsOf), cappedBy: 'gate_dark' };
-  return { dailyRings, weeklyPace, fridayPay, salesLadder: { ...ladder, hasLadderEvents: (ladder.activePlans90d + ladder.earlyCancels90d + ladder.exemptCancels90d) > 0, effectiveRateBps: liveRate.rateBps, effectiveCappedBy: liveRate.cappedBy, previewRateBps: previewRate.rateBps, pilotActive: previewRate.cappedBy !== 'pilot_ended', qualityGateMinScore: QUALITY_GATE_MIN_SCORE, qualityGateMet: !previewRate.qualityFloorApplied, currentMonthScore: currentMonthScore ?? null } };
+  const idle = await conn('technicians').where({ id: technicianId }).modify(whereFieldIdle, conn, technicianId, now).first('id');
+  const salesLadder = salesSnapshot(ladder, { ...options, asOfDate: effectiveAsOf });
+  return { fieldPaused: !idle, dailyRings, weeklyPace, salesLadder, fridayPay: includeAdminNotes ? fridayPay : personalProof(fridayPay) };
 }
 
-async function readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth, hireDate }) {
+async function readLeanV3ForScoreboard(conn, technicianId, { targetMonth, currentMonth, today, monthlyRaw, getMonth, hireDate, now, includeAdminNotes }) {
   const isCurrentMonth = targetMonth === currentMonth;
   const prior = v2Calc.previousYearMonth(targetMonth);
   const priorMonthRaw = await getMonth(prior);
   const grace = newHireGrace(hireDate, prior);
-  return readLeanV3Snapshot(conn, technicianId, { today, asOfDate: isCurrentMonth ? today : v2Calc.monthWindow(targetMonth).to, isCurrentMonth, priorMonthScore: !grace && priorMonthRaw.complete ? priorMonthRaw.score : null, isNewHireGrace: grace, currentMonthScore: monthlyRaw.complete ? monthlyRaw.score : null });
+  return readLeanV3Snapshot(conn, technicianId, { today, now, includeAdminNotes, asOfDate: isCurrentMonth ? today : v2Calc.monthWindow(targetMonth).to, isCurrentMonth, priorMonthQualityScore: !grace && priorMonthRaw.complete ? priorMonthRaw.score : null, isNewHireGrace: grace, currentMonthScore: monthlyRaw.complete ? monthlyRaw.score : null });
 }
 
 module.exports = {
   readLeanV3Snapshot, readLeanV3ForScoreboard, readDailyRings, readWeeklyPaceSummary, readFridayPayProof,
-  __private: { summarizeRouteStops, resolveClockState, paceBandOf, buildQualityRing, buildCareRing, classifyCommissionSettlements },
+  __private: { isPerfectDay, salesSnapshot, summarizeRouteStops, resolveClockState, paceBandOf, buildQualityRing, buildCareRing, classifyCommissionSettlements },
 };
