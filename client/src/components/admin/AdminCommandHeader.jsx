@@ -161,6 +161,8 @@ function orderHeaderActions(actions, action) {
   ];
 }
 
+// workspaceKey: a stable name for page CSS (data-workspace-key), so a page can
+// rename its visible title without losing its styles.
 export default function AdminCommandHeader(rawProps) {
   const {
     title,
@@ -243,7 +245,7 @@ export default function AdminCommandHeader(rawProps) {
         className,
       )}
     >
-      <div className={presentation.frame} data-workspace={title}>
+      <div className={presentation.frame} data-workspace={title} data-workspace-key={rawProps.workspaceKey}>
         <div
           className={cn(
             presentation.heading,
