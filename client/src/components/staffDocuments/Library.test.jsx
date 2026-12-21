@@ -177,7 +177,8 @@ test('field staff view uses compact Staff documents header and hides the admin h
   expect(await screen.findByRole('button', { name: /Vehicle Policy/ })).toHaveClass('tf-docs-row');
   const search = screen.getByRole('searchbox', { name: 'Search documents' });
   expect(search.closest('.tf-docs-filter-grid')).not.toBeNull();
-  expect(search).toHaveClass('ui-input', 'ui-control-touch');
+  expect(search).toHaveClass('tf-input');
+  expect(search).toHaveAttribute('inputmode', 'search');
   expect(search).not.toHaveAttribute('placeholder');
   expect(search.parentElement.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
   expect(screen.queryByText('Search documents')).not.toBeInTheDocument();
@@ -195,7 +196,9 @@ test('admin manage view tucks the In force at picker behind a collapsible Histor
   });
   render(<MemoryRouter initialEntries={['/']}><Library manage /></MemoryRouter>);
   const search = screen.getByRole('searchbox', { name: 'Search documents' });
-  expect(search).toHaveClass('ui-input', 'ui-control-comfortable');
+  expect(search).toHaveStyle({ minHeight: '44px', fontSize: '16px', paddingLeft: '40px' });
+  expect(search).toHaveAttribute('enterkeyhint', 'search');
+  expect(search).not.toHaveAttribute('placeholder');
   expect(search).not.toHaveClass('tf-input');
   expect(screen.getByLabelText('Document type')).toHaveStyle({ fontSize: '16px' });
   const toggle = await screen.findByRole('button', { name: 'History filter' });

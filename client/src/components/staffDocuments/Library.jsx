@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { SearchInput } from '../ui/SearchInput';
+import { InlineSearchInput } from '../InlineSearchInput';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DocumentEditor from './DocumentEditor';
@@ -18,15 +18,19 @@ const compactFieldStyle = { display: 'grid', gap: 4, fontSize: 14, minWidth: 0 }
 const officeStyle = (_, style) => ({ style });
 const fieldStyle = className => ({ className });
 
-function DocumentFilters({ appearance, density, search, onSearch, kind, onKind, at, onAt, canManage }) {
+function DocumentFilters({ appearance, search, onSearch, kind, onKind, at, onAt, canManage }) {
   const [showHistory, setShowHistory] = useState(false);
   return (
     <div {...appearance('tf-card tf-card-main', { ...compactBox, display: 'grid', gap: 10 })}>
       <div {...appearance('tf-docs-filter-grid', { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 })}>
-        <SearchInput
+        <InlineSearchInput
+          {...appearance('tf-input', inputStyle)}
+          wrapStyle={{ minWidth: 0, alignSelf: 'end' }}
+          role="searchbox"
           aria-label="Search documents"
-          className="self-end"
-          density={density}
+          inputMode="search"
+          enterKeyHint="search"
+          autoComplete="off"
           value={search}
           onChange={e => onSearch(e.target.value)}
         />
@@ -105,7 +109,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
   const [reload, setReload] = useState(0);
   const [profileReload, setProfileReload] = useState(0);
   const [startersReload, setStartersReload] = useState(0);
-  const [appearance, searchDensity] = manage ? [officeStyle, 'comfortable'] : [fieldStyle, 'touch'];
+  const appearance = manage ? officeStyle : fieldStyle;
   const canManage = manage && profile?.can_manage;
 
   useEffect(() => {
@@ -165,7 +169,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
         {errors.detail || errors.profile ? null : !detail || !profile ? <p {...appearance('tf-muted')}>Loading document…</p> : <DocumentReader key={detail.version.id} detail={detail} people={profile.people} selfId={profile.self_id} manage={canManage} onVersion={id => select(selected, id)} onEdit={editCurrent} onSaved={saved} />}
       </> : <>
         <OnboardingStatus enabled={canManage} key={reload} />
-        <DocumentFilters appearance={appearance} density={searchDensity} search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
+        <DocumentFilters appearance={appearance} search={search} onSearch={setSearch} kind={kind} onKind={setKind} at={at} onAt={setAt} canManage={canManage} />
         {!errors.list && <DocumentList items={items} kind={kind} canManage={canManage} appearance={appearance} select={select} />}
       </>}
     </>}
