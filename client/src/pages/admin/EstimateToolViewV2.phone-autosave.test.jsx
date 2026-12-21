@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { MemoryRouter } from 'react-router-dom';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EstimateToolViewV2 from './EstimateToolViewV2';
 import { QUOTE_DRAFT_KEY_PREFIX, saveQuoteDraft } from '../../lib/quoteDraftAutosave';
@@ -22,14 +22,12 @@ const json = (data, status = 200) => Promise.resolve({
 });
 
 let fetcher;
-let confirmSpy;
 let lookupHandler;
 
 beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('waves_admin_token', 'test-token');
   localStorage.setItem('waves_admin_user', JSON.stringify({ id: 'adam-1', role: 'admin' }));
-  confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
   lookupHandler = () => json({
     enriched: {
       homeSqFt: 2100,
@@ -152,15 +150,13 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
       expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
     });
 
-    confirmSpy.mockReturnValueOnce(false);
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Cancel' })); });
     expect(screen.getByLabelText('Service address')).toHaveValue('123 Palm Ave, Bradenton, FL 34203');
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).not.toBeNull();
 
-    confirmSpy.mockClear();
-    confirmSpy.mockReturnValueOnce(true);
     fireEvent.click(screen.getByRole('button', { name: 'Discard draft' }));
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Discard changes' })); });
     expect(screen.getByLabelText('Service address')).toHaveValue('');
     expect(screen.getByRole('checkbox', { name: 'Pest Control', exact: true })).not.toBeChecked();
     expect(localStorage.getItem(`${QUOTE_DRAFT_KEY_PREFIX}adam-1`)).toBeNull();
@@ -280,12 +276,13 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     const view = render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
     fireEvent.change(screen.getByLabelText('Customer name'), { target: { value: 'Typed First' } });
 
-    confirmSpy.mockReturnValueOnce(false);
     fireEvent.click(screen.getByRole('button', { name: 'Load into quote' }));
+    await act(async () => { fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Cancel' })); });
     expect(screen.getByLabelText('Customer name')).toHaveValue('Typed First');
     expect(lookups()).toHaveLength(0);
 
     fireEvent.click(screen.getByRole('button', { name: 'Load into quote' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Discard changes' }));
     await waitFor(() => expect(screen.getByPlaceholderText('2000')).toHaveValue(2100));
     expect(screen.getByLabelText('Customer name')).toHaveValue('Sam Neighbor');
     expect(screen.getByLabelText('Customer-visible notes')).toHaveValue('Gate on left side');

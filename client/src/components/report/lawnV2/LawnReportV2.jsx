@@ -295,7 +295,7 @@ export function LawnSnapshotHero({ snapshot = {}, children }) {
 
       {/* Root cause — the connected "what's driving it" read. */}
       {rootCause ? (
-        <div style={{ marginTop: 14, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+        <div className="lawn-glass-inner" style={{ marginTop: 14, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
           <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>What’s driving it</div>
           <div style={{ fontSize: 14.5, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{rootCause}</div>
         </div>
@@ -304,7 +304,7 @@ export function LawnSnapshotHero({ snapshot = {}, children }) {
       {/* What we applied today — the tech-chosen solutions in plain language
           (owner 2026-07-21, same block as the T&S hero). */}
       {snapshot.treatmentSummary ? (
-        <div style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+        <div className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
           <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>What we applied today</div>
           <div style={{ fontSize: 14.5, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{snapshot.treatmentSummary}</div>
         </div>
@@ -389,7 +389,7 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
         </div>
 
         {sinceLastLines.length ? (
-          <div data-testid="lawn-since-last" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div data-testid="lawn-since-last" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
               {sinceLastLabel(lead.sinceLast)}
             </div>
@@ -400,7 +400,7 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
         ) : null}
 
         {lead.applied ? (
-          <div style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>What we applied today</div>
             <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{lead.applied}</div>
           </div>
@@ -410,7 +410,7 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
             completion and frozen server-side; printed as given, right under the
             fixed "what we applied" line. Absent key renders nothing. */}
         {lead.techParagraph ? (
-          <div data-testid="lawn-lead-tech" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div data-testid="lawn-lead-tech" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>From your technician</div>
             <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{lead.techParagraph}</div>
           </div>
@@ -419,14 +419,14 @@ export function LawnLeadCard({ lead = {}, snapshot = {}, style = null }) {
         {/* Lawn v6 copy: approved expectation sentences (selected, never
             model-written) and the short guarded "watching" line. Absent keys render nothing. */}
         {lead.whatToExpect ? (
-          <div data-testid="lawn-lead-expect" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div data-testid="lawn-lead-expect" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>What to expect</div>
             <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{lead.whatToExpect}</div>
           </div>
         ) : null}
 
         {lead.watching ? (
-          <div data-testid="lawn-lead-watching" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
+          <div data-testid="lawn-lead-watching" className="lawn-glass-inner" style={{ marginTop: 10, padding: '11px 13px', background: CARD, border: `1px solid ${BORDER}`, borderRadius: 10 }}>
             <div data-gt="eyebrow" style={{ fontFamily: FONTS.heading, fontWeight: 700, fontSize: 14, color: MUTED, textTransform: 'uppercase', letterSpacing: '0.06em' }}>Watching</div>
             <div style={{ fontSize: 16, color: BODY, lineHeight: 1.5, marginTop: 3 }}>{lead.watching}</div>
           </div>
@@ -612,7 +612,16 @@ export function LawnPhotoFindings({ findings = [] }) {
   );
 }
 
-export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, lead = false, photoSet = null }) {
+function BaselinePhotoCaption({ show, count }) {
+  if (!show || !count) return null;
+  return (
+    <p data-testid="lawn-baseline-photo-note" style={{ margin: '10px 0 0', fontSize: 14, color: MUTED, lineHeight: 1.45 }}>
+      These photos are your starting point. Your before-and-after starts next visit.
+    </p>
+  );
+}
+
+export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, lead = false, photoSet = null, baselineNote }) {
   const print = usePrint();
   // The browser print pass (Report Tools "Print", Cmd+P) over the live page
   // opens the expanders too, not only ?mode=pdf/static (codex P1 #5517 r1).
@@ -691,6 +700,7 @@ export function LawnPhotoStrip({ photos = [], summary = null, embedded = false, 
         </details>
       ) : null}
       {summary && !lead ? <p className="sr-v2-body" style={{ margin: '12px 0 0', fontSize: 16, color: BODY, lineHeight: 1.5 }}>{summary}</p> : null}
+      <BaselinePhotoCaption show={baselineNote} count={set.length + pics.length} />
     </Frame>
   );
 }
@@ -769,7 +779,7 @@ export function VisualDiagnosisCards({ categories = [], lead = false, scoreExpla
           );
           if (!detail) {
             return (
-              <div key={c.key} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
+              <div key={c.key} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
                 {headerRow}
               </div>
             );
@@ -779,7 +789,7 @@ export function VisualDiagnosisCards({ categories = [], lead = false, scoreExpla
           // tappable — on a phone the row read as broken (owner iPhone report
           // 2026-07-28). The summary now wraps the full header.
           return (
-            <details key={c.key} open={print} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
+            <details key={c.key} open={print} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD }}>
               <summary style={{ cursor: 'pointer', listStyle: 'none', WebkitTapHighlightColor: 'transparent' }}>
                 {headerRow}
                 <div style={{ borderTop: `1px solid ${BORDER}`, padding: '9px 14px', fontSize: 14, fontWeight: 700, color: MUTED }}>
@@ -863,7 +873,7 @@ export function LawnInsightCards({ insights = [], limit = 3, lead = null }) {
             ].filter(Boolean);
             const confidenceLabel = it.confidence && INSIGHT_CONFIDENCE[it.confidence] ? INSIGHT_CONFIDENCE[it.confidence] : null;
             return (
-              <div key={i} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
+              <div key={i} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap' }}>
                   <div style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16.5, color: TEXT, lineHeight: 1.25 }}>{it.headline}</div>
                   <StatusPill status={it.status || 'tracking'} small />
@@ -887,7 +897,7 @@ export function LawnInsightCards({ insights = [], limit = 3, lead = null }) {
             );
           }
           return (
-            <div key={i} style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
+            <div key={i} className="lawn-glass-inner lawn-glass-accent-left" style={{ border: `1px solid ${BORDER}`, borderLeft: `4px solid ${meta.color}`, borderRadius: 12, background: CARD, padding: '14px 16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, justifyContent: 'space-between', marginBottom: 6, flexWrap: 'wrap' }}>
                 <div style={{ flex: '1 1 auto', minWidth: 0, fontFamily: FONTS.heading, fontWeight: 700, fontSize: 16.5, color: TEXT, lineHeight: 1.25 }}>{it.headline}</div>
                 <StatusPill status={it.status || 'tracking'} small />

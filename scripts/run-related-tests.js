@@ -147,8 +147,8 @@ function listJestRelated(localJest, serverDir, changedFromRepo) {
   return String(res.stdout || '').split('\n').map((s) => s.trim()).filter(Boolean);
 }
 
-// The client test files that import a changed file, directly or through others. Reading the imports
-// takes about 2 seconds; asking Vitest for the same list starts Vitest.
+// The client test files that import a changed file: `direct`, and `related` also through others.
+// Reading the imports takes about 2 seconds; asking Vitest for the same list starts Vitest.
 function listClientRelated(clientSide, repoRoot = REPO_ROOT) {
   const files = walkFiles(path.join(repoRoot, 'client', 'src'), SOURCE_EXT);
   const importers = new Map(files.map((f) => [f, []]));
@@ -160,10 +160,12 @@ function listClientRelated(clientSide, repoRoot = REPO_ROOT) {
       if (ending !== undefined) importers.get(target + ending).push(file);
     }
   }
-  const reached = new Set(clientSide.map((f) => path.join(repoRoot, f)));
+  const changed = clientSide.map((f) => path.join(repoRoot, f));
+  const direct = changed.filter((f) => f !== path.join(repoRoot, CLIENT_TEST_SETUP)).flatMap((f) => importers.get(f) || []);
+  const reached = new Set(changed);
   // A Set also visits what is added while it is read.
   for (const file of reached) for (const importer of importers.get(file) || []) reached.add(importer);
-  return [...reached].filter((f) => TEST_FILE.test(f));
+  return { related: [...reached].filter((f) => TEST_FILE.test(f)), direct: direct.filter((f) => TEST_FILE.test(f)) };
 }
 
 function getChangedFiles(base, head) {
@@ -176,7 +178,7 @@ function getChangedFiles(base, head) {
   return out.split('\n').map((s) => s.trim()).filter(Boolean);
 }
 
-// Over the cap: every edited test file, then the ones that name a changed file, up to the cap.
+// Over the cap: every edited test file, then the ones that name or (client) import a changed file, up to the cap.
 function capSuites({ all, edited, byName, maxSuites }) {
   if (!maxSuites || maxSuites <= 0 || all.length <= maxSuites) {
     return { suites: all, truncated: false, totalMatched: all.length };
@@ -187,13 +189,13 @@ function capSuites({ all, edited, byName, maxSuites }) {
 }
 
 function selectLocalClientSuites({
-  clientSide = [], related = [], byGrep = [], maxSuites = DEFAULT_MAX_CLIENT_SUITES, repoRoot = REPO_ROOT,
+  clientSide = [], related = [], direct = [], byGrep = [], maxSuites = DEFAULT_MAX_CLIENT_SUITES, repoRoot = REPO_ROOT,
 } = {}) {
   const edited = clientSide.filter((f) => TEST_FILE.test(f));
   return capSuites({
     all: normalizeClientTests([...related, ...byGrep, ...edited], repoRoot),
     edited: normalizeClientTests(edited, repoRoot),
-    byName: normalizeClientTests(byGrep, repoRoot),
+    byName: normalizeClientTests([...byGrep, ...direct], repoRoot),
     maxSuites,
   });
 }
@@ -289,7 +291,7 @@ function runClientRelated(clientSide) {
   );
   const maxSuites = parseNonNegativeInt(process.env.RELATED_TESTS_MAX_CLIENT_SUITES, DEFAULT_MAX_CLIENT_SUITES);
   const { suites, truncated, totalMatched } = selectLocalClientSuites({
-    clientSide, related: listClientRelated(clientSide), byGrep, maxSuites,
+    clientSide, ...listClientRelated(clientSide), byGrep, maxSuites,
   });
   if (truncated) {
     console.error(

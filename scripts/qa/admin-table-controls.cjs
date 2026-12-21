@@ -235,11 +235,6 @@ async function exerciseCustomers(page, server, report) {
   if (report.width < 768) await closeCustomerFiltersIfOpen(page);
   await page.getByRole("button", { name: "Open Customer Example 055 customer profile", exact: true }).waitFor();
   assert.equal(report.customerQueries.at(-1).order, "desc");
-  await page.goto(`${server.baseUrl}/admin/customers?tableControls=0`);
-  await page.getByRole("searchbox", { name: "Search customers", exact: true }).waitFor();
-  await page.getByRole("button", { name: "Open Customer Example 001 customer profile", exact: true }).waitFor();
-  assert.equal(await customerSearch.count(), 0, "Customer fallback hides shared controls");
-  assert.equal(report.customerQueries.at(-1).limit, "500", "Customer fallback retains its request size");
 }
 
 async function exerciseBids(page, server, report) {

@@ -70,9 +70,7 @@ describe('home-size guard on a generated estimate', () => {
   it('refuses a price the engine guessed at a 2,000 sq ft house and names the service', async () => {
     calculated = resultWith(pestLine({ footprintWasDefaulted: true }));
     await lookUpAndGenerate();
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
-      expect.stringMatching(/^Enter home sq ft\. Pest Control is priced by the home's size/),
-    ));
+    expect(await screen.findByRole('dialog', { name: 'Confirmation' })).toHaveTextContent(/^Enter home sq ft\. Pest Control is priced by the home's size/);
     expect(screen.queryByRole('button', { name: 'Save draft', exact: true })).not.toBeInTheDocument();
   });
 
@@ -85,25 +83,21 @@ describe('home-size guard on a generated estimate', () => {
       },
     };
     await lookUpAndGenerate();
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
-      expect.stringMatching(/^Enter home sq ft\. Bed Bug Treatment is priced by the home's size/),
-    ));
+    expect(await screen.findByRole('dialog', { name: 'Confirmation' })).toHaveTextContent(/^Enter home sq ft\. Bed Bug Treatment is priced by the home's size/);
   });
 
   it('honors an operator fee override — the typed amount prices, not the defaulted bracket', async () => {
     calculated = resultWith(pestLine({ footprintWasDefaulted: true, priceOverridden: true }));
     await lookUpAndGenerate();
     expect(await screen.findByRole('button', { name: 'Save draft', exact: true })).toBeInTheDocument();
-    expect(window.alert).not.toHaveBeenCalledWith(expect.stringMatching(/^Enter home sq ft/));
+    expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
   });
 
   it('asks for the story count when the home size is an association total with unknown stories', async () => {
     lookupEnriched = { homeSqFt: 120000, lotSqFt: 300000, stories: 1, footprintUnknown: true };
     calculated = resultWith(pestLine({ footprintWasDefaulted: true }));
     await lookUpAndGenerate();
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith(
-      expect.stringMatching(/^Enter the number of stories\. Pest Control is priced by the home's footprint/),
-    ));
+    expect(await screen.findByRole('dialog', { name: 'Confirmation' })).toHaveTextContent(/^Enter the number of stories\. Pest Control is priced by the home's footprint/);
   });
 
   it('a response already stale when it lands is dropped silently — no alert for a value just typed', async () => {
@@ -112,14 +106,14 @@ describe('home-size guard on a generated estimate', () => {
     await lookUpAndGenerate();
     fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '1800' } });
     await act(async () => finish(jsonResponse(resultWith(pestLine({ footprintWasDefaulted: true })))));
-    expect(window.alert).not.toHaveBeenCalledWith(expect.stringMatching(/^Enter home sq ft/));
+    expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
   });
 
   it('lets a quote-required line through — it is not a price', async () => {
     calculated = resultWith(pestLine({ footprintWasDefaulted: true, quoteRequired: true }));
     await lookUpAndGenerate();
     expect(await screen.findByRole('button', { name: 'Save draft', exact: true })).toBeInTheDocument();
-    expect(window.alert).not.toHaveBeenCalledWith(expect.stringMatching(/^Enter home sq ft/));
+    expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
   });
 
   it('shows a price sized from a real home size', async () => {

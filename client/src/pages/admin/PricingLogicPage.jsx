@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useState } from "react";
 import {
   ActionFeedback,
@@ -37,6 +38,8 @@ const af = (p, o = {}) =>
   });
 
 export const MARGIN_SAMPLE = { lotSqFt: 10000, homeSqFt: 2000, lawnSqFt: 5000, bedArea: 1500, tier: "gold" };
+
+const SIZES = [["lotSqFt", "Lot sq ft"], ["homeSqFt", "Home sq ft"], ["lawnSqFt", "Lawn sq ft"], ["bedArea", "Bed sq ft"]];
 
 export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
   const { lotSqFt, homeSqFt, lawnSqFt, bedArea, tier } = sample;
@@ -79,22 +82,17 @@ export function MarginCalculator({ sample, onSampleChange, lastPriceRequest }) {
 
   return (
     <Card>
-      <CardHeader className="flex flex-wrap items-start justify-between gap-3"><CardTitle className="text-16">Margin calculator</CardTitle><Button onClick={fetchMargins} loading={loading}>{loading ? "Calculating..." : "Calculate"}</Button></CardHeader>
+      <CardHeader><CardTitle className="text-16">Margin calculator</CardTitle></CardHeader>
       <CardBody className="space-y-4">
         {/* Locked while it calculates, so the numbers below always belong to these boxes. */}
-        <fieldset disabled={loading} className="contents"><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <Field label="Lot SqFt"><Input type="number" value={lotSqFt} onChange={(event) => change("lotSqFt", Number(event.target.value))} className="u-nums" /></Field>
-          <Field label="Home SqFt"><Input type="number" value={homeSqFt} onChange={(event) => change("homeSqFt", Number(event.target.value))} className="u-nums" /></Field>
-          <Field label="Lawn SqFt"><Input type="number" value={lawnSqFt} onChange={(event) => change("lawnSqFt", Number(event.target.value))} className="u-nums" /></Field>
-          <Field label="Bed area"><Input type="number" value={bedArea} onChange={(event) => change("bedArea", Number(event.target.value))} className="u-nums" /></Field>
+        <fieldset disabled={loading} className="contents"><div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+          {SIZES.map(([field, label]) => <Field key={field} label={label}><Input type="number" inputMode="numeric" value={sample[field]} onChange={(event) => change(field, Number(event.target.value))} className="u-nums" /></Field>)}
           <Field label="WaveGuard"><Select value={tier} onChange={(event) => change("tier", event.target.value)}><option value="bronze">Bronze</option><option value="silver">Silver</option><option value="gold">Gold</option><option value="platinum">Platinum</option></Select></Field>
         </div></fieldset>
-        {/* Main painted the mismatch branch amber and the normal status muted;
-            one neutral ActionFeedback for both made a tier drift look routine. */}
-        {margins?.waveguardTier && <ActionFeedback className={margins.waveguardTierMismatch ? "!text-warn-fg" : undefined}>{margins.waveguardTierMismatch
-          ? `Engine priced this bundle as ${margins.waveguardTier.toUpperCase()} (requested ${String(margins.waveguardTierRequested || tier).toUpperCase()}) — tier thresholds are out of line with the engine; margins below are ${margins.waveguardTier.toUpperCase()} margins.`
-          : `Margins priced at ${margins.waveguardTier.toUpperCase()} tier discounts.`}</ActionFeedback>}
-        {margins?.services && <Table className="min-w-[840px]" aria-label="Service margins"><THead><TR><TH>Service</TH><TH align="right">Annual price</TH><TH align="right">Est. cost</TH><TH>Cost source</TH><TH align="right">After discount</TH><TH align="right">Margin</TH><TH>Status</TH></TR></THead><TBody>{margins.services.map((service) => <TR key={service.service}><TD className="font-medium capitalize">{service.service.replace(/_/g, " ")}</TD><TD align="right" nums>${service.annual?.toLocaleString() || "—"}</TD><TD align="right" nums className="text-ink-secondary">${service.estimatedCost?.toLocaleString() || "—"}</TD><TD><Badge tone={costSourceTone(service.materialCostSource)}>{costSourceLabel(service.materialCostSource)}</Badge>{service.materialPerVisit != null ? <span className="ml-2 text-ui-caption text-ink-secondary u-nums">${Number(service.materialPerVisit).toFixed(2)}/visit</span> : ""}</TD><TD align="right" nums>${service.afterDiscount?.toLocaleString() || "—"}</TD><TD align="right" nums className="font-medium">{service.margin != null ? `${(service.margin * 100).toFixed(1)}%` : "—"}</TD><TD>{service.margin != null && <Badge tone={marginTone(service.margin)}>{marginLabel(service.margin)}</Badge>}</TD></TR>)}</TBody></Table>}
+        <Button className="w-full sm:w-auto" onClick={fetchMargins} loading={loading}>{loading ? "Calculating..." : "Calculate"}</Button>
+        {margins?.waveguardTierMismatch && <div role="status" className="waves-tint-warn rounded-md border px-3 py-2 text-14">{`Engine priced this bundle as ${margins.waveguardTier.toUpperCase()} (requested ${String(margins.waveguardTierRequested || tier).toUpperCase()}) — tier thresholds are out of line with the engine; margins below are ${margins.waveguardTier.toUpperCase()} margins.`}</div>}
+        {margins?.waveguardTier && !margins.waveguardTierMismatch && <ActionFeedback>{`Margins priced at ${margins.waveguardTier.toUpperCase()} tier discounts.`}</ActionFeedback>}
+        {margins?.services && <Table layout="records" aria-label="Service margins"><THead><TR><TH>Service</TH><TH align="right">Annual price</TH><TH align="right">Est. cost</TH><TH>Cost source</TH><TH align="right">After discount</TH><TH align="right">Margin</TH><TH>Status</TH></TR></THead><TBody>{margins.services.map((service) => <TR key={service.service}><TD className="font-medium capitalize">{service.service.replace(/_/g, " ")}</TD><TD data-label="Annual price" align="right" nums>${service.annual?.toLocaleString() || "—"}</TD><TD data-label="Est. cost" align="right" nums className="text-ink-secondary">${service.estimatedCost?.toLocaleString() || "—"}</TD><TD data-label="Cost source"><div><Badge tone={costSourceTone(service.materialCostSource)}>{costSourceLabel(service.materialCostSource)}</Badge>{service.materialPerVisit != null ? <span className="ml-2 text-ui-caption text-ink-secondary u-nums">${Number(service.materialPerVisit).toFixed(2)}/visit</span> : ""}</div></TD><TD data-label="After discount" align="right" nums>${service.afterDiscount?.toLocaleString() || "—"}</TD><TD data-label="Margin" align="right" nums className="font-medium">{service.margin != null ? `${(service.margin * 100).toFixed(1)}%` : "—"}</TD><TD data-label="Status"><div>{service.margin != null && <Badge tone={marginTone(service.margin)}>{marginLabel(service.margin)}</Badge>}</div></TD></TR>)}</TBody></Table>}
         {margins?.error && <ActionFeedback error>{margins.error}</ActionFeedback>}
       </CardBody>
     </Card>

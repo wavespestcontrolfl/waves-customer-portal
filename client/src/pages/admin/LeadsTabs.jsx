@@ -4706,7 +4706,7 @@ export function LeadsSection({ newLeadRequest = 0 }) {
         <LeadFollowUpPanel
           onMessageLead={messageLead}
           openEstimateSend={openEstimateSend}
-          navigate={navigate}
+          navigate={navigate} pointedLeadId={linkedLeadId}
           onOpenLead={(leadId) => {
             openedLinkedLeadRef.current = null;
             // A new step in the history: Back returns to Follow-Up.

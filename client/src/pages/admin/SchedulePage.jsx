@@ -1,3 +1,4 @@
+import { useVisitDialogs } from "../../hooks/useVisitDialogs";
 import LawnAssessmentCompletionBlock from "../../components/lawn/LawnAssessmentCompletionBlock";
 import {
   STATION_DRAG_SLOP,
@@ -127,7 +128,7 @@ import {
   formatReentryStepperMinutes,
   nextReviewChoice,
   normalizeReviewTiming,
-  pickFirstAskOptOutReason,
+  firstAskOptOutChoices,
   reviewBoxLabel,
   reviewDelayMinutesOf,
   reviewOptOutFields,
@@ -1190,6 +1191,16 @@ export function completionPromiseMarksPrompt(error) {
   if (error?.code !== "promise_marks_changed") return null;
   const lead = String(error?.message || "").trim();
   return `${lead}\n\nOK — send as is.\nCancel — go back (the promise list reloads).`;
+}
+
+// A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
+async function chooseFirstAskReason(reasons, ask) {
+  for (const [message, code] of firstAskOptOutChoices(reasons)) {
+    const approved = await ask(message, { confirmLabel: "OK" });
+    if (approved === null) return undefined;
+    if (approved) return code;
+  }
+  return null;
 }
 
 export const PROMISE_MARKS_CHANGED_PROMPT = "You changed a promise mark after the report was written, so the report may not match it.\n\nOK — send as is.\nCancel — go back and write the report again.";
@@ -9148,6 +9159,7 @@ export function ProtocolPanel({ service, onClose, initialSection = null }) {
 }
 
 export function RescheduleModal({ service, onClose, onRescheduled }) {
+  const { dialog, inform } = useVisitDialogs(service.id);
   const [options, setOptions] = useState([]);
   const [reason, setReason] = useState("customer_request");
   const [notes, setNotes] = useState("");
@@ -9295,14 +9307,14 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         { method: "POST", body: JSON.stringify(body) },
       );
       if (body.notifyCustomer && result?.notificationSent === false) {
-        alert(
+        await inform(
           `Appointment moved, but SMS notification failed: ${result.notificationError || "customer was not notified"}`,
         );
       }
       // Advisory schedule-overlap notes — the move committed (conflicts no
       // longer block staff saves); say what now stacks before closing.
       if (Array.isArray(result?.warnings) && result.warnings.length) {
-        alert(`Moved.\n\n${result.warnings.join("\n\n")}`);
+        await inform(`Moved.\n\n${result.warnings.join("\n\n")}`);
       }
       setSeriesConfirm(null);
       onRescheduled?.();
@@ -9322,7 +9334,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         });
       } else {
         console.error(e);
-        alert(
+        await inform(
           `Reschedule failed: ${e.message || "the slot may have just been taken — pick another"}`,
         );
       }
@@ -9355,16 +9367,14 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // manual path: never submit a midnight-truncated block.
     const suggestedBlock = windowFor(opt.suggestedWindow?.start);
     if (!suggestedBlock) {
-      alert(
-        "That start time would run past midnight for this visit's duration — pick another slot.",
-      );
+      await inform("That start time would run past midnight for this visit's duration — pick another slot.");
       return;
     }
     // Same no-op guard as the manual path: a suggestion can equal the
     // current slot (the visit excludes itself from conflict checks), and
     // submitting it would log a reschedule and text an unchanged customer.
     if (opt.date === currentDateOnly && suggestedBlock.start === currentStart) {
-      alert("The appointment is already scheduled at that date and time.");
+      await inform("The appointment is already scheduled at that date and time.");
       return;
     }
     await submitReschedule({
@@ -9388,14 +9398,12 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     // reschedule and (with Text selected) tell the customer their
     // appointment moved when nothing changed.
     if (manualDate === currentDateOnly && manualTime === currentStart) {
-      alert("The appointment is already scheduled at that date and time.");
+      await inform("The appointment is already scheduled at that date and time.");
       return;
     }
     const window = windowFor(manualTime);
     if (!window) {
-      alert(
-        "That start time would run past midnight for this visit's duration — pick an earlier hour.",
-      );
+      await inform("That start time would run past midnight for this visit's duration — pick an earlier hour.");
       return;
     }
     await submitReschedule({
@@ -9427,36 +9435,39 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   ];
 
   return (
-    <RescheduleDialogView
-      service={service} reason={reason} setReason={setReason} notes={notes} setNotes={setNotes}
-      notificationType={notificationType} setNotificationType={setNotificationType}
-      customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime}
-      sending={sending}
-      timePromise={buildRescheduleTimePromiseProps({ service, sending, picked: timePromisePicked, setPicked: setTimePromisePicked })}
-      seriesConfirm={seriesConfirm}
-      seriesConfirmDate={seriesConfirmDate}
-      confirmSeriesMove={confirmSeriesMove}
-      clearSeriesConfirm={() => setSeriesConfirm(null)}
-      reasons={REASONS}
-      loading={loading}
-      options={options}
-      optionsError={optionsError}
-      onRetryOptions={loadOptions}
-      windowFor={windowFor}
-      handleReschedule={handleReschedule}
-      showManual={showManual}
-      setShowManual={setShowManual}
-      manualDate={manualDate}
-      setManualDate={setManualDate}
-      manualTime={manualTime}
-      setManualTime={setManualTime}
-      durationMinutes={durationMinutes}
-      handleManualReschedule={handleManualReschedule}
-      manualConflicts={manualConflicts}
-      manualShiftWarning={manualShiftWarning}
-      manualAvailability={manualAvailability}
-      onClose={onClose}
-    />
+    <>
+      {dialog}
+      <RescheduleDialogView
+        service={service} reason={reason} setReason={setReason} notes={notes} setNotes={setNotes}
+        notificationType={notificationType} setNotificationType={setNotificationType}
+        customerAskedTime={customerAskedTime} setCustomerAskedTime={setCustomerAskedTime}
+        sending={sending}
+        timePromise={buildRescheduleTimePromiseProps({ service, sending, picked: timePromisePicked, setPicked: setTimePromisePicked })}
+        seriesConfirm={seriesConfirm}
+        seriesConfirmDate={seriesConfirmDate}
+        confirmSeriesMove={confirmSeriesMove}
+        clearSeriesConfirm={() => setSeriesConfirm(null)}
+        reasons={REASONS}
+        loading={loading}
+        options={options}
+        optionsError={optionsError}
+        onRetryOptions={loadOptions}
+        windowFor={windowFor}
+        handleReschedule={handleReschedule}
+        showManual={showManual}
+        setShowManual={setShowManual}
+        manualDate={manualDate}
+        setManualDate={setManualDate}
+        manualTime={manualTime}
+        setManualTime={setManualTime}
+        durationMinutes={durationMinutes}
+        handleManualReschedule={handleManualReschedule}
+        manualConflicts={manualConflicts}
+        manualShiftWarning={manualShiftWarning}
+        manualAvailability={manualAvailability}
+        onClose={onClose}
+      />
+    </>
   );
 }
 
@@ -13646,6 +13657,7 @@ export function CompletionPanel({
   // meanwhile (codex P2 #3187 r7).
   const sideEffectsPollTimerRef = useRef(null);
   const completionPanelClosedRef = useRef(false);
+  const { ask, dialog, inform } = useVisitDialogs(service.id);
   useEffect(() => {
     completionPanelClosedRef.current = false;
     return () => {
@@ -14599,14 +14611,15 @@ export function CompletionPanel({
     if (reviewFirstAsk && !requestReview && !reviewOptOutReason && !lateCloseSuppressedByFailure) setRequestReview(true);
   }, [reviewFirstAsk, requestReview, reviewOptOutReason, lateCloseSuppressedByFailure]);
   const reviewBoxText = reviewBoxLabel({ reviewSuppressionReason, oneTimeRecapOnly, firstAsk: reviewFirstAsk, reviewedOn: reviewAlreadyReviewed?.reviewedOn, lateCloseAskKept: backfillQuietCloseout && reviewLateCloseAskKept, willReview });
-  const handleReviewToggle = (checked) => {
+  const handleReviewToggle = async (checked) => {
+    let reason = null;
+    if (!checked && reviewFirstAsk) {
+      reason = await chooseFirstAskReason(reviewFirstAskReasons, ask);
+      if (reason === undefined || completionPanelClosedRef.current) return;
+    }
     // Only the operator re-checking the box clears a failed-check suppression.
     setLateCloseSuppressedByFailure(false);
-    const next = nextReviewChoice({
-      checked,
-      firstAsk: reviewFirstAsk,
-      pickOptOutReason: () => pickFirstAskOptOutReason(reviewFirstAskReasons, (text) => window.confirm(text)),
-    });
+    const next = nextReviewChoice({ checked, firstAsk: reviewFirstAsk, pickOptOutReason: () => reason });
     setRequestReview(next.requestReview);
     setReviewOptOutReason(next.reviewOptOutReason);
   };
@@ -16307,7 +16320,7 @@ export function CompletionPanel({
         || (Array.isArray(savedDraft.typedNextStepChips) && savedDraft.typedNextStepChips.length > 0);
       if (draftHadTypedEntries) {
         restorePruned = true;
-        alert(
+        void inform(
           "This service now completes with the standard form. The typed findings saved in this draft (rooms, evidence, treatment, activity…) can't be restored — re-enter anything still needed in the notes or observations.",
         );
       }
@@ -17008,7 +17021,7 @@ export function CompletionPanel({
     const { payload, hasReportInput } = buildAiReportPayload();
     if (!hasReportInput) {
       setGenerating(false);
-      alert("Add service notes, products, or visit details first.");
+      await inform("Add service notes, products, or visit details first.");
       return;
     }
     setGenerating(true);
@@ -17016,7 +17029,7 @@ export function CompletionPanel({
       const r = await generateAiReport(payload);
       if (r.report) applyGeneratedReport(r.report, { deterministic: r.deterministic === true, photoGroundingUsed: r.photoGroundingUsed === true });
     } catch (e) {
-      alert("AI report failed: " + e.message);
+      await inform("AI report failed: " + e.message);
     }
     setGenerating(false);
   }
@@ -17032,20 +17045,20 @@ export function CompletionPanel({
     // AFTER the mic stops (an async server round-trip), so a snapshot taken
     // now would miss it. Hold the action until the transcript has landed.
     if (anyDictationPending || (dictation.mode === "upload" && (dictation.starting || dictation.listening || dictation.uploading))) {
-      alert("Stop dictation and wait for the transcript to appear in your notes first.");
+      await inform("Stop dictation and wait for the transcript to appear in your notes first.");
       return;
     }
     if (photoDescriptionOpen) {
-      alert(PHOTO_DESCRIPTION_OPEN_ALERT);
+      await inform(PHOTO_DESCRIPTION_OPEN_ALERT);
       return;
     }
     // The card answer decides which actions the report may name (cardAnswerPending): wait for it, as the submit does.
     if (cardAnswerPending) {
-      alert("The protocol card is still loading. Try again in a moment.");
+      await inform("The protocol card is still loading. Try again in a moment.");
       return;
     }
     if (promiseMarksPending) {
-      alert(PROMISE_MARKS_LOADING_ALERT);
+      await inform(PROMISE_MARKS_LOADING_ALERT);
       return;
     }
     if (dictation.listening) dictation.toggle();
@@ -17934,9 +17947,7 @@ export function CompletionPanel({
       }
     }
     if (failed > 0) {
-      alert(
-        `${failed} photo${failed === 1 ? "" : "s"} could not be prepared for completion.`,
-      );
+      await inform(`${failed} photo${failed === 1 ? "" : "s"} could not be prepared for completion.`);
     }
     if (photoInputRef.current) photoInputRef.current.value = "";
   }
@@ -17992,7 +18003,7 @@ export function CompletionPanel({
         approved_week: "its week is already approved",
         multiple_job_entries: "several timer entries are linked to this visit",
       }[completion.timeEntryCorrectionBlocked] || "it could not be edited automatically";
-      alert(
+      await inform(
         `Service completed with the corrected duration, but the technician's linked job timer was NOT changed (${timerReason}) — it still shows the old span in Timesheets until corrected there.`,
       );
     }
@@ -18160,7 +18171,7 @@ export function CompletionPanel({
   // completionCrossKeyCompleted): clear every chain artifact so the
   // completed visit stops being reopenable, run the parent-equivalent
   // bookkeeping, and close out — never the generic failure path.
-  function resolveCrossKeyCompleted() {
+  async function resolveCrossKeyCompleted() {
     clearSavedDraft();
     sideEffectsCommittedRef.current = false;
     lastSubmitBodyRef.current = null;
@@ -18173,7 +18184,8 @@ export function CompletionPanel({
     // Stale-mount guard (codex P2 r10): bookkeeping and storage cleanup
     // above are safe post-close; the dialog and onClose(true) are not.
     if (!completionPanelClosedRef.current) {
-      alert(CROSS_KEY_COMPLETED_MESSAGE);
+      await inform(CROSS_KEY_COMPLETED_MESSAGE);
+      if (completionPanelClosedRef.current) return;
       setSubmitting(false);
       onClose(true);
     }
@@ -18232,7 +18244,7 @@ export function CompletionPanel({
         lastSubmitBodyRef.current = null;
         setCommittedReplayReady(false);
         if (!completionPanelClosedRef.current) {
-          alert(
+          await inform(
             "Completion needs another try: " +
               (status.error || "the previous attempt did not finish."),
           );
@@ -18245,7 +18257,7 @@ export function CompletionPanel({
     // when the chain committed.
     sideEffectsRetryRef.current = 0;
     if (!completionPanelClosedRef.current) {
-      alert(SIDE_EFFECTS_GIVE_UP_MESSAGE);
+      await inform(SIDE_EFFECTS_GIVE_UP_MESSAGE);
       setSubmitting(false);
     }
   }
@@ -18292,17 +18304,17 @@ export function CompletionPanel({
     // Upload-mode dictation lands asynchronously after the mic stops; a
     // completion posted now would ship notes without it (pre-push P1).
     if (anyDictationPending || (dictation.mode === "upload" && (dictation.starting || dictation.listening || dictation.uploading))) {
-      alert("Stop dictation and wait for the transcript to appear in your notes before completing.");
+      await inform("Stop dictation and wait for the transcript to appear in your notes before completing.");
       return;
     }
     if (photoDescriptionOpen) {
-      alert(PHOTO_DESCRIPTION_OPEN_ALERT);
+      await inform(PHOTO_DESCRIPTION_OPEN_ALERT);
       return;
     }
     // Marks restored with a draft are checked against the promise list once
     // it loads; completing before then would drop them (Codex #5516).
     if (!reconcileConfirmed && !rulesConfirmed && !promisesConfirmed && !resumingPoll && promiseMarksPending) {
-      alert(PROMISE_MARKS_LOADING_ALERT);
+      await inform(PROMISE_MARKS_LOADING_ALERT);
       return;
     }
     // A promise mark changed after the report was written and the tech kept
@@ -18312,7 +18324,7 @@ export function CompletionPanel({
       && installedReportDraftRef.current
       && generationPromiseSignatureRef.current != null
       && generationPromiseSignatureRef.current !== effectivePromiseSignature
-      && !window.confirm(PROMISE_MARKS_CHANGED_PROMPT)) {
+      && !(await ask(PROMISE_MARKS_CHANGED_PROMPT, { confirmLabel: "OK" }))) {
       return;
     }
     const specialtyPrecheckAlert = [
@@ -18344,7 +18356,7 @@ export function CompletionPanel({
       ),
     ].find(Boolean);
     if (specialtyPrecheckAlert) {
-      alert(specialtyPrecheckAlert);
+      await inform(specialtyPrecheckAlert);
       return;
     }
     if (zeroChem.shouldPrompt([zeroChemConfirmed, resumingPoll, reconcileConfirmed, rulesConfirmed, promisesConfirmed].some(Boolean))) return;
@@ -18352,7 +18364,7 @@ export function CompletionPanel({
     // replace the notes, and submitting now would either lose the generated copy
     // or rebuild the structured fields from soon-to-be-overwritten notes.
     if (generating) {
-      alert("Hang on — finishing the AI draft. Try again in a moment.");
+      await inform("Hang on — finishing the AI draft. Try again in a moment.");
       return;
     }
     // A billing-detour draft can restore station pins, moves, statuses, and
@@ -18363,7 +18375,7 @@ export function CompletionPanel({
     // the registry confirms, or the tech explicitly discards the edits via
     // the registry note.
     if (stationEditsBlocked) {
-      alert(stationEditsBlockTransient
+      await inform(stationEditsBlockTransient
         ? "Hang on — confirming the existing trap/station map. Try again in a moment."
         : "The trap/station map isn't available for this completion, so it can't save the map edits restored from your draft. Discard them from the station section, or reload to retry.");
       return;
@@ -18371,14 +18383,14 @@ export function CompletionPanel({
     // WaveGuard lawn: the compliance advisories come from the plan request —
     // completing before it settles would record conditions the tech never saw.
     if (closeoutAdvisoriesPending) {
-      alert("Hang on — loading the WaveGuard plan. Try again in a moment.");
+      await inform("Hang on — loading the WaveGuard plan. Try again in a moment.");
       return;
     }
     // The turf-height flag drives the (optional) gauge-reading section on lawn
     // visits; don't submit until its state is loaded so a pre-load submit can't
     // silently drop a reading/photo. The flag is session-cached so this rarely waits.
     if (isLawn && !turfHeightFlagReady) {
-      alert("Completion options are still loading — please try again in a moment.");
+      await inform("Completion options are still loading — please try again in a moment.");
       return;
     }
     // Tree/Shrub closeout findings warn inline in TreeShrubCloseoutBlock without blocking submission (owner 2026-11-26).
@@ -18389,7 +18401,7 @@ export function CompletionPanel({
     if (liveAdjustEligible && String(adjustedTimeOnSite || "").trim() !== "") {
       const adjusted = Math.round(Number(adjustedTimeOnSite));
       if (!Number.isFinite(adjusted) || adjusted < 1 || adjusted > 720) {
-        alert("Adjusted time on site must be 1–720 minutes.");
+        await inform("Adjusted time on site must be 1–720 minutes.");
         return;
       }
     }
@@ -18442,7 +18454,7 @@ export function CompletionPanel({
         ["Recommendations", recommendationEntries, normalizedEntries(recommendationFreeText())],
       ]);
       if (freeTextProblems.length) {
-        alert(`Shorten these before submitting — ${freeTextProblems.join("; ")}.`);
+        await inform(`Shorten these before submitting — ${freeTextProblems.join("; ")}.`);
         return;
       }
     }
@@ -18469,7 +18481,7 @@ export function CompletionPanel({
         && typedActivityScore == null;
       if (missingTypedRequired.length || typedScoreMissing) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           `Complete the required service findings before submitting: ${[
             ...missingTypedRequired,
             ...(typedScoreMissing ? [typedFindingsSchema.activity.label] : []),
@@ -18486,7 +18498,7 @@ export function CompletionPanel({
       );
       if (scoreConflict) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(`Fix the activity score before submitting: ${scoreConflict}.`);
+        await inform(`Fix the activity score before submitting: ${scoreConflict}.`);
         return;
       }
       // Mirror the server's field-value contradiction rejections (termite
@@ -18498,7 +18510,7 @@ export function CompletionPanel({
       );
       if (fieldConflicts.length) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           `Fix the findings before submitting: ${fieldConflicts.join("; ")}.`,
         );
         return;
@@ -18524,7 +18536,7 @@ export function CompletionPanel({
         )
       ) {
         completionTelemetryRef.current.requiredFieldErrorCount += 1;
-        alert(
+        await inform(
           'A trap marked "Serviced" contradicts an initial setup — the traps went out on this visit. Clear the serviced mark, or set this visit to "Follow-up check".',
         );
         return;
@@ -18554,7 +18566,7 @@ export function CompletionPanel({
           !!schema.activity && !schema.activity.deriveField && entry.score == null;
         if (missingCompanionRequired.length || companionScoreMissing) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
+          await inform(
             `${label}: complete the required service findings before submitting: ${[
               ...missingCompanionRequired,
               ...(companionScoreMissing ? [schema.activity.label] : []),
@@ -18569,9 +18581,7 @@ export function CompletionPanel({
         );
         if (companionScoreConflict) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
-            `${label}: fix the activity score before submitting: ${companionScoreConflict}.`,
-          );
+          await inform(`${label}: fix the activity score before submitting: ${companionScoreConflict}.`);
           return;
         }
         const companionFieldConflicts = typedFieldValueConflicts(
@@ -18581,15 +18591,13 @@ export function CompletionPanel({
         );
         if (companionFieldConflicts.length) {
           completionTelemetryRef.current.requiredFieldErrorCount += 1;
-          alert(
-            `${label}: fix the findings before submitting: ${companionFieldConflicts.join("; ")}.`,
-          );
+          await inform(`${label}: fix the findings before submitting: ${companionFieldConflicts.join("; ")}.`);
           return;
         }
       }
     }
     if (calibrationRequired && !isIncompleteVisit && !selectedProducts.length) {
-      alert(
+      await inform(
         "Add the products applied on this visit before closeout — a WaveGuard lawn completion records product actuals.",
       );
       return;
@@ -18598,7 +18606,7 @@ export function CompletionPanel({
       productActualsRequired &&
       selectedProductsMissingActualAmount.length
     ) {
-      alert(
+      await inform(
         `Enter actual product amount and unit before closeout: ${selectedProductsMissingActualAmount
           .map((product) => product.name || "Selected product")
           .join(", ")}.`,
@@ -18610,7 +18618,7 @@ export function CompletionPanel({
       !isIncompleteVisit &&
       treatmentPlanGatingInventoryBlocks.length
     ) {
-      alert(
+      await inform(
         `Resolve inventory blocks before closeout: ${treatmentPlanGatingInventoryBlocks
           .map((block) => block.message)
           .filter(Boolean)
@@ -18621,7 +18629,7 @@ export function CompletionPanel({
     const selectedReviewDelayMinutes = reviewDelayMinutes();
     const selectedReviewScheduledFor = reviewScheduledFor();
     if (!oneTimeRecapOnly && willReview && selectedReviewDelayMinutes === null) {
-      alert("Choose a review request time.");
+      await inform("Choose a review request time.");
       return;
     }
     // "Automatic" is a server decision bucketed by time of day: re-check it
@@ -18651,7 +18659,7 @@ export function CompletionPanel({
       if (lateCloseAskKeptFrom(probe)) {
         setReviewSendPreview(probe);
         setReviewLateCloseAskKept(true);
-        alert(LATE_CLOSE_NOW_KEPT_MESSAGE);
+        await inform(LATE_CLOSE_NOW_KEPT_MESSAGE);
         return;
       }
     }
@@ -18690,7 +18698,7 @@ export function CompletionPanel({
       if (verdict) {
         if (verdict.noticed) previewFailureNoticedRef.current = true;
         if (verdict.dropShown) setReviewSendPreview(null);
-        alert(verdict.message);
+        await inform(verdict.message);
         return;
       }
     }
@@ -18704,18 +18712,18 @@ export function CompletionPanel({
       sideEffectsCommitted: sideEffectsCommittedRef.current, panelIsAdmin, composerMeta: visitComposerMeta,
       willReview, oneTimeRecapOnly, backfillQuietCloseout, visitComposer, reviewTiming, reviewCustomAt, customReviewTimeProblem,
     });
-    if (reviewTimeProblem) { alert(reviewTimeProblem); return; }
+    if (reviewTimeProblem) { await inform(reviewTimeProblem); return; }
     // An incomplete visit skips the ordinary row checks, but a submitted add-on row still needs its actuals (the server refuses it).
     // The feed could not say whether this visit carries add-on treatments: a completed visit is not submitted blind.
     if (service?.areaAddOnsLookupFailed === true && !isIncompleteVisit) {
-      alert(AREA_ADDONS_LOOKUP_FAILED_MESSAGE);
+      await inform(AREA_ADDONS_LOOKUP_FAILED_MESSAGE);
       return;
     }
     // Chemical add-on actuals / missing records are shown as non-blocking warnings in AreaAddOnFields
     // and routed to office billing review on the server (owner 2026-11-26).
     const productRowProblem = isIncompleteVisit ? null : completionProductRowProblem(service, selectedProducts, typeFor);
     if (productRowProblem) {
-      alert(productRowProblem);
+      await inform(productRowProblem);
       return;
     }
     setSubmitting(true);
@@ -19180,7 +19188,7 @@ export function CompletionPanel({
     const reconcileText = completionReconcilePrompt(e);
     if (reconcileText) {
       setSubmitting(false);
-      if (window.confirm(reconcileText)) {
+      if (await ask(reconcileText, { confirmLabel: "OK" })) {
         return handleSubmit(true, { rulesConfirmed, promisesConfirmed });
       }
       return;
@@ -19190,7 +19198,7 @@ export function CompletionPanel({
     const rulesText = completionReportRulesPrompt(e);
     if (rulesText) {
       setSubmitting(false);
-      if (window.confirm(rulesText)) {
+      if (await ask(rulesText, { confirmLabel: "OK" })) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed: true, promisesConfirmed });
       }
       return;
@@ -19201,7 +19209,7 @@ export function CompletionPanel({
     const promiseText = completionPromiseMarksPrompt(e);
     if (promiseText) {
       setSubmitting(false);
-      if (window.confirm(promiseText)) {
+      if (await ask(promiseText, { confirmLabel: "OK" })) {
         return handleSubmit(reconcileConfirmed, { rulesConfirmed, promisesConfirmed: true });
       }
       setPromiseReloadKey((key) => key + 1);
@@ -19233,7 +19241,7 @@ export function CompletionPanel({
       lastSubmitBodyRef.current = null;
       setCommittedReplayReady(false);
       clearCompletionResumeOwed(service.id);
-      alert(
+      await inform(
         "This closeout is already saved — the retry didn't match the original submission. The office can bill the visit from Billing Recovery.",
       );
       setSubmitting(false);
@@ -19271,7 +19279,7 @@ export function CompletionPanel({
       await persistCompletionResumeOwed(service.id, lastSubmitBodyRef.current);
       setCommittedReplayReady(true);
       if (!completionPanelClosedRef.current) {
-        alert(retryPlan.message);
+        await inform(retryPlan.message);
         setSubmitting(false);
       }
       return;
@@ -19404,7 +19412,7 @@ export function CompletionPanel({
           [option.action.label],
         );
         if (findingClash) {
-          alert(findingClash);
+          void inform(findingClash);
           return;
         }
         const reconciled = reconcileExclusiveProtocolSelections(
@@ -19482,7 +19490,7 @@ export function CompletionPanel({
       activeSelectedLabels(selectedProtocolActionLabels),
     );
     if (actionClash) {
-      alert(actionClash);
+      void inform(actionClash);
       return;
     }
     const detachedAfterInvalidation = invalidateGeneratedReportOnTypedEdit();
@@ -19992,7 +20000,7 @@ export function CompletionPanel({
 
     return createPortal(
       <>
-        {" "}
+        {dialog}
         <div
           role="presentation"
           onClick={(event) => { event.stopPropagation(); onClose(false); }}
@@ -22508,7 +22516,7 @@ export function CompletionPanel({
   const inputStyle = CP_DESKTOP_INPUT;
   return createPortal(
     <>
-      {" "}
+      {dialog}
       <div
         onClick={(event) => { event.stopPropagation(); onClose(false); }}
         style={{

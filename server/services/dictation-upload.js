@@ -96,7 +96,14 @@ function boundedIntHeader(raw, min, max) {
   return i >= min && i <= max ? i : null;
 }
 
-/** Formats optional privacy-safe numeric capture headers for audit log lines (zero PII, zero device names). */
+const ALLOWED_AUDIO_ROUTES = new Set(['builtin', 'bluetooth', 'other']);
+
+function bitHeader(raw) {
+  const s = String(raw ?? '').trim();
+  return s === '0' || s === '1' ? s : null;
+}
+
+/** Formats optional privacy-safe numeric/enum capture headers for audit log lines (zero PII, zero device names). */
 function formatCaptureTelemetry(req) {
   const h = req?.headers || {};
   const parts = [];
@@ -104,8 +111,18 @@ function formatCaptureTelemetry(req) {
   if (tapStartMs !== null) parts.push(`tapStartMs=${tapStartMs}`);
   const sampleRate = boundedIntHeader(h['x-dictation-sample-rate'], 8000, 192000);
   if (sampleRate !== null) parts.push(`sampleRate=${sampleRate}`);
-  const ecRaw = String(h['x-dictation-audio-ec'] ?? '').trim();
-  if (ecRaw === '0' || ecRaw === '1') parts.push(`ec=${ecRaw}`);
+  const ec = bitHeader(h['x-dictation-audio-ec']);
+  if (ec !== null) parts.push(`ec=${ec}`);
+  const ns = bitHeader(h['x-dictation-audio-ns']);
+  if (ns !== null) parts.push(`ns=${ns}`);
+  const agc = bitHeader(h['x-dictation-audio-agc']);
+  if (agc !== null) parts.push(`agc=${agc}`);
+  const route = String(h['x-dictation-audio-route'] ?? '').trim().toLowerCase();
+  if (ALLOWED_AUDIO_ROUTES.has(route)) parts.push(`route=${route}`);
+  const peak = boundedIntHeader(h['x-dictation-peak-level'], 0, 100);
+  if (peak !== null) parts.push(`peak=${peak}`);
+  const firstAudioMs = boundedIntHeader(h['x-dictation-first-audio-ms'], 0, 600000);
+  if (firstAudioMs !== null) parts.push(`firstAudioMs=${firstAudioMs}`);
   return parts.length ? ` ${parts.join(' ')}` : '';
 }
 
