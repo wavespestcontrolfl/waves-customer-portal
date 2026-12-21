@@ -304,7 +304,7 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
         className={primaryBtnClass} style={{ ...btnStyle, fontSize: 14 }}
         title={name ? `${name}, tap to reassign` : 'Assign technician'}
         aria-label={name ? `Technician: ${name}` : 'Assign technician'}>
-        <span>{name ? name.charAt(0).toUpperCase() : '+'}</span>
+        {!name && <span>+</span>}
         <ButtonLabel>{name ? 'Tech' : 'Assign'}</ButtonLabel>
       </button>
       {open && (

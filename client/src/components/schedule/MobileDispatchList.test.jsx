@@ -685,7 +685,7 @@ describe('MobileDispatchList card button labels', () => {
         onEnRoute={vi.fn()}
       />,
     );
-    expect(screen.getByRole('button', { name: 'Technician: Alex Tech' })).toHaveTextContent('ATech');
+    expect(screen.getByRole('button', { name: 'Technician: Alex Tech' })).toHaveTextContent(/^Tech$/);
     expect(screen.getByRole('button', { name: 'Protocol' })).toHaveTextContent('Protocol');
     expect(screen.getByRole('button', { name: 'Tech En Route' })).toHaveTextContent('En route');
     expect(screen.getByRole('link', { name: 'Open 1 Test Lane in Google Maps' })).toHaveTextContent('Map');
