@@ -502,6 +502,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === origDate ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadLiveReturnByMin: jest.fn(async () => 18 * 60),
       loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
@@ -544,12 +545,20 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       'v_move', destDate, { start: '10:00', end: '11:00' }, 'auto_dispatch', 'auto_dispatch',
       expect.objectContaining({ placeInRoute: false, deferSharedArrivalCheckToCaller: true }),
     );
+    expect(deps.loadDayRows).toHaveBeenCalledWith(expect.anything(), origDate, true);
+    expect(deps.loadDayRows).toHaveBeenCalledWith(expect.anything(), destDate, true);
+    expect(deps.loadLiveReturnByMin).toHaveBeenCalledWith(expect.anything(), { techId: 't1', destDate });
     expect(assertNoClashSpy).toHaveBeenCalledTimes(1);
     expect(assertNoClashSpy).toHaveBeenCalledWith(expect.anything(), deps, expect.objectContaining({
       dateStr: destDate,
+      fresh: expect.objectContaining({ returnByMin: 18 * 60 }),
       verifyReturnCutoff: true,
+      includeBookedExpiredHolds: true,
     }));
     expect(writeRouteOrderSpy).toHaveBeenCalledTimes(1);
+    expect(writeRouteOrderSpy).toHaveBeenCalledWith(expect.anything(), deps, expect.objectContaining({
+      includeBookedExpiredHolds: true,
+    }));
     expect(finalizeSpy).toHaveBeenCalledTimes(1);
     expect(afterCommitSpy).toHaveBeenCalledTimes(1);
   });
@@ -586,6 +595,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadLiveReturnByMin: jest.fn(async () => 18 * 60),
       loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: null })),
       locationFields: [],
@@ -711,6 +721,7 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       loadDayRows: jest.fn(async (_trx, d) => (d === '2026-12-08' ? [movingSvc] : [neighborRow])),
       versionHash: jest.fn((rows) => `hash:${rows.map((r) => r.id).join(',')}`),
       loadBlocks: jest.fn(async () => []),
+      loadLiveReturnByMin: jest.fn(async () => 18 * 60),
       loadProofreaderHoldIds: jest.fn(async () => new Set()),
       getCustomerSchedulingPreferences: jest.fn(async () => ({ preferred_time_window: { startMin: 8 * 60, endMin: 11 * 60 } })),
       locationFields: [],
@@ -1430,10 +1441,12 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
         fresh: { origin: { lat: 27.4989, lng: -82.5748 }, blocks: [], returnByMin: 18 * 60 },
         env: { departureMin: 8 * 60 },
         verifyReturnCutoff: true,
+        includeBookedExpiredHolds: true,
       };
       await expect(dayReplanApply._internals.assertNoClash({}, deps, args))
         .rejects.toMatchObject({ code: 'SLOT_TAKEN' });
       expect(deps.loadDayRows).toHaveBeenCalledTimes(1);
+      expect(deps.loadDayRows).toHaveBeenCalledWith(expect.anything(), '2026-12-26', true);
 
       // Same solo stop passes when hired-tech return cutoff has enough room
       await expect(dayReplanApply._internals.assertNoClash({}, deps, {
@@ -1444,5 +1457,30 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
       if (prev === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       else process.env.GATE_SHARED_ARRIVAL_WINDOWS = prev;
     }
+  });
+
+  test('loadLiveDestReturnByMin reloads live role and shift inside trx and fails closed when unreadable', async () => {
+    const techElig = require('../services/technician-eligibility');
+    const shiftSpy = jest.spyOn(techElig, 'loadTechShifts').mockResolvedValue(() => ({ startMin: 8 * 60, endMin: 15 * 60 }));
+    const makeRoleTrx = (row) => () => ({ where: () => ({ first: async () => row }) });
+
+    // Even an admin with a shortened 15:00 shift gets live returnByMin=900
+    await expect(A.loadLiveDestReturnByMin(makeRoleTrx({ role: 'admin' }), {}, {
+      techId: 't1', destDate: '2026-12-26',
+    })).resolves.toBe(15 * 60);
+    expect(shiftSpy).toHaveBeenCalledWith(expect.any(Function), { technicianIds: ['t1'] });
+
+    // Missing technician fails closed with SLOT_TAKEN
+    await expect(A.loadLiveDestReturnByMin(makeRoleTrx(null), {}, {
+      techId: 't-missing', destDate: '2026-12-26',
+    })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+
+    // Shift query failure fails closed with SLOT_TAKEN
+    shiftSpy.mockRejectedValueOnce(new Error('db timeout'));
+    await expect(A.loadLiveDestReturnByMin(makeRoleTrx({ role: 'technician' }), {}, {
+      techId: 't1', destDate: '2026-12-26',
+    })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
+
+    shiftSpy.mockRestore();
   });
 });

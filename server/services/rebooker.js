@@ -382,6 +382,10 @@ function canDeferWholeDaySharedCheck(opts) {
   return opts.deferSharedArrivalCheckToCaller === true && Boolean(opts.trx) && isNightWriter(opts.initiatedBy);
 }
 
+function isCallerTrxDeferral(options) {
+  return options?.deferSharedArrivalCheckToCaller === true && Boolean(options?.trx);
+}
+
 async function resolveNonOverlappingReturnClash(opts, endMin, deferWholeDay) {
   const { trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, sharedHourAllowed } = opts;
   const needsLateReturnCheck = sharedHourAllowed && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
@@ -2923,7 +2927,7 @@ class SmartRebooker {
         assertConflictSnapshot(snapshot, options);
         const sharedCheck = await resolveSharedArrivalRebookerClash({
           trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds: probeExcludeIds,
-          occupancyClash, sharedHourAllowed, coVisitSameHourAllowed, initiatedBy, deferSharedArrivalCheckToCaller: options.deferSharedArrivalCheckToCaller === true,
+          occupancyClash, sharedHourAllowed, coVisitSameHourAllowed, initiatedBy, deferSharedArrivalCheckToCaller: isCallerTrxDeferral(options),
         });
         sharedRouteOrder = sharedCheck.routeOrder;
         if (shouldRejectOccupancy(occupancyClash, sharedCheck)) {

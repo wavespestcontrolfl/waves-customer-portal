@@ -521,7 +521,7 @@ function verifyPlannedDestRoute({
 
 async function loadCachedDayContext(conn, dateStr, runNow, cache) {
   if (!cache.has(dateStr)) {
-    cache.set(dateStr, await dr().loadDayContext(conn, dateStr, runNow));
+    cache.set(dateStr, await dr().loadDayContext(conn, dateStr, runNow, true));
   }
   return cache.get(dateStr);
 }
