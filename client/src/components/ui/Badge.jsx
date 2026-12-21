@@ -16,16 +16,28 @@ const TONES = {
 };
 
 // `dot` is accepted and ignored: every tag now carries the dot.
-export function Badge({ tone = 'neutral', dot: _dot, active = false, density, className, children, ...rest }) {
+export function Badge({ tone = 'neutral', dot: _dot, active = false, density, className, style, children, ...rest }) {
   const resolvedDensity = useUiDensity(density);
   const known = Object.prototype.hasOwnProperty.call(TONES, tone);
   if (!known && import.meta.env.DEV) {
     console.warn(`Badge: unknown tone "${tone}" — rendering neutral`);
   }
   const resolved = known ? tone : 'neutral';
+  const hasLegacyFill = Boolean(style?.backgroundColor && style?.color);
+  let tagStyle = style;
+  let dotStyle;
+  if (hasLegacyFill) {
+    const { backgroundColor, color: _color, ...otherStyle } = style;
+    dotStyle = { color: backgroundColor };
+    tagStyle = Object.keys(otherStyle).length > 0 ? otherStyle : undefined;
+  }
   return (
-    <span className={cn(BASE, resolvedDensity === 'legacy' ? 'h-5 text-11 uppercase tracking-label' : 'min-h-6 text-14 leading-normal', TONES[resolved], className)} {...rest}>
-      <span aria-hidden className={cn('ui-tag-dot', active && 'ui-tag-dot--active')} />
+    <span
+      className={cn(BASE, resolvedDensity === 'legacy' ? 'h-5 text-11 uppercase tracking-label' : 'min-h-6 text-14 leading-normal', TONES[resolved], className)}
+      style={tagStyle}
+      {...rest}
+    >
+      <span aria-hidden className={cn('ui-tag-dot', active && 'ui-tag-dot--active')} style={dotStyle} />
       {children}
     </span>
   );
