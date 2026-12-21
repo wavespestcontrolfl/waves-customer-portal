@@ -2,7 +2,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2, { hasAnyRecurringServiceSelected } from "./EstimateToolViewV2";
 
@@ -102,7 +102,7 @@ describe("EstimateToolViewV2 First-Visit-Only Discount", () => {
     // Missing internal reason blocks Generate cleanly.
     fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
     expect(await screen.findByRole("dialog", { name: "Confirmation" })).toHaveTextContent(/internal reason/i);
-    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "OK" })); });
 
     // Enter reason, generate, verify preview & payload.
     const reasonInput = screen.getByPlaceholderText(/Why is this first-visit discount granted/i);
