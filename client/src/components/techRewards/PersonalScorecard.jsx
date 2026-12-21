@@ -63,8 +63,8 @@ function Sales({ ladder, commission, revealed }) {
         {LADDER_RUNGS.map(rung => <div key={rung.key} className="personal-row">
           <span>{rung.label} · {rung.range} plans</span><strong>{rung.rate}</strong>
         </div>)}
-        <span className="text-ink-secondary">Only verified recurring plans you sold count. Lawn and tree &amp; shrub plans cap at 13%. Commercial and one-time sales stay at 10%.</span>
-        {!pending && ladder.activePlans90d != null && <span>{ladder.activePlans90d} active · {ladder.earlyCancels90d} early cancellations deducted</span>}
+        <span className="text-ink-secondary">Only verified recurring plans you sold count. Lawn, tree &amp; shrub, commercial, and one-time sales pay 5% flat.</span>
+        {!pending && ladder.activePlans90d != null && <span>{ladder.activePlans90d} active · {ladder.earlyCancels90d} early cancellations excluded</span>}
       </Card>
     </> : <Card className="p-4">Sales tier data is unavailable for this month.</Card>}
     {revealed && <>

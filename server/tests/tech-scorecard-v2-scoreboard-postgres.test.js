@@ -489,7 +489,7 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       pausedAtClockOut: true,
       route: { done: 1, target: 1, pct: 100, cancelledExemptCount: 1 },
     });
-    expect(board.leanV3.salesLadder).toMatchObject({ activePlans90d: 1, effectivePlans90d: 1, tier: 'starter', effectiveRateBps: 1000, qualityGateMet: true });
+    expect(board.leanV3.salesLadder).toMatchObject({ activePlans90d: 1, effectivePlans90d: 1, tier: 'starter', effectiveRateBps: 500, qualityGateMet: true });
     expect(board.leanV3.fridayPay.ownSoldPlanLines).toHaveLength(1);
     // Uses actual payroll rate_bps (1000 = 10%), NOT shadow locked_rate_bps (1300)
     expect(board.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({

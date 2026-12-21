@@ -6,7 +6,10 @@ const { previousYearMonth } = require('./tech-scorecard-v2-calc');
 const { readMonthlyScorecard } = require('./tech-scorecard-v2-monthly');
 const { etDateString, validCalendarDate } = require('../utils/datetime-et');
 
-const categories = new Set(['pest', 'mosquito', 'lawn', 'tree_shrub', 'commercial', 'one_time']);
+const { addStaffWorkDays } = require('../utils/staff-time-work-date');
+
+const categories = new Set(['pest', 'mosquito', 'termite', 'rodent', 'lawn', 'tree_shrub', 'commercial', 'one_time']);
+const NON_LADDER_CATEGORIES = new Set(['commercial', 'one_time']);
 const origin = { flag: 'onsite_addition', office: 'logged_referral', print: 'field_outreach' };
 
 // The operator supplies the evidence reference, never the seller, sale date, rate or score.
@@ -43,21 +46,74 @@ function verifiedTerms(input, sale) {
     throw new Error('Check service, recurring and prepayment terms');
   }
   return {
-    service_category: serviceCategory === 'tree_shrub' ? 'lawn' : serviceCategory,
+    service_category: serviceCategory,
     is_recurring: isRecurring, is_annual_prepay: isAnnualPrepay,
   };
+}
+
+function commissionWindowEnd(acceptedOn) {
+  const [y, m, d] = acceptedOn.split('-').map(Number);
+  const nextYear = new Date(Date.UTC(y + 1, m - 1, d, 12, 0, 0));
+  if (nextYear.getUTCMonth() !== m - 1) nextYear.setUTCDate(0);
+  nextYear.setUTCDate(nextYear.getUTCDate() - 1);
+  return nextYear.toISOString().slice(0, 10);
+}
+
+function checkDay180Order(row) {
+  if (!row.day_180_active_verified_on) return;
+  const minDay180 = row.day_180_on || (row.accepted_on ? addStaffWorkDays(row.accepted_on, ladder.MILESTONE_DAY_180_DAYS) : null);
+  const beforeDay180 = minDay180 && row.day_180_active_verified_on < minDay180;
+  const cancelledOnOrBefore = row.cancelled_on && row.cancelled_on <= row.day_180_active_verified_on;
+  if (!row.visit_2_paid_on || beforeDay180 || row.day_180_active_verified_on < row.visit_2_paid_on || cancelledOnOrBefore) {
+    throw new Error('Check Day 180 active verification order');
+  }
 }
 
 function checkOrder(row) {
   if (row.visit_2_paid_on && (!row.visit_1_completed_on || row.visit_2_paid_on < row.visit_1_completed_on
     || (row.cancelled_on && row.visit_2_paid_on > row.cancelled_on))) throw new Error('Check visit order');
   if (row.cancelled_on && row.visit_1_completed_on && row.visit_1_completed_on > row.cancelled_on) throw new Error('Check visit order');
+  checkDay180Order(row);
 }
 
-function milestones(input, existing, acceptedOn) {
+function firstYearValuePatch(fyv, existing, acceptedOn, isRecurring) {
+  if (fyv === undefined) return {};
+  if (!Number.isSafeInteger(fyv) || fyv < 0) throw new Error('Invalid first-year plan value');
+  if (!isRecurring && fyv > 0) throw new Error('First-year plan value applies to recurring plans only');
+  const prev = Number(existing?.first_year_value_cents || 0);
+  if (prev > 0 && prev !== fyv) throw new Error('Cannot overwrite confirmed first-year plan value');
+  if (existing && prev === fyv) return {};
+  const patch = { first_year_value_cents: fyv };
+  if (fyv > 0 && !existing?.day_180_on) patch.day_180_on = addStaffWorkDays(acceptedOn, ladder.MILESTONE_DAY_180_DAYS);
+  return patch;
+}
+
+function milestoneRefundPatch(refund, existing, acceptedOn, allowRefundDecrease) {
+  if (refund === undefined) return {};
+  if (!Number.isSafeInteger(refund) || refund < 0) throw new Error('Invalid milestone refund amount');
+  const prev = Number(existing?.milestone_refund_cents || 0);
+  if (refund < prev && allowRefundDecrease !== true) {
+    throw new Error('Cannot decrease recorded milestone refund without explicit reversal');
+  }
+  if (refund > prev && etDateString(new Date(Date.now())) > commissionWindowEnd(acceptedOn)) {
+    throw new Error('Cannot increase milestone refund after the 12-month commission window');
+  }
+  if (existing && prev === refund) return {};
+  return { milestone_refund_cents: refund };
+}
+
+function milestoneDollarsPatch(input, existing, acceptedOn, isRecurring) {
+  return {
+    ...firstYearValuePatch(input.firstYearValueCents, existing, acceptedOn, isRecurring),
+    ...milestoneRefundPatch(input.milestoneRefundCents, existing, acceptedOn, input.allowRefundDecrease),
+  };
+}
+
+function milestones(input, existing, acceptedOn, isRecurring) {
   const days = [
     ['visit_1_completed_on', input.firstCompletedOn],
     ['visit_2_paid_on', input.secondPaidOn],
+    ['day_180_active_verified_on', input.day180ActiveVerifiedOn],
     ['cancelled_on', input.cancelledOn],
   ];
   const patch = {};
@@ -67,13 +123,14 @@ function milestones(input, existing, acceptedOn) {
     if (existing?.[field] && existing[field] !== day) throw new Error('Cannot overwrite confirmed milestones');
     if (!existing?.[field]) patch[field] = day;
   }
-  checkOrder({ ...existing, ...patch });
+  const merged = { accepted_on: acceptedOn, ...existing, ...patch, ...milestoneDollarsPatch(input, existing, acceptedOn, isRecurring) };
+  checkOrder(merged);
   if (patch.cancelled_on) {
     if (!['other', ...ladder.CANCEL_EXEMPT_REASONS].includes(input.cancelReason)) throw new Error('Invalid cancellation reason');
     patch.cancel_reason_code = input.cancelReason;
     patch.cancel_exempt = ladder.isCancelExempt(patch);
   }
-  return patch;
+  return { ...patch, ...milestoneDollarsPatch(input, existing, acceptedOn, isRecurring) };
 }
 
 async function rateAtAcceptance(trx, tech, terms, day) {
@@ -81,17 +138,28 @@ async function rateAtAcceptance(trx, tech, terms, day) {
   const prior = previousYearMonth(day.slice(0, 7));
   const grace = ladder.newHireGrace(tech.hire, prior);
   const quality = grace ? null : await readMonthlyScorecard(tech.id, prior, {}, trx);
+  const countsOnLadder = terms.is_recurring && !NON_LADDER_CATEGORIES.has(terms.service_category);
   const args = {
-    effectivePlans90d: Math.max(0, snap.activePlans90d + 1 - snap.earlyCancels90d),
+    effectivePlans90d: snap.activePlans90d + (countsOnLadder ? 1 : 0),
     serviceCategory: terms.service_category, isRecurring: terms.is_recurring,
     asOfDate: day, priorMonthQualityScore: quality?.complete ? quality.score : null, isNewHireGrace: grace,
   };
   const preview = ladder.resolveCommissionRateBps(args);
-  const locked = snap.gateEnabled ? preview : { tier: 'starter', rateBps: 1000, qualityFloorApplied: false };
+  // Pre-2027 dark/shadow sales preserve legacy 1000 bps (10%) payroll compatibility; 2027+ uses 500 bps (5%).
+  const locked = snap.gateEnabled ? preview : { tier: 'starter', rateBps: ladder.darkFloorBpsForDate(day), qualityFloorApplied: false };
   return { locked, preview };
 }
 
+async function assertNoMilestoneConflict(trx, estimateId, existing, patch) {
+  if (!(Number(patch.first_year_value_cents || 0) > 0)) return;
+  if (existing?.sale_id || Number(existing?.prepay_paid_commission_cents || 0) > 0
+    || await trx('commission_sales').where({ estimate_id: estimateId }).first('id')) {
+    throw new Error('Cannot attach milestone payout to an existing invoice-ledger or legacy-prepay sale');
+  }
+}
+
 async function updateMilestones(trx, existing, patch) {
+  await assertNoMilestoneConflict(trx, existing.estimate_id, existing, patch);
   await trx('commission_plan_events').where({ id: existing.id }).update({ ...patch, updated_at: trx.fn.now() });
   return { rateBps: existing.locked_rate_bps };
 }
@@ -102,6 +170,9 @@ function sameSale(row, sale, day) {
 
 async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
   const terms = verifiedTerms(input, sale);
+  if (day >= ladder.OFFER_V11_EFFECTIVE_ON && terms.is_recurring && !(Number(patch.first_year_value_cents || 0) > 0)) {
+    throw new Error('Confirmed first-year plan value is required for recurring plans');
+  }
   if (await trx('commission_plan_events').where({ technician_id: tech.id }).where('accepted_on', '>', day).first('id')) {
     throw new Error('Reconcile later locks before backdating a sale');
   }
@@ -109,6 +180,9 @@ async function recordSale(trx, { input, sale, tech, identity, day, patch }) {
     .first('id', 'technician_id', 'customer_id', 'rate_bps', trx.raw("to_char(accepted_on, 'YYYY-MM-DD') as accepted_on"));
   if (prior && !sameSale(prior, sale, day)) {
     throw new Error('Ledger identity mismatch');
+  }
+  if (prior && Number(patch.first_year_value_cents || 0) > 0) {
+    throw new Error('Cannot attach milestone payout to an existing invoice-ledger or legacy-prepay sale');
   }
   const { locked, preview } = await rateAtAcceptance(trx, tech, terms, day);
   const rateBps = prior?.rate_bps ?? locked.rateBps;
@@ -134,9 +208,10 @@ async function verifyCommissionPlan(trx, input) {
   if (!tech || (tech.hire && tech.hire > day)) throw new Error('Check W-2 seller and hire date');
   const identity = { estimate_id: estimateId, technician_id: tech.id, customer_id: sale.customer_id };
   const existing = await trx('commission_plan_events').where({ estimate_id: estimateId }).forUpdate()
-    .first('*', ...['accepted_on', 'cancelled_on', 'visit_1_completed_on', 'visit_2_paid_on']
+    .first('*', ...['accepted_on', 'cancelled_on', 'visit_1_completed_on', 'visit_2_paid_on', 'day_180_on', 'day_180_active_verified_on']
       .map((column) => trx.raw("to_char(??, 'YYYY-MM-DD') as ??", [column, column])));
-  const patch = milestones(input, existing, day);
+  const recurring = existing ? existing.is_recurring : input.isRecurring === true;
+  const patch = milestones(input, existing, day, recurring);
   if (existing && !sameSale(existing, sale, day)) {
     throw new Error('Sale identity changed after verification');
   }

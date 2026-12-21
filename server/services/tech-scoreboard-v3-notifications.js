@@ -11,6 +11,7 @@ const logger = require('./logger');
 const pushNotifications = require('./push-notifications');
 const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const { getScoreboardV2 } = require('./tech-scorecard-v2-scoreboard');
+const { STARTER_FLOOR_BPS } = require('./dynamic-sales-ladder');
 const { applyAssignable } = require('./technician-eligibility');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
@@ -33,7 +34,8 @@ function buildThursdayPaceRecap(scoreboard = {}) {
   const monthly = scoreboard.monthly || {};
   const barLabel = pace.barType === 'weekly' ? 'weekly pace bar' : '4-shift pace bar';
   const pacePart = pace.configured ? (pace.aboveBar ? `Above your ${barLabel}` : `${pace.pacePct || 0}% of your ${barLabel}`) : 'Route pace active';
-  const effectivePct = `${(Number(ladder.effectiveRateBps || 1000) / 100).toFixed(0)}%`;
+  const ratePct = Number(ladder.effectiveRateBps ?? STARTER_FLOOR_BPS) / 100;
+  const effectivePct = `${Number.isInteger(ratePct) ? ratePct : ratePct.toFixed(1)}%`;
   const ladderPart = ladder.gateEnabled ? `${ladder.effectivePlans90d} active 90d plans (${effectivePct} current rate)` : `${effectivePct} current origination rate`;
   const scorePart = monthly.complete ? `Monthly score ${monthly.score}/100.` : 'Monthly score building.';
   return { type: 'scoreboard_thu_recap', title: 'Thursday route pace recap', body: `${pacePart}. ${ladderPart}. ${scorePart}`, url: SCOREBOARD_URL };

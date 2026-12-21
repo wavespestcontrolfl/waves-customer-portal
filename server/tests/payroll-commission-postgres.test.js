@@ -244,7 +244,7 @@ postgres('payroll commission ledger', () => {
       expect(await trx('commission_sales').where({ technician_id: tech })).toHaveLength(2);
     });
 
-    it('preserves verified pilot rates and holds annual or unverified sales after the gate closes', async () => {
+    it('preserves verified ladder rates and holds annual or unverified sales after the gate closes', async () => {
       const tech = await readyTech('Paused seller', { hire_date: '2026-08-01' });
       const cust = await customer();
       await activate();
@@ -255,8 +255,9 @@ postgres('payroll commission ledger', () => {
       delete process.env.GATE_DYNAMIC_SALES_LADDER;
       expect((await snapshot(tech)).gateEnabled).toBe(false);
       await sync();
+      // Plans 1-2 = 500 bps (plan 1 is annual prepay so held out of invoice ledger), plans 3-5 = 750 bps
       expect(await trx('commission_sales').where({ technician_id: tech }).orderBy('rate_bps').pluck('rate_bps'))
-        .toEqual([1000, 1000, 1000, 1300]);
+        .toEqual([500, 750, 750, 750]);
     });
 
     it('compares canonical administrator identities when refusing self-approval', async () => {
@@ -266,7 +267,7 @@ postgres('payroll commission ledger', () => {
         .rejects.toThrow(/own sale/);
     });
 
-    it('locks 10/13/16/20 at acceptance, honors caps, and updates verified progress without rewriting history', async () => {
+    it('locks 5/7.5/10/12.5/15 at acceptance, honors caps (incl termite/rodent), and uses single early-cancel exclusion', async () => {
       await activate();
       const tech = await readyTech('Test seller', { hire_date: '2026-08-01' });
       const cust = await customer();
@@ -275,22 +276,25 @@ postgres('payroll commission ledger', () => {
       for (let count = 1; count <= 24; count += 1) {
         const id = await estimate(cust, tech, sold);
         ids.push(id);
-        const result = await verify(id);
-        expect(result.rateBps).toBe(count < 5 ? 1000 : count < 12 ? 1300 : count < 24 ? 1600 : 2000);
+        const category = count === 3 ? 'termite' : (count === 6 ? 'rodent' : 'pest');
+        const result = await verify(id, { serviceCategory: category });
+        expect(result.rateBps).toBe(count <= 2 ? 500 : count <= 5 ? 750 : count <= 11 ? 1000 : count <= 23 ? 1250 : 1500);
       }
-      expect(await verify(ids[23])).toEqual({ recorded: false, rateBps: 2000 });
-      expect((await verify(await estimate(cust, tech, sold), { serviceCategory: 'tree_shrub' })).rateBps).toBe(1300);
-      expect((await verify(await estimate(cust, tech, sold), { serviceCategory: 'commercial' })).rateBps).toBe(1000);
-      expect((await snapshot(tech)).effectivePlans90d).toBe(25);
+      expect(await verify(ids[23])).toEqual({ recorded: false, rateBps: 1500 });
+      expect((await verify(await estimate(cust, tech, sold), { serviceCategory: 'tree_shrub' })).rateBps).toBe(500);
+      expect((await verify(await estimate(cust, tech, sold), { serviceCategory: 'lawn' })).rateBps).toBe(500);
+      expect((await verify(await estimate(cust, tech, sold), { serviceCategory: 'commercial' })).rateBps).toBe(500);
+      expect((await snapshot(tech)).effectivePlans90d).toBe(26);
       await verify(ids[0], { cancelledOn: '2026-08-14', cancelReason: 'other' });
       await verify(ids[1], { cancelledOn: '2026-08-14', cancelReason: 'home_sold' });
       await verify(ids[2], { firstCompletedOn: '2026-08-10', secondPaidOn: '2026-08-12', cancelledOn: '2026-08-15', cancelReason: 'other' });
-      expect(await snapshot(tech)).toMatchObject({ effectivePlans90d: 22, earlyCancels90d: 1, exemptCancels90d: 1 });
-      expect((await trx('commission_plan_events').where({ estimate_id: ids[23] }).first()).locked_rate_bps).toBe(2000);
+      // Single exclusion: 26 - 2 cancelled before Visit #2 = 24 active (no extra penalty subtraction!)
+      expect(await snapshot(tech)).toMatchObject({ effectivePlans90d: 24, earlyCancels90d: 1, exemptCancels90d: 1 });
+      expect((await trx('commission_plan_events').where({ estimate_id: ids[23] }).first()).locked_rate_bps).toBe(1500);
       expect(await trx('audit_log').where({ resource_id: ids[23], action: 'commission.verified' })).toHaveLength(1);
     });
 
-    it('requires evidence, prevents self-approval and keeps shadow sales at 10% without a written start or live gate', async () => {
+    it('requires evidence, prevents self-approval and preserves pre-2027 10% vs 2027+ 5% dark/shadow floors', async () => {
       const tech = await readyTech('Test seller', { hire_date: '2026-08-01' });
       const cust = await customer();
       const id = await estimate(cust, tech, sold);
@@ -302,10 +306,170 @@ postgres('payroll commission ledger', () => {
       await expect(verify(id, { secondPaidOn: '2026-08-11' })).rejects.toThrow(/visit order/);
       expect((await snapshot(tech)).effectivePlans90d).toBe(0);
       for (let i = 0; i < 4; i += 1) await verify(await estimate(cust, tech, sold));
-      expect(await verify(id)).toMatchObject({ previewBps: 1300, rateBps: 1000 });
+      // Pre-2027 dark/shadow lock preserves 1000 bps (10%) so Dec 2026 shadow sales still match payroll fallback
+      expect(await verify(id)).toMatchObject({ previewBps: 750, rateBps: 1000 });
       await activate();
       delete process.env.GATE_DYNAMIC_SALES_LADDER;
-      expect(await verify(await estimate(cust, tech, sold))).toMatchObject({ previewBps: 1300, rateBps: 1000 });
+      expect(await verify(await estimate(cust, tech, sold))).toMatchObject({ previewBps: 1000, rateBps: 1000 });
+      // 2027+ dark/shadow lock enforces 500 bps (5%) starter floor and requires firstYearValueCents on recurring plans
+      nowSpy.mockReturnValue(Date.parse('2027-02-01T16:00:00Z'));
+      const est2027 = await estimate(cust, tech, {
+        accepted_at: '2027-01-10T15:00:00Z', sold_by_set_at: '2027-01-09T10:00:00Z', sold_by_set_by: ADMIN_ID,
+      });
+      await expect(verify(est2027)).rejects.toThrow(/first-year plan value is required/i);
+      expect(await verify(est2027, { firstYearValueCents: 60000 })).toMatchObject({ rateBps: 500 });
+    });
+
+    it('pays recurring 2-half milestones, offsets POST-PAYMENT refunds on future commissions only, blocks refund erasure & legacy prepay double-pay, and exposes Friday proof', async () => {
+      const { readFridayPayProof } = require('../services/tech-scoreboard-v3-daily');
+      jest.useFakeTimers({
+        now: Date.parse('2027-08-15T16:00:00Z'),
+        doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask', 'requestAnimationFrame', 'cancelAnimationFrame',
+          'requestIdleCallback', 'cancelIdleCallback', 'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'],
+      });
+      try {
+        const tech = await readyTech('Sample MilestoneTech', { hire_date: '2027-01-04' });
+        const cust = await customer('Morgan', 'Member');
+        await trx('system_settings').insert({
+          key: 'tech_rewards.sales_pilot', value: JSON.stringify({ effectiveOn: '2027-01-01', noticeRef: 'offer-v11' }),
+        });
+
+        // 1) Uninvoiced monthly membership ($558 FYV) + 2 prior plans so 3rd plan locks 7.5% (750 bps) = $41.85 ($20.93 H1 + $20.92 H2)
+        for (let i = 0; i < 2; i += 1) {
+          const priorEst = await estimate(cust, tech, {
+            accepted_at: '2027-01-10T15:00:00Z', sold_by_set_at: '2027-01-09T10:00:00Z', sold_by_set_by: ADMIN_ID,
+          });
+          await verifyCommissionPlan(trx, { ...terms, estimateId: priorEst, firstYearValueCents: 55800 });
+        }
+        const memberEst = await estimate(cust, tech, {
+          accepted_at: '2027-01-10T15:00:00Z', sold_by_set_at: '2027-01-09T10:00:00Z', sold_by_set_by: ADMIN_ID,
+        });
+        expect((await verifyCommissionPlan(trx, {
+          ...terms, estimateId: memberEst, firstYearValueCents: 55800, isAnnualPrepay: false,
+        })).rateBps).toBe(750);
+
+        // Legacy annual prepay with prepay_paid_commission_cents > 0 must NEVER be double-paid by milestone loader
+        const legacyPrepayEst = await estimate(cust, tech, {
+          accepted_at: '2027-01-10T15:00:00Z', sold_by_set_at: '2027-01-09T10:00:00Z', sold_by_set_by: ADMIN_ID,
+        });
+        await trx('commission_plan_events').insert({
+          estimate_id: legacyPrepayEst, technician_id: tech, customer_id: cust, service_category: 'pest',
+          is_recurring: true, is_annual_prepay: true, accepted_on: '2027-01-10',
+          visit_1_completed_on: '2027-01-12', visit_2_paid_on: '2027-02-01',
+          locked_rate_bps: 2000, ladder_tier: 'top_producer',
+          prepay_total_cash_cents: 60000, prepay_paid_commission_cents: 12000,
+        });
+
+        // Before Visit #2 on memberEst: $0 paid (and legacy prepay emits $0; memberEst NOT duplicated into commission_sales!)
+        await syncCommissionLines(trx, { weekEnd: '2027-02-07' });
+        expect(await trx('commission_sales').where({ estimate_id: memberEst }).first()).toBeUndefined();
+        expect(await ledgerLines()).toHaveLength(0);
+
+        // Visit #2 paid on 2027-02-15 -> Half 1 ($20.93 = 2093 cents) pays with ZERO invoices!
+        await verifyCommissionPlan(trx, {
+          ...terms, estimateId: memberEst, firstCompletedOn: '2027-01-12', secondPaidOn: '2027-02-15',
+        });
+        await approvedWeek(tech, '2027-02-15');
+        const runH1 = await draft('2027-02-15');
+        expect([runH1.status, runH1.body.error]).toEqual([201, undefined]);
+        expect(commissionOf(runH1.body.run, 'Sample MilestoneTech')).toBe(2093);
+        expect((await finalize(runH1.body.run.id)).status).toBe(200);
+
+        // Day 180 (2027-07-09) WITHOUT explicit active verification -> Half 2 MUST NOT auto-pay!
+        await syncCommissionLines(trx, { weekEnd: '2027-07-11' });
+        expect(await trx('payroll_pay_lines').where({ source_type: 'commission_payment', status: 'open' })).toHaveLength(0);
+
+        // Explicit Day 180 active verification on 2027-07-09 -> Half 2 ($20.92 = 2092 cents) pays!
+        await verifyCommissionPlan(trx, { ...terms, estimateId: memberEst, day180ActiveVerifiedOn: '2027-07-09' });
+        await approvedWeek(tech, '2027-07-05');
+        const runH2 = await draft('2027-07-05');
+        expect([runH2.status, runH2.body.error]).toEqual([201, undefined]);
+        expect(commissionOf(runH2.body.run, 'Sample MilestoneTech')).toBe(2092);
+        expect((await finalize(runH2.body.run.id)).status).toBe(200);
+
+        // 2) POST-PAYMENT refund offset: pay Plan B H1 ($20.93), finalize, THEN record $400 refund (earned drops to $11.85 -> $9.08 overpayment)
+        const planBEst = await estimate(cust, tech, {
+          accepted_at: '2027-02-01T15:00:00Z', sold_by_set_at: '2027-01-31T10:00:00Z', sold_by_set_by: ADMIN_ID,
+        });
+        await verifyCommissionPlan(trx, {
+          ...terms, estimateId: planBEst, firstYearValueCents: 55800, isAnnualPrepay: true,
+          firstCompletedOn: '2027-02-05', secondPaidOn: '2027-07-13',
+        });
+        await approvedWeek(tech, '2027-07-12');
+        const runB = await draft('2027-07-12');
+        expect([runB.status, runB.body.error]).toEqual([201, undefined]);
+        expect(commissionOf(runB.body.run, 'Sample MilestoneTech')).toBe(2093);
+        expect((await finalize(runB.body.run.id)).status).toBe(200);
+
+        // Record $400 refund AFTER Plan B H1 finalized; verify replay with lower refund (0) is REFUSED!
+        await verifyCommissionPlan(trx, {
+          ...terms, estimateId: planBEst, cancelledOn: '2027-07-16', cancelReason: 'other', milestoneRefundCents: 40000,
+        });
+        await expect(verifyCommissionPlan(trx, {
+          ...terms, estimateId: planBEst, milestoneRefundCents: 0,
+        })).rejects.toThrow(/Cannot decrease recorded milestone refund/i);
+
+        // Quiet week with no new commission: $0 commission, $0 wage clawback!
+        await approvedWeek(tech, '2027-07-19');
+        const runQuiet = await draft('2027-07-19');
+        expect([runQuiet.status, runQuiet.body.error]).toEqual([201, undefined]);
+        expect(commissionOf(runQuiet.body.run, 'Sample MilestoneTech')).toBe(0);
+        expect((await finalize(runQuiet.body.run.id)).status).toBe(200);
+
+        // Plan C (accepted Feb 5 -> in new-hire grace, Day 180 Aug 4; 6th active plan -> 10% Pro tier) earns $27.90 (2790c) H1 on 2027-07-28 -> absorbs exact $9.08 (908c) overpayment ONCE -> pays 2790 - 908 = 1882 cents!
+        const planCEst = await estimate(cust, tech, {
+          accepted_at: '2027-02-05T15:00:00Z', sold_by_set_at: '2027-02-04T10:00:00Z', sold_by_set_by: ADMIN_ID,
+        });
+        expect((await verifyCommissionPlan(trx, {
+          ...terms, estimateId: planCEst, firstYearValueCents: 55800,
+          firstCompletedOn: '2027-02-10', secondPaidOn: '2027-07-28',
+        })).rateBps).toBe(1000);
+        await approvedWeek(tech, '2027-07-26');
+        const runC = await draft('2027-07-26');
+        expect([runC.status, runC.body.error]).toEqual([201, undefined]);
+        expect(commissionOf(runC.body.run, 'Sample MilestoneTech')).toBe(1882);
+        expect((await finalize(runC.body.run.id)).status).toBe(200);
+
+        // Friday proof includes milestone basis/label, exact refunded base ($158 -> $11.85 at 7.5%), and Plan C offset settlement (zero customer PII)
+        const proof = await readFridayPayProof(trx, tech, '2027-08-15', 'off_duty');
+        expect(proof.ownSoldPlanLines.some((l) => l.status === 'offset_settled' && l.basisType === 'milestone' && l.paidCents === 1882 && l.offsetSettledCents === 908)).toBe(true);
+        expect(proof.ownSoldPlanLines.some((l) => l.countedCents === 15800 && l.commissionCents === 1185 && l.basisType === 'milestone')).toBe(true);
+        expect(proof.ownSoldPlanLines.some((l) => l.status === 'paid' && l.paidCents === 2092)).toBe(true);
+        expect(JSON.stringify(proof.ownSoldPlanLines)).not.toMatch(/Morgan|Member/i);
+
+        // Automatic Stripe full-refund (status='refunded', NULL refund_amount -> showsFullRefund!) persisted with 12-month cutoff
+        const invC = await mintedInvoice(cust, planCEst, { subtotal: '558.00', total: '558.00' });
+        await payment(cust, invC, '2027-07-29', '558.00', { status: 'refunded', refund_amount: null });
+        await syncCommissionLines(trx, { weekEnd: '2027-08-08' });
+        const proofAfterRefund = await readFridayPayProof(trx, tech, '2027-08-15', 'off_duty');
+        expect(proofAfterRefund.ownSoldPlanLines.some((l) => l.status === 'refunded' && l.commissionCents === 0)).toBe(true);
+
+        // 3) 2027 unverified fallback (no pilot setting): holds recurring AND NULL-mode estimates, pays 5% (500 bps) ONLY on explicit one_time!
+        await trx('system_settings').where({ key: 'tech_rewards.sales_pilot' }).del();
+        const unverifiedRecurring = await estimate(cust, tech, { accepted_at: '2027-07-15T15:00:00Z', accepted_service_mode: 'recurring' });
+        const unverifiedUnknown = await estimate(cust, tech, { accepted_at: '2027-07-15T15:00:00Z', accepted_service_mode: null });
+        const oneTimeEst = await estimate(cust, tech, { accepted_at: '2027-07-15T15:00:00Z', accepted_service_mode: 'one_time' });
+        const inv = await mintedInvoice(cust, oneTimeEst, { subtotal: '200.00', total: '200.00' });
+        await payment(cust, inv, '2027-07-16', '200.00');
+        await syncCommissionLines(trx, { weekEnd: '2027-07-18' });
+        expect(await trx('commission_sales').where({ estimate_id: unverifiedRecurring }).first()).toBeUndefined();
+        expect(await trx('commission_sales').where({ estimate_id: unverifiedUnknown }).first()).toBeUndefined();
+        const fallbackSale = await trx('commission_sales').where({ estimate_id: oneTimeEst }).first();
+        expect(fallbackSale.rate_bps).toBe(500);
+
+        // 4) Late manual OR automatic refund increase after the 12-month window (2028-02-10 > 2028-01-31) is blocked!
+        jest.setSystemTime(Date.parse('2028-02-10T16:00:00Z'));
+        await expect(verifyCommissionPlan(trx, {
+          ...terms, estimateId: planBEst, milestoneRefundCents: 50000,
+        })).rejects.toThrow(/12-month commission window/i);
+        const lateInv = await mintedInvoice(cust, memberEst, { subtotal: '558.00', total: '558.00' });
+        await payment(cust, lateInv, '2027-06-01', '558.00', { status: 'disputed' });
+        await syncCommissionLines(trx, { weekEnd: '2028-02-06' });
+        const memberRow = await trx('commission_plan_events').where({ estimate_id: memberEst }).first();
+        expect(Number(memberRow.milestone_auto_refund_cents)).toBe(0);
+      } finally {
+        jest.useRealTimers();
+      }
     });
   });
 
