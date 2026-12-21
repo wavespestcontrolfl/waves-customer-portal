@@ -66,7 +66,7 @@ function ConditionBar({
   // Nobody has rated this asset: a made-up 5/10 would read as a rating.
   if (rating == null) return <span className="text-14 text-ink-tertiary">Not rated</span>;
   const r = rating;
-  const color = r >= 8 ? "var(--text-primary)" : r >= 5 ? "var(--text-secondary)" : "#C8312F";
+  const color = r >= 8 ? "var(--text-primary)" : r >= 5 ? "var(--text-secondary)" : "var(--waves-ring-alert)";
   return <div style={{
     display: "flex",
     alignItems: "center",
@@ -405,7 +405,7 @@ function FleetTab({
   loadFleet
 }) {
   if (loading) return <div style={{
-    color: "#71717A",
+    color: "var(--text-tertiary)",
     textAlign: "center",
     padding: 40
   }}>
@@ -448,7 +448,7 @@ function FleetTab({
         {filtered.map(eq => <EquipmentCard key={eq.id} eq={eq} isExpanded={expandedId === eq.id} onToggle={() => setExpandedId(expandedId === eq.id ? null : eq.id)} showToast={showToast} loadFleet={loadFleet} readOnly={readOnly} />)}
       </div>
       {filtered.length === 0 && <div style={{
-      color: "#71717A",
+      color: "var(--text-tertiary)",
       textAlign: "center",
       padding: 40
     }}>
@@ -526,7 +526,7 @@ function EquipmentCard({
   return <Card style={{
     cursor: "pointer",
     transition: "border-color 0.2s",
-    borderColor: overdue ? "#C8312F" : isExpanded ? "#18181B" : "#E4E4E7",
+    borderColor: overdue ? "var(--waves-ring-alert)" : isExpanded ? "var(--text-primary)" : "var(--border-default)",
     gridColumn: isExpanded ? "1 / -1" : undefined
   }} className="min-w-0 p-4 mb-3">
       {/* Card Header */}
@@ -555,9 +555,9 @@ function EquipmentCard({
         }}>
             {" "}
             <span style={{
-            fontSize: 15,
+            fontSize: 16,
             fontWeight: 500,
-            color: "#09090B"
+            color: "var(--text-primary)"
           }}>
               {eq.name}
             </span>{" "}
@@ -565,7 +565,7 @@ function EquipmentCard({
           </div>{" "}
           <div style={{
           fontSize: 14,
-          color: "#71717A",
+          color: "var(--text-tertiary)",
           marginTop: 2
         }}>
             {eq.asset_tag && <span style={{
@@ -597,7 +597,7 @@ function EquipmentCard({
             </div>
             {nm && <div style={{
             fontSize: 14,
-            color: overdue ? "#C8312F" : "#71717A"
+            color: overdue ? "var(--waves-ring-alert)" : "var(--text-tertiary)"
           }}>
                 {overdue ? "OVERDUE: " : "Next: "}
                 {nm.task_name}
@@ -609,7 +609,7 @@ function EquipmentCard({
           gap: 12,
           marginTop: 4,
           fontSize: 14,
-          color: "#71717A"
+          color: "var(--text-tertiary)"
         }}>
             {eq.assigned_tech_name !== "Unassigned" && <span>Assigned: {eq.assigned_tech_name}</span>}
             {eq.current_miles > 0 && <span>{fmtN(eq.current_miles)} mi</span>}
@@ -620,7 +620,7 @@ function EquipmentCard({
       {/* Expanded Detail */}
       {isExpanded && (detail ? <div style={{
       marginTop: 16,
-      borderTop: `1px solid ${"#E4E4E7"}`,
+      borderTop: "1px solid var(--border-default)",
       paddingTop: 16
     }} id={`equipment-detail-${eq.id}`}>
           {/* Equipment Info Grid */}
@@ -648,47 +648,43 @@ function EquipmentCard({
             <div style={{
           fontSize: 14,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 8
         }}>
               Maintenance Schedules
             </div>{" "}
-            <div style={{
-          overflowX: "auto"
-        }}>
-              {" "}
-              <Table className="min-w-[640px]">
+              <Table layout="records">
                 <THead>
                   <TR style={{
-                borderBottom: `1px solid ${"#E4E4E7"}`
+                borderBottom: "1px solid var(--border-default)"
               }}>
                     <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                       Task
                     </TH>
                     <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                       Interval
                     </TH>
                     <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                       Next Due
                     </TH>
                     <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                       Priority
                     </TH>
                     {!readOnly && <TH style={{
                   textAlign: "right",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                       Est Cost
                     </TH>}
@@ -702,41 +698,39 @@ function EquipmentCard({
                 if (s.interval_days) intervals.push(`${s.interval_days} days`);
                 if (s.interval_months) intervals.push(`${s.interval_months} mo`);
                 return <TR key={s.id} style={{
-                  borderBottom: `1px solid ${"#E4E4E7"}`,
-                  background: s.is_overdue ? "rgba(239,68,68,0.1)" : "transparent"
+                  borderBottom: "1px solid var(--border-default)",
+                  background: s.is_overdue ? "var(--waves-tint-alert-bg)" : "transparent"
                 }}>
                         <TD style={{
-                    color: "#27272A"
+                    color: "var(--text-primary)"
                   }}>
                           {s.task_name}
                         </TD>
-                        <TD style={{
-                    color: "#71717A"
+                        <TD data-label="Interval" style={{
+                    color: "var(--text-tertiary)"
                   }}>
                           {intervals.join(" / ") || "--"}
                         </TD>
-                        <TD className="whitespace-nowrap" style={{
-                    color: s.is_overdue ? "#C8312F" : "#27272A"
+                        <TD data-label="Next due" className="whitespace-nowrap" style={{
+                    color: s.is_overdue ? "var(--waves-ring-alert)" : "var(--text-primary)"
                   }}>
                           {s.is_overdue && "OVERDUE "}
                           {s.next_due_at ? formatETDateOnly(s.next_due_at) : ""}
                           {s.next_due_miles ? ` / ${fmtN(s.next_due_miles)} mi` : ""}
                           {s.next_due_hours ? ` / ${s.next_due_hours} hrs` : ""}
                         </TD>
-                        <TD>
+                        <TD data-label="Priority">
                           <Badge tone={SEVERITY_TONES[s.priority] || "neutral"}>{s.priority}</Badge>
                         </TD>
-                        {!readOnly && <TD className="whitespace-nowrap" style={{
-                    color: "#27272A",
-                    textAlign: "right"
+                        {!readOnly && <TD data-label="Est. cost" align="right" className="whitespace-nowrap" style={{
+                    color: "var(--text-primary)"
                   }}>
                           {s.estimated_cost ? fmt(s.estimated_cost) : "--"}
                         </TD>}
                       </TR>;
               })}
                 </TBody>
-              </Table>{" "}
-            </div>{" "}
+              </Table>
           </div>
           {/* Action Buttons */}
           {!readOnly && <div style={{
@@ -780,47 +774,43 @@ function EquipmentCard({
               <div style={{
           fontSize: 14,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 8
         }}>
                 Maintenance History
               </div>{" "}
-              <div style={{
-          overflowX: "auto"
-        }}>
-                {" "}
-                <Table className="min-w-[640px]">
+                <Table layout="records">
                   <THead>
                     <TR style={{
-                borderBottom: `1px solid ${"#E4E4E7"}`
+                borderBottom: "1px solid var(--border-default)"
               }}>
                       <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Date
                       </TH>
                       <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Task
                       </TH>
                       <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Type
                       </TH>
                       <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         By
                       </TH>
                       {!readOnly && <TH style={{
                   textAlign: "right",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Cost
                       </TH>}
@@ -828,36 +818,34 @@ function EquipmentCard({
                   </THead>
                   <TBody>
                     {detail.recentRecords.slice(0, 10).map(r => <TR key={r.id} style={{
-                borderBottom: `1px solid ${"#E4E4E7"}`
+                borderBottom: "1px solid var(--border-default)"
               }}>
                         <TD className="whitespace-nowrap" style={{
-                  color: "#27272A"
+                  color: "var(--text-primary)"
                 }}>
                           {formatETDate(r.performed_at)}
                         </TD>
-                        <TD style={{
-                  color: "#27272A"
+                        <TD data-label="Task" style={{
+                  color: "var(--text-primary)"
                 }}>
                           {r.task_name}
                         </TD>
-                        <TD>
+                        <TD data-label="Type">
                           <Badge tone="neutral">{r.maintenance_type}</Badge>
                         </TD>
-                        <TD style={{
-                  color: "#71717A"
+                        <TD data-label="By" style={{
+                  color: "var(--text-tertiary)"
                 }}>
                           {r.performed_by || r.vendor_name || "--"}
                         </TD>
-                        {!readOnly && <TD className="whitespace-nowrap" style={{
-                  color: "#27272A",
-                  textAlign: "right"
+                        {!readOnly && <TD data-label="Cost" align="right" className="whitespace-nowrap" style={{
+                  color: "var(--text-primary)"
                 }}>
                           {fmt(r.total_cost)}
                         </TD>}
                       </TR>)}
                   </TBody>
-                </Table>{" "}
-              </div>{" "}
+                </Table>
             </div>}
 
           {/* Cost of Ownership */}
@@ -866,7 +854,7 @@ function EquipmentCard({
               <div style={{
           fontSize: 14,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 12
         }}>
                 Cost of Ownership
@@ -880,12 +868,12 @@ function EquipmentCard({
                 {" "}
                 <div>
                   <div style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Purchase
                   </div>
                   <div style={{
-              color: "#09090B",
+              color: "var(--text-primary)",
               fontWeight: 500
             }}>
                     {fmt(detail.costOfOwnership.purchase_price)}
@@ -893,12 +881,12 @@ function EquipmentCard({
                 </div>{" "}
                 <div>
                   <div style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Total Maintenance
                   </div>
                   <div style={{
-              color: "#09090B",
+              color: "var(--text-primary)",
               fontWeight: 500
             }}>
                     {fmt(detail.costOfOwnership.total_maintenance)}
@@ -906,12 +894,12 @@ function EquipmentCard({
                 </div>{" "}
                 <div>
                   <div style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Total Fuel
                   </div>
                   <div style={{
-              color: "#09090B",
+              color: "var(--text-primary)",
               fontWeight: 500
             }}>
                     {fmt(detail.costOfOwnership.total_fuel)}
@@ -919,12 +907,12 @@ function EquipmentCard({
                 </div>{" "}
                 <div>
                   <div style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Total Cost
                   </div>
                   <div style={{
-              color: "#52525B",
+              color: "var(--text-secondary)",
               fontWeight: 500
             }}>
                     {fmt(detail.costOfOwnership.total_cost)}
@@ -932,12 +920,12 @@ function EquipmentCard({
                 </div>{" "}
                 <div>
                   <div style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Monthly Cost
                   </div>
                   <div style={{
-              color: "#09090B",
+              color: "var(--text-primary)",
               fontWeight: 500
             }}>
                     {fmt(detail.costOfOwnership.monthly_cost)}
@@ -945,12 +933,12 @@ function EquipmentCard({
                 </div>{" "}
                 <div>
                   <div style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Age
                   </div>
                   <div style={{
-              color: "#09090B",
+              color: "var(--text-primary)",
               fontWeight: 500
             }}>
                     {detail.costOfOwnership.age_months} months
@@ -958,12 +946,12 @@ function EquipmentCard({
                 </div>
                 {detail.costOfOwnership.cost_per_mile && <div>
                     <div style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                       Cost/Mile
                     </div>
                     <div style={{
-              color: "#09090B",
+              color: "var(--text-primary)",
               fontWeight: 500
             }}>
                       {fmt(detail.costOfOwnership.cost_per_mile)}
@@ -971,12 +959,12 @@ function EquipmentCard({
                   </div>}
                 {detail.costOfOwnership.total_irs_deduction > 0 && <div>
                     <div style={{
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                       IRS Deduction
                     </div>
                     <div style={{
-              color: "#18181B",
+              color: "var(--text-primary)",
               fontWeight: 500
             }}>
                       {fmt(detail.costOfOwnership.total_irs_deduction)}
@@ -993,7 +981,7 @@ function EquipmentCard({
               <div style={{
           fontSize: 14,
           fontWeight: 500,
-          color: "#09090B",
+          color: "var(--text-primary)",
           marginBottom: 8
         }}>
                 Mileage Log
@@ -1012,14 +1000,14 @@ function EquipmentCard({
                   {" "}
                   <div style={{
               fontSize: 14,
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Total Miles
                   </div>{" "}
                   <div style={{
               fontSize: 16,
               fontWeight: 500,
-              color: "#09090B"
+              color: "var(--text-primary)"
             }}>
                     {fmtN(Math.round(mileage.summary.total_miles))}
                   </div>{" "}
@@ -1031,14 +1019,14 @@ function EquipmentCard({
                   {" "}
                   <div style={{
               fontSize: 14,
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Business Miles
                   </div>{" "}
                   <div style={{
               fontSize: 16,
               fontWeight: 500,
-              color: "#18181B"
+              color: "var(--text-primary)"
             }}>
                     {fmtN(Math.round(mileage.summary.business_miles))}
                   </div>{" "}
@@ -1050,14 +1038,14 @@ function EquipmentCard({
                   {" "}
                   <div style={{
               fontSize: 14,
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     Fuel Cost
                   </div>{" "}
                   <div style={{
               fontSize: 16,
               fontWeight: 500,
-              color: "#52525B"
+              color: "var(--text-secondary)"
             }}>
                     {fmt(mileage.summary.total_fuel_cost)}
                   </div>{" "}
@@ -1069,14 +1057,14 @@ function EquipmentCard({
                   {" "}
                   <div style={{
               fontSize: 14,
-              color: "#71717A"
+              color: "var(--text-tertiary)"
             }}>
                     IRS Deduction
                   </div>{" "}
                   <div style={{
               fontSize: 16,
               fontWeight: 500,
-              color: "#18181B"
+              color: "var(--text-primary)"
             }}>
                     {fmt(mileage.summary.total_irs_deduction)}
                   </div>{" "}
@@ -1084,18 +1072,17 @@ function EquipmentCard({
               </div>
               {mileage.summary.avg_mpg && <div style={{
           fontSize: 14,
-          color: "#71717A",
+          color: "var(--text-tertiary)",
           marginBottom: 8
         }}>
                   Avg MPG: {mileage.summary.avg_mpg}
                 </div>}
               <div style={{
-          overflowX: "auto",
-          maxHeight: 300,
+          maxHeight: 420,
           overflowY: "auto"
         }}>
                 {" "}
-                <Table className="min-w-[768px]" overflow="visible">
+                <Table layout="records">
                   <THead>
                     <TR style={{
                 borderBottom: "1px solid var(--border-default)",
@@ -1105,37 +1092,37 @@ function EquipmentCard({
               }}>
                       <TH style={{
                   textAlign: "left",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Date
                       </TH>
                       <TH style={{
                   textAlign: "right",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Miles
                       </TH>
                       <TH style={{
                   textAlign: "right",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Biz %
                       </TH>
                       <TH style={{
                   textAlign: "right",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Fuel
                       </TH>
                       <TH style={{
                   textAlign: "right",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         IRS Ded.
                       </TH>
                       <TH style={{
                   textAlign: "right",
-                  color: "#71717A"
+                  color: "var(--text-tertiary)"
                 }}>
                         Jobs
                       </TH>
@@ -1143,40 +1130,35 @@ function EquipmentCard({
                   </THead>
                   <TBody>
                     {mileage.logs.slice(0, 30).map(l => <TR key={l.id} style={{
-                borderBottom: `1px solid ${"#E4E4E7"}`
+                borderBottom: "1px solid var(--border-default)"
               }}>
                         <TD className="whitespace-nowrap" style={{
-                  color: "#27272A"
+                  color: "var(--text-primary)"
                 }}>
                           {formatETDateOnly(l.log_date)}
                         </TD>
-                        <TD style={{
-                  color: "#27272A",
-                  textAlign: "right"
+                        <TD data-label="Miles" align="right" style={{
+                  color: "var(--text-primary)"
                 }}>
                           {l.total_miles}
                         </TD>
-                        <TD style={{
-                  color: "#71717A",
-                  textAlign: "right"
+                        <TD data-label="Biz %" align="right" style={{
+                  color: "var(--text-tertiary)"
                 }}>
                           {l.business_pct}%
                         </TD>
-                        <TD className="whitespace-nowrap" style={{
-                  color: "#27272A",
-                  textAlign: "right"
+                        <TD data-label="Fuel" align="right" className="whitespace-nowrap" style={{
+                  color: "var(--text-primary)"
                 }}>
                           {l.fuel_cost ? fmt(l.fuel_cost) : "--"}
                         </TD>
-                        <TD className="whitespace-nowrap" style={{
-                  color: "#18181B",
-                  textAlign: "right"
+                        <TD data-label="IRS ded." align="right" className="whitespace-nowrap" style={{
+                  color: "var(--text-primary)"
                 }}>
                           {fmt(l.irs_deduction_amount)}
                         </TD>
-                        <TD style={{
-                  color: "#71717A",
-                  textAlign: "right"
+                        <TD data-label="Jobs" align="right" style={{
+                  color: "var(--text-tertiary)"
                 }}>
                           {l.jobs_serviced || "--"}
                         </TD>
@@ -1187,12 +1169,12 @@ function EquipmentCard({
             </div>}
         </div> : <div style={{
       marginTop: 16,
-      borderTop: `1px solid ${"#E4E4E7"}`,
+      borderTop: "1px solid var(--border-default)",
       paddingTop: 16
     }} id={`equipment-detail-${eq.id}`}>
           <ReadRetry what="equipment details" error={detailError} onRetry={() => setDetailReload(n => n + 1)} pending={<div style={{
         fontSize: 14,
-        color: "#71717A"
+        color: "var(--text-tertiary)"
       }}>Loading equipment details…</div>} />
         </div>)}
     </Card>;
@@ -1224,12 +1206,12 @@ function InfoRow({
   }}>
       {" "}
       <span style={{
-      color: "#71717A"
+      color: "var(--text-tertiary)"
     }}>
         {label}:{" "}
       </span>{" "}
       <span style={{
-      color: "#27272A"
+      color: "var(--text-primary)"
     }}>
         {value}
       </span>{" "}
@@ -1334,7 +1316,7 @@ export function MaintenanceForm({
       <h2 style={{
       fontSize: 18,
       fontWeight: 500,
-      color: "#09090B",
+      color: "var(--text-primary)",
       marginBottom: 12
     }}>
         Record Maintenance
@@ -1445,7 +1427,7 @@ export function MaintenanceForm({
           {" "}
           <label style={{
           fontSize: 14,
-          color: "#71717A",
+          color: "var(--text-tertiary)",
           display: "flex",
           alignItems: "center",
           gap: 4
@@ -1456,7 +1438,7 @@ export function MaintenanceForm({
           </label>{" "}
           <label style={{
           fontSize: 14,
-          color: "#71717A",
+          color: "var(--text-tertiary)",
           display: "flex",
           alignItems: "center",
           gap: 4
@@ -1586,7 +1568,7 @@ export function MileageForm({
       <h2 style={{
       fontSize: 18,
       fontWeight: 500,
-      color: "#09090B",
+      color: "var(--text-primary)",
       marginBottom: 12
     }}>
         Log Mileage
@@ -1655,13 +1637,13 @@ export function MileageForm({
       {valid && <div style={{
       marginTop: 10,
       fontSize: 14,
-      color: "#71717A"
+      color: "var(--text-tertiary)"
     }}>
           Total: {totalMiles} miles | Business:{" "}
           {totalMiles - personalMiles} miles | IRS
           Deduction:{" "}
           <span style={{
-        color: "#18181B",
+        color: "var(--text-primary)",
         fontWeight: 500
       }}>
             ${irsDeduction}
@@ -1698,7 +1680,7 @@ function AnalyticsTab({
         <div style={{
         fontSize: 16,
         fontWeight: 500,
-        color: "#09090B",
+        color: "var(--text-primary)",
         marginBottom: 12
       }}>
           Cost of Ownership
@@ -1709,47 +1691,47 @@ function AnalyticsTab({
           <Table className="min-w-[840px]">
             <THead>
               <TR style={{
-              borderBottom: `1px solid ${"#E4E4E7"}`
+              borderBottom: "1px solid var(--border-default)"
             }}>
                 <TH style={{
                 textAlign: "left",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                   Equipment
                 </TH>
                 <TH style={{
                 textAlign: "left",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                   Category
                 </TH>
                 <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                   Age (mo)
                 </TH>
                 <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                   Purchase
                 </TH>
                 <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                   Maintenance
                 </TH>
                 <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                   Monthly
                 </TH>
                 <TH style={{
                 textAlign: "center",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                   Condition
                 </TH>
@@ -1757,15 +1739,15 @@ function AnalyticsTab({
             </THead>
             <TBody>
               {costs.map(c => <TR key={c.equipment_id} style={{
-              borderBottom: `1px solid ${"#E4E4E7"}`
+              borderBottom: "1px solid var(--border-default)"
             }}>
                   <TD style={{
-                color: "#27272A"
+                color: "var(--text-primary)"
               }}>
                     <EquipmentCategoryIcon category={c.category} />{" "}
                     {c.equipment_name}
                     {c.asset_tag && <span style={{
-                  color: "#71717A",
+                  color: "var(--text-tertiary)",
                   fontSize: 14,
                   marginLeft: 6
                 }}>
@@ -1773,30 +1755,30 @@ function AnalyticsTab({
                       </span>}
                   </TD>
                   <TD style={{
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     {c.category}
                   </TD>
                   <TD style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                     {c.age_months}
                   </TD>
                   <TD style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                     {fmt(c.purchase_price)}
                   </TD>
                   <TD style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                     {fmt(c.total_maintenance)}
                   </TD>
                   <TD style={{
-                color: "#52525B",
+                color: "var(--text-secondary)",
                 textAlign: "right"
               }}>
                     {fmt(c.monthly_cost)}
@@ -1808,27 +1790,27 @@ function AnalyticsTab({
             </TBody>
             {costs.length > 0 && <tfoot>
                 <TR style={{
-              borderTop: `2px solid ${"#E4E4E7"}`
+              borderTop: "2px solid var(--border-default)"
             }}>
                   <TD style={{
-                color: "#09090B"
+                color: "var(--text-primary)"
               }} colSpan={3}>
                     Totals
                   </TD>
                   <TD style={{
-                color: "#09090B",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                     {fmt(costs.reduce((s, c) => s + c.purchase_price, 0))}
                   </TD>
                   <TD style={{
-                color: "#09090B",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                     {fmt(costs.reduce((s, c) => s + c.total_maintenance, 0))}
                   </TD>
                   <TD style={{
-                color: "#52525B",
+                color: "var(--text-secondary)",
                 textAlign: "right"
               }}>
                     {fmt(costs.reduce((s, c) => s + c.monthly_cost, 0))}
@@ -1847,7 +1829,7 @@ function AnalyticsTab({
           <div style={{
         fontSize: 16,
         fontWeight: 500,
-        color: "#09090B",
+        color: "var(--text-primary)",
         marginBottom: 12
       }}>
             Maintenance Cost Trend (Last 6 Months)
@@ -1863,7 +1845,7 @@ function AnalyticsTab({
           <div style={{
         fontSize: 16,
         fontWeight: 500,
-        color: "#09090B",
+        color: "var(--text-primary)",
         marginBottom: 12
       }}>
             Reliability Ranking (Downtime Hours)
@@ -1875,35 +1857,35 @@ function AnalyticsTab({
             <Table className="min-w-[640px]">
               <THead>
                 <TR style={{
-              borderBottom: `1px solid ${"#E4E4E7"}`
+              borderBottom: "1px solid var(--border-default)"
             }}>
                   <TH style={{
                 textAlign: "left",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Equipment
                   </TH>
                   <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Incidents
                   </TH>
                   <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Downtime (hrs)
                   </TH>
                   <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Jobs Affected
                   </TH>
                   <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Revenue Impact
                   </TH>
@@ -1911,39 +1893,39 @@ function AnalyticsTab({
               </THead>
               <TBody>
                 {reliability.map(r => <TR key={r.id} style={{
-              borderBottom: `1px solid ${"#E4E4E7"}`
+              borderBottom: "1px solid var(--border-default)"
             }}>
                     <TD style={{
-                color: "#27272A"
+                color: "var(--text-primary)"
               }}>
                       <EquipmentCategoryIcon category={r.category} /> {r.name}{" "}
                       <span style={{
-                  color: "#71717A",
+                  color: "var(--text-tertiary)",
                   fontSize: 14
                 }}>
                         {r.asset_tag}
                       </span>
                     </TD>
                     <TD style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                       {r.incident_count}
                     </TD>
                     <TD style={{
-                color: "#C8312F",
+                color: "var(--waves-ring-alert)",
                 textAlign: "right"
               }}>
                       {parseFloat(r.total_downtime_hours).toFixed(1)}
                     </TD>
                     <TD style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                       {r.total_jobs_affected}
                     </TD>
                     <TD style={{
-                color: "#52525B",
+                color: "var(--text-secondary)",
                 textAlign: "right"
               }}>
                       {fmt(r.total_revenue_impact)}
@@ -1962,7 +1944,7 @@ function AnalyticsTab({
             <div style={{
         fontSize: 16,
         fontWeight: 500,
-        color: "#09090B",
+        color: "var(--text-primary)",
         marginBottom: 12
       }}>
               Fleet Mileage Summary ({mileageSummary.year})
@@ -1974,41 +1956,41 @@ function AnalyticsTab({
               <Table className="min-w-[768px]">
                 <THead>
                   <TR style={{
-              borderBottom: `1px solid ${"#E4E4E7"}`
+              borderBottom: "1px solid var(--border-default)"
             }}>
                     <TH style={{
                 textAlign: "left",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                       Vehicle
                     </TH>
                     <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                       Total Miles
                     </TH>
                     <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                       Business Miles
                     </TH>
                     <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                       Fuel Cost
                     </TH>
                     <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                       IRS Deduction
                     </TH>
                     <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                       Jobs
                     </TH>
@@ -2016,45 +1998,45 @@ function AnalyticsTab({
                 </THead>
                 <TBody>
                   {mileageSummary.vehicles.map(v => <TR key={v.id} style={{
-              borderBottom: `1px solid ${"#E4E4E7"}`
+              borderBottom: "1px solid var(--border-default)"
             }}>
                       <TD style={{
-                color: "#27272A"
+                color: "var(--text-primary)"
               }}>
                         {v.name}{" "}
                         <span style={{
-                  color: "#71717A",
+                  color: "var(--text-tertiary)",
                   fontSize: 14
                 }}>
                           {v.asset_tag}
                         </span>
                       </TD>
                       <TD style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                         {fmtN(Math.round(parseFloat(v.total_miles)))}
                       </TD>
                       <TD style={{
-                color: "#18181B",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                         {fmtN(Math.round(parseFloat(v.business_miles)))}
                       </TD>
                       <TD style={{
-                color: "#52525B",
+                color: "var(--text-secondary)",
                 textAlign: "right"
               }}>
                         {fmt(v.total_fuel_cost)}
                       </TD>
                       <TD style={{
-                color: "#18181B",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                         {fmt(v.total_irs_deduction)}
                       </TD>
                       <TD style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                         {v.total_jobs}
@@ -2063,39 +2045,39 @@ function AnalyticsTab({
                 </TBody>
                 {mileageSummary.fleet_totals && <tfoot>
                     <TR style={{
-              borderTop: `2px solid ${"#E4E4E7"}`
+              borderTop: "2px solid var(--border-default)"
             }}>
                       <TD style={{
-                color: "#09090B"
+                color: "var(--text-primary)"
               }}>
                         Fleet Totals
                       </TD>
                       <TD style={{
-                color: "#09090B",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                         {fmtN(Math.round(mileageSummary.fleet_totals.total_miles))}
                       </TD>
                       <TD style={{
-                color: "#18181B",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                         {fmtN(Math.round(mileageSummary.fleet_totals.business_miles))}
                       </TD>
                       <TD style={{
-                color: "#52525B",
+                color: "var(--text-secondary)",
                 textAlign: "right"
               }}>
                         {fmt(mileageSummary.fleet_totals.total_fuel_cost)}
                       </TD>
                       <TD style={{
-                color: "#18181B",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                         {fmt(mileageSummary.fleet_totals.total_irs_deduction)}
                       </TD>
                       <TD style={{
-                color: "#09090B",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                         {mileageSummary.fleet_totals.total_jobs}
@@ -2112,7 +2094,7 @@ function AnalyticsTab({
           <div style={{
         fontSize: 16,
         fontWeight: 500,
-        color: "#09090B",
+        color: "var(--text-primary)",
         marginBottom: 12
       }}>
             Upcoming Maintenance (Next 30 Days)
@@ -2124,35 +2106,35 @@ function AnalyticsTab({
             <Table className="min-w-[640px]">
               <THead>
                 <TR style={{
-              borderBottom: `1px solid ${"#E4E4E7"}`
+              borderBottom: "1px solid var(--border-default)"
             }}>
                   <TH style={{
                 textAlign: "left",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Equipment
                   </TH>
                   <TH style={{
                 textAlign: "left",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Task
                   </TH>
                   <TH style={{
                 textAlign: "left",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Due
                   </TH>
                   <TH style={{
                 textAlign: "left",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Priority
                   </TH>
                   <TH style={{
                 textAlign: "right",
-                color: "#71717A"
+                color: "var(--text-tertiary)"
               }}>
                     Est Cost
                   </TH>
@@ -2160,16 +2142,16 @@ function AnalyticsTab({
               </THead>
               <TBody>
                 {dueSchedules.map(s => <TR key={s.id} style={{
-              borderBottom: `1px solid ${"#E4E4E7"}`,
-              background: s.is_overdue ? "rgba(239,68,68,0.08)" : "transparent"
+              borderBottom: "1px solid var(--border-default)",
+              background: s.is_overdue ? "var(--waves-tint-alert-bg)" : "transparent"
             }}>
                     <TD style={{
-                color: "#27272A"
+                color: "var(--text-primary)"
               }}>
                       <EquipmentCategoryIcon category={s.category} />{" "}
                       {s.equipment_name}
                       {s.asset_tag && <span style={{
-                  color: "#71717A",
+                  color: "var(--text-tertiary)",
                   fontSize: 14,
                   marginLeft: 4
                 }}>
@@ -2177,12 +2159,12 @@ function AnalyticsTab({
                         </span>}
                     </TD>
                     <TD style={{
-                color: "#27272A"
+                color: "var(--text-primary)"
               }}>
                       {s.task_name}
                     </TD>
                     <TD style={{
-                color: s.is_overdue ? "#C8312F" : "#27272A"
+                color: s.is_overdue ? "var(--waves-ring-alert)" : "var(--text-primary)"
               }}>
                       {s.is_overdue && <Badge tone="neutral">OVERDUE</Badge>}
                       {s.next_due_at ? formatETDateOnly(s.next_due_at) : "--"}
@@ -2192,7 +2174,7 @@ function AnalyticsTab({
                       <Badge tone={SEVERITY_TONES[s.priority] || "neutral"}>{s.priority}</Badge>{" "}
                     </TD>
                     <TD style={{
-                color: "#27272A",
+                color: "var(--text-primary)",
                 textAlign: "right"
               }}>
                       {s.estimated_cost ? fmt(s.estimated_cost) : "--"}
@@ -2236,8 +2218,8 @@ function CostBarChart({
         const y = h - pct * (h - 20);
         return <g key={pct}>
               {" "}
-              <line x1={labelWidth} y1={y} x2={w} y2={y} stroke="var(--border-default, #E4E4E7)" strokeWidth={0.5} />{" "}
-              <text x={labelWidth - 12} y={y + 4} fill="var(--text-tertiary, #71717A)" fontSize={14} textAnchor="end">
+              <line x1={labelWidth} y1={y} x2={w} y2={y} stroke="var(--border-default)" strokeWidth={0.5} />{" "}
+              <text x={labelWidth - 12} y={y + 4} fill="var(--text-tertiary)" fontSize={14} textAnchor="end">
                 {fmt(maxCost * pct)}
               </text>{" "}
             </g>;
@@ -2249,11 +2231,11 @@ function CostBarChart({
         const y = h - barH;
         return <g key={d.month}>
               {" "}
-              <rect x={x} y={y} width={barW} height={barH} rx={4} fill="var(--text-primary, #18181B)" opacity={0.8} />{" "}
-              <text x={x + barW / 2} y={h + 22} fill="var(--text-tertiary, #71717A)" fontSize={14} textAnchor="middle">
+              <rect x={x} y={y} width={barW} height={barH} rx={4} fill="var(--text-primary)" opacity={0.8} />{" "}
+              <text x={x + barW / 2} y={h + 22} fill="var(--text-tertiary)" fontSize={14} textAnchor="middle">
                 {d.month.slice(5)}
               </text>{" "}
-              <text x={x + barW / 2} y={y - 4} fill="var(--text-primary, #27272A)" fontSize={14} textAnchor="middle">
+              <text x={x + barW / 2} y={y - 4} fill="var(--text-primary)" fontSize={14} textAnchor="middle">
                 {fmt(d.cost)}
               </text>{" "}
             </g>;
