@@ -1,0 +1,43 @@
+const { gateEnvValue } = require('../config/feature-gates');
+const { calcLandedCost } = require('./product-costing');
+
+function manualCostsEnabled(source) {
+  return source === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
+}
+
+// Match PostgreSQL numeric at the point of entry. Format the decimal string
+// directly so e.g. 100.00495 rounds to 100.0050 before binary arithmetic.
+const fourPlaces = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 4 });
+const twoPlaces = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 2 });
+function decimal(value, format, limit) {
+  if (value == null) return value; // omitted fields inherit, null clears
+  if (typeof value !== 'number' && typeof value !== 'string') return NaN;
+  const input = String(value).trim();
+  if (!input) return null;
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input)) return NaN;
+  const amount = Number(format.format(input));
+  return amount < limit ? amount : NaN;
+}
+
+function manualInputs(body) {
+  const price = decimal(body.price, fourPlaces, 100000000);
+  const shippingCost = decimal(body.shippingCost, twoPlaces, 1000000);
+  const taxRate = decimal(body.taxRate, fourPlaces, 10);
+  if (Number.isNaN(shippingCost) || Number.isNaN(taxRate)) return null;
+  return { price, shippingCost, taxRate, quantity: body.quantity };
+}
+
+// Inputs from the columns or manualInputs have at most four places each.
+// Keep the product of two fixed-point numbers exact through the half cent.
+const scaled = (amount) => BigInt(Math.round((Number(amount) || 0) * 10000));
+function manualTotal(price, shipping, taxRate) {
+  const total = (scaled(price) + scaled(shipping)) * (10000n + scaled(taxRate));
+  return Number((total + 500000n) / 1000000n) / 100;
+}
+
+function vendorTotal(row, price, parts) {
+  const calculate = manualCostsEnabled(row.source_type) ? manualTotal : calcLandedCost;
+  return calculate(price, parts.ship, parts.tax);
+}
+
+module.exports = { manualCostsEnabled, manualInputs, manualTotal, vendorTotal };

@@ -158,6 +158,38 @@ postgres('Inventory products (live Postgres)', () => {
       return trx('vendor_pricing').where({ product_id: product.id, vendor_id: vendorId }).first();
     }
 
+    test.each([
+      [{ price: 13 }, '10.00', '0.0650', '24.50'],
+      [{ price: 10.075, shippingCost: 0, taxRate: 0 }, '0.00', '0.0000', '10.08'],
+      [{ price: 1000, shippingCost: '0.005', taxRate: 0.06666 }, '0.01', '0.0667', '1066.71'],
+    ])('decimal pack totals match the saved inputs and buy list after a second save (%j)', async (fields, ship, tax, total) => {
+      const { toPlanProduct } = require('../services/procurement/weekly-buy-list');
+      const product = await addProduct({ unit_size_oz: 32, inventory_unit: 'fl_oz' });
+      const price = await addPrice(product, {}, { ...saved, quantity: '32 fl oz', tax_rate: 0.065 });
+      const first = await reprice(product, price.vendor_id, fields);
+      const second = await reprice(product, price.vendor_id, { price: fields.price });
+      for (const row of [first, second]) {
+        expect(row).toMatchObject({
+          shipping_cost: ship, tax_rate: tax, landed_cost: total, shipping_estimate: Number(ship).toFixed(4),
+        });
+        const plan = toPlanProduct({ row: product, pricing: [row], now: new Date('2026-12-20T12:00:00Z') });
+        expect(plan).toMatchObject({ packCents: Math.round(Number(total) * 100), plusShipping: false });
+      }
+    });
+
+    test.each([
+      ['32 oz', { unit_size_oz: 32 }, 'rankPerOz', 32],
+      ['10 stations', { container_size: '1 station' }, 'rankPerUnit', 10],
+      ['box', {}, 'statedPackTotal', 1],
+    ])('decimal pack totals agree in the vendor ranking for %s', (quantity, product, field, units) => {
+      const row = { source_type: 'manual', quantity, price: 13, shipping_cost: '10.00', tax_rate: '0.0650' };
+      const score = (offer = row) => router.scoreVendorRows([offer], product).ranked[0][field] * units;
+      expect(score({ ...row, source_type: 'manual_seed' })).toBeCloseTo(24.49, 6);
+      expect(score()).toBeCloseTo(24.50, 6);
+      delete process.env.GATE_INVENTORY_MANUAL_PRICE_COSTS;
+      expect(score()).toBeCloseTo(24.49, 6);
+    });
+
     test('a price-only save uses the saved shipping and tax rate on the new price throughout', async () => {
       const product = await addProduct({ unit_size_oz: 32 });
       const price = await addPrice(product, {}, saved);

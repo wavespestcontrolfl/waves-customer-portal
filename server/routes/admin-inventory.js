@@ -28,6 +28,7 @@ const {
 } = require('../services/product-costing');
 const { shippingFor } = require('../services/price-scan/shipping-rules');
 const { syncPricesToEstimator } = require('../services/price-sync');
+const { manualCostsEnabled, manualInputs, manualTotal, vendorTotal } = require('../services/inventory-manual-price');
 const protocols = require('../config/protocols.json');
 const { lawnProtocols } = require('../services/lawn-program');
 const { validateRule } = require('../services/service-report/lawn-watering-rule');
@@ -2324,17 +2325,6 @@ function priceListing(existing, skuColumn, url, manualCosts) {
   return { columns, previous: priced ? existing : null };
 }
 
-// Match PostgreSQL numeric(12,4). Round decimal ties before converting to
-// binary arithmetic, so 100.00495 becomes 100.0050, not 100.0049.
-const storedPrice = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 4 });
-function manualPriceInput(value) {
-  if (typeof value !== 'number' && typeof value !== 'string') return null;
-  const decimal = String(value).trim();
-  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(decimal)) return null;
-  const amount = Number(storedPrice.format(decimal));
-  return amount > 0 && amount < 100000000 ? amount : null;
-}
-
 function manualLandedPerOz(manualCosts, sizeOz, perOz, landed, shipping, tax) {
   if (!sizeOz) return null;
   // No delivery quote: keep the sticker unit price. Rounding the pack to
@@ -2357,7 +2347,8 @@ function manualPriceCosts(body, previous, manualCosts) {
   const sizeOz = quantityToOz(quantity);
   // Stated free shipping suppresses the vendor's estimated shipping rule.
   const enteredShipping = shippingCost === 0 ? 0 : shippingCost || null;
-  const landed = calcLandedCost(price, shippingCost, taxRate);
+  const calculate = manualCosts ? manualTotal : calcLandedCost;
+  const landed = calculate(price, shippingCost, taxRate);
   const perOz = sizeOz ? Math.round(parseFloat(price) / sizeOz * 10000) / 10000 : null;
   return {
     quantity,
@@ -2404,7 +2395,7 @@ async function recordManualPriceSnapshot(tx, productId, vendorId, offer, costs, 
 
 router.put('/:productId/pricing', async (req, res, next) => {
   try {
-    const { vendorId, price: inputPrice, url, sourceType = 'manual', vendorSku } = req.body;
+    const { vendorId, url, sourceType = 'manual', vendorSku } = req.body;
     const productId = req.params.productId;
     if (!UUID_RE.test(String(vendorId))) return res.status(400).json({ error: 'vendorId must be a uuid' });
     // The vendor's own item identifier (SiteOne item number, Sticker Mule item
@@ -2416,8 +2407,10 @@ router.put('/:productId/pricing', async (req, res, next) => {
       if (!sku || sku.length > 50) return res.status(400).json({ error: 'vendorSku must be 1-50 characters' });
       skuColumn = { vendor_sku: sku };
     }
-    const manualCosts = sourceType === 'manual' && gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS');
-    const price = manualCosts ? manualPriceInput(inputPrice) : inputPrice;
+    const manualCosts = manualCostsEnabled(sourceType);
+    const inputs = manualCosts ? manualInputs(req.body) : req.body;
+    if (!inputs) return res.status(400).json({ error: 'Enter a valid shipping cost and tax rate' });
+    const { price } = inputs;
     if (!(numberOrNull(price) > 0)) return res.status(400).json({ error: 'price must be greater than 0' });
     const confidence = numberOrNull(req.body.confidenceScore);
     const branch = req.body.branchLocation || null;
@@ -2445,7 +2438,7 @@ router.put('/:productId/pricing', async (req, res, next) => {
       const existing = await trx('vendor_pricing')
         .where({ product_id: productId, vendor_id: vendorId }).forUpdate().first();
       const { columns, previous } = priceListing(existing, skuColumn, url, manualCosts);
-      const fields = manualPriceCosts({ ...req.body, price }, previous, manualCosts);
+      const fields = manualPriceCosts(inputs, previous, manualCosts);
       // Knex skips undefined. Do not retain an unpriced placeholder or replaced item's pack.
       if (manualCosts && fields.quantity === undefined) fields.quantity = null;
       const priceColumns = {
@@ -3466,11 +3459,10 @@ const STORED_UNIT_STEP = 0.0001;
 // Tax exemption alone says nothing about shipping. Preserve all other checks,
 // including stated free shipping and a landed quote different from the sticker.
 function manualZeroTax(row) {
-  if (row.source_type !== 'manual' || numberOrNull(row.tax_rate) !== 0 || row.shipping_estimate != null) return false;
-  if (!gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS')) return false;
+  if (numberOrNull(row.tax_rate) !== 0 || row.shipping_estimate != null || !manualCostsEnabled(row.source_type)) return false;
   const sticker = numberOrNull(row.price_amount) ?? numberOrNull(row.price);
   if (sticker == null) return false;
-  if (row.landed_cost != null && numberOrNull(row.landed_cost) !== calcLandedCost(sticker, 0, 0)) return false;
+  if (row.landed_cost != null && numberOrNull(row.landed_cost) !== manualTotal(sticker, 0, 0)) return false;
   if (row.landed_unit_price == null) return true;
   const oz = quantityToOz(row.quantity);
   return row.unit_normalized === 'oz' && oz > 0
@@ -3547,7 +3539,7 @@ function validLandedParts(row) {
 function measuredLandedPerOz(row, price, perOz) {
   const parts = validLandedParts(row);
   if (parts && price > 0) {
-    const landed = calcLandedCost(price, parts.ship, parts.tax);
+    const landed = vendorTotal(row, price, parts);
     if (landed > 0) {
       const oz = quantityToOz(row.quantity);
       if (oz > 0) return landed / oz;
@@ -3565,7 +3557,7 @@ function countRowFields(row, price, perOz, catalog) {
   const countable = !!(pack && catalog && price != null && countUnitsCompatible(pack.unit, catalog.unit));
   if (!countable) return { pack, countable: false, landedTotal: null, perItemLanded: null, perUnit: null };
   const parts = validLandedParts(row);
-  const landedTotal = parts ? calcLandedCost(price, parts.ship, parts.tax) : null;
+  const landedTotal = parts ? vendorTotal(row, price, parts) : null;
   const rowUnitIsCount = !!row.unit_normalized && parsePackCount(`1 ${row.unit_normalized}`) != null;
   const rawLanded = numberOrNull(row.landed_unit_price);
   const perItemLanded = rowUnitIsCount && rawLanded > 0 ? rawLanded : null;
@@ -3575,7 +3567,7 @@ function countRowFields(row, price, perOz, catalog) {
 function statedDeliveredFields(row, price, count, basis, landedPerOz, perOz) {
   const stated = basis.shape === 'stated';
   const parts = validLandedParts(row);
-  const rawLanded = stated && parts && price != null ? calcLandedCost(price, parts.ship, parts.tax) : null;
+  const rawLanded = stated && parts && price != null ? vendorTotal(row, price, parts) : null;
   const statedPerOz = stated ? (landedPerOz ?? perOz) : perOz;
   let statedPerUnit = null;
   if (count.countable) {

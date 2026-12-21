@@ -41,10 +41,10 @@
  * N/P fertilizer is held June 1 - Sept 30 (fertilizer-blackout.js): listed, not bought.
  */
 const db = require('../../models/db');
-const { gateEnvValue } = require('../../config/feature-gates');
+const { manualCostsEnabled, manualTotal, vendorTotal } = require('../inventory-manual-price');
 const { etParts, etWeekStart, etDateString, addETDays } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
-const { calcLandedCost, parsePackCount } = require('../product-costing');
+const { parsePackCount } = require('../product-costing');
 const { convertInventoryQuantity, normalizeInventoryUnit } = require('../inventory-units');
 const { eligibleVendorPricing } = require('../vendor-pricing-eligibility');
 const { packFor, packReorder, pickPriceRow } = require('./reorder-limit-suggestions');
@@ -235,7 +235,7 @@ function lineNotes(product, line) {
 // comparison resolves a row (admin-inventory scoreVendorRows: stated shipping and tax, the price-sync worker's landed unit
 // price, a shipping estimate, a vendor shipping rule), so the list and the comparison never disagree. A row that carries
 // delivery in a form that gives no pack cost has NO cost here (the line is unpriced: the sticker price is never shown as the
-// full cost). A stated shipping + tax row is costed by calcLandedCost, as the comparison does for it; one that also has a
+// full cost). A stated shipping + tax row is costed by vendorTotal, as the comparison does for it; one that also has a
 // delivery or hazmat estimate on top reads "plus shipping".
 // A delivery charge the landed cost does NOT already hold: a hazmat fee, or a shipping estimate that is not the same figure
 // as the shipping_cost already in it (a manual quote stores one entered shipping in BOTH columns; the price-sync worker stores
@@ -246,12 +246,10 @@ function extraDelivery(row) {
   return Number(row.hazmat_fee_estimate) > 0 || (estimate > 0 && !inCost);
 }
 
-// Both the pack price and the shipping rule fit four decimal places. Add
-// those integers and round once, without a trip through the per-ounce price.
+// Add shipping to the pack directly, without a trip through the per-ounce price.
 function manualPackWithShipping(row, price, shipping) {
-  if (!shipping || row.source_type !== 'manual' || !gateEnvValue('GATE_INVENTORY_MANUAL_PRICE_COSTS')) return null;
-  const total = Math.round(price * 10000) + Math.round(shipping.amount * 10000);
-  return { cents: Math.round(total / 100), plusShipping: false };
+  if (!shipping || !manualCostsEnabled(row.source_type)) return null;
+  return { cents: Math.round(manualTotal(price, shipping.amount, 0) * 100), plusShipping: false };
 }
 
 function vendorPackPrice(row) {
@@ -271,7 +269,7 @@ function packCostCents(row) {
   const stated = [row.shipping_cost, row.tax_rate].some((value) => value != null);
   if (stated && !scored.shipping) {
     return {
-      cents: Math.round(calcLandedCost(price, row.shipping_cost, row.tax_rate) * 100),
+      cents: Math.round(vendorTotal(row, price, { ship: row.shipping_cost, tax: row.tax_rate }) * 100),
       plusShipping: extraDelivery(row),
     };
   }
