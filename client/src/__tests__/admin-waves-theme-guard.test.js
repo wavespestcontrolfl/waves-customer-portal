@@ -49,6 +49,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/techRewards/TechLeanScoreboardCards.jsx',
   'components/ui/SearchInput.jsx',
   'components/ui/TableControls.jsx',
+  'pages/admin/AdsPage.jsx',
   'pages/admin/NeighborhoodGateCodesPage.jsx',
   'pages/admin/PPCDashboardPage.jsx',
   'pages/admin/PhotoAssessmentDetailSheet.jsx',
