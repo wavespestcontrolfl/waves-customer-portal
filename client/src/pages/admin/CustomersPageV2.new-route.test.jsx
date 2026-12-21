@@ -40,8 +40,7 @@ describe("CustomersPageV2 new-customer route", () => {
   it.each([
     ["default controls", "", "/admin/customers"],
     ["an old rollback switch", "&tableControls=0", "/admin/customers"],
-    ["saved views", "&savedViews=1", "/admin/customers?savedViews=1"],
-    ["disabled saved views", "&savedViews=0", "/admin/customers?savedViews=0"],
+    ["an old saved-views link", "&savedViews=1", "/admin/customers"],
   ])("opens the mobile form with call details and returns with %s", async (_label, controlsQuery, expectedPath) => {
     render(
       <MemoryRouter initialEntries={[

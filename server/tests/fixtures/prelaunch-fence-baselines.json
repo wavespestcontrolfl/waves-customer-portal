@@ -40,12 +40,6 @@
     "client/src/components/admin/CustomerHealthGrade.jsx": {
       "raw-hex-color": 5
     },
-    "client/src/components/admin/CustomerIntelligenceTab.jsx": {
-      "raw-hex-color": 17
-    },
-    "client/src/components/admin/CustomerMap.jsx": {
-      "raw-hex-color": 33
-    },
     "client/src/components/admin/DidYouMean.jsx": {
       "raw-hex-color": 4
     },

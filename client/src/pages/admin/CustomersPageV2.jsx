@@ -10,14 +10,11 @@ import { Link, useLocation, useSearchParams, useNavigate, useOutletContext } fro
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import { useAdminTableViews } from "../../hooks/useAdminTableViews";
 import { useAdminTableScroll } from "../../hooks/useAdminTableScroll";
-import { MissingPanelCode, lazyPanel } from "../../components/LazyPanel";
-import { isChunkError, trackStaffImport } from "../../lib/staleChunkReload";
+import { lazyPanel } from "../../components/LazyPanel";
 import {
   ChevronDown,
   Filter,
-  MapPinned,
   Plus,
-  Sparkles,
   UserPlus,
   Users,
 } from "lucide-react";
@@ -52,7 +49,6 @@ import {
   useConfirmDialog,
   TableColumnPicker,
   TablePagination,
-  TableSavedViews,
   TableToolbar,
   Tabs,
   TabList,
@@ -87,101 +83,6 @@ const STAGES = [
   { key: "lost", label: "Lost" },
   { key: "dormant", label: "Dormant" },
 ];
-
-// The Map plots every row matching the directory's current search and
-// filters, in 500-row server pages, up to MAP_MAX_PAGES pages. Pages load one
-// after another on the caller's AbortController signal; `isCurrent` lets a
-// superseded load stop between pages. `fetchPage` runs one list request with
-// the caller's signal. If page one fails the whole load fails (Retry card). If
-// a later page fails, the pages already read stay on the map with an error
-// notice and Retry, never a silently partial map.
-const MAP_PAGE_SIZE = 500;
-const MAP_MAX_PAGES = 10;
-
-function appendNewRows(rows, seen, incoming) {
-  for (const row of incoming) {
-    if (row?.id != null && seen.has(row.id)) continue;
-    if (row?.id != null) seen.add(row.id);
-    rows.push(row);
-  }
-}
-
-async function fetchMapPages(fetchPage, baseParams, isCurrent) {
-  const rows = [];
-  const seen = new Set();
-  let total = 0;
-  let totalPages = 1;
-  for (let pageNumber = 1; pageNumber <= Math.min(totalPages, MAP_MAX_PAGES); pageNumber += 1) {
-    const params = new URLSearchParams(baseParams);
-    params.set("page", String(pageNumber));
-    params.set("limit", String(MAP_PAGE_SIZE));
-    let data;
-    try {
-      data = await fetchPage(params);
-    } catch (e) {
-      // Page one failing, a superseded load or an abort is a whole-load
-      // failure (Retry card / silent stop). A later page failing keeps the
-      // pages already read and hands the error back for a notice with Retry.
-      if (pageNumber === 1 || e?.name === "AbortError" || !isCurrent()) throw e;
-      return { customers: rows, total, totalPages, partialError: e };
-    }
-    if (!isCurrent()) return { customers: [], total: 0, totalPages: 1 };
-    appendNewRows(rows, seen, Array.isArray(data) ? data : data?.customers || []);
-    total = Number(data?.total) || rows.length;
-    totalPages = Math.max(1, Number(data?.totalPages) || 1);
-  }
-  return { customers: rows, total, totalPages };
-}
-
-function loadCustomerPages(isMapLoad, fetchPage, params, isCurrent) {
-  return isMapLoad ? fetchMapPages(fetchPage, params, isCurrent) : fetchPage(params);
-}
-
-const CUSTOMER_PANEL_LOADERS = {
-  CustomerMap: () => import("../../components/admin/CustomerMap"),
-  CustomerIntelligenceTab: () => import("../../components/admin/CustomerIntelligenceTab"),
-};
-
-function LegacyCustomersPanel({ exportName, props = {} }) {
-  const [Component, setComponent] = useState(null);
-  const [loadError, setLoadError] = useState(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    const loadPanel = CUSTOMER_PANEL_LOADERS[exportName];
-    if (!loadPanel) {
-      setLoadError(new Error(`Unknown customer panel: ${exportName}`));
-      return undefined;
-    }
-    // Counted while on its way: Back can open a customer page meanwhile
-    // (lib/staleChunkReload.js).
-    trackStaffImport(loadPanel)
-      .then((mod) => {
-        if (!cancelled) setComponent(() => mod[exportName] || mod.default || null);
-      })
-      .catch((err) => {
-        if (!cancelled) setLoadError(err);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [exportName]);
-
-  if (loadError) {
-    // A deploy removed the V1 code and the tab did not reload: the Reload
-    // prompt of every part of a staff page (components/LazyPanel.jsx).
-    if (isChunkError(loadError)) return <MissingPanelCode />;
-    return (
-      <div className="p-6 text-ui-body text-alert-fg">
-        Could not load this panel: {loadError.message}
-      </div>
-    );
-  }
-  if (!Component) {
-    return <div className="p-6 text-ui-body text-ink-tertiary">Loading...</div>;
-  }
-  return <Component {...props} />;
-}
 
 function formatCustomerAddress(address) {
   if (!address) return "";
@@ -223,30 +124,21 @@ function quickAddPresetFromSearchParams(searchParams) {
   return preset;
 }
 
-const VIEWS = [
-  { key: "directory", label: "Directory", Icon: Users },
-  { key: "map", label: "Map", Icon: MapPinned },
-  { key: "intelligence", label: "Opportunities", Icon: Sparkles },
-];
-
-const ADMIN_ONLY_VIEWS = new Set(["intelligence", "map"]);
-
-// Map and Opportunities stay openable by ?view=map / ?view=intelligence
-// bookmarks, but hidden from the visible Customers header (owner 2026-12-01).
-const HIDDEN_CUSTOMER_VIEWS = new Set(["map", "intelligence"]);
+// The Map and Opportunities views were removed (owner 2026-12-21); their old
+// ?view= links open the Directory (customerRouteSignature).
+const VIEWS = [{ key: "directory", label: "Directory", Icon: Users }];
 
 function CustomersCommandHeader({ view, onViewChange, onAddCustomer, isAdmin, compact }) {
   const density = useUiDensity();
   if (compact) return <h1 className="sr-only">Customers</h1>;
-  const views = VIEWS.filter((v) => !HIDDEN_CUSTOMER_VIEWS.has(v.key) && (isAdmin || !ADMIN_ONLY_VIEWS.has(v.key)));
-  const activeConfig = VIEWS.find((v) => v.key === view) || views[0];
+  const activeConfig = VIEWS.find((v) => v.key === view) || VIEWS[0];
 
   return (
     <AdminCommandHeader
       variant={density === 'legacy' ? 'framed' : 'workspace'}
       title="Customers"
       icon={activeConfig.Icon}
-      sections={views}
+      sections={VIEWS}
       activeKey={view}
       onSectionChange={onViewChange}
       ariaLabel="Customers section"
@@ -303,7 +195,6 @@ function DuplicatesLink() {
 
 function DirectoryListOptions({
   sortDir, onSortDirChange, visibleColumns, onVisibleColumnsChange,
-  savedViewController, onApplySavedView,
 }) {
   return (
     <>
@@ -323,13 +214,6 @@ function DirectoryListOptions({
         visibleColumns={visibleColumns}
         onChange={onVisibleColumnsChange}
       />
-      {savedViewController && (
-        <TableSavedViews
-          label="Customers"
-          controller={savedViewController}
-          onApply={onApplySavedView}
-        />
-      )}
     </>
   );
 }
@@ -392,11 +276,7 @@ function CustomerDirectoryToolbar({
 // Views with a real render conditional below — the usage beacon reports
 // only these; ?view= is otherwise unvalidated (an unknown value renders no
 // panel, so there is no leaf to report).
-const CUSTOMER_VIEW_KEYS = new Set([
-  "directory",
-  "map",
-  "intelligence",
-]);
+const CUSTOMER_VIEW_KEYS = new Set(["directory"]);
 
 const NAME_SORT_KEYS = new Set(["name", "lastName", "firstName"]);
 const NUMBER_SORT_KEYS = new Set([
@@ -417,7 +297,6 @@ function customerTableMode(searchParams, { view, isAdmin, isMobile }) {
   const directory = view === "directory";
   return {
     compactDirectory: directory && isMobile && isAdmin,
-    savedViewsEnabled: searchParams.get("savedViews") === "1",
     showSections: isAdmin,
     linkedSection: isAdmin ? customerSectionFromLink(searchParams) : null,
   };
@@ -439,11 +318,9 @@ function CustomerSections({ value, onChange }) {
   );
 }
 
-function customerDirectoryPath(customerId, currentParams) {
+function customerDirectoryPath(customerId) {
   const params = new URLSearchParams();
   if (customerId) params.set("customerId", customerId);
-  const savedViews = currentParams.get("savedViews");
-  if (savedViews !== null) params.set("savedViews", savedViews);
   const query = params.toString();
   return `/admin/customers${query ? `?${query}` : ""}`;
 }
@@ -603,71 +480,6 @@ function CustomerDirectoryView({
   );
 }
 
-function CustomerMapView({
-  view,
-  error,
-  loadCustomers,
-  customers,
-  totalCustomers,
-  loading,
-  partialError,
-  openCustomerProfile,
-}) {
-  return (
-    view === "map" && (
-      <div className="mt-4">
-        {error ? (
-          <Card>
-            <CardBody className="p-12 text-center">
-              <div className="text-14 text-alert-fg mb-2">
-                {isRateLimitError(error)
-                  ? "Too many requests"
-                  : "Failed to load customers"}
-              </div>
-              <div className="text-ui-body text-ink-tertiary mb-4">
-                {isRateLimitError(error)
-                  ? "Wait a few seconds and try again."
-                  : error?.message || String(error)}
-              </div>
-              <Button variant="primary" onClick={() => loadCustomers()}>
-                Retry
-              </Button>
-            </CardBody>
-          </Card>
-        ) : (
-          <>
-            {partialError && (
-              <div
-                role="alert"
-                className="mb-3 flex flex-wrap items-center gap-3 rounded-sm border-hairline border-zinc-300 bg-white p-3 text-ui-body text-alert-fg"
-              >
-                <span>
-                  {isRateLimitError(partialError)
-                    ? "Too many requests, so some customers did not load."
-                    : `Some customers did not load: ${partialError?.message || String(partialError)}`}{" "}
-                  Showing {customers.length} of {totalCustomers}.
-                </span>
-                <Button variant="primary" onClick={() => loadCustomers()}>
-                  Retry
-                </Button>
-              </div>
-            )}
-            <LegacyCustomersPanel
-              exportName="CustomerMap"
-              props={{
-                customers,
-                total: totalCustomers,
-                loading,
-                onSelect: (c) => openCustomerProfile(c.id),
-              }}
-            />
-          </>
-        )}
-      </div>
-    )
-  );
-}
-
 function FiltersViewSection({ compact, viewOptions }) {
   const [open, setOpen] = useState(false);
   const sectionId = useId();
@@ -802,13 +614,13 @@ const CUSTOMER_OVERVIEW_ROUTE = { initialTab: "overview", tabKey: "overview" };
 const RECORD_TAB_KEYS = new Set(CUSTOMER_WORKSPACE_SECTIONS.map((section) => section.key));
 
 // What the URL opens. Every other param only changes what shows inside.
-function customerRouteSignature(searchParams, isAdmin) {
+function customerRouteSignature(searchParams) {
   const rawView = searchParams.get("view");
   const view = new Map([
     ["health", "directory"],
     ["pipeline", "directory"],
-    ["intelligence", isAdmin ? "intelligence" : "directory"],
-    ["map", isAdmin ? "map" : "directory"],
+    ["intelligence", "directory"],
+    ["map", "directory"],
   ]).get(rawView) || rawView || "directory";
   return {
     view,
@@ -882,12 +694,10 @@ export default function CustomersPageV2() {
   const [loading, setLoading] = useState(true);
   const [settledQuery, setSettledQuery] = useState(null);
   const [error, setError] = useState(null);
-  // Map only: a page after the first failed; the rows read so far stay shown.
-  const [mapPartialError, setMapPartialError] = useState(null);
   const [searchParams, setSearchParams] = useSearchParams();
   // Default is Directory on both mobile and desktop (list-first).
   // Explicit ?view=… URLs win — deep-links still work.
-  const customerRoute = customerRouteSignature(searchParams, isAdmin);
+  const customerRoute = customerRouteSignature(searchParams);
   const { view, customerId: selected360Id } = customerRoute;
 
   // Usage beacon for the view that actually RENDERS. `view` is taken from
@@ -917,10 +727,8 @@ export default function CustomersPageV2() {
   const [showFilters, setShowFilters] = useState(false);
   const [confirm, confirmDialog] = useConfirmDialog();
   const [actionError, setActionError] = useState("");
-  const [savedViewApplication, setSavedViewApplication] = useState(0);
   const {
     compactDirectory,
-    savedViewsEnabled,
     showSections,
     linkedSection,
   } = customerTableMode(searchParams, { ...customerRoute, isMobile, isAdmin });
@@ -931,9 +739,10 @@ export default function CustomersPageV2() {
   const customerProfileRoute = customerRoute.tab
     ? { initialTab: customerRoute.tab, tabKey: location.key }
     : CUSTOMER_OVERVIEW_ROUTE;
+  // Saved views stay off here (the ?savedViews=1 preview was removed, owner
+  // 2026-12-21); the hook still holds the Directory's table state.
   const savedViewController = useAdminTableViews({
     tableId: "customers",
-    enabled: savedViewsEnabled,
     defaults: CUSTOMER_TABLE_VIEW_DEFAULTS,
     normalize: normalizeCustomerTableViewState,
     initialState: (loaded) => {
@@ -985,7 +794,7 @@ export default function CustomersPageV2() {
   }));
   const setSelectedPageSize = (value) => setTableField("pageSize", value);
   usePublishIntelligenceBarPageData({ customer_id: selected360Id });
-  const pageSize = view === "directory" ? selectedPageSize : MAP_PAGE_SIZE;
+  const pageSize = selectedPageSize;
   const [totalCustomers, setTotalCustomers] = useState(0);
   const [approximateCount, setApproximateCount] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -1058,7 +867,7 @@ export default function CustomersPageV2() {
       // bare directory). Cancelling without creating still goes to the
       // directory.
       navigate(
-        customerDirectoryPath(createdId, searchParams),
+        customerDirectoryPath(createdId),
         { replace: true },
       );
     }
@@ -1077,7 +886,6 @@ export default function CustomersPageV2() {
     loadAbortRef.current = ctrl;
     setLoading(true);
     setError(null);
-    setMapPartialError(null);
     const params = new URLSearchParams();
     if (search.trim()) params.set("search", search.trim());
     if (filterTier !== "all") params.set("tier", filterTier);
@@ -1095,21 +903,10 @@ export default function CustomersPageV2() {
     params.set("sort", SERVER_SORT_KEYS[sortBy] || "name");
     params.set("order", sortDir);
     params.set("page", String(pg));
-    // The Directory uses the selected size, the Map the server's most (500).
     params.set("limit", String(pageSize));
-    const isMapLoad = view === "map";
     // Ask for "Did you mean" rows: this page marks them (server gate decides).
-    // The Map plots only rows that match, so it never asks for suggestions.
-    if (!isMapLoad) params.set("suggest", "1");
-    // One list request on this load's signal; the Map calls it once per page.
-    const request = loadCustomerPages(
-      isMapLoad,
-      (params) =>
-        adminFetch(`/admin/customers?${params.toString()}`, { signal: ctrl.signal }),
-      params,
-      () => seq === loadSeqRef.current,
-    );
-    request
+    params.set("suggest", "1");
+    adminFetch(`/admin/customers?${params.toString()}`, { signal: ctrl.signal })
       .then((data) => {
         if (seq !== loadSeqRef.current) return;
         const responseTotalPages = Math.max(1, Number(data?.totalPages) || 1);
@@ -1120,7 +917,6 @@ export default function CustomersPageV2() {
         setSettledQuery(customerQueryKey);
         hasLoadedRef.current = true;
         setCustomers(Array.isArray(data) ? data : data.customers || []);
-        setMapPartialError(data.partialError || null);
         setTotalCustomers(data.total || 0);
         setApproximateCount(Number(data.approximateCount) || 0);
         setTotalPages(responseTotalPages);
@@ -1178,8 +974,6 @@ export default function CustomersPageV2() {
     pageSize,
     page,
     view,
-    savedViewController.storageKey,
-    savedViewApplication,
   ]);
 
   const handleSort = (key, direction) => {
@@ -1267,21 +1061,12 @@ export default function CustomersPageV2() {
 
   const resetTableFilters = () => clearCustomerDirectoryFilters(setTableState, true);
   const clearDirectoryFilters = () => clearCustomerDirectoryFilters(setTableState);
-  const applySavedView = async (id) => {
-    const applied = await savedViewController.applyView(id);
-    if (!applied) return null;
-    setSavedViewApplication((current) => current + 1);
-    leaveLinkedList();
-    return applied;
-  };
 
   const directoryOptions = {
     sortDir,
     onSortDirChange: (direction) => handleSort("lastName", direction),
     visibleColumns,
     onVisibleColumnsChange: setVisibleColumns,
-    savedViewController,
-    onApplySavedView: applySavedView,
   };
 
   return (
@@ -1387,26 +1172,6 @@ export default function CustomersPageV2() {
         loading={loading}
         searchActive={Boolean(search.trim())}
       />
-
-      {/* ======================= MAP ======================= */}
-      <CustomerMapView
-        view={view}
-        error={error}
-        loadCustomers={loadCustomers}
-        customers={customers}
-        totalCustomers={totalCustomers}
-        loading={loading}
-        partialError={mapPartialError}
-        openCustomerProfile={selectCustomer}
-      />
-
-      {/* ======================= AI ADVISOR ======================= */}
-      {view === "intelligence" && (
-        <div className="mt-4">
-          {" "}
-          <LegacyCustomersPanel exportName="CustomerIntelligenceTab" />{" "}
-        </div>
-      )}
     </CustomersWorkspacePage>
   );
 }

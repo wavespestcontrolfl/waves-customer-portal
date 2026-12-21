@@ -59,7 +59,7 @@ html.admin-app {
   color: var(--staff-text, #27272a);
 }
 
-/* Legacy inline-styled Staff tabs (Dashboard, Time, Roster, Legacy Docs).
+/* Legacy inline-styled Staff tabs (Time, Roster, Legacy Docs).
    Scoped strictly to .staff-legacy so modern Tailwind components/ui tabs
    (Payroll, Controlled Documents, Protocol Audit, Scoreboard, Pay Stubs)
    are never overridden by !important element rules. A part already drawn with
@@ -82,19 +82,6 @@ html.admin-app {
 }
 
 @media (max-width: 1100px) {
-  .staff-entries .ui-table-cell {
-    padding: 0 !important;
-    max-width: none !important;
-    white-space: normal !important;
-    overflow-wrap: anywhere;
-  }
-
-  .staff-entries .ui-table-cell > span {
-    grid-column: 2;
-    justify-self: start;
-  }
-
-  .staff-entry-actions > button,
   .staff-document-pair > button {
     flex: 1 1 0;
   }
@@ -113,28 +100,6 @@ html.admin-app {
 .staff-legacy label:where(:not(.staff-legacy .ui-surface *)) {
   font-size: 14px !important;
   line-height: 1.55;
-}
-
-@media (max-width: 1100px) {
-  .staff-roster > table > tbody > .ui-table-row {
-    grid-template-columns: 32px minmax(0, 1fr);
-    padding: 16px 0;
-  }
-
-  .staff-roster .ui-table-row + .ui-table-row {
-    border-top: 1px solid var(--staff-border);
-  }
-
-  .staff-roster .ui-table-cell {
-    padding: 0 !important;
-    border-bottom: 0 !important;
-    overflow-wrap: anywhere;
-  }
-
-  .staff-roster .ui-table-cell:nth-child(n + 3),
-  .staff-roster .ui-table-cell[colspan] {
-    grid-column: 1 / -1;
-  }
 }
 
 @media (max-width: 639px) {

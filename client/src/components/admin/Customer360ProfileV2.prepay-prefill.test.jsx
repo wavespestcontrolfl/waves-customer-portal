@@ -4,7 +4,7 @@
 // plan / profile rate) suggests first, and the hint always names its source.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnnualPrepayModal, AnnualPrepayInvoiceModal, estimateSuggestionMatchesService } from './Customer360ProfileV2';
 
@@ -68,13 +68,14 @@ describe('AnnualPrepayServiceFields local options', () => {
     String(url).includes('/services/dropdown?') ? rows : {},
   ), { status: 200 }));
   const historyCustomer = { ...BASE_CUSTOMER, serviceTypes: 'Quarterly Tree & Shrub Care, Pest Control' };
+  const offered = () => [...screen.getByRole('combobox', { name: 'Service covered' }).list.options].map((option) => option.value);
 
   it('drops a retired plan a non-holder only has in history, so the selector offers nothing the save refuses (codex r30 on #4786)', async () => {
     vi.stubGlobal('fetch', catalogFetch([{ id: 'svc-pest', name: 'Pest Control', base_price: 999 }]));
     renderModal({ customer: historyCustomer });
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/services/dropdown?'))).toBe(true));
-    await waitFor(() => expect(screen.getAllByRole('option').some((o) => o.textContent === 'Pest Control')).toBe(true));
-    expect(screen.queryAllByRole('option').some((o) => o.textContent === 'Quarterly Tree & Shrub Care')).toBe(false);
+    await waitFor(() => expect(offered()).toContain('Pest Control'));
+    expect(offered()).not.toContain('Quarterly Tree & Shrub Care');
   });
 
   it('keeps the retired plan for the customer the sellable catalog says holds it', async () => {
@@ -83,7 +84,7 @@ describe('AnnualPrepayServiceFields local options', () => {
       { id: 'svc-tsq', service_key: 'tree_shrub_quarterly', name: 'Quarterly Tree & Shrub Care', retired_for_sale: true },
     ]));
     renderModal({ customer: historyCustomer });
-    await waitFor(() => expect(screen.queryAllByRole('option').some((o) => o.textContent === 'Quarterly Tree & Shrub Care')).toBe(true));
+    await waitFor(() => expect(offered()).toContain('Quarterly Tree & Shrub Care'));
   });
 
   it('does not let a quarterly lawn holder unlock an unrelated retired quarterly Tree & Shrub option', async () => {
@@ -92,8 +93,8 @@ describe('AnnualPrepayServiceFields local options', () => {
       { id: 'svc-lq', service_key: 'lawn_care_quarterly', name: 'Quarterly Lawn Care Service', retired_for_sale: true },
     ]));
     renderModal({ customer: historyCustomer });
-    await waitFor(() => expect(screen.getAllByRole('option').some((o) => o.textContent === 'Quarterly Lawn Care Service')).toBe(true));
-    expect(screen.queryAllByRole('option').some((o) => o.textContent === 'Quarterly Tree & Shrub Care')).toBe(false);
+    await waitFor(() => expect(offered()).toContain('Quarterly Lawn Care Service'));
+    expect(offered()).not.toContain('Quarterly Tree & Shrub Care');
   });
 
   it('drops the previous holder\'s catalog when the customer changes, even if the new load fails (codex r32 on #4786)', async () => {
@@ -107,7 +108,7 @@ describe('AnnualPrepayServiceFields local options', () => {
       return new Response('{"error":"boom"}', { status: 500 });
     }));
     const { rerender } = renderModal({ customer: historyCustomer });
-    await waitFor(() => expect(screen.queryAllByRole('option').some((o) => o.textContent === 'Quarterly Tree & Shrub Care')).toBe(true));
+    await waitFor(() => expect(offered()).toContain('Quarterly Tree & Shrub Care'));
     rerender(
       <AnnualPrepayModal
         customer={{ ...historyCustomer, id: 'c-2' }}
@@ -119,7 +120,7 @@ describe('AnnualPrepayServiceFields local options', () => {
       />,
     );
     await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('sellable_customer_id=c-2'))).toBe(true));
-    await waitFor(() => expect(screen.queryAllByRole('option').some((o) => o.textContent === 'Quarterly Tree & Shrub Care')).toBe(false));
+    await waitFor(() => expect(offered()).not.toContain('Quarterly Tree & Shrub Care'));
   });
 });
 
@@ -214,7 +215,7 @@ describe('AnnualPrepayModal estimate prefill', () => {
     const amountInput = document.querySelector('input[type="number"][step="0.01"]');
     expect(amountInput).toHaveValue(384);
     // Operator manually selects monthly — the quarterly quote must clear.
-    const cadenceSelect = document.querySelectorAll('select')[1];
+    const cadenceSelect = screen.getByRole('combobox', { name: 'Cadence' });
     fireEvent.change(cadenceSelect, { target: { value: 'monthly' } });
     expect(amountInput).toHaveValue(null);
     // Re-typing a "Quarterly" label must NOT restore the amount: the
@@ -261,23 +262,17 @@ describe('AnnualPrepayModal estimate prefill', () => {
 
 
 describe.each([['Record', AnnualPrepayModal], ['Invoice', AnnualPrepayInvoiceModal]])('%s service selection', (_name, Modal) => {
-  it('recognizes a cadence-prefixed saved plan and supports library search without taking catalog prices', async () => {
+  it('offers one service box that starts from the saved plan and searches the library without taking catalog prices', async () => {
     render(<Modal customer={{ ...BASE_CUSTOMER, serviceTypes: 'Pest Control' }} activeTerm={null} />);
-    const plan = screen.getByRole('combobox', { name: 'Service plan' });
+    expect(screen.queryByRole('combobox', { name: 'Service plan' })).toBeNull();
     const covered = screen.getByRole('combobox', { name: 'Service covered' });
-    expect(plan).toHaveValue('Pest Control');
     expect(covered).toHaveValue('Quarterly Pest Control');
-    await waitFor(() => expect(within(plan).getByRole('option', { name: 'Lawn Care' })).toBeInTheDocument());
-    expect([...covered.list.options].map((option) => option.value)).toContain('Lawn Care');
+    await waitFor(() => expect([...covered.list.options].map((option) => option.value)).toContain('Lawn Care'));
     fireEvent.change(covered, { target: { value: 'Lawn Care' } });
-    expect(plan).toHaveValue('Lawn Care');
+    expect(covered).toHaveValue('Lawn Care');
     expect(document.querySelector('input[type="number"][step="0.01"]')).toHaveValue(null);
-    fireEvent.change(covered, { target: { value: 'Quarterly Commercial Pest Control' } });
-    expect(plan).toHaveValue('Commercial Pest Control');
-    fireEvent.change(plan, { target: { value: '__custom__' } });
-    expect(covered).toHaveValue('');
     fireEvent.change(covered, { target: { value: 'Special coverage' } });
-    expect(plan).toHaveValue('__custom__');
+    expect(covered).toHaveValue('Special coverage');
   });
 
   it.each([
@@ -286,17 +281,11 @@ describe.each([['Record', AnnualPrepayModal], ['Invoice', AnnualPrepayInvoiceMod
     ['Every 6 weeks', 'every_6_weeks', 9],
   ])('recognizes %s without dropping service identity or schedule guards', async (prefix, cadence, visits) => {
     render(<Modal customer={{ ...BASE_CUSTOMER, serviceTypes: 'Pest Control' }} activeTerm={null} />);
-    const plan = screen.getByRole('combobox', { name: 'Service plan' });
     const covered = screen.getByRole('combobox', { name: 'Service covered' });
     fireEvent.change(covered, { target: { value: `${prefix} Pest Control` } });
-    expect(plan).toHaveValue('Pest Control');
     expect(screen.getByRole('combobox', { name: 'Cadence' })).toHaveValue(cadence);
     expect(screen.getByRole('spinbutton', { name: 'Applications covered' })).toHaveValue(visits);
-    await waitFor(() => expect(within(plan).getByRole('option', { name: 'Commercial Pest Control' })).toBeInTheDocument());
-    fireEvent.change(covered, { target: { value: `${prefix} Commercial Pest Control` } });
-    expect(plan).toHaveValue('Commercial Pest Control');
-    fireEvent.change(covered, { target: { value: `${prefix} Pest 2 Control` } });
-    expect(plan).toHaveValue('__custom__');
+    await waitFor(() => expect([...covered.list.options].map((option) => option.value)).toContain('Commercial Pest Control'));
 
     const suggestion = { ...SUGGESTION, serviceLabel: 'Pest Control', coverageCadence: cadence, coverageVisitCount: visits };
     expect(estimateSuggestionMatchesService(suggestion, `${prefix} Pest Control`, cadence, visits)).toBe(true);

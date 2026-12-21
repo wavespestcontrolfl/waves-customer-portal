@@ -96,7 +96,10 @@ function buildPayerWrite(body = {}, { partial = false } = {}) {
 }
 
 async function listPayers({ search, includeInactive = false, limit = 100 } = {}) {
-  let q = db('payers').select('*').orderBy('display_name', 'asc').limit(Math.min(Number(limit) || 100, 500));
+  // Active payers first, so the row cap drops inactive ones before any active one.
+  let q = db('payers').select('*')
+    .orderBy([{ column: 'active', order: 'desc' }, { column: 'display_name', order: 'asc' }])
+    .limit(Math.min(Number(limit) || 100, 500));
   if (!includeInactive) q = q.where('active', true);
   const term = clean(search);
   if (term) {

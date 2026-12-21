@@ -453,7 +453,7 @@ export function pickTwoSlotLabels(call) {
   return routeSlots.length >= 2 ? routeSlots.slice(0, 2) : [];
 }
 
-const BOOK_LINK_CLASS = buttonStyles({ size: "sm", className: "no-underline" });
+const BOOK_LINK_CLASS = buttonStyles({ density: "comfortable", className: "no-underline" });
 
 function etDateOffset(offsetDays = 0, now = new Date()) {
   const parts = new Intl.DateTimeFormat("en-US", {
@@ -999,14 +999,14 @@ export default function LiveCallPanelV2() {
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-14 text-zinc-900">
             {call.customer && (
               <a
-                className="inline-flex min-h-11 items-center font-medium text-zinc-900 underline sm:min-h-0"
+                className="inline-flex min-h-11 items-center font-medium text-zinc-900 underline"
                 href={`/admin/customers?customerId=${encodeURIComponent(call.customer.id)}`}
               >
                 {call.customer.name}
               </a>
             )}
             <a
-              className={call.customer ? "inline-flex min-h-11 items-center text-zinc-600 underline hover:text-zinc-900 sm:min-h-0" : "inline-flex min-h-11 items-center font-medium text-zinc-900 underline sm:min-h-0"}
+              className={call.customer ? "inline-flex min-h-11 items-center text-zinc-600 underline hover:text-zinc-900" : "inline-flex min-h-11 items-center font-medium text-zinc-900 underline"}
               href={`#tab=calls&call=${encodeURIComponent(call.id)}`}
             >
               {call.caller_phone || "Unknown"}

@@ -117,7 +117,7 @@ export function SmsThreadRowTriageButton({
           void onDone(thread, "done");
         }}
         aria-label={`Mark ${displayName} done`}
-        className="flex-shrink-0 min-h-11 md:min-h-8"
+        className="flex-shrink-0 min-h-11"
       >
         Done
       </Button>
@@ -134,7 +134,7 @@ export function SmsThreadRowTriageButton({
         onMarkRead(thread);
       }}
       aria-label={`Mark ${displayName} read`}
-      className="flex-shrink-0 min-h-11 md:min-h-8"
+      className="flex-shrink-0 min-h-11"
     >
       Mark read
     </Button>

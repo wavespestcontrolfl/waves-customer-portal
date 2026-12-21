@@ -1,25 +1,182 @@
-import { useState, useEffect, useCallback } from "react";
+// admin-ui-standard: v1
+import { useState, useEffect, useCallback, useId } from "react";
+import { Badge, Button, Card, CardTitle, UiSurface } from "../../../components/ui";
+import { CHART_GRID, CHART_PRIMARY, CHART_TICK, CHART_WARN } from "../../../components/dashboard/chartPrimitives";
 import useIsMobile from "../../../hooks/useIsMobile";
 import { addStaffCalendarDays as addDays } from "../../../lib/staffTimeDate";
-import {
-  D, MONO, DAYS, TYPE_COLORS, tint,
-  adminFetch, sCard, sBtn, sBadge, fmt, fmtHrs, fmtPct, errMessage,
-  effectivePayRate, paidMinutesOf, unpaidMinutesOf, MiniStat, LoadFailedNotice, UtilRing,
-} from "./staffShared";
+import { DAYS, StatList, adminFetch, effectivePayRate, fmt, fmtHrs, fmtPct, paidMinutesOf, ymdOnly } from "./staffShared";
 
-// =============================================================================
-// DASHBOARD TAB
-// =============================================================================
+const num = (v) => parseFloat(v) || 0;
+const sumOf = (rows, pick) => rows.reduce((s, r) => s + pick(r), 0);
+// Minutes of an open shift so far: the daily summary has not counted them yet.
+const openMinutes = (shift, nowMs) =>
+  shift && shift.clock_in ? Math.max(0, (nowMs - new Date(shift.clock_in).getTime()) / 60000) : 0;
+
+// What an open shift is doing now. A technician viewer gets the service type only: the server never
+// sends them a coworker's customer name (techSafeActiveShift).
+function activityWords(shift, restricted) {
+  if (shift.onBreak) return "On break";
+  const job = shift.currentJob;
+  if (!job) return "Between jobs";
+  const what = restricted ? job.service_type : [job.first_name, job.last_name].filter(Boolean).join(" ");
+  return what ? `On a job: ${what}` : "On a job";
+}
+
+// One tech: clocked in or off, what they are doing, and today's numbers.
+function TechCard({ tech, shift, summary, restricted, nowMs }) {
+  const titleId = useId();
+  const openMin = openMinutes(shift, nowMs);
+  const stats = [["Hours", fmtHrs(paidMinutesOf(summary) + openMin)]];
+  // Jobs, revenue and utilization come from office-only fields the server never sends a technician viewer.
+  if (!restricted) {
+    stats.push(
+      ["Jobs", summary.job_count || 0],
+      ["Revenue", fmt(num(summary.revenue_generated))],
+      ["Utilization", fmtPct(num(summary.utilization_pct))],
+    );
+  }
+  return (
+    <Card role="region" aria-labelledby={titleId} className="grid content-start gap-3 p-4">
+      <div className="flex items-center justify-between gap-3">
+        <CardTitle id={titleId} className="m-0 min-w-0 break-words">{tech.name}</CardTitle>
+        <Badge tone={shift ? "accent" : "neutral"}>{shift ? "Clocked in" : "Off"}</Badge>
+      </div>
+      {shift && (
+        <p className="m-0 text-ui-body text-ink-secondary">
+          {activityWords(shift, restricted)} · {fmtHrs(openMin)} so far
+        </p>
+      )}
+      <StatList stats={stats} />
+    </Card>
+  );
+}
+
+// Today's team totals, open shifts included. Labor cost is per tech: regular hours at the pay rate (or
+// the server's wage fallback, never loaded company overhead), overtime hours at 1.5x.
+function TodayCard({ data, restricted, nowMs }) {
+  const { activeShifts, todaySummaries, allTechs } = data;
+  const rateOf = (id) => effectivePayRate(allTechs.find((t) => t.id === id));
+  const openMin = sumOf(activeShifts, (sh) => openMinutes(sh, nowMs));
+  const stats = [["Hours", fmtHrs(sumOf(todaySummaries, paidMinutesOf) + openMin)]];
+  // Labor cost reveals wages; revenue, jobs and utilization use office-only data.
+  if (!restricted) {
+    const laborCost =
+      sumOf(todaySummaries, (d) => {
+        const paidMin = paidMinutesOf(d);
+        const otMin = Math.min(paidMin, Math.max(0, num(d.overtime_minutes)));
+        return ((paidMin - otMin + otMin * 1.5) / 60) * rateOf(d.technician_id);
+      }) + sumOf(activeShifts, (sh) => (openMinutes(sh, nowMs) / 60) * rateOf(sh.technician_id));
+    const shiftMin = sumOf(todaySummaries, (d) => num(d.total_shift_minutes)) + openMin;
+    const util = shiftMin > 0 ? (sumOf(todaySummaries, (d) => num(d.total_job_minutes)) / shiftMin) * 100 : 0;
+    stats.push(
+      ["Labor cost", fmt(laborCost)],
+      ["Revenue", fmt(sumOf(todaySummaries, (d) => num(d.revenue_generated)))],
+      ["Jobs", sumOf(todaySummaries, (d) => d.job_count || 0)],
+      ["Utilization", fmtPct(util), util < 50 ? "alert" : util < 70 ? "warn" : undefined],
+    );
+  }
+  return (
+    <Card role="region" aria-labelledby="staff-dashboard-today" className="grid gap-3 p-4">
+      <CardTitle id="staff-dashboard-today" className="m-0">Today</CardTitle>
+      <StatList stats={stats} />
+    </Card>
+  );
+}
+
+// A column segment drawn from its top: 4 px round where it ends the column, square on the baseline.
+function columnPath(x, y, w, h, roundTop) {
+  const r = roundTop ? Math.min(4, h, w / 2) : 0;
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+const PLOT_H = 120;
+const TOP = 18; // room above a full column for its hours
+const BAR_W = 24; // thin columns, centred in each day's slot
+
+// Paid hours by day, with overtime on top for the office. A technician viewer gets no overtime split:
+// the server never sends them overtime_minutes (techSafeDailySummary).
+function WeekChart({ weekDailies, weekStart, restricted }) {
+  const step = useIsMobile(640) ? 42 : 64;
+  const width = DAYS.length * step + 20;
+  const base = TOP + PLOT_H;
+  const days = DAYS.map((day, i) => {
+    const rows = weekDailies.filter((d) => ymdOnly(d.work_date) === addDays(weekStart, i));
+    const paid = sumOf(rows, paidMinutesOf);
+    const ot = restricted ? 0 : Math.min(paid, sumOf(rows, (d) => num(d.overtime_minutes)));
+    const words = `${day} ${fmtHrs(paid)}${ot > 0 ? ` (${fmtHrs(ot)} overtime)` : ""}`;
+    return { day, paid, reg: paid - ot, ot, words };
+  });
+  const max = Math.max(480, ...days.map((d) => d.paid));
+  const scale = (min) => (min / max) * PLOT_H;
+  return (
+    <svg role="img" aria-label={`Paid hours by day: ${days.map((d) => d.words).join(", ")}`} width="100%" height={base + 30} viewBox={`0 0 ${width} ${base + 30}`} preserveAspectRatio="xMinYMid meet">
+      <line x1={0} x2={width} y1={base + 0.5} y2={base + 0.5} stroke={CHART_GRID} />
+      {days.map(({ day, paid, reg, ot, words }, i) => {
+        const slot = i * step + 10;
+        const x = slot + (step - BAR_W) / 2;
+        const regH = scale(reg);
+        const otTop = base - regH - (reg > 0 && ot > 0 ? 2 : 0) - scale(ot);
+        return (
+          <g key={day}>
+            <title>{words}</title>
+            <rect x={slot} y={0} width={step} height={base + 30} fill="transparent" />
+            {reg > 0 && <path d={columnPath(x, base - regH, BAR_W, regH, ot === 0)} fill={CHART_PRIMARY} />}
+            {ot > 0 && <path data-series="overtime" d={columnPath(x, otTop, BAR_W, scale(ot), true)} fill={CHART_WARN} />}
+            {paid > 0 && (
+              <text x={slot + step / 2} y={(ot > 0 ? otTop : base - regH) - 4} textAnchor="middle" fontSize={14} fill={CHART_TICK}>
+                {(paid / 60).toFixed(1)}
+              </text>
+            )}
+            <text x={slot + step / 2} y={base + 20} textAnchor="middle" fontSize={14} fill={CHART_TICK}>{day}</text>
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+// The week: paid hours, revenue and overtime, then paid hours by day. Overtime is per technician per
+// week: the server puts each tech's minutes past 40 h on that tech's days (overtime_minutes, the same
+// field the chart stacks). One 40 h line on the whole team's hours reported overtime nobody worked.
+function WeekCard({ data, restricted }) {
+  const { weekDailies } = data;
+  const otMin = sumOf(weekDailies, (d) => num(d.overtime_minutes));
+  const stats = [["Hours", fmtHrs(sumOf(weekDailies, paidMinutesOf))]];
+  if (!restricted) {
+    stats.push(
+      ["Revenue", fmt(sumOf(weekDailies, (d) => num(d.revenue_generated)))],
+      ["Overtime", fmtHrs(otMin), otMin > 0 ? "warn" : undefined],
+    );
+  }
+  return (
+    <Card role="region" aria-labelledby="staff-dashboard-week" className="grid gap-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <CardTitle id="staff-dashboard-week" className="m-0">This week</CardTitle>
+        {!restricted && otMin > 0 && (
+          <ul className="m-0 flex list-none gap-4 p-0 text-ui-caption text-ink-secondary">
+            {[["Regular", CHART_PRIMARY], ["Overtime", CHART_WARN]].map(([label, color]) => (
+              <li key={label} className="flex items-center gap-1.5">
+                <span aria-hidden className="size-2.5 rounded-sm" style={{ background: color }} />
+                {label}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <StatList stats={stats} />
+      <WeekChart weekDailies={weekDailies} weekStart={data.weekStart} restricted={restricted} />
+    </Card>
+  );
+}
+
 export function DashboardTab({ showToast }) {
-  const isMobile = useIsMobile(640);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     try {
-      const res = await adminFetch("/admin/timetracking");
-      setData(res);
-    } catch (e) {
+      setData(await adminFetch("/admin/timetracking"));
+    } catch {
       showToast("Failed to load dashboard");
     }
     setLoading(false);
@@ -31,397 +188,44 @@ export function DashboardTab({ showToast }) {
     return () => clearInterval(iv);
   }, [load]);
 
-  if (loading)
+  if (loading || !data) {
     return (
-      <div style={{ color: D.muted, padding: 40, textAlign: "center" }}>
-        Loading...
-      </div>
+      <UiSurface density="comfortable">
+        {loading ? (
+          <p role="status" className="m-0 text-ui-body text-ink-secondary">Loading…</p>
+        ) : (
+          <p role="alert" className="m-0 flex flex-wrap items-center gap-3 text-alert-fg">
+            Could not load the dashboard.
+            <Button variant="ghost" onClick={load}>Retry</Button>
+          </p>
+        )}
+      </UiSurface>
     );
-  if (!data)
-    return (
-      <LoadFailedNotice onRetry={load}>
-        Failed to load dashboard.
-      </LoadFailedNotice>
-    );
+  }
 
   const { activeShifts, todaySummaries, weekDailies, allTechs } = data;
-  // codex round-1 P2: a technician response's summaries have no job_count/
-  // total_job_minutes/revenue_generated/utilization_pct at all (server-side
-  // projection, admin-timetracking.js GET /) — the reduces below still
-  // default a missing field to 0, so without this flag a technician would
-  // see "$0 revenue" / "0% utilization" for a coworker rendered as a real
-  // number instead of hidden.
-  const isRestrictedViewer = data.viewerRole === "technician";
-
+  // A technician response's summaries carry no jobs, job minutes, revenue, utilization or overtime
+  // (server-side projection, admin-timetracking.js GET /): hide those numbers, never show them as 0.
+  const restricted = data.viewerRole === "technician";
   const nowMs = Date.now();
-  const activeMinutesFor = (shift) =>
-    shift && shift.clock_in ? Math.max(0, (nowMs - new Date(shift.clock_in).getTime()) / 60000) : 0;
-
-  // Today totals: include currently active shifts that have not yet been
-  // rolled into time_entry_daily_summary.
-  const activeShiftMinTotal = activeShifts.reduce((s, sh) => s + activeMinutesFor(sh), 0);
-  const todayShiftMin =
-    todaySummaries.reduce((s, d) => s + parseFloat(d.total_shift_minutes || 0), 0) +
-    activeShiftMinTotal;
-  const todayPaidMin =
-    todaySummaries.reduce((s, d) => s + paidMinutesOf(d), 0) +
-    activeShiftMinTotal;
-  const todayJobMin = todaySummaries.reduce(
-    (s, d) => s + parseFloat(d.total_job_minutes || 0),
-    0,
-  );
-  const todayRevenue = todaySummaries.reduce(
-    (s, d) => s + parseFloat(d.revenue_generated || 0),
-    0,
-  );
-  const todayJobs = todaySummaries.reduce((s, d) => s + (d.job_count || 0), 0);
-  // Labor cost is per-tech: regular hours at pay_rate (or server-supplied
-  // technician wage fallback when pay_rate is unset, never loaded company
-  // overhead), overtime hours at 1.5x, plus active-shift elapsed hours.
-  const todayLaborCost =
-    todaySummaries.reduce((s, d) => {
-      const tech = allTechs.find((t) => t.id === d.technician_id);
-      const rate = effectivePayRate(tech);
-      const paidMin = paidMinutesOf(d);
-      const otMin = Math.min(paidMin, Math.max(0, parseFloat(d.overtime_minutes || 0)));
-      const regMin = Math.max(0, paidMin - otMin);
-      return s + ((regMin + otMin * 1.5) / 60) * rate;
-    }, 0) +
-    activeShifts.reduce((s, sh) => {
-      const tech = allTechs.find((t) => t.id === sh.technician_id);
-      return s + (activeMinutesFor(sh) / 60) * effectivePayRate(tech);
-    }, 0);
-  const todayUtil = todayShiftMin > 0 ? (todayJobMin / todayShiftMin) * 100 : 0;
-
-  const laborTotals = [
-    { label: "Total Hours", value: fmtHrs(todayPaidMin), color: D.teal },
-    // Labor cost reveals wages. Revenue, jobs and utilization use office-only data.
-    ...(isRestrictedViewer ? [] : [
-      { label: "Labor Cost", value: fmt(todayLaborCost), color: D.amber },
-      { label: "Revenue", value: fmt(todayRevenue), color: D.green },
-      { label: "Jobs Done", value: todayJobs, color: D.purple },
-      { label: "Utilization", value: fmtPct(todayUtil), color: todayUtil >= 70 ? D.green : todayUtil >= 50 ? D.amber : D.red },
-    ]),
-  ];
-
-  // This week totals
-  const weekPaidMin = weekDailies.reduce(
-    (s, d) => s + paidMinutesOf(d),
-    0,
-  );
-  const weekRevenue = weekDailies.reduce(
-    (s, d) => s + parseFloat(d.revenue_generated || 0),
-    0,
-  );
-  // Overtime is per technician per week: the server allocates each tech's
-  // minutes past 40 h to that tech's days (overtime_minutes, the same field
-  // the bar chart stacks). One 40 h threshold on the whole team's hours
-  // reported overtime when nobody had worked 40 h.
-  const weekOT = weekDailies.reduce(
-    (s, d) => s + parseFloat(d.overtime_minutes || 0),
-    0,
-  );
-  // Only show techs with activity — hide inactive techs with 0 hours/jobs
-  const liveTechs = allTechs.filter((tech) => {
-    const active = activeShifts.find((s) => s.technician_id === tech.id);
-    const summary = todaySummaries.find((s) => s.technician_id === tech.id);
-    const hasWeekActivity = weekDailies.some((d) => d.technician_id === tech.id);
-    return active || summary || hasWeekActivity;
-  });
+  const shiftOf = (id) => activeShifts.find((s) => s.technician_id === id);
+  const summaryOf = (id) => todaySummaries.find((s) => s.technician_id === id);
+  // Only techs with activity: clocked in now, or time today or this week.
+  const liveTechs = allTechs.filter((t) => shiftOf(t.id) || summaryOf(t.id) || weekDailies.some((d) => d.technician_id === t.id));
 
   return (
-    <div>
-      {/* Live Tech Status Cards */}
-      <div
-        style={{
-          fontSize: 15,
-          fontWeight: 500,
-          color: D.heading,
-          marginBottom: 12,
-        }}
-      >
-        Live Status
-      </div>{" "}
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: isMobile
-            ? "1fr"
-            : "repeat(auto-fill, minmax(280px, 1fr))",
-          gap: 12,
-          marginBottom: 24,
-        }}
-      >
-        {liveTechs.length === 0 && (
-          <div style={{ fontSize: 14, color: D.muted, padding: "4px 0" }}>
-            No one clocked in
-          </div>
-        )}
-        {liveTechs.map((tech) => {
-            const active = activeShifts.find(
-              (s) => s.technician_id === tech.id,
-            );
-            const summary = todaySummaries.find(
-              (s) => s.technician_id === tech.id,
-            ) || {};
-            const shiftDur = activeMinutesFor(active);
-            const dayHrs = (paidMinutesOf(summary) + shiftDur) / 60;
-            const dayJobs = summary.job_count || 0;
-            const dayRev = parseFloat(summary.revenue_generated) || 0;
-            const dayUtil = parseFloat(summary.utilization_pct) || 0;
-
-            return (
-              <div
-                key={tech.id}
-                style={{
-                  ...sCard,
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 10,
-                }}
-              >
-                {" "}
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  {" "}
-                  <div
-                    style={{
-                      width: 10,
-                      height: 10,
-                      borderRadius: "50%",
-                      background: active ? D.green : D.muted,
-                      boxShadow: active ? `0 0 8px ${D.green}` : "none",
-                    }}
-                  />{" "}
-                  <div style={{ fontWeight: 500, color: D.heading, flex: 1 }}>
-                    {tech.name}
-                  </div>{" "}
-                  <span
-                    style={sBadge(
-                      active ? tint(D.green) : tint(D.muted),
-                      active ? D.green : D.muted,
-                    )}
-                  >
-                    {active ? "CLOCKED IN" : "OFF"}
-                  </span>{" "}
-                </div>
-                {active && (
-                  <div style={{ fontSize: 14, color: D.muted }}>
-                    Shift: {fmtHrs(shiftDur)} |{" "}
-                    {active.onBreak
-                      ? "On Break"
-                      : active.currentJob
-                        ? isRestrictedViewer
-                          // codex round-3 P2: the server never sends a
-                          // restricted (technician) viewer a coworker's
-                          // customer name (techSafeActiveShift projects
-                          // currentJob down to service_type only) — render
-                          // that instead of the now-always-empty "Job: ".
-                          ? `Job: ${active.currentJob.service_type || "on a job"}`
-                          : `Job: ${active.currentJob.first_name || ""} ${active.currentJob.last_name || ""}`.trim()
-                        : "Between jobs"}
-                  </div>
-                )}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: isRestrictedViewer ? "1fr" : "1fr 1fr 1fr",
-                    gap: 8,
-                  }}
-                >
-                  {" "}
-                  <MiniStat label="Hours" value={dayHrs.toFixed(1)} />{" "}
-                  {!isRestrictedViewer && (
-                    <>
-                      <MiniStat label="Jobs" value={dayJobs} />{" "}
-                      <MiniStat label="Revenue" value={fmt(dayRev)} />{" "}
-                    </>
-                  )}
-                </div>
-                {/* Utilization ring — hidden for a restricted (technician) viewer: utilization_pct is never sent */}
-                {!isRestrictedViewer && (
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    {" "}
-                    <UtilRing pct={dayUtil} size={32} />{" "}
-                    <span style={{ fontSize: 14, color: D.muted }}>
-                      Utilization: {dayUtil.toFixed(0)}%
-                    </span>{" "}
-                  </div>
-                )}{" "}
-              </div>
-            );
-          })}
-      </div>
-      {/* Today's Labor Summary */}
-      <div
-        style={{
-          fontSize: 15,
-          fontWeight: 500,
-          color: D.heading,
-          marginBottom: 12,
-        }}
-      >
-        Today's Labor
-      </div>{" "}
-      <dl style={{
-        display: "flex", flexWrap: "wrap", gap: 1, margin: "0 0 24px", background: D.border,
-      }}>
-        {laborTotals.map(({ label, value, color }) => (
-          <div key={label} style={{
-            display: "flex", flexDirection: isMobile ? "row" : "column",
-            flex: isMobile ? "1 1 100%" : "1 1 120px", minWidth: 0,
-            alignItems: "baseline", justifyContent: "space-between", gap: 4,
-            background: D.card, padding: "10px 12px", flexWrap: "wrap",
-          }}>
-            <dt style={{ fontSize: 14, color: D.text }}>{label}</dt>
-            <dd style={{ margin: 0, fontFamily: MONO, color, fontSize: 18, fontWeight: 600, overflowWrap: "anywhere" }}>{value}</dd>
-          </div>
-        ))}
-      </dl>
-      {/* This Week Bar Chart */}
-      <div
-        style={{
-          fontSize: 15,
-          fontWeight: 500,
-          color: D.heading,
-          marginBottom: 12,
-        }}
-      >
-        This Week
-      </div>{" "}
-      <div style={sCard}>
-        {" "}
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
-            marginBottom: 8,
-          }}
-        >
-          {" "}
-          <span style={{ fontSize: 14, color: D.muted }}>
-            Week total: {fmtHrs(weekPaidMin)}
-            {!isRestrictedViewer && <> | Revenue: {fmt(weekRevenue)}</>}
-            {/* overtime_minutes is a per-tech field the server never sends a
-                restricted viewer (techSafeDailySummary); the weekly OT
-                figure is hidden for that viewer. */}
-            {!isRestrictedViewer && <> | OT: {fmtHrs(weekOT)}</>}
-          </span>{" "}
-          {/* The bar chart's key, as text beside the chart instead of 9px
-              text inside it. A restricted viewer's bars have no OT split. */}
-          {!isRestrictedViewer && (
-            <span style={{ fontSize: 14, color: D.muted, display: "flex", gap: 12 }}>
-              <span>
-                <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: D.teal, marginRight: 4 }} />
-                Reg
-              </span>
-              <span>
-                <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: 2, background: D.red, marginRight: 4 }} />
-                OT
-              </span>
-            </span>
-          )}
-        </div>{" "}
-        <WeekBarChart
-          weekDailies={weekDailies}
-          weekStart={data.weekStart}
-          isRestrictedViewer={isRestrictedViewer}
-        />{" "}
-      </div>{" "}
-    </div>
-  );
-}
-
-function WeekBarChart({ weekDailies, weekStart, isRestrictedViewer }) {
-  const isMobile = useIsMobile(640);
-  const barH = 120;
-  const barW = isMobile ? 28 : 50;
-  // Room above the bars for a 14px hours label, so a full day is not cut off.
-  const top = 18;
-
-  const dayRows = DAYS.map((day, i) => {
-    const dateStr = addDays(weekStart, i);
-    const dayData = weekDailies.filter(
-      (d) =>
-        d.work_date === dateStr ||
-        (d.work_date && String(d.work_date).split("T")[0] === dateStr),
-    );
-    const shiftMin = dayData.reduce((s, d) => s + paidMinutesOf(d), 0);
-    // codex round-3 P2: overtime_minutes is never sent to a restricted
-    // (technician) viewer (techSafeDailySummary) — reading it as 0
-    // wouldn't fabricate a number, but the OT/regular split it drives
-    // is still coworker performance framing, so skip the split (whole
-    // bar renders as regular time) for that viewer.
-    const otMin = isRestrictedViewer
-      ? 0
-      : Math.min(shiftMin, dayData.reduce((s, d) => s + parseFloat(d.overtime_minutes || 0), 0));
-    const regMin = Math.max(0, shiftMin - otMin);
-    return { day, shiftMin, regMin, otMin };
-  });
-  const maxMin = Math.max(480, ...dayRows.map((d) => d.shiftMin));
-
-  return (
-    <svg
-      width="100%"
-      height={top + barH + 30}
-      viewBox={`0 0 ${7 * (barW + 12) + 20} ${top + barH + 30}`}
-    >
-      {dayRows.map(({ day, shiftMin, regMin, otMin }, i) => {
-        const regH = Math.min((regMin / maxMin) * barH, barH);
-        const otH = Math.min((otMin / maxMin) * barH, barH - regH);
-        const x = i * (barW + 12) + 10;
-
-        return (
-          <g key={day}>
-            {/* Regular time */}
-            <rect
-              x={x}
-              y={top + barH - regH}
-              width={barW}
-              height={regH}
-              fill={D.teal}
-              rx={3}
-              opacity={0.85}
-            />
-            {/* Overtime stacked */}
-            {otH > 0 && (
-              <rect
-                x={x}
-                y={top + barH - regH - otH}
-                width={barW}
-                height={otH}
-                fill={D.red}
-                rx={3}
-                opacity={0.85}
-              />
-            )}
-            {/* Hours label */}
-            {shiftMin > 0 && (
-              <text
-                x={x + barW / 2}
-                y={top + barH - regH - otH - 4}
-                textAnchor="middle"
-                fontSize={14}
-                fill={D.muted}
-                fontFamily={MONO}
-              >
-                {(shiftMin / 60).toFixed(1)}
-              </text>
-            )}
-            {/* Day label */}
-            <text
-              x={x + barW / 2}
-              y={top + barH + 20}
-              textAnchor="middle"
-              fontSize={14}
-              fill={D.muted}
-            >
-              {day}
-            </text>{" "}
-          </g>
-        );
-      })}
-    </svg>
+    <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
+      {liveTechs.length === 0 ? (
+        <p className="m-0 text-ui-body text-ink-secondary">No one has clocked in this week.</p>
+      ) : (
+        <div className="grid gap-4 sm:grid-cols-[repeat(auto-fill,minmax(280px,1fr))]">
+          {liveTechs.map((tech) => (
+            <TechCard key={tech.id} tech={tech} shift={shiftOf(tech.id)} summary={summaryOf(tech.id) || {}} restricted={restricted} nowMs={nowMs} />
+          ))}
+        </div>
+      )}
+      <TodayCard data={data} restricted={restricted} nowMs={nowMs} />
+      <WeekCard data={data} restricted={restricted} />
+    </UiSurface>
   );
 }

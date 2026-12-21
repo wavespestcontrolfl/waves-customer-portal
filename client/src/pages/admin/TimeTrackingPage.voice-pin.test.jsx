@@ -4,7 +4,8 @@ import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { TeamTab, TechVoicePinField } from './staff/TeamTab';
+import { TechVoicePinField } from './staff/TeamForm';
+import { TeamTab } from './staff/TeamTab';
 
 // The voice line PIN field on the Team tab's technician form: digits only, 4 to 6, sent once
 // to the PIN route, and never kept or shown after the request.
@@ -50,7 +51,7 @@ describe('TechVoicePinField', () => {
     fireEvent.click(edits()[0]);
     fireEvent.change(screen.getByLabelText('Voice line PIN'), { target: { value: '4512' } });
     fireEvent.click(edits()[1]);
-    expect(screen.getByRole('textbox', { name: 'Name *' })).toHaveValue('Lake Tech');
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveValue('Lake Tech');
     expect(screen.getByLabelText('Voice line PIN')).toHaveValue('');
     expect(screen.getByRole('button', { name: 'Set PIN' })).toBeDisabled();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/voice-pin'))).toBe(false);

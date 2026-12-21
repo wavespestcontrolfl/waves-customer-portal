@@ -141,23 +141,6 @@ export function ebitdaVerdict(bridge) {
   };
 }
 
-// Today's Completion — /admin/dashboard/today-completion payload.
-export function completionVerdict(today) {
-  if (!today) return null;
-  const done = today.completed || 0;
-  const remaining = today.remaining || 0;
-  const missed = [[today.skipped, "skipped"], [today.noShow, "no-show"], [today.cancelled, "cancelled"]].filter(([n]) => n > 0);
-  if (!today.total && !missed.length) return null;
-  const happened = `${done} of ${today.total || 0} jobs completed${missed.map(([n, label]) => ` · ${n} ${label}`).join("")}.`;
-  if (remaining > 0) {
-    return { happened, action: `${remaining} job${remaining === 1 ? "" : "s"} still on the board — clear them before end of day.`, tone: "neutral" };
-  }
-  if (missed.length) {
-    return { happened, action: "Day is closed out — follow up the visits that did not happen for rebooking.", tone: "warn" };
-  }
-  return { happened, action: "Day fully completed — nothing to chase.", tone: "good" };
-}
-
 // Sales Capture — /admin/dashboard/sales-capture payload.
 export function captureVerdict(sc) {
   if (!sc || sc.captureRate == null) return null;

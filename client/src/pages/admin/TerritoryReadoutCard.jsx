@@ -1,21 +1,11 @@
+// admin-ui-standard: v1
 import { useEffect, useState } from "react";
+import { Card, CardHeader, CardTitle, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../components/ui";
 
 // Territories read-out (owner 2026-10-30, Waves Territory Map build 3): stops a week per
 // technician and area, booked over the next 4 weeks and done over the last 4, so the re-cut
 // rule is a number on the Team tab. Read only.
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
-
-const D = {
-  card: "var(--surface-primary)",
-  border: "var(--border-default)",
-  text: "var(--text-primary)",
-  muted: "var(--text-secondary)",
-  heading: "var(--text-primary)",
-  red: "#991B1B",
-};
-
-const cell = { padding: "6px 8px", borderBottom: `1px solid ${D.border}`, fontSize: 14, color: D.text, textAlign: "left" };
-const num = { ...cell, textAlign: "right", fontVariantNumeric: "tabular-nums" };
 
 const perWeek = (count, weeks) => (weeks > 0 ? (count / weeks).toFixed(1) : "0.0");
 
@@ -50,53 +40,52 @@ export default function TerritoryReadoutCard() {
 
   const weeks = data?.weeks || 4;
   const rows = Array.isArray(data?.rows) ? data.rows : null;
+  // Three columns fit a phone: each technician heads its rows, the areas under it, then its total.
   return (
-    <div style={{ background: D.card, border: `1px solid ${D.border}`, borderRadius: 6, padding: 16, marginBottom: 12 }}>
-      <h3 style={{ margin: "0 0 4px", fontSize: 16, fontWeight: 600, color: D.heading }}>Territories</h3>
-      <p style={{ margin: "0 0 12px", fontSize: 14, color: D.muted }}>
-        Stops a week per technician and area: booked over the next {weeks} weeks, done over the last {weeks}.
-      </p>
-      {failed && (
-        <p role="alert" style={{ margin: 0, fontSize: 14, color: D.red }}>The territory read-out could not be loaded.</p>
-      )}
-      {!failed && !rows && <p style={{ margin: 0, fontSize: 14, color: D.muted }}>Loading…</p>}
-      {rows && rows.length === 0 && <p style={{ margin: 0, fontSize: 14, color: D.muted }}>No stops in these weeks.</p>}
-      {rows && rows.length > 0 && (
-        <div style={{ overflowX: "auto" }}>
-          <table style={{ borderCollapse: "collapse", width: "100%" }}>
-            <thead>
-              <tr>
-                <th style={cell}>Technician</th>
-                <th style={cell}>Area</th>
-                <th style={num}>Booked a week</th>
-                <th style={num}>Done a week</th>
-              </tr>
-            </thead>
-            <tbody>
-              {groupByTechnician(rows).map((group) => {
-                const booked = group.rows.reduce((n, r) => n + r.booked, 0);
-                const done = group.rows.reduce((n, r) => n + r.done, 0);
-                return [
-                  ...group.rows.map((row) => (
-                    <tr key={`${group.key}:${row.area || "none"}`}>
-                      <td style={cell}>{group.name}</td>
-                      <td style={cell}>{row.areaLabel || "No area (ZIP outside the map)"}</td>
-                      <td style={num}>{perWeek(row.booked, weeks)}</td>
-                      <td style={num}>{perWeek(row.done, weeks)}</td>
-                    </tr>
-                  )),
-                  <tr key={`${group.key}:total`}>
-                    <td style={{ ...cell, fontWeight: 600 }}>{group.name}</td>
-                    <td style={{ ...cell, fontWeight: 600 }}>Total</td>
-                    <td style={{ ...num, fontWeight: 600 }}>{perWeek(booked, weeks)}</td>
-                    <td style={{ ...num, fontWeight: 600 }}>{perWeek(done, weeks)}</td>
-                  </tr>,
-                ];
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
+    <UiSurface density="comfortable">
+      <Card role="region" aria-label="Territories">
+        <CardHeader className="grid gap-1">
+          <CardTitle className="m-0">Territories</CardTitle>
+          <p className="m-0 text-ui-caption text-ink-secondary">Stops a week: booked over the next {weeks} weeks, done over the last {weeks}.</p>
+        </CardHeader>
+        {failed && <p role="alert" className="m-0 px-4 py-3 text-ui-body text-alert-fg">The territory read-out could not be loaded.</p>}
+        {!failed && !rows && <p role="status" className="m-0 px-4 py-3 text-ui-body text-ink-secondary">Loading…</p>}
+        {rows && rows.length === 0 && <p className="m-0 px-4 py-3 text-ui-body text-ink-secondary">No stops in these weeks.</p>}
+        {rows && rows.length > 0 && (
+          <Table aria-label="Stops a week by area">
+            <THead>
+              <TR>
+                <TH>Area</TH>
+                <TH align="right">Booked</TH>
+                <TH align="right">Done</TH>
+              </TR>
+            </THead>
+            {groupByTechnician(rows).map((group) => {
+              const booked = group.rows.reduce((n, r) => n + r.booked, 0);
+              const done = group.rows.reduce((n, r) => n + r.done, 0);
+              return (
+                <TBody key={group.key}>
+                  <TR>
+                    <TH scope="rowgroup" colSpan={3}><span className="font-semibold text-ink-primary">{group.name}</span></TH>
+                  </TR>
+                  {group.rows.map((row) => (
+                    <TR key={row.area || "none"}>
+                      <TD>{row.areaLabel || "No area (ZIP outside the map)"}</TD>
+                      <TD nums align="right">{perWeek(row.booked, weeks)}</TD>
+                      <TD nums align="right">{perWeek(row.done, weeks)}</TD>
+                    </TR>
+                  ))}
+                  <TR className="font-semibold">
+                    <TD>Total</TD>
+                    <TD nums align="right">{perWeek(booked, weeks)}</TD>
+                    <TD nums align="right">{perWeek(done, weeks)}</TD>
+                  </TR>
+                </TBody>
+              );
+            })}
+          </Table>
+        )}
+      </Card>
+    </UiSurface>
   );
 }

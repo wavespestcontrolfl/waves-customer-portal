@@ -9,8 +9,12 @@ const mixRules = require('../services/product-mix-rules');
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 function sendError(res, next, err) {
-  // A 409 from Add rule carries the target's current rule, so the screen can offer Edit.
-  if (err && [400, 404, 409].includes(err.statusCode)) return res.status(err.statusCode).json({ error: err.message, ...(err.rule ? { rule: err.rule } : {}) });
+  // A 409 from Add rule carries the target's current rule, so the screen can offer Edit. A stale edit or remove is
+  // utils/record-version's record_changed (it sets `status`), so the screen can offer the latest copy.
+  const status = err?.statusCode || err?.status;
+  if ([400, 404, 409].includes(status)) {
+    return res.status(status).json({ error: err.message, ...(err.code ? { code: err.code } : {}), ...(err.rule ? { rule: err.rule } : {}) });
+  }
   return next(err);
 }
 

@@ -1,9 +1,7 @@
 // admin-ui-standard: v1
-import { Suspense } from "react";
 import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../../components/ui";
-import { lazyPanel } from "../../../../components/LazyPanel";
 import FillOpenHoursPanel from "../../../../components/admin/FillOpenHoursPanel";
-import { ChartCard, EmptyState } from "../../../../components/dashboard/chartPrimitives";
+import { ChartCard } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
 import WorkdayOverview from "../WorkdayOverview";
@@ -16,15 +14,7 @@ import OwnerScorecard from "../OwnerScorecard";
 import { KpiStrip, KpiTile } from "../KpiTile";
 import { RowLink } from "../RowLink";
 import FoldCard from "../FoldCard";
-import Verdict from "../Verdict";
-import { completionVerdict } from "../scorecard-metrics";
 import { formatETDateOnly } from "../../../../lib/timezone";
-
-const CompletionGauge = lazyPanel(() =>
-  import("../../../../components/dashboard/charts").then((module) => ({
-    default: module.CompletionGauge,
-  })),
-);
 
 const CHECK_NAMES = new Map([
   ["ar_overdue_60", "invoices 60+ days overdue"],
@@ -120,31 +110,6 @@ function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, 
   );
 }
 
-function TodayCompletionCard({ today, errors, pending, onRetry }) {
-  const weekday = today?.date
-    ? new Date(`${today.date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })
-    : "";
-  return (
-    <ChartCard title="Today's Completion" sub={weekday} className="md:col-span-2">
-      {errors.today && (
-        <ActionFeedback error onRetry={pending.today ? undefined : onRetry} className="mb-3">
-          {today ? "Completion could not be refreshed. Showing last loaded data." : "Today's completion could not be loaded."}
-        </ActionFeedback>
-      )}
-      {today ? (
-        <>
-          <Suspense fallback={<EmptyState>Loading</EmptyState>}>
-            <CompletionGauge {...today} />
-          </Suspense>
-          <Verdict verdict={completionVerdict(today)} />
-        </>
-      ) : !errors.today ? (
-        <EmptyState>Loading</EmptyState>
-      ) : null}
-    </ChartCard>
-  );
-}
-
 function TodayExtraReports({ buyerView, opsScoreboard, weeklyBi, arDays, pending, onRetry }) {
   const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
   const opsSub = opsScoreboard?.window && `${day(opsScoreboard.window.from)} to ${day(opsScoreboard.window.to)}`;
@@ -207,34 +172,31 @@ export default function TodaySection({
         onRetry={onRetry}
       />
       <FillOpenHoursPanel />
-      <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-        <TodayCompletionCard today={today} errors={errors} pending={pending} onRetry={onRetry} />
-        <div>
-          <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis} gridClassName="grid grid-cols-2 gap-2 sm:gap-3 md:h-full md:grid-cols-1">
-            {kpis && (
-              <>
-                <KpiTile
-                  label="Service Completion"
-                  metricKey="completion_rate"
-                  targets={kpiTargets}
-                  history={kpiHistory}
-                  value={kpis.service.completionRate != null ? `${kpis.service.completionRate}%` : "—"}
-                  sub={`${kpis.service.completed}/${kpis.service.scheduled} jobs`}
-                  chart={{ kind: "gauge", value: kpis.service.completionRate, max: 100 }}
-                />
-                <KpiTile
-                  label="Callback Rate"
-                  metricKey="callback_rate"
-                  targets={kpiTargets}
-                  history={kpiHistory}
-                  value={kpis.service.callbackRate != null ? `${kpis.service.callbackRate}%` : "—"}
-                  sub={`${kpis.service.callbacks} callback${kpis.service.callbacks === 1 ? "" : "s"}`}
-                  chart={{ kind: "gauge", value: kpis.service.callbackRate, max: 12 }}
-                />
-              </>
-            )}
-          </KpiStrip>
-        </div>
+      <div className="mb-4">
+        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+          {kpis && (
+            <>
+              <KpiTile
+                label="Service Completion"
+                metricKey="completion_rate"
+                targets={kpiTargets}
+                history={kpiHistory}
+                value={kpis.service.completionRate != null ? `${kpis.service.completionRate}%` : "—"}
+                sub={`${kpis.service.completed}/${kpis.service.scheduled} jobs`}
+                chart={{ kind: "gauge", value: kpis.service.completionRate, max: 100 }}
+              />
+              <KpiTile
+                label="Callback Rate"
+                metricKey="callback_rate"
+                targets={kpiTargets}
+                history={kpiHistory}
+                value={kpis.service.callbackRate != null ? `${kpis.service.callbackRate}%` : "—"}
+                sub={`${kpis.service.callbacks} callback${kpis.service.callbacks === 1 ? "" : "s"}`}
+                chart={{ kind: "gauge", value: kpis.service.callbackRate, max: 12 }}
+              />
+            </>
+          )}
+        </KpiStrip>
       </div>
       <TodayExtraReports
         buyerView={buyerView}

@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 it.each([
-  ["team", /Add Technician/],
+  ["team", /Add technician/],
   ["entries", /Add missed shift/i],
   ["documents", /Upload Document/],
   ["subscribers", /Add Subscriber/],
@@ -52,8 +52,8 @@ it.each([
 it("keeps the roster creation action hidden for technicians", async () => {
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture", role: "technician" }));
   render(<MemoryRouter initialEntries={["/?tab=team"]}><TimeTrackingPage /></MemoryRouter>);
-  expect(await screen.findByText("Technicians")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Add Technician/ })).toBeNull();
+  expect(await screen.findByText(/No technicians found/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Add technician/ })).toBeNull();
 });
 
 it("hides the duplicate empty document action only on phones", async () => {

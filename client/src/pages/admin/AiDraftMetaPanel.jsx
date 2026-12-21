@@ -1,4 +1,6 @@
+// admin-ui-standard: v1
 import React, { useEffect, useRef, useState } from "react";
+import { ActionFeedback, buttonStyles } from "../../components/ui";
 
 const GSM7_BASIC = /^[@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&'()*+,\-./0-9:;<=>?¡A-ZÄÖÑÜ§¿a-zäöñüà^{}\\[~\]|€]*$/;
 const GSM7_EXT = /[\^{}\\[~\]|€]/g;
@@ -105,6 +107,7 @@ export function useRichAiDraft(opts) {
   const { ownerId, draftRecipientKey, toNumber, selectedCustomerId, fromNumber, replyContext, msgBody, setMsgBody, setDraftForRecipient, phoneKey, smsThreadKey } = opts;
   const [aiDrafting, setAiDrafting] = useState(false);
   const [aiDraftMeta, setAiDraftMeta] = useState(null);
+  const [aiDraftError, setAiDraftError] = useState("");
   const reqIdRef = useRef(0);
   const lastDraftRef = useRef(null);
   const prevKeyRef = useRef("");
@@ -124,6 +127,8 @@ export function useRichAiDraft(opts) {
       if (skipNextEmptyClearRef.current) skipNextEmptyClearRef.current = false;
       else { setAiDraftMeta(null); lastDraftRef.current = null; persistAiDraftMeta(ownerId, draftRecipientKey, null); }
     }
+    // An error is about the last try: it goes when the text changes or another chat opens.
+    if (targetChanged || prevBodyRef.current !== msgBody) setAiDraftError("");
     prevKeyRef.current = targetKey; prevBodyRef.current = msgBody;
     const saved = readAiDraftMeta(ownerId, draftRecipientKey);
     if (!saved?.body) return;
@@ -136,11 +141,11 @@ export function useRichAiDraft(opts) {
   }, [ownerId, targetKey, draftRecipientKey, msgBody, setDraftForRecipient]);
 
   const runAiDraft = async (fetchAiDraft) => {
-    if (!toNumber.trim()) { alert("Enter a To number first"); return; }
+    if (!toNumber.trim()) { setAiDraftError("Enter a To number first."); return; }
     const requestBody = msgBody;
     const requestTargetKey = targetRef.current;
     const reqId = ++reqIdRef.current;
-    setAiDrafting(true); setAiDraftMeta(null);
+    setAiDrafting(true); setAiDraftMeta(null); setAiDraftError("");
     try {
       const d = await fetchAiDraft(buildAiDraftPayload(opts));
       if (reqId !== reqIdRef.current || targetRef.current !== requestTargetKey) return;
@@ -159,19 +164,26 @@ export function useRichAiDraft(opts) {
           return nextDraft;
         });
       }
-    } catch (e) { if (reqId === reqIdRef.current) alert("AI draft failed: " + e.message); }
+    } catch (e) { if (reqId === reqIdRef.current) setAiDraftError(`AI draft failed: ${e.message}`); }
     finally { if (reqId === reqIdRef.current) setAiDrafting(false); }
   };
-  return { aiDrafting, aiDraftMeta, runAiDraft };
+  return { aiDrafting, aiDraftMeta, aiDraftError, runAiDraft };
 }
 
-const CHIP_CLS = "inline-flex items-center max-w-full min-h-11 md:min-h-9 box-border leading-tight px-3 py-1.5 rounded-sm border border-hairline border-zinc-300 bg-white hover:bg-zinc-100 disabled:opacity-50 text-14 font-medium text-zinc-900 no-underline [overflow-wrap:anywhere] u-focus-ring";
+// A failed AI draft shows in the page, under the Send and AI Draft buttons.
+// The AI Draft button is the retry, so this line has no button of its own.
+export function AiDraftError({ error }) {
+  if (!error) return null;
+  return <ActionFeedback error className="mt-2">{error}</ActionFeedback>;
+}
+
+const CHIP_CLS = buttonStyles({ density: "comfortable", className: "no-underline" });
 
 export function AiDraftActionChips({ actions, busy = false, onRunAction }) {
   const list = Array.isArray(actions) ? actions : [];
   if (!list.length) return null;
   return (
-    <div data-testid="ai-draft-actions" className="flex flex-wrap items-center gap-2 pt-1">
+    <div data-testid="ai-draft-actions" className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       {list.map((action, idx) => {
         const key = `${action.kind || "action"}-${action.estimateId || action.leadId || idx}`;
         if (action.type === "navigate") {
@@ -202,7 +214,7 @@ export function AgentDraftRichExtras({ draft, busy = false, onRunAction }) {
   if (!notes.length && !showMismatch && !actions.length) return null;
   return (
     <div data-testid="agent-draft-rich-extras" className="mt-2 pt-2 border-t border-zinc-200 min-w-0 max-w-full overflow-hidden text-14 space-y-1.5">
-      {showMismatch && <div className="font-bold text-[#C8312F] [overflow-wrap:anywhere]">{draft.mismatchWarning}</div>}
+      {showMismatch && <div className="font-bold text-alert-fg [overflow-wrap:anywhere]">{draft.mismatchWarning}</div>}
       {notes.length > 0 && (
         <div className="text-zinc-700 [overflow-wrap:anywhere]">
           <span className="font-bold text-zinc-900">Owner context (not sent): </span>
@@ -220,8 +232,8 @@ export default function AiDraftMetaPanel({ meta, msgBody, busy = false, onRunAct
   const segCount = (body.length > 0 ? estimateSmsSegments(body) : 0) || Number(meta.segments) || 0;
   return (
     <div data-testid="ai-draft-meta" className="mb-3 min-w-0 max-w-full overflow-hidden rounded-sm border border-hairline border-zinc-200 bg-zinc-50 px-3 py-2 text-14 text-zinc-900 space-y-1.5">
-      {meta.sensitiveHold && <div className="font-bold text-[#C8312F] [overflow-wrap:anywhere]">Held for personal reply: {meta.holdReason || "Sensitive topic detected."}</div>}
-      {meta.mismatchWarning && <div className="font-bold text-[#C8312F] [overflow-wrap:anywhere]">{meta.mismatchWarning}</div>}
+      {meta.sensitiveHold && <div className="font-bold text-alert-fg [overflow-wrap:anywhere]">Held for personal reply: {meta.holdReason || "Sensitive topic detected."}</div>}
+      {meta.mismatchWarning && <div className="font-bold text-alert-fg [overflow-wrap:anywhere]">{meta.mismatchWarning}</div>}
       {meta.ownerContext?.length > 0 && (
         <div className="text-zinc-700 [overflow-wrap:anywhere]">
           <span className="font-bold text-zinc-900">Owner context (not sent): </span>

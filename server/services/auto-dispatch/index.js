@@ -50,6 +50,7 @@ const needsPerson = require('./needs-person-notice');
 const moveCheck = require('./proofreader/nightly');
 const checkDown = require('./check-down-notice');
 const rainTerm = require('./rain-term');
+const loneStopClear = require('./lone-stop-clear');
 const twoStopClear = require('./two-stop-clear');
 const twoWaySwap = require('./two-way-swap');
 const fullDayRepack = require('./full-day-repack');
@@ -1395,11 +1396,15 @@ async function eligibilityWithGeoHeal(service, eligCtx, run) {
 
 const SECONDARY_SKIP_REASONS = new Set(['SAME_TECH_CO_VISIT_KEPT', 'NEARBY_MULTI_PROPERTY_PAIR_KEPT']);
 
+function secondaryClearEnabled(config) {
+  return twoStopClear.isEnabled(config) || loneStopClear.isEnabled(config);
+}
+
 function recordPassOneNoChange(run, service, prefs, ctx, evalResult, noChange) {
   noteUnmoved(run, service, noChange.reason_code);
   const id = String(service.id);
   const skipSecondary = Boolean(ctx?.packageFollowup || SECONDARY_SKIP_REASONS.has(noChange?.reason_code));
-  const pairOk = !skipSecondary && twoStopClear.isEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
+  const pairOk = !skipSecondary && secondaryClearEnabled(run.config) && twoStopClear.isEligibleEntry(service, evalResult);
   const rainOk = run.config.mode === 'apply' && rainTerm.hasLiveCandidate(run.rainTerm, service);
   const swapOk = !skipSecondary && twoWaySwap.isEnabled(run.config) && twoWaySwap.isEligibleEntry(service, evalResult, ctx);
   const repackOk = !skipSecondary && fullDayRepack.isEnabled(run.config) && fullDayRepack.isEligibleEntry(service, evalResult, ctx);
@@ -2409,10 +2414,36 @@ function fullDayRepackHelpers() {
   };
 }
 
+function loneStopClearHelpers() {
+  return {
+    recheckPairEntry, checkProofreader: checkPairProofreader, preferencesChanged, logPairSuperseded,
+    buildPlacementAudit, buildAppliedPlacementAudit, movedDescription, pairMoveConfig, pairMoveRefusal,
+    logOrdinaryRefusal, recordApplyFailure, noteUnmoved,
+    logDryRunLoneStop: (service, evalResult, cand, road, run) => logDryRunRecommendation(
+      run, service, evalResult, ` (1-stop day clear, -${road ? road.saving_minutes : cand.saving} min drive)`,
+    ),
+  };
+}
+
+async function loadRunPriorLoneStopClears(run) {
+  run.priorLoneStopClearIds = new Set();
+  run.priorLoneStopClearFailed = false;
+  if (!run.pairEligible?.size || !secondaryClearEnabled(run.config)) return;
+  try {
+    run.priorLoneStopClearIds = await loneStopClear.loadPriorLoneStopClearIds(db, [...run.pairEligible.keys()]);
+  } catch (err) {
+    run.guardReadDegraded = true;
+    run.priorLoneStopClearFailed = true;
+    logger.warn(`[auto-dispatch] prior lone-stop clear read failed (skipping lone-stop pass): ${err.message}`);
+  }
+}
+
 async function runPostPasses(run) {
   try {
     if (run.config.mode === 'dry_run') await recommendOverlapFixes(run);
     else await runPassTwo(run);
+    await loadRunPriorLoneStopClears(run);
+    await loneStopClear.runLoneStopClearPass(run, loneStopClearHelpers());
     await twoStopClear.runTwoStopClearPass(run, pairClearHelpers());
     await rainTerm.applyLiveMoves(run, rainTermLiveHelpers());
     await twoWaySwap.runTwoWaySwapPass(run, twoWaySwapHelpers());

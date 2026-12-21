@@ -7,7 +7,6 @@ import {
   agingVerdict,
   capitalVerdict,
   captureVerdict,
-  completionVerdict,
   confidenceTier,
   ebitdaVerdict,
   fmtPayback,
@@ -186,21 +185,6 @@ describe("small-sample verdicts stay neutral (visible, not tooltip'd)", () => {
 });
 
 describe("remaining card verdicts", () => {
-  it("completionVerdict: remaining jobs are the action", () => {
-    const v = completionVerdict({ total: 6, completed: 3, remaining: 2, cancelled: 1, noShow: 0 });
-    expect(v.happened).toContain("3 of 6");
-    expect(v.action).toContain("2 jobs");
-  });
-
-  it("completionVerdict: a skipped or cancelled visit is never a fully completed day", () => {
-    const v = completionVerdict({ total: 5, completed: 4, remaining: 0, cancelled: 2, noShow: 0, skipped: 1 });
-    expect(v.happened).toBe("4 of 5 jobs completed · 1 skipped · 2 cancelled.");
-    expect(v).toMatchObject({ tone: "warn", action: expect.stringContaining("rebooking") });
-    expect(completionVerdict({ total: 0, completed: 0, remaining: 0, cancelled: 2 }).tone).toBe("warn");
-    expect(completionVerdict({ total: 5, completed: 5, remaining: 0, cancelled: 0 }).action).toContain("fully completed");
-    expect(completionVerdict({ total: 0, completed: 0, remaining: 0, cancelled: 0 })).toBeNull();
-  });
-
   it("mrrVerdict: negative net is a churn alarm", () => {
     const v = mrrVerdict({ net: -55, new: 0, churned: 55 });
     expect(v.tone).toBe("bad");
@@ -224,7 +208,6 @@ describe("remaining card verdicts", () => {
   });
 
   it("all return null on empty payloads", () => {
-    expect(completionVerdict({ total: 0 })).toBeNull();
     expect(mrrVerdict(null)).toBeNull();
     expect(agingVerdict({ aging: {} })).toBeNull();
     expect(captureVerdict(null)).toBeNull();

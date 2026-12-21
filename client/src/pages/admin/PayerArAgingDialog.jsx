@@ -65,24 +65,21 @@ export default function PayerArAgingDialog({ onClose, onSelectPayer }) {
     ["1–15 days", buckets.b1_15],
     ["16–30 days", buckets.b16_30],
     ["31–45 days", buckets.b31_45],
-    ["45+ days", buckets.b45_plus],
+    ["46+ days", buckets.b45_plus],
   ];
   const terms = ar?.by_terms || {};
 
   return (
     <Dialog open onClose={onClose}>
       <DialogHeader>
-        <DialogTitle>Payer AR aging</DialogTitle>
+        <DialogTitle>Unpaid statements</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-4">
         {loading ? (
           <div className="min-h-[160px]"><ActionFeedback>Loading…</ActionFeedback></div>
         ) : error ? <ActionFeedback error onRetry={() => setAttempt((value) => value + 1)}>{error}</ActionFeedback>
         : ar?.statement_count === 0 ? (
-          <p className="text-ui-body text-ink-secondary py-4">
-            No outstanding payer statements. Balances appear here once NET-terms
-            statements are sent.
-          </p>
+          <p className="text-ui-body text-ink-secondary py-4">No unpaid statements.</p>
         ) : (
           <>
             <div className="flex flex-wrap gap-5">
