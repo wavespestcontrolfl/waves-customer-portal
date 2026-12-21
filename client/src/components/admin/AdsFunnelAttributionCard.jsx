@@ -104,12 +104,13 @@ export default function AdsFunnelAttributionCard() {
     setLoading(true);
     setErrors([]);
     const failed = [];
-    const safeFetch = (path, label) => fetch(`${API_BASE}${path}`, { headers: authHeaders() })
-      .then(readJson)
-      .catch(() => { failed.push(label); return null; });
     const [funnel, revenue] = await Promise.all([
-      safeFetch("/admin/ads/funnel?period=30d", "funnel"),
-      safeFetch("/admin/ads/revenue-attribution?period=month", "revenue attribution"),
+      fetch(`${API_BASE}/admin/ads/funnel?period=30d`, { headers: authHeaders() })
+        .then(readJson)
+        .catch(() => { failed.push("funnel"); return null; }),
+      fetch(`${API_BASE}/admin/ads/revenue-attribution?period=month`, { headers: authHeaders() })
+        .then(readJson)
+        .catch(() => { failed.push("revenue attribution"); return null; }),
     ]);
     if (reqRef.current !== id) return;
     setFunnelData(funnel);
