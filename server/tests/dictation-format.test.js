@@ -128,7 +128,10 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(validateProtectedFacts('Um, a two day wait before mowing.', 'A two-day wait before mowing.')).toBe(true);
     expect(validateProtectedFacts('Twenty-one days, no wait three days before we return.', 'Twenty-three days before we return.')).toBe(false);
     expect(validateProtectedFacts('Twenty-one days, no wait three days before we return.', 'Three days before we return.')).toBe(true);
+    expect(validateProtectedFacts('One hundred twenty-one days, no wait three days before we return.', 'One hundred three days before we return.')).toBe(false);
+    expect(validateProtectedFacts('One hundred and twenty-one days, no wait three days before we return.', 'Three days before we return.')).toBe(true);
     expect(validateProtectedFacts('Booked your June 4 visit.', 'Booked your June four visit.')).toBe(false);
+    expect(validateProtectedFacts('Booked your Dec 4 visit.', 'Booked your Dec four visit.')).toBe(false);
     expect(validateProtectedFacts('Suspected drywood termites in attic.', 'Drywood termites in attic.')).toBe(false);
     expect(validateProtectedFacts('Possibly ghost ants near kitchen.', 'Ghost ants near kitchen.')).toBe(false);
     expect(validateProtectedFacts('Appears to be chinch bug damage.', 'Chinch bug damage.')).toBe(false);
@@ -139,6 +142,8 @@ describe('dictation-format (deterministic $0 layer)', () => {
     expect(formatDictationDeterministic('Recheck in six to eight weeks.', { channel: 'tech_note' }).text).toBe('Recheck in 6 to 8 weeks.');
     expect(formatDictationDeterministic('Mix one to two ounces per gallon.', { channel: 'tech_note' }).text).toBe('Mix 1 to 2 ounces per gallon.');
     expect(formatDictationDeterministic('Point zero six percent mix.', { channel: 'tech_note' }).text).toBe('0.06% mix.');
+    expect(formatDictationDeterministic('Treated point five acres.', { channel: 'tech_note' }).text).toBe('Treated point five acres.');
+    expect(formatDictationDeterministic('Point five thousand square feet.', { channel: 'tech_note' }).text).toBe('Point five thousand square feet.');
 
     // SMS table from owner 2026-12-20 number style ruling (synthetic names only).
     const smsCases = [
@@ -219,7 +224,14 @@ describe('dictation-format (deterministic $0 layer)', () => {
       'Two to three thousand square feet of turf.',
       'Treated two point five thousand square feet.',
       'One point five thousand square feet of lawn.',
+      'Treated point five acres along the fence.',
+      'Point five thousand square feet of sod.',
+      'One hundred and twenty-five thousand square feet.',
+      'Booked for Dec 12 PM window.',
+      'Booked for Dec. 12 PM window.',
       'Applied Tempo 1% dust in wall voids.',
+      'Applied LESCO 24-0-11 0.05%Cu 1%Fe to front turf.',
+      'Applied LESCO 24-0-11 0.05% Cu 1% Fe to front turf.',
       'Your address is 5 Station Road.',
       'Service at 1234 Ft. Myers Road.',
     ];

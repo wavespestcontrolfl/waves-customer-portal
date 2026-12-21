@@ -294,8 +294,24 @@ function correctionValueKind(tokens, idx, dir) {
 
 const TENS_WORD_SET = new Set(['twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']);
 const ONES_WORD_SET = new Set(['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']);
+const CORRECTION_NUM_WORD_RE = /^(?:-?\$?-?(?:\d[\d,]*(?:\.\d+)?|\.\d+)(?:[.:/]\d+)*%?|zero|oh|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|billion|half|quarter)$/;
+const NUM_BRIDGE_SET = new Set(['and', 'point']);
 
-function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
+function rewindNumberStart(tokens, endIdx, sentenceBreakBefore, commaAfter) {
+  let start = endIdx;
+  while (start > 0 && !sentenceBreakBefore.has(start) && !commaAfter.has(start - 1)) {
+    const prev = tokens[start - 1];
+    if (CORRECTION_NUM_WORD_RE.test(prev) || prev === 'point') { start -= 1; continue; }
+    if (NUM_BRIDGE_SET.has(prev) && start >= 2 && !sentenceBreakBefore.has(start - 1) && !commaAfter.has(start - 2) && CORRECTION_NUM_WORD_RE.test(tokens[start - 2])) {
+      start -= 2;
+      continue;
+    }
+    break;
+  }
+  return start;
+}
+
+function findSelfCorrectionSpans(tokens, sentenceBreakBefore, commaAfter = new Set()) {
   const spans = [];
   const crossesSentence = (from, to) => {
     for (let idx = from; idx <= to; idx += 1) if (sentenceBreakBefore.has(idx)) return true;
@@ -308,9 +324,9 @@ function findSelfCorrectionSpans(tokens, sentenceBreakBefore) {
     if (markerEnd >= tokens.length || crossesSentence(i, markerEnd)) continue;
     const prevKind = correctionValueKind(tokens, i - 1, -1);
     if (!prevKind || correctionValueKind(tokens, markerEnd, 1) !== prevKind) continue;
-    const hasPairUnit = i >= 2 && Boolean(UNIT_KIND[tokens[i - 1]]) && NUMERIC_TOKEN_RE.test(tokens[i - 2]);
-    const hasCompoundTens = hasPairUnit && i >= 3 && TENS_WORD_SET.has(tokens[i - 3]) && ONES_WORD_SET.has(tokens[i - 2]);
-    const start = hasCompoundTens ? i - 3 : (hasPairUnit ? i - 2 : i - 1);
+    const hasPairUnit = i >= 2 && Boolean(UNIT_KIND[tokens[i - 1]]) && CORRECTION_NUM_WORD_RE.test(tokens[i - 2]);
+    const numEnd = hasPairUnit ? i - 2 : (CORRECTION_NUM_WORD_RE.test(tokens[i - 1]) ? i - 1 : -1);
+    const start = numEnd >= 0 ? rewindNumberStart(tokens, numEnd, sentenceBreakBefore, commaAfter) : i - 1;
     spans.push({ start, end: markerEnd, markerStart: i });
   }
   return spans;
@@ -341,7 +357,7 @@ function isVerifiedNameReplacement(lowerTokens, idx, afterTok, nameSet) {
  * with close spelling distance), explicit filler words, and explicit typed
  * self-corrections. Any reordered or substituted content word is rejected.
  */
-const IDENTIFIER_LEAD_TOKEN_RE = /^(?:unit|apt|suite|ste|station|step|reply|lot|gate|pin|code|card|no|route|zone|building|bldg|room|visit|box|lockbox|january|february|march|april|may|june|july|august|september|october|november|december)$/i;
+const IDENTIFIER_LEAD_TOKEN_RE = /^(?:unit|apt|suite|ste|station|step|reply|lot|gate|pin|code|card|no|route|zone|building|bldg|room|visit|box|lockbox|hundred|thousand|million|billion|point|january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)$/i;
 
 function isPhraseCountToken(tokens, idx, meta) {
   if (meta.hyphenPart.has(idx) || meta.commaAfter.has(idx) || meta.sentenceBreakBefore.has(idx + 1)) return false;
@@ -407,7 +423,7 @@ function validateProtectedFacts(before, after, { verifiedNames = [] } = {}) {
   if (!a.trim()) return false;
   const bMeta = tokenizeWithBreaks(b, false);
   const aMeta = tokenizeWithBreaks(a, false);
-  const correctionSpans = findSelfCorrectionSpans(bMeta.tokens, bMeta.sentenceBreakBefore);
+  const correctionSpans = findSelfCorrectionSpans(bMeta.tokens, bMeta.sentenceBreakBefore, bMeta.commaAfter);
   const afterCounts = new Map();
   for (const tok of extractProtectedNums(aMeta.tokens, [], aMeta)) afterCounts.set(tok, (afterCounts.get(tok) || 0) + 1);
   for (const tok of extractProtectedNums(bMeta.tokens, correctionSpans, bMeta)) {
