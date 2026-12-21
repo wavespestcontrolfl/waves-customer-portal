@@ -1,6 +1,6 @@
 # Admin information architecture audit
 
-Status: implementation guide
+**Historical snapshot.** The counts, labels, proposed groups and migration steps below describe the July audit. For current behavior, use the [navigation guide](../admin-sidebar-navigation.md), [registry](../../client/src/config/adminNavigation.js) and [admin UI contract](admin-ui-consistency-contract.md).
 
 Audited: 2026-07-16
 

@@ -1,5 +1,6 @@
+// @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { confirmLeaveIfGuarded, registerLeaveGuard } from './navigation-guard';
+import { confirmLeaveIfGuarded, installHistoryGuard, registerHistoryGuard, registerLeaveGuard } from './navigation-guard';
 
 describe('navigation-guard', () => {
   const unregisterAll = [];
@@ -46,4 +47,27 @@ describe('navigation-guard', () => {
     expect(confirmLeaveIfGuarded()).toBe(false);
     expect(first).toHaveBeenCalledTimes(1);
   });
+
+  // A listener added later stands for React Router's: it must see neither a refused move nor the step that undoes it.
+  it('keeps a refused Back or Forward, and the step that undoes it, from listeners added later', () => {
+    installHistoryGuard();
+    const router = vi.fn();
+    window.addEventListener('popstate', router);
+    const go = vi.spyOn(window.history, 'go').mockImplementation(() => {});
+    const guard = vi.fn((event) => (event.state.idx === 1 ? 1 : 0));
+    unregisterAll.push(registerHistoryGuard(guard));
+    const pop = (idx) => window.dispatchEvent(new PopStateEvent('popstate', { state: { idx } }));
+
+    pop(1);
+    expect(go).toHaveBeenCalledWith(1);
+    pop(2);
+    expect(guard).toHaveBeenCalledTimes(1);
+    expect(router).not.toHaveBeenCalled();
+    pop(3);
+    expect(guard).toHaveBeenCalledTimes(2);
+    expect(router).toHaveBeenCalledTimes(1);
+    window.removeEventListener('popstate', router);
+    go.mockRestore();
+  });
+
 });

@@ -51,6 +51,7 @@ const { readSignedPlanEligibility, SIGNED_PLAN_SETTING_KEY } = require('../servi
 const scoreboardV2 = require('../services/tech-scorecard-v2-scoreboard');
 const adminRouter = require('../routes/admin-tech-rewards-scoreboard');
 const techRouter = require('../routes/tech-rewards-scoreboard');
+const { readTechPushState } = require('../services/tech-scoreboard-v3-notifications');
 
 jest.setTimeout(60000);
 
@@ -245,9 +246,9 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       monthlyBonusEligible: true, monthlyBonusCents: 30000, monthlyBonusPaid: false, reviewBonusCents: 16000, totalCents: 46000,
     });
     expect(board.busySeason).toMatchObject({
-      year: 2027, goldMonths: 5, qualified: true, choice: 'cash', prizeCents: 50000, altPaidDaysOff: 2,
+      year: 2027, goldMonths: 5, qualified: true, choice: 'cash', prizeCents: 50000, altPaidDaysOff: 0,
     });
-    expect(board.stayBonus).toMatchObject({ years: 1, amountCents: 150000, dueDate: '2027-08-15', status: 'upcoming' });
+    expect(board.stayBonus).toMatchObject({ reason: 'retired', settledYears: [] });
     // Zero customer PII leaks from review notes
     expect(JSON.stringify(board)).not.toMatch(/Jane Private|123 Secret/i);
 
@@ -390,7 +391,7 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       reusedDetected: true,
       disagreedSlots: ['cab'],
     });
-    expect(waiting.topPrizeChoices.some((item) => item.technicianId === techId && item.choice === 'cash')).toBe(true);
+    expect(waiting.topPrizeChoices).toEqual([]);
     expect(waiting.missingHireDates.some((item) => item.technicianId === noHireId && item.reason === 'missing')).toBe(true);
 
     // 2. Admin resolves flagged truck photo check via route -> disappears from waiting queue
@@ -401,13 +402,17 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
     const afterResolve = await scoreboardV2.getWaitingOnYou({ now: new Date('2027-08-20T16:00:00Z') });
     expect(afterResolve.truckPhotoChecks).toHaveLength(0);
 
-    // 3. Admin updates busy-season top prize choice to paid_days_off via route -> persists and reflects in scoreboard
-    const saved = await api('PUT', `/api/admin/tech-rewards-scoreboard/${techId}/season-prize-choice`, {
+    // 3. Retired paid_days_off choice is rejected with 400; cash stays valid
+    const rejected = await api('PUT', `/api/admin/tech-rewards-scoreboard/${techId}/season-prize-choice`, {
       body: { seasonYear: 2027, choice: 'paid_days_off' },
     });
-    expect([saved.status, saved.body.choice]).toEqual([200, { technicianId: techId, seasonYear: 2027, choice: 'paid_days_off' }]);
+    expect(rejected.status).toBe(400);
+    const saved = await api('PUT', `/api/admin/tech-rewards-scoreboard/${techId}/season-prize-choice`, {
+      body: { seasonYear: 2027, choice: 'cash' },
+    });
+    expect([saved.status, saved.body.choice]).toEqual([200, { technicianId: techId, seasonYear: 2027, choice: 'cash' }]);
     const board = await scoreboardV2.getScoreboardV2(techId, { month: '2027-08', now: new Date('2027-08-20T16:00:00Z') });
-    expect(board.busySeason.choice).toBe('paid_days_off');
+    expect(board.busySeason.choice).toBe('cash');
 
     // 4. Tech route serves own board and blocks another tech's id
     const ownResp = await api('GET', '/api/tech/rewards-scoreboard', { role: 'technician', actor: techId });
@@ -489,14 +494,46 @@ postgres('Tech Scorecard v2 Scoreboard & Admin Waiting-on-you (PostgreSQL)', () 
       pausedAtClockOut: true,
       route: { done: 1, target: 1, pct: 100, cancelledExemptCount: 1 },
     });
-    expect(board.leanV3.salesLadder).toMatchObject({ activePlans90d: 1, effectivePlans90d: 1, tier: 'starter', effectiveRateBps: 1000, qualityGateMet: true });
+    expect(board.leanV3.salesLadder).toMatchObject({ activePlans90d: 1, effectivePlans90d: 1, tier: 'starter', effectiveRateBps: 500, qualityGateMet: true });
     expect(board.leanV3.fridayPay.ownSoldPlanLines).toHaveLength(1);
     // Uses actual payroll rate_bps (1000 = 10%), NOT shadow locked_rate_bps (1300)
     expect(board.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({
-      planLabel: 'Pest plan', rateBps: 1000, countedCents: 15000, commissionCents: 1500, status: 'open',
+      planLabel: 'Pest plan', rateBps: 1000, status: 'open',
     });
+    expect(board.leanV3.fieldPaused).toBe(false);
+    expect(board.leanV3.dailyRings.perfectDay).toBe(false);
+    expect(JSON.stringify(board.leanV3.fridayPay.ownSoldPlanLines)).not.toMatch(/countedCents|commissionCents|refundCountedCents|paidCents|openCents|offsetSettledCents/);
+    const admin = await scoreboardV2.getScoreboardV2(techId, { now: new Date('2027-07-16T21:00:00Z'), includeAdminNotes: true });
+    expect(admin.leanV3.fridayPay.ownSoldPlanLines[0]).toMatchObject({ countedCents: 15000, commissionCents: 1500 });
+    await trx('scheduled_services').insert({ technician_id: techId, customer_id: custId,
+      service_type: 'Synthetic trip', scheduled_date: '2027-07-15', status: 'en_route', en_route_at: new Date('2027-07-16T20:30:00Z') });
+    const past = await scoreboardV2.getScoreboardV2(techId, { month: '2027-06', now: new Date('2027-07-16T21:00:00Z') });
+    expect(past.leanV3).toMatchObject({ fieldPaused: true, dailyRings: null });
     // Zero customer PII or route-revenue dollars leak into weeklyPace / board
     expect(JSON.stringify(board.leanV3.weeklyPace)).not.toMatch(/creditedCents|barCents|shareCents/i);
     expect(JSON.stringify(board)).not.toMatch(/SecretCust|PrivateLast|999 Private Blvd|secret@example/i);
+  });
+
+  it('pauses the board and recaps for a trip under way, never for one left open', async () => {
+    const now = new Date('2027-07-16T21:00:00Z');
+    const techId = randomUUID();
+    const custId = randomUUID();
+    await trx('technicians').insert({ id: techId, name: 'Open Stop Tech', role: 'technician', employment_type: 'w2',
+      employment_status: 'active', active: true, field_dispatchable: true, hire_date: '2026-01-10' });
+    await trx('customers').insert({ id: custId, first_name: 'Synthetic', last_name: 'Customer', phone: '+19415550188',
+      address_line1: '1 Sample Way', city: 'Sarasota', state: 'FL', zip: '34231', active: true });
+    const [{ id: stopId }] = await trx('scheduled_services').insert({ technician_id: techId, customer_id: custId,
+      service_type: 'Synthetic trip', scheduled_date: '2027-07-16', status: 'en_route', track_state: 'en_route' }).returning('id');
+    const state = async (patch) => {
+      await trx('scheduled_services').where({ id: stopId }).update(patch);
+      const { leanV3 } = await scoreboardV2.getScoreboardV2(techId, { now });
+      return { paused: leanV3.fieldPaused, driving: (await readTechPushState(trx, techId, '2027-07-16', now)).driving };
+    };
+    const started = (en_route_at, updated_at = en_route_at) => ({ en_route_at, updated_at });
+    expect(await state(started(new Date('2027-07-16T17:01:00Z')))).toEqual({ paused: true, driving: true });
+    expect(await state(started(new Date('2027-07-16T17:00:00Z'), now))).toEqual({ paused: false, driving: false });
+    // An office status change the tracker refused has no start time: its last change stands in.
+    expect(await state(started(null, new Date('2027-07-16T20:59:00Z')))).toEqual({ paused: true, driving: true });
+    expect(await state(started(null, new Date('2027-07-15T20:59:00Z')))).toEqual({ paused: false, driving: false });
   });
 });

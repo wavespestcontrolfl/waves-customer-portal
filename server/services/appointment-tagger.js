@@ -477,21 +477,6 @@ class AppointmentTagger {
       return;
     }
 
-    // Beehiiv tag if email available
-    if (service.email && process.env.BEEHIIV_API_KEY) {
-      try {
-        await fetch(`https://api.beehiiv.com/v2/publications/${process.env.BEEHIIV_PUBLICATION_ID}/subscriptions`, {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${process.env.BEEHIIV_API_KEY}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            email: service.email, reactivate_existing: true, send_welcome_email: false,
-            tags: [`prep_${pestType}`],
-            custom_fields: [{ name: 'first_name', value: service.first_name }, { name: 'service_date', value: service.scheduled_date }],
-          }),
-        });
-      } catch (e) { logger.error(`Beehiiv tag failed: ${e.message}`); }
-    }
-
     await dbh('customer_interactions').insert({
       customer_id: service.customer_id, interaction_type: 'sms_outbound',
       subject: `${pestType} prep info sent`,

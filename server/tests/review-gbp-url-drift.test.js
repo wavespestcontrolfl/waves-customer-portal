@@ -81,9 +81,10 @@ describe('review g.page URL drift guard (audit 2026-08-07)', () => {
 describe('ReviewVelocityEngine outreach-template mirror parity', () => {
   const source = CLIENT('pages/admin/ReviewVelocityEngine.jsx');
 
-  // Cadence-internal template deliberately absent from the composer mirror
-  // (first_treatment_ask: codex #3235 r12 P1).
-  const MIRROR_EXEMPT = new Set(['first_treatment_ask']);
+  // Cadence-internal and retired templates deliberately absent from the composer
+  // mirror (first_treatment_ask: codex #3235 r12 P1; final_nudge: email review
+  // requests turned off, owner ruling 2026-12-21).
+  const MIRROR_EXEMPT = new Set(['first_treatment_ask', 'final_nudge']);
 
   test('every server template body appears verbatim in the client mirror', () => {
     for (const t of OUTREACH_TEMPLATES) {

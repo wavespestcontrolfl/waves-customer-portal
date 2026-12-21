@@ -85,6 +85,8 @@ async function main() {
       else if (api === '/admin/ads/advisor') body = { report: null };
       else if (api === '/admin/ads/advisor/history') body = { reports: [] };
       else if (api === '/admin/ads/capacity-heatmap') body = { heatmap: {} };
+      else if (api === '/admin/ads/route-fill') body = { status: 'never_ran', gates: {}, health: {}, window: null, portfolio: { status: 'unavailable' }, capacityPool: null, campaigns: [], watchOnlySummary: { windowDays: 14, totalChecks: 0, wouldChangeCount: 0 }, recentBudgetChanges: [] };
+      else if (api === '/admin/ads/gap-rule') body = { mode: 'off', campaigns: [] };
       else if (api === '/admin/ads/health') body = {};
       else if (api === '/admin/seo/dashboard') body = { current: {}, change: {}, topQueries: [], topPages: [], daily: [] };
       else if (api === '/admin/seo/sync-health') body = {};
@@ -92,7 +94,6 @@ async function main() {
       else if (api === '/admin/seo/rankings') body = { rankings: [] };
       else if (api === '/admin/seo/backlinks') body = { backlinks: [] };
       else if (api === '/admin/customers') body = { customers: [], total: 0, totalPages: 1 };
-      else if (api === '/admin/customers/intelligence') body = { totalCustomers: 0, distribution: {}, atRiskCustomers: [], pendingOutreach: [], upsells: [] };
       else if (api === '/admin/communications/log') body = { messages: [], page: 1, hasMore: false };
       else if (api === '/admin/call-recordings/commitments/open') body = { commitments: [], enabled: true, has_more: false };
       else if (api === '/admin/notification-events') body = { events: [], catalog: [] };
@@ -167,25 +168,22 @@ async function main() {
       await page.reload();
       await page.getByRole('button', { name: /auto applied/i, exact: true }).waitFor();
     });
-    await scenario('all six live PPC tabs and live SEO chunk mount', async () => {
+    await scenario('all four live PPC tabs, call matching sub-view, and live SEO chunk mount', async () => {
       await page.goto(`${server.baseUrl}/admin/ppc`);
       await page.getByRole('button', { name: 'Dashboard', exact: true }).waitFor();
-      for (const label of ['Overview', 'Bridge', 'Services', 'Advisor', 'Capacity', 'Dashboard']) {
+      for (const label of ['Route Fill', 'Advisor', 'Services', 'Dashboard']) {
         await page.getByRole('button', { name: label, exact: true }).first().click();
       }
+      await page.goto(`${server.baseUrl}/admin/ppc?tab=call-bridge`);
+      await page.getByText('Bridge Queue', { exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/seo`);
       await page.getByRole('button', { name: 'AI Visibility', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Organic Rankings', exact: true }).click();
     });
     await scenario('customer and communication labels retain existing tab keys', async () => {
       await page.goto(`${server.baseUrl}/admin/customers`);
-      await page.getByRole('button', { name: 'Outreach & Upsells', exact: true }).waitFor();
+      await page.getByRole('searchbox', { name: 'Customers search' }).waitFor();
       await shot(page, 'customers-desktop-1440');
-      await page.getByRole('button', { name: 'Outreach & Upsells', exact: true }).click();
-      await page.getByText('No pending outreach or upsell opportunities. Use Directory filters to find customers by health or past retention outcomes.', { exact: true }).waitFor();
-      assert.equal(new URL(page.url()).searchParams.get('view'), 'intelligence');
-      await page.reload();
-      await page.getByText('No pending outreach or upsell opportunities. Use Directory filters to find customers by health or past retention outcomes.', { exact: true }).waitFor();
       await page.goto(`${server.baseUrl}/admin/communications`);
       await page.getByRole('button', { name: 'Automations', exact: true }).waitFor();
       await page.getByRole('button', { name: 'Promises', exact: true }).waitFor();
@@ -217,8 +215,8 @@ async function main() {
       await mobile.goto(`${server.baseUrl}/admin/tool-health`);
       await mobile.getByText('Synthetic runtime failure', { exact: true }).waitFor();
       await shot(mobile, 'tool-health-mobile-390');
-      await mobile.goto(`${server.baseUrl}/admin/customers?view=intelligence`);
-      await mobile.getByText('No pending outreach or upsell opportunities. Use Directory filters to find customers by health or past retention outcomes.', { exact: true }).waitFor();
+      await mobile.goto(`${server.baseUrl}/admin/customers`);
+      await mobile.getByRole('region', { name: 'Customers controls' }).getByRole('searchbox').waitFor();
       await shot(mobile, 'customers-mobile-390');
       await mobile.goto(`${server.baseUrl}/admin/communications#tab=owed`);
       await mobile.getByRole('button', { name: 'Promises', exact: true }).waitFor();

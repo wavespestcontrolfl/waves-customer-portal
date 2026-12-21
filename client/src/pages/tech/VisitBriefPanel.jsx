@@ -54,6 +54,7 @@ import {
 } from './visitBrief';
 import { useVisitPrepPhotoUrls } from '../../hooks/useVisitPrepPhotoUrls';
 import PropertyFertilizerMap from '../../components/tech/PropertyFertilizerMap';
+import useLockedConfirm from '../../hooks/useLockedConfirm';
 import VisitTextsSection from './VisitTextsSection';
 import { detectServiceCategory } from '../../lib/service-colors';
 import HomeNoteSection from './HomeNoteSection';
@@ -164,13 +165,24 @@ function useGateCodeActions(gate) {
       setBusy(false);
     }
   };
+  const busyRef = useRef(false);
   return {
     busy,
     note,
     clearNote: () => setNote(null),
-    markWrong: (alert) => {
-      if (!window.confirm(`Report "${alert.text}" as not working? The office will check it.`)) return;
-      post(`/${alert.neighborhoodEntryId}/wrong`, { code: alert.neighborhoodEntryCode }, 'Reported. The office will check that code.');
+    markWrong: async (alert) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
+      try {
+        const ok = await gate.confirm(`Report "${alert.text}" as not working? The office will check it.`, {
+          title: 'Report gate code?',
+          confirmLabel: 'Report wrong',
+        });
+        if (!ok) return;
+        await post(`/${alert.neighborhoodEntryId}/wrong`, { code: alert.neighborhoodEntryCode }, 'Reported. The office will check that code.');
+      } finally {
+        busyRef.current = false;
+      }
     },
     // A home in no neighborhood keeps the code itself (the server says which).
     add: (code) => post('', { code }, (saved) => (saved?.scope === 'home' ? 'Saved to this home.' : "Saved to this neighborhood's gate codes.")),
@@ -1228,7 +1240,8 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
   // opens its own sheet or form, as the page routes it.
   const project = isProjectBackedCompletion(service) ? service.linkedProject : null;
   const reportDisabled = !closeoutAvailable && (TERMINAL_STATUSES.has(service.status) || projectReportClosed(service));
-  const btn = { flex: '1 1 auto' };
+  // One swipe row (admin contract: 3+ actions scroll, never wrap); every tool the same width.
+  const btn = { flex: '0 0 168px', whiteSpace: 'nowrap' };
   return (
     <div style={{ marginTop: 8 }}>
       {showType && (
@@ -1242,7 +1255,7 @@ function ServiceActions({ service, showType, onPhotos, onProject, onZone, onLead
           </span>
         </p>
       )}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div className="u-scroll-strip" style={{ display: 'flex', gap: 8 }}>
         <button
           className="tf-button"
           disabled={reportDisabled}
@@ -1316,10 +1329,10 @@ export function LineTextCompose({ line, heading, onSend, onClose, onBusyChange }
         style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 6, border: `1px solid ${DARK.border}`, background: DARK.card, color: DARK.text, fontSize: 16, resize: 'vertical' }}
       />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 48, padding: '8px 14px', borderRadius: 4, border: 'none', background: DARK.teal, color: DARK.onAccent, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
+        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 48, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: 'none', background: DARK.teal, color: DARK.onAccent, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
           {state.busy ? 'Sending…' : 'Send'}
         </button>
-        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 48, padding: '8px 12px', borderRadius: 4, border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>Close</button>
+        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 48, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: `1px solid ${DARK.border}`, background: 'transparent', color: DARK.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>Close</button>
         <span style={{ ...factMutedStyle, margin: 0, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
       </div>
       {state.sent && <p role="status" style={{ ...factMutedStyle, color: DARK.ok, marginTop: 6 }}>Sent.</p>}
@@ -1336,29 +1349,39 @@ const setTextBtnStyle = {
   minHeight: 48, padding: '8px 12px', borderRadius: 4, border: `1px solid ${DARK.border}`,
   background: 'transparent', color: DARK.text, fontSize: 14,
 };
-function SetTextRow({ options, line, customerName, onSend, onBusyChange, onSent }) {
+function SetTextRow({ options, line, customerName, onSend, onBusyChange, onSent, confirm }) {
   const [state, setState] = useState({ busyKind: '', sent: '', error: '' });
+  const sendLockRef = useRef(false);
   async function send(option) {
-    if (state.busyKind) return;
-    if (!window.confirm(`Text ${customerName} "${option.label}" from ${line.formatted}?`)) return;
-    setState({ busyKind: option.kind, sent: '', error: '' });
-    onBusyChange?.(true);
+    if (state.busyKind || sendLockRef.current) return;
+    sendLockRef.current = true;
     try {
-      const out = await onSend(option.kind);
-      setState({ busyKind: '', sent: out?.body || option.label, error: '' });
-      onSent?.();
-    } catch (err) {
-      setState({ busyKind: '', sent: '', error: String(err?.message || err).slice(0, 160) });
+      const ok = await confirm(`Text ${customerName} "${option.label}" from ${line.formatted}?`, {
+        title: 'Send customer text?',
+        confirmLabel: 'Send text',
+      });
+      if (!ok) return;
+      setState({ busyKind: option.kind, sent: '', error: '' });
+      onBusyChange?.(true);
+      try {
+        const out = await onSend(option.kind);
+        setState({ busyKind: '', sent: out?.body || option.label, error: '' });
+        onSent?.();
+      } catch (err) {
+        setState({ busyKind: '', sent: '', error: String(err?.message || err).slice(0, 160) });
+      } finally {
+        onBusyChange?.(false);
+      }
     } finally {
-      onBusyChange?.(false);
+      sendLockRef.current = false;
     }
   }
   return (
     <div data-testid="set-text-row" style={{ marginTop: 8 }}>
       <div style={{ ...factMutedStyle, margin: '0 0 6px' }}>Set texts from your line</div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      <div className="u-scroll-strip" style={{ display: 'flex', gap: 8 }}>
         {options.map((o) => (
-          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={setTextBtnStyle}>
+          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={{ ...setTextBtnStyle, flex: '0 0 160px', whiteSpace: 'nowrap' }}>
             {state.busyKind === o.kind ? 'Sending…' : o.label}
           </button>
         ))}
@@ -1408,7 +1431,7 @@ function SetTextReply({ request, visitIds, customerName, refreshKey }) {
 
 // The set texts the line lists, for a visit still to be done, and the Last
 // reply card under them. Renders nothing while the gate is off (no list).
-function SetTextsSection({ line, service, visitIds, request, onBusyChange }) {
+function SetTextsSection({ line, service, visitIds, request, onBusyChange, confirm }) {
   const [sends, setSends] = useState(0);
   const options = Array.isArray(line.setTexts) ? line.setTexts : [];
   if (!options.length || TERMINAL_STATUSES.has(service.status)) return null;
@@ -1422,6 +1445,7 @@ function SetTextsSection({ line, service, visitIds, request, onBusyChange }) {
         onSend={(kind) => request('/tech/line/set-text', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, kind }) })}
         onBusyChange={onBusyChange}
         onSent={() => setSends((n) => n + 1)}
+        confirm={confirm}
       />
       <SetTextReply request={request} visitIds={visitIds} customerName={customerName} refreshKey={sends} />
     </>
@@ -1518,7 +1542,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const [textBusy, setTextBusy] = useState(false);
   const [callState, setCallState] = useState({ busy: false, note: '', error: '' });
   const [presetBusy, setPresetBusy] = useState(false); const [onSiteBusy, setOnSiteBusy] = useState(false);
-  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false); const [confirmAndRun, confirmDialog, confirm] = useLockedConfirm();
   const callLockTimer = useRef(null);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
   const lineBusy = [textBusy, callState.busy, presetBusy, onSiteBusy].some(Boolean);
@@ -1544,20 +1568,19 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
   const onBusyChangeRef = useRef(onBusyChange);
   onBusyChangeRef.current = onBusyChange;
   useEffect(() => () => { onBusyChangeRef.current?.(false); }, []);
-  async function callFromLine() {
-    if (callState.busy) return;
-    const name = service.customer_name || service.customerName || 'the customer';
-    if (!window.confirm(`Ring your phone, then connect you to ${name} from ${line.line.formatted}?`)) return;
-    setCallState({ busy: true, note: '', error: '' });
-    try {
-      await request('/tech/line/call', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id }) });
-      setCallState({ busy: true, note: 'Ringing your phone — press 1 to connect.', error: '' });
-      clearTimeout(callLockTimer.current);
-      callLockTimer.current = setTimeout(() => setCallState((s) => ({ ...s, busy: false })), CALL_LOCK_MS);
-    } catch (err) {
-      setCallState({ busy: false, note: '', error: String(err?.message || err).slice(0, 160) });
-    }
-  }
+  const callFromLine = () => !callState.busy && void confirmAndRun(
+    `Ring your phone, then connect you to ${service.customer_name || service.customerName || 'the customer'} from ${line.line.formatted}?`,
+    { title: 'Start bridge call?', confirmLabel: 'Call now' },
+    async () => {
+      setCallState({ busy: true, note: '', error: '' });
+      try {
+        await request('/tech/line/call', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id }) });
+        setCallState({ busy: true, note: 'Ringing your phone — press 1 to connect.', error: '' });
+        clearTimeout(callLockTimer.current);
+        callLockTimer.current = setTimeout(() => setCallState((s) => ({ ...s, busy: false })), CALL_LOCK_MS);
+      } catch (err) { setCallState({ busy: false, note: '', error: String(err?.message || err).slice(0, 160) }); }
+    },
+  );
   const alerts = stopPropertyAlerts(stop);
   // The day row marks a member whose neighborhood takes gate codes from the visit.
   const gateVisit = request ? stop.services.find((m) => m.neighborhoodGateActions === true) : null;
@@ -1643,11 +1666,11 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
           onBusyChange={setTextBusy}
         />
       )}
-      {line && <SetTextsSection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} onBusyChange={setPresetBusy} />}
+      {line && <SetTextsSection line={line} service={service} visitIds={stop.services.map((m) => m.id).filter(Boolean)} request={request} onBusyChange={setPresetBusy} confirm={confirm} />}
       <HomeNoteSection request={request} stopKey={stop.key} services={stop.services} byService={byService} onSaved={onRetry} />
       <CustomerAskedSection memberBits={memberBits} />
       <AccessFlagsSection members={accessFlags} grouped={stop.services.length > 1} request={request} onChanged={onRetry} />
-      <AccessSection alerts={alerts} access={access} gate={gateVisit ? { visitId: gateVisit.id, request, onChanged: onGateChanged } : null} leadAlertsShown={leadAlertsShown} />
+      <AccessSection alerts={alerts} access={access} gate={gateVisit ? { visitId: gateVisit.id, request, onChanged: onGateChanged, confirm } : null} leadAlertsShown={leadAlertsShown} />
       {request && fertilizerVisits.map(member => <div key={member.id}>
         {fertilizerVisits.length > 1 && <strong>{member.serviceType || member.service_type}</strong>}
         <PropertyFertilizerMap request={request} endpoint={`/admin/schedule/${member.id}/property-areas/fertilizer-map`} />
@@ -1770,6 +1793,7 @@ export default function VisitBriefPanel({ stop, detail, onRetry, onPhotos, onPro
           onOutcome={onOutcome}
         />
       ))}
+      {confirmDialog}
     </div>
   );
 }

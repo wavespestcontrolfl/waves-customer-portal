@@ -26,7 +26,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/auth/mfa/recovery-codes` | admin-auth |
 | POST | `/api/admin/auth/mfa/totp/confirm` | admin-auth |
 | POST | `/api/admin/auth/mfa/totp/setup` | admin-auth |
-| GET | `/api/admin/call-recordings/blocked` | admin-call-recordings |
 | POST | `/api/admin/call-recordings/calls/:id/commitments` | admin-call-recordings |
 | PATCH | `/api/admin/call-recordings/commitments/:id` | admin-call-recordings |
 | GET | `/api/admin/call-recordings/commitments/auto-closed` | admin-call-recordings |
@@ -80,6 +79,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/dispatch/:serviceId/complete-preview` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/completion-profile` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/completion-status` | admin-dispatch |
+| GET | `/api/admin/dispatch/:serviceId/customer-messages` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/customer-pick` | admin-dispatch |
 | GET | `/api/admin/dispatch/:serviceId/default-products` | admin-dispatch |
 | POST | `/api/admin/dispatch/:serviceId/fast-complete/voice-fill/clip` | admin-dispatch |
@@ -165,7 +165,9 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/intelligence-bar/threads/:id` | admin-intelligence-bar |
 | GET | `/api/admin/intelligence-bar/threads/latest` | admin-intelligence-bar |
 | GET | `/api/admin/inventory` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/inventory/order-catalog` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/restock-requests` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/inventory/restock-requests` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/stats` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/waveguard-forecast` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/waveguard-forecast/:productId/restock-request` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -316,6 +318,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/tech/answers/:kind` | tech-answers |
 | POST | `/api/tech/dictation` | tech-dictation |
 | GET | `/api/tech/dictation/availability` | tech-dictation |
+| POST | `/api/tech/dictation/outcome` | tech-dictation |
 | POST | `/api/tech/dictation/tidy` | tech-dictation |
 | GET | `/api/tech/estimates` | tech-estimates |
 | POST | `/api/tech/estimates` | tech-estimates |
@@ -412,6 +415,16 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/tech/truck-photo-check/:checkId/retake` | tech-truck-photo-check |
 | GET | `/api/tech/truck-photo-check/status` | tech-truck-photo-check |
 | GET | `/api/tech/visual-moments/clip-week` | visual-service-moments |
+| POST | `/api/tech/walkup-estimates/intakes` | tech-walkup-estimates |
+| GET | `/api/tech/walkup-estimates/intakes/:intakeId` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/calculate-estimate` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/estimates` | tech-walkup-estimates |
+| PUT | `/api/tech/walkup-estimates/intakes/:intakeId/estimates/:estimateId` | tech-walkup-estimates |
+| GET | `/api/tech/walkup-estimates/intakes/:intakeId/estimates/:estimateId/edit-source` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/property-lookup` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/send` | tech-walkup-estimates |
+| POST | `/api/tech/walkup-estimates/intakes/:intakeId/turf-preview` | tech-walkup-estimates |
+| GET | `/api/tech/walkup-estimates/setup` | tech-walkup-estimates |
 | DELETE | `/api/visual-moments/:momentId` | visual-service-moments |
 | PATCH | `/api/visual-moments/:momentId` | visual-service-moments |
 
@@ -459,13 +472,7 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/email/scheduled/:id/sent-check` | admin-email |
 | POST | `/api/admin/email/send` | admin-email |
 | GET | `/api/admin/email/stats` | admin-email |
-| POST | `/api/admin/email/sync` | admin-email |
 | GET | `/api/admin/email/thread/:threadId` | admin-email |
-| GET | `/api/admin/email/unsubscribe-log` | admin-email |
-| GET | `/api/admin/email/vendor-invoices` | admin-email |
-| GET | `/api/admin/email/vendors` | admin-email |
-| POST | `/api/admin/email/vendors` | admin-email |
-| DELETE | `/api/admin/email/vendors/:id` | admin-email |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/downtime` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/mileage` | admin-equipment-maintenance |
 | POST | `/api/admin/equipment-maintenance/:id([0-9a-fA-F-]{36})/records` | admin-equipment-maintenance |
@@ -510,8 +517,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/inventory/price-history/:productId` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/auto-map` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/hermes-login-discovery` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| GET | `/api/admin/inventory/price-sync/manual-seed-template` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/price-sync/manual-seed/import` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/mappings/export` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/price-sync/mappings/import` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/price-sync/needs-mapping` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -522,7 +527,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/inventory/price-sync/vendors` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/protocol-health` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/reorder-suggestions` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/inventory/restock-requests/:id/action` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/restock-requests/:id/order-evidence` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/restock-requests/:id/vendor-cancellation` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/service-usage` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -548,7 +552,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/admin/job-forms/templates` | admin-job-forms |
 | PUT | `/api/admin/job-forms/templates/:id` | admin-job-forms |
 | GET | `/api/admin/job-forms/templates/by-service/:serviceType` | admin-job-forms |
-| GET | `/api/admin/kb/tokens/status` | admin-kb |
 | POST | `/api/admin/knowledge-bridge/auto-link` | admin-knowledge-bridge |
 | GET | `/api/admin/knowledge-bridge/enrich/kb/:id` | admin-knowledge-bridge |
 | GET | `/api/admin/knowledge-bridge/enrich/wiki/:id` | admin-knowledge-bridge |
@@ -565,7 +568,6 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | GET | `/api/admin/review-requests` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/stats` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/review-requests/tech-voice-drafts` | admin-review-requests (router exemption gate: admin-only unless its named staff exemption applies) |
-| POST | `/api/admin/sms-templates/preview` | admin-sms-templates |
 | PATCH | `/api/admin/turf-height/:id/resolve` | admin-turf-height |
 | GET | `/api/admin/turf-height/review` | admin-turf-height |
 | GET | `/api/ai/admin/stats` | ai-assistant |
@@ -573,3 +575,4 @@ Allow-list buckets: session, own-visits, estimates, own-time, own-texts, promise
 | POST | `/api/knowledge/queries/:id/file-back` | knowledge |
 | POST | `/api/knowledge/queries/:id/rate` | knowledge |
 | POST | `/api/knowledge/query` | knowledge |
+| GET | `/api/tech/walkup-estimates/pricing-config/:key` | tech-walkup-estimates |

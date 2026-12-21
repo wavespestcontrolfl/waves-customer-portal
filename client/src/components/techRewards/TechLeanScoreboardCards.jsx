@@ -1,4 +1,3 @@
-import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Star, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
@@ -13,17 +12,21 @@ const MINI_RADIUS = 22;
 const MINI_CIRC = 2 * Math.PI * MINI_RADIUS;
 const PACE_LABELS = { above_bar: 'Above bar', on_pace: 'On pace', building: 'Building week', off_shift: 'No shifts yet', not_configured: 'Pace not set' };
 const PROOF_STATUS = { paid: 'Paid', offset_settled: 'Offset settled', refunded: 'Refund offset' };
-export const LADDER_RUNGS = [
-  { key: 'starter', label: 'Starter', range: '0–4', rate: '10%' },
-  { key: 'builder', label: 'Builder', range: '5–11', rate: '13%' },
-  { key: 'closer', label: 'Closer', range: '12–23', rate: '16%' },
-  { key: 'top_producer', label: 'Top Producer', range: '24+', rate: '20%' },
+const LADDER_RUNGS = [
+  { key: 'starter', label: 'Starter', range: '1–2', rate: '5%' },
+  { key: 'builder', label: 'Builder', range: '3–5', rate: '7.5%' },
+  { key: 'pro', label: 'Pro', range: '6–11', rate: '10%' },
+  { key: 'closer', label: 'Closer', range: '12–23', rate: '12.5%' },
+  { key: 'top_producer', label: 'Top Producer', range: '24+', rate: '15%' },
 ];
-const fmtRate = (bps) => `${(Number(bps || 1000) / 100).toFixed(0)}%`;
+const fmtRate = (bps) => {
+  const pct = Number(bps ?? 500) / 100;
+  return `${Number.isInteger(pct) ? pct : pct.toFixed(1)}%`;
+};
 
 function MiniRing({ label, ring, strokeClass, note }) {
   const pct = ring?.pct == null ? 0 : Math.max(0, Math.min(100, ring.pct));
-  const countText = ring?.target > 0 ? `${ring.done}/${ring.target}` : (ring?.status === 'unmeasured' ? '—' : 'Ready');
+  const countText = ring?.target > 0 ? `${ring.done}/${ring.target}` : '—';
   const aria = `${label} ring: ${ring?.target > 0 ? `${ring.done} of ${ring.target} (${pct}%)` : (ring?.status || 'ready')}`;
   return <div className="flex flex-col items-center gap-1 text-center waves-ring-ink">
     <svg width="60" height="60" viewBox="0 0 60 60" role="img" aria-label={aria}>
@@ -49,7 +52,7 @@ function ThreeRingsRow({ dailyRings, showSubNotes = true }) {
   return <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
     <MiniRing label="Route" ring={dailyRings.route} strokeClass="waves-ring-ocean" note={cancelNote} />
     <MiniRing label="On time" ring={dailyRings.quality} strokeClass="waves-ring-quality" note={qualityNote} />
-    <MiniRing label="Reports" ring={dailyRings.care} strokeClass="waves-ring-reports" note={careNote} />
+    <MiniRing label="Reports" ring={dailyRings.care?.status === 'owner_missing' ? { status: 'unmeasured' } : dailyRings.care} strokeClass="waves-ring-reports" note={careNote} />
   </div>;
 }
 
@@ -80,7 +83,7 @@ export function WeeklyPaceCard({ weeklyPace }) {
     </div>
     {weeklyPace.configured ? <div className="grid gap-1.5">
       <div className="h-2.5 w-full overflow-hidden waves-progress-track" role="progressbar" aria-label="Weekly pace progress" aria-valuenow={fillPct} aria-valuemin={0} aria-valuemax={100}><div className="h-full waves-progress-fill" style={{ width: `${fillPct}%` }} /></div>
-      <p className="m-0 text-ui-caption text-ink-secondary">{weeklyPace.pacePct != null ? `${weeklyPace.pacePct}% of weekly pace bar.` : 'Pace updates as shifts complete.'} Broad pace only — final route share settles on Friday payroll.</p>
+      <p className="m-0 text-ui-caption text-ink-secondary">{weeklyPace.pacePct != null ? `${weeklyPace.pacePct}% of weekly pace bar.` : 'Pace updates as shifts complete.'} Payroll confirms any route share.</p>
     </div> : <p className="m-0 text-ui-caption text-ink-secondary">Weekly route pace appears once route-share settings are active on your profile.</p>}
   </Card>;
 }
@@ -88,19 +91,18 @@ export function WeeklyPaceCard({ weeklyPace }) {
 function ladderBadgeText(s) {
   const effective = fmtRate(s.effectiveRateBps);
   if (!s.gateEnabled) return `Shadow preview · ${effective} live`;
-  if (s.pilotActive === false) return `Pilot ended · ${effective} flat`;
   if (s.qualityGateMet === false) return `Quality floor · ${effective}`;
-  return `Pilot active · ${s.tierLabel} ${effective}`;
+  return `Tiers active · ${s.tierLabel} ${effective}`;
 }
 
 function ladderSummaryLine(s) {
-  if (!s.gateEnabled && s.hasLadderEvents === false) return 'Shadow ladder activates when the Dynamic Sales Ladder pilot turns on; flat 10% currently pays.';
-  const parts = [`${s.activePlans90d} active`, s.earlyCancels90d > 0 ? `-${s.earlyCancels90d} early cancel` : '', s.exemptCancels90d > 0 ? `${s.exemptCancels90d} move/sale exempt` : ''].filter(Boolean);
-  const next = s.nextTierLabel ? `${s.plansToNextTier} more recurring ${s.plansToNextTier === 1 ? 'plan' : 'plans'} to ${s.nextTierLabel} (${fmtRate(s.nextTierRateBps)}).` : 'Top Producer tier (20%) reached on Pest & Mosquito plans.';
+  if (!s.gateEnabled && s.hasLadderEvents === false) return `Shadow ladder activates when the Dynamic Sales Ladder turns on; flat ${fmtRate(s.effectiveRateBps)} currently pays.`;
+  const parts = [`${s.activePlans90d} active`, s.earlyCancels90d > 0 ? `${s.earlyCancels90d} early cancel excluded` : '', s.exemptCancels90d > 0 ? `${s.exemptCancels90d} move/sale exempt` : ''].filter(Boolean);
+  const next = s.nextTierLabel ? `${s.plansToNextTier} more recurring ${s.plansToNextTier === 1 ? 'plan' : 'plans'} to ${s.nextTierLabel} (${fmtRate(s.nextTierRateBps)}).` : 'Top Producer tier (15%) reached on Pest, Mosquito, Termite & Rodent plans.';
   return `${s.effectivePlans90d} effective plans (${parts.join(', ')}) · ${next}`;
 }
 
-export function ladderPrepayLine(s) {
+function ladderPrepayLine(s) {
   return [
     s.prepayAwaitingVisit2Cents > 0 ? `Annual prepay awaiting Visit #2: ${centsToDollars(s.prepayAwaitingVisit2Cents)}.` : '',
     s.pendingRefundOffsetCents > 0 ? `Refund offset carried to future origination commissions only: ${centsToDollars(s.pendingRefundOffsetCents)}.` : '',
@@ -114,29 +116,42 @@ export function SalesLadderCard({ salesLadder }) {
   return <Card className="grid gap-3 p-4" aria-label="Dynamic sales ladder">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <div><h3 className="m-0 text-ui-title font-semibold waves-heading">Dynamic sales ladder (rolling 90 days)</h3><p className="m-0 text-ui-caption text-ink-secondary">{ladderSummaryLine(salesLadder)}</p></div>
-      <Badge tone={salesLadder.gateEnabled && salesLadder.pilotActive !== false ? 'strong' : 'neutral'}>{ladderBadgeText(salesLadder)}</Badge>
+      <Badge tone={salesLadder.gateEnabled ? 'strong' : 'neutral'}>{ladderBadgeText(salesLadder)}</Badge>
     </div>
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{LADDER_RUNGS.map((rung) => {
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">{LADDER_RUNGS.map((rung) => {
       const active = salesLadder.tier === rung.key && !showShadowEmpty;
       return <div key={rung.key} className={`grid gap-0.5 rounded-lg px-3 py-2 ${active ? 'waves-pill-selected' : 'waves-surface-tile text-ink-primary'}`}>
         <span className="text-14 font-semibold">{rung.label} · {rung.rate}</span><span className={`text-14 ${active ? '' : 'text-ink-secondary'}`}>{rung.range} plans</span>
       </div>;
     })}</div>
-    {salesLadder.qualityGateMet === false && <p className="m-0 text-ui-caption font-medium text-alert-fg">Prior month scored below {salesLadder.qualityGateMinScore}: new sales earn the 10% Starter floor until monthly score returns to {salesLadder.qualityGateMinScore}+.</p>}
+    {salesLadder.qualityGateMet === false && <p className="m-0 text-ui-caption font-medium text-alert-fg">Prior month scored below {salesLadder.qualityGateMinScore}: new sales earn the 5% Starter floor until monthly score returns to {salesLadder.qualityGateMinScore}+.</p>}
     {prepayLine && <p className="m-0 text-ui-caption text-ink-secondary">{prepayLine}</p>}
-    <p className="m-0 text-ui-caption text-ink-secondary">Zero cliff from dollar 1 · Pest &amp; Mosquito up to 20% · Lawn and tree &amp; shrub max 13% · Commercial/one-time 10%.{!salesLadder.gateEnabled ? ' Flat 10% pays until pilot activation.' : ''}</p>
+    <p className="m-0 text-ui-caption text-ink-secondary">Zero cliff from dollar 1 · Pest, Mosquito, Termite &amp; Rodent up to 15% · Lawn, tree &amp; shrub, commercial &amp; one-time 5% flat.{!salesLadder.gateEnabled ? ` Flat ${fmtRate(salesLadder.effectiveRateBps)} pays until ladder activation.` : ''}</p>
   </Card>;
 }
 
 const PayMetric = ({ label, value, note }) => <div className="grid gap-1 waves-surface-tile p-3"><span className="text-ui-caption text-ink-secondary">{label}</span><span className="text-ui-title font-semibold text-ink-primary u-nums">{value}</span><span className="text-ui-caption text-ink-secondary">{note}</span></div>;
 
-export function FridayPayCard({ fridayPay }) {
+function LockedRates({ lines }) {
+  return <div className="grid gap-3">
+    <strong>Recent commission entries</strong>
+    {lines.map(line => <div className="personal-row" key={line.id}>
+      <div className="grid gap-1">
+        <strong>{line.planLabel} · {fmtRate(line.rateBps)} locked</strong>
+        <span>{dayLabel(line.paymentOn)}{line.milestoneLabel && ` · ${line.milestoneLabel}`}</span>
+      </div>
+      <span>{PROOF_STATUS[line.status] || 'Open'}</span>
+    </div>)}
+  </div>;
+}
+
+export function FridayPayCard({ fridayPay, personal = false }) {
   if (!fridayPay) return null;
   const check = fridayPay.latestCheck;
   const lines = fridayPay.ownSoldPlanLines || [];
-  return <Card className="grid gap-3 p-4" aria-label="Paid-to-the-Cent Friday">
+  return <Card className="grid gap-3 p-4" aria-label="Latest finalized paycheck">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div><h3 className="m-0 text-ui-title font-semibold waves-heading">Paid-to-the-Cent Friday</h3><p className="m-0 text-ui-caption text-ink-secondary">{fridayPay.routeOpen ? 'Route open — today finalizes after route close and Friday payroll.' : 'Your latest finalized paycheck and commission proof for plans you sold.'}</p></div>
+      <div><h3 className="m-0 text-ui-title font-semibold waves-heading">Latest finalized paycheck</h3></div>
       {check && <Badge tone="strong">Payday {dayLabel(check.payDate)}</Badge>}
     </div>
     {check ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -145,13 +160,15 @@ export function FridayPayCard({ fridayPay }) {
       <PayMetric label="Commission + Reviews" value={centsToDollars(check.commissionCents + check.reviewBonusCents)} note={`${centsToDollars(check.commissionCents)} comm · ${centsToDollars(check.reviewBonusCents)} rev`} />
       <PayMetric label="Route share + Rewards" value={centsToDollars(check.productionShareCents + check.techRewardsCents)} note="Confirmed on paycheck" />
     </div> : <p className="m-0 text-ui-caption text-ink-secondary">No finalized paycheck recorded yet.</p>}
-    {lines.length > 0 && <div className="grid gap-2">
+    {personal && lines.length > 0 && <LockedRates lines={lines} />}
+    {!personal && lines.length > 0 && <div className="grid gap-2">
       <h4 className="m-0 text-ui-body font-medium">Your sold-plan commission proof</h4>
       <Table aria-label="Sold-plan commission proof">
-        <THead><TR><TH>Payment</TH><TH>Plan</TH><TH align="right">Rate</TH><TH align="right">Collected</TH><TH align="right">Commission</TH><TH>Status</TH></TR></THead>
+        <THead><TR><TH>Date</TH><TH>Plan</TH><TH align="right">Rate</TH><TH align="right">Basis</TH><TH align="right">Commission</TH><TH>Status</TH></TR></THead>
         <TBody>{lines.map((line) => <TR key={line.id}>
-          <TD>{dayLabel(line.paymentOn)}</TD><TD>{line.planLabel}</TD><TD nums align="right">{fmtRate(line.rateBps)}</TD>
-          <TD nums align="right">{centsToDollars(line.countedCents)}</TD><TD nums align="right">{centsToDollars(line.commissionCents)}</TD>
+          <TD>{dayLabel(line.paymentOn)}{line.basisType === 'milestone' ? ` · ${line.milestoneLabel || 'Milestone'}` : ''}</TD>
+          <TD>{line.planLabel}</TD><TD nums align="right">{fmtRate(line.rateBps)}</TD>
+          <TD nums align="right">{centsToDollars(line.countedCents)}{line.basisType === 'milestone' ? ' (plan)' : ''}</TD><TD nums align="right">{centsToDollars(line.commissionCents)}</TD>
           <TD><Badge tone={line.status === 'paid' || line.status === 'offset_settled' ? 'strong' : 'neutral'}>{PROOF_STATUS[line.status] || 'Open'}</Badge></TD>
         </TR>)}</TBody>
       </Table>
@@ -163,7 +180,7 @@ function TodayScoreLink({ score, href }) {
   const header = document.getElementById('tech-today-score');
   if (!header) return null;
   return createPortal(
-    <Link to={href} aria-label="My scoreboard" className="flex h-11 items-center gap-1 rounded-lg px-2 text-14 font-semibold no-underline"
+    <Link to={href} aria-label="My scoreboard" className="flex h-12 items-center gap-1 rounded-lg px-2 text-14 font-semibold no-underline"
       style={{ background: 'var(--waves-gold-ink)', color: 'white' }}>
       <Trophy size={16} aria-hidden />{score ?? '—'}
     </Link>, header);
@@ -177,22 +194,22 @@ function FieldCounts({ board, salesLadder }) {
       style={{ color: 'white', background: 'var(--waves-gold-ink)' }}>
       {streak != null && <span className="flex items-center gap-1"><Star size={14} fill="currentColor" aria-hidden />{streak}× Gold</span>}
       {salesLadder && <span>{salesLadder.hasLadderEvents === false ? 'Plans pending' : `${salesLadder.effectivePlans90d} plans`}</span>}
-      {reviews && <span>{reviews.count} reviews</span>}
+      {reviews && <span>{reviews.countedCount} reviews</span>}
     </div>
   );
 }
 
 // The field summary contains counts only. Keep it quiet while traveling or off shift.
 export function TechFieldWinCard({ leanV3, board = {}, compact, scoreboardHref = '/admin/timetracking?tab=scoreboard' }) {
-  if (!leanV3?.dailyRings) return null;
+  if (!leanV3?.dailyRings || leanV3.fieldPaused !== false) return null;
   const { dailyRings, salesLadder } = leanV3;
-  const paused = compact || dailyRings.drivingNow !== false || dailyRings.pausedAtClockOut || dailyRings.clockStatus !== 'clocked_in';
+  const paused = compact || dailyRings.pausedAtClockOut || dailyRings.clockStatus !== 'clocked_in';
   const score = board.monthly?.complete ? board.monthly.score : null;
   return <section className="tf-card mt-3" aria-label="Today's win card">
-    {dailyRings.drivingNow === false && <TodayScoreLink score={score} href={scoreboardHref} />}
+    <TodayScoreLink score={score} href={scoreboardHref} />
     <Link to={scoreboardHref} aria-label="Full scoreboard" className="tf-card-top tf-card-top--next"
-      style={{ justifyContent: 'space-between', textDecoration: 'none', textTransform: 'none', letterSpacing: 0, minHeight: 44 }}>
-      <span>My scoreboard · {dailyRings.drivingNow ? 'Driving' : clockBadgeLabel(dailyRings).label}</span>
+      style={{ justifyContent: 'space-between', textDecoration: 'none', textTransform: 'none', letterSpacing: 0, minHeight: 48 }}>
+      <span>My scoreboard · {clockBadgeLabel(dailyRings).label}</span>
       <strong>{score != null ? `${score}/100` : 'View'} →</strong>
     </Link>
     {!paused && <>
@@ -210,15 +227,7 @@ export function LeanScoreboardTopCards({ scoreboard }) {
 }
 
 function TechFieldWinCardLoader({ refreshKey = 0, compact }) {
-  const [focusTick, setFocusTick] = useState(0);
-  useEffect(() => {
-    const bump = () => { if (document.visibilityState !== 'hidden') setFocusTick((n) => n + 1); };
-    window.addEventListener('focus', bump);
-    window.addEventListener('waves:time-clock-changed', bump);
-    document.addEventListener('visibilitychange', bump);
-    return () => { window.removeEventListener('focus', bump); window.removeEventListener('waves:time-clock-changed', bump); document.removeEventListener('visibilitychange', bump); };
-  }, []);
-  const board = useTechScoreboard('', `${refreshKey}:${focusTick}`);
+  const board = useTechScoreboard('', refreshKey);
   return board.status === 'ready' && board.scoreboard?.leanV3?.dailyRings ? <TechFieldWinCard leanV3={board.scoreboard.leanV3} board={board.scoreboard} compact={compact} /> : null;
 }
 

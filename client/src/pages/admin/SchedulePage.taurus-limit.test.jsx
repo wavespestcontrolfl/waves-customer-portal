@@ -71,7 +71,7 @@ it('no application fits: seeds the mix without Taurus, keeps Crosscheck and the 
   await screen.findByText('LESCO Crosscheck Plus');
   expect(screen.getByText('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
   expect(screen.queryByText('Taurus SC')).toBeNull();
-  expect(screen.getByText("Taurus left out: this home reached the label's yearly limit (4 this year).")).toBeTruthy();
+  expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
 });
 
 it('phone layout: shows the same left-out line beside the products', async () => {
@@ -79,7 +79,7 @@ it('phone layout: shows the same left-out line beside the products', async () =>
   await openPanel({ taurusYearly: FULL });
   await screen.findByText('LESCO Crosscheck Plus');
   expect(screen.queryByText('Taurus SC')).toBeNull();
-  expect(screen.getByText("Taurus left out: this home reached the label's yearly limit (4 this year).")).toBeTruthy();
+  expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
 });
 
 it('room under the label: seeds the whole mix and says nothing', async () => {

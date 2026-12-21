@@ -1,15 +1,15 @@
 // admin-ui-standard: v1
-// Payment method picker — mobile-only, full-screen sheet opened from
+// Payment method picker — full-screen sheet opened from
 // MobileCheckoutSheet's "Charge $X.XX" button.
 //
-// Tender rows each open a dedicated Square-style sheet:
+// Payment methods and their destinations:
 //   Tap to Pay           → native Stripe Terminal (WavesPay deep link; in-page
 //                          inside the Waves Admin app)
 //   Cash                 → MobileCashTenderSheet (numpad + Tender)
 //   Check                → MobileCheckTenderSheet (optional note + Record Payment)
 //   Manual Credit Card   → MobileManualCardSheet  (in-app Stripe card entry)
 //   Card on File         → MobileCardOnFileSheet  (saved cards + Charge)
-//   Invoice              → send SMS + email pay link (no sheet)
+//   Send Invoice         → send SMS + email pay link (no sheet)
 //
 // A technician takes cards only (owner 2026-11-04, technician visibility
 // audit D4 A): Tap to Pay, manual card entry, and Card on File when the
@@ -35,14 +35,14 @@
 //   so a network retry doesn't double-record.
 
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { Banknote, ChevronRight, CreditCard, Keyboard, Nfc, Receipt, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { launchTapToPay } from '../../lib/tapToPay';
 import { getAdminUser } from '../../lib/adminAuth';
 import { holdReloadWhileSending } from '../../lib/reloadHolds';
 import { isBrowserOffline, offlineBlockMessage, useOfflineStatus } from '../../lib/adminOfflineCore';
 import { useIsStaffAdmin } from '../../hooks/useStaffRole';
-import { useAdminPortalShellClass } from '../tech/fieldPortal';
+import { PaymentSheet, PaymentTotal } from './PaymentSheet';
 import { Button } from '../ui/Button';
 import useModalFocus from '../../hooks/useModalFocus';
 import MobileManualCardSheet from './MobileManualCardSheet';
@@ -63,27 +63,32 @@ function buildPaymentSheetMethods({
   onCardOnFile,
   onInvoice,
 }) {
-  return [
-    ...(isAdmin ? [
-      { key: 'cash', label: 'Cash', onClick: onCash },
-      { key: 'check', label: 'Check', onClick: onCheck },
-    ] : []),
+  const methods = [
+    ...(isAdmin || techCardOnFile
+      ? [{ key: 'card_on_file', label: 'Card on File', icon: CreditCard, onClick: onCardOnFile, disabled: offline }]
+      : []),
     // Manual card entry uses the public /pay/:token flow, which stays admin-only
     // so permanent public payment bearer links are never handed to technicians.
     ...(invoiceToken
-      ? [{ key: 'manual_cc', label: 'Manual Credit Card Entry', onClick: onManualCard, disabled: offline }]
+      ? [{ key: 'manual_cc', label: 'Enter Card', icon: Keyboard, onClick: onManualCard, disabled: offline }]
       : []),
-    ...(isAdmin || techCardOnFile
-      ? [{ key: 'card_on_file', label: 'Card on File', onClick: onCardOnFile, disabled: offline }]
-      : []),
+    ...(isAdmin ? [
+      { key: 'cash', label: 'Cash', icon: Banknote, onClick: onCash },
+      { key: 'check', label: 'Check', icon: Receipt, onClick: onCheck },
+    ] : []),
     ...(hideInvoiceTender || !isAdmin ? [] : [{
       key: 'invoice',
-      label: 'Invoice',
-      subtitle: sendingInvoice ? 'Sending…' : offline ? 'Requires connection' : 'Send SMS + email',
+      label: sendingInvoice ? 'Sending…' : 'Send Invoice',
+      icon: Send,
+      wide: true,
       onClick: onInvoice,
       disabled: sendingInvoice || offline,
     }]),
   ];
+  // An odd tile out stretches into a full-width row instead of leaving a gap in the grid.
+  const tiles = methods.filter((m) => !m.wide);
+  if (tiles.length % 2) tiles[tiles.length - 1].wide = true;
+  return methods;
 }
 
 const SAFARI_POLL_DELAYS_MS = [0, 1500, 3500, 7000, 12000];
@@ -172,20 +177,77 @@ function useSafariTapToPayReturnPoll({
 
 function TapToPaySection({ offline, charging, checkingPayment = false, sendingInvoice, onTapToPay }) {
   const disabled = charging || checkingPayment || sendingInvoice || offline;
+  const label = checkingPayment ? 'Checking payment…' : charging ? 'Opening Tap to Pay…' : 'Tap to Pay on iPhone';
   return (
     <>
       {offline && (
         <div
           role="alert"
           data-testid="payment-offline-block"
-          className="mt-4 rounded-sm border border-hairline border-alert-fg bg-white px-3 py-2 text-14 text-alert-fg"
+          className="mt-4 rounded-sm border border-hairline border-alert-fg bg-surface-primary px-3 py-2 text-14 text-alert-fg"
         >
           {offlineBlockMessage('charge')}
         </div>
       )}
-      <Button density="touch" className="w-full !min-h-12" onClick={onTapToPay} disabled={disabled}>
-        {checkingPayment ? 'Checking payment…' : charging ? 'Opening Tap to Pay…' : 'Tap to Pay on iPhone'}
+      <Button
+        density="touch"
+        className="w-full !min-h-[76px] !justify-start gap-3 !rounded-[16px] !px-4 text-left"
+        onClick={onTapToPay}
+        disabled={disabled}
+        aria-label={label}
+      >
+        <span aria-hidden="true" className="grid size-12 shrink-0 place-items-center rounded-[12px] bg-[var(--waves-gold-ink)] text-[var(--waves-gold)]">
+          <Nfc size={26} />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-18 font-bold">{label}</span>
+          <span className="block text-14 font-normal">Card, Apple Pay, or Google Pay</span>
+        </span>
+        <ChevronRight aria-hidden="true" size={20} className="shrink-0" />
       </Button>
+    </>
+  );
+}
+
+const TILE_ICON = 'grid size-10 shrink-0 place-items-center rounded-[10px] bg-[color-mix(in_srgb,var(--waves-gold)_28%,transparent)]';
+
+function PaymentMethodTile({ method, disabled }) {
+  const Icon = method.icon;
+  const layout = method.wide
+    ? 'col-span-2 flex-row items-center min-h-[64px]'
+    : 'flex-col items-start justify-between min-h-[104px]';
+  return (
+    <button
+      type="button"
+      onClick={method.onClick}
+      disabled={disabled}
+      className={`visit-sheet-panel u-focus-ring flex w-full min-w-0 gap-3 p-4 text-left text-16 font-semibold disabled:opacity-50 disabled:cursor-not-allowed ${layout}`}
+    >
+      <span aria-hidden="true" className={TILE_ICON}><Icon size={22} /></span>
+      <span>{method.label}</span>
+      {method.wide && <ChevronRight aria-hidden="true" size={18} className="ml-auto shrink-0 visit-sheet-muted" />}
+    </button>
+  );
+}
+
+function OtherPaymentMethods({ methods, busy, isAdmin }) {
+  return (
+    <>
+      {methods.length > 0 && (
+        <>
+          <div className="pt-2 text-14 font-semibold uppercase tracking-label visit-sheet-muted">Other ways to pay</div>
+          <div className="grid grid-cols-2 gap-3">
+            {methods.map((m) => (
+              <PaymentMethodTile key={m.key} method={m} disabled={busy || m.disabled} />
+            ))}
+          </div>
+        </>
+      )}
+      {!isAdmin && (
+        <div className="text-14 text-center visit-sheet-muted">
+          Cash or check: the office records it.
+        </div>
+      )}
     </>
   );
 }
@@ -227,7 +289,6 @@ export default function MobilePaymentSheet({
   // Keep one checkout action active until the native result or Safari poll
   // settles. Each nested form owns Back and Escape, including its busy lock.
   const checkoutBusy = sendingInvoice || charging || checkingSafariPayment;
-  const shellClass = useAdminPortalShellClass();
   const dialogRef = useModalFocus(
     Boolean(service && invoiceId),
     () => { if (!checkoutBusy && !subSheetOpen) onClose?.(); },
@@ -350,65 +411,26 @@ export default function MobilePaymentSheet({
 
   return createPortal(
     <>
-      <div
+      <PaymentSheet
         ref={dialogRef}
+        title="Take payment"
         inert={subSheetOpen ? '' : undefined}
         aria-hidden={subSheetOpen}
-        role="dialog"
-        aria-modal="true"
-        aria-label="Take payment"
-        className={`${shellClass} fixed inset-0 ${stackedOverSheet ? 'z-[1020]' : 'z-[110]'} bg-white overflow-y-auto overscroll-contain ${desktopVisible ? '' : 'md:hidden'}`}
+        onClose={() => onClose?.()}
+        busy={checkoutBusy}
+        desktopVisible={desktopVisible}
+        stackedOverSheet={stackedOverSheet}
       >
-        {/* Header */}
-        <div
-          className="box-border sticky top-0 z-[1] shrink-0 bg-white border-b border-hairline border-zinc-200 flex items-center px-3"
-          style={{ height: 'calc(56px + env(safe-area-inset-top, 0px))', paddingTop: 'env(safe-area-inset-top, 0px)' }}
-        >
-          <Button density="touch" variant="ghost" className="w-12 !px-0"
-            onClick={() => onClose?.()}
-            disabled={checkoutBusy}
-            aria-label="Close"
-          >
-            <X size={22} strokeWidth={1.75} />
-          </Button>
-          <div className="flex-1" />
-        </div>
-
-        <div className="mx-auto max-w-[560px] space-y-3 px-4 pt-5 pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
-          <div className="text-center text-zinc-900 u-nums font-medium text-[clamp(24px,9vw,40px)] break-words">
-            ${amount.toFixed(2)}
+        <PaymentTotal amount={`$${amount.toFixed(2)}`} />
+        <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} sendingInvoice={sendingInvoice} />
+        {error && (
+          <div className="text-alert-fg text-center text-14">
+            {error}
           </div>
-          <TapToPaySection offline={offline} charging={charging} checkingPayment={checkingSafariPayment} onTapToPay={handleTapToPay} sendingInvoice={sendingInvoice} />
-          {error && (
-            <div
-              className="text-alert-fg text-center"
-              style={{ fontSize: 14, marginTop: 8 }}
-            >
-              {error}
-            </div>
-          )}
+        )}
 
-          <div className="grid grid-cols-2 gap-2">
-            {methods.map((m) => (
-              <Button
-                key={m.key}
-                density="touch"
-                onClick={m.onClick}
-                disabled={checkoutBusy || m.disabled}
-                className="w-full !min-h-12 flex-col !gap-0 text-center whitespace-normal last:odd:col-span-2"
-              >
-                <span>{m.label}</span>
-                {m.subtitle && <span className="font-normal">{m.subtitle}</span>}
-              </Button>
-            ))}
-          </div>
-          {!isAdmin && (
-            <div className="text-ink-tertiary" style={{ fontSize: 14, marginTop: 12 }}>
-              Cash or check: the office records it.
-            </div>
-          )}
-        </div>
-      </div>
+        <OtherPaymentMethods methods={methods} busy={checkoutBusy} isAdmin={isAdmin} />
+      </PaymentSheet>
 
       {showManualCard && invoiceToken && (
         <MobileManualCardSheet

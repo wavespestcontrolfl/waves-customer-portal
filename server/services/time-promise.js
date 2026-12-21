@@ -652,7 +652,7 @@ async function loadOfficeToldFields(conn, rows, now = new Date()) {
       return day && day >= first && day <= last && ![...ENDED_STATUSES, 'rescheduled'].includes(String(r.status || ''));
     });
     if (open.length) {
-      const promises = await resolvePromises(conn, open.map((r) => r.id), now);
+      const promises = await resolvePromises(conn, open.map((r) => r.id), now, { dropOffDateSeriesTombstones: true });
       for (const r of open) entry(r.id).told = toldOf(promises.get(r.id));
     }
   } catch { /* no badge */ }

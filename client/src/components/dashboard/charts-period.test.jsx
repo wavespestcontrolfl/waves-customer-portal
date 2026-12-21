@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { CompletionGauge, EstimateFunnel, RevenueByCity, ServiceMixBars } from "./charts";
+import { EstimateFunnel, RevenueByCity, ServiceMixBars } from "./charts";
 
 describe("Period-driven dashboard chart states", () => {
   afterEach(cleanup);
@@ -42,13 +42,6 @@ describe("Period-driven dashboard chart states", () => {
     // Each bar is that share of the quotes sent.
     expect([...container.querySelectorAll("[style*=width]")].map((bar) => bar.style.width))
       .toEqual(["100%", "80%", "20%", "10%", "70%"]);
-  });
-
-  it("the completion rows above the total add up to it; cancelled visits sit below", () => {
-    render(<CompletionGauge total={10} completed={6} remaining={2} skipped={1} noShow={1} cancelled={3} />);
-    expect([...screen.getByRole("list").children].map((row) => row.textContent)).toEqual([
-      "Completed6", "Remaining2", "Skipped1", "No-show1", "Scheduled today10", "Cancelled3",
-    ]);
   });
 
   it("uses period-neutral empty copy for RevenueByCity", () => {

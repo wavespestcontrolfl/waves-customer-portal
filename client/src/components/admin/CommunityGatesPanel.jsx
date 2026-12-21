@@ -225,7 +225,7 @@ function GateRow({ gate, busy, editing, editError, onVerify, onMarkExit, onMarkR
           {gate.laneNote && <span>· {gate.laneNote}</span>}
         </div>
       </div>
-      <div className="flex items-center gap-2 u-mobile-slider md:flex-wrap">
+      <div className="flex items-center gap-2 u-mobile-slider u-action-row md:flex-wrap">
         {canVerify && <Button disabled={busy} onClick={() => onVerify(gate)}>Verify</Button>}
         {gate.entryOk && gate.accessKind !== "resident_only" && <Button disabled={busy} onClick={() => onMarkExit(gate)}>Exit only</Button>}
         {gate.accessKind !== "resident_only" && <Button disabled={busy} onClick={() => onMarkResident(gate)}>Resident only</Button>}

@@ -70,6 +70,8 @@
   margin-bottom: 4px;
 }
 .phone-visit-time { margin-left: auto; color: var(--waves-ocean); font-size: 14px; font-weight: 600; }
+.phone-visit-facts { display: flex; flex-wrap: wrap; align-items: center; column-gap: 12px; }
+.phone-visit-tags { display: flex; flex-wrap: wrap; justify-content: flex-end; column-gap: 14px; margin-left: auto; }
 .phone-stop-actions {
   display: flex;
   align-items: stretch;
@@ -89,19 +91,34 @@
 .phone-stop-actions::-webkit-scrollbar { display: none; }
 .phone-stop-actions > :is(a, button) {
   box-sizing: border-box;
-  flex: 0 0 auto;
+  flex: 0 0 120px;
+  width: 120px;
+  justify-content: center;
   white-space: nowrap;
   scroll-snap-align: start;
   border-radius: 10px;
-  padding: 0 15px;
+  padding: 0 10px;
   flex-direction: row;
   column-gap: 6px;
   text-decoration: none;
 }
-.phone-stop-actions > :is(a, button) svg { flex-shrink: 0; }
-.phone-stop-actions > a { min-width: 122px; }
-.phone-stop-actions > button.phone-en-route-btn { min-width: 132px; }
+/* Rain clouds (owner 2026-12-20): two looks that are alike but not the same. */
+.rain-cloud { display: inline-block; vertical-align: -3px; margin-left: 6px; overflow: visible; }
+.rain-cloud__body { fill: currentColor; }
+.rain-cloud__drop { stroke: currentColor; stroke-width: 2; stroke-linecap: round; fill: none; animation: rain-cloud-drop .7s linear infinite; }
+.rain-cloud__drop:nth-of-type(3) { animation-delay: .2s; }
+.rain-cloud__drop:nth-of-type(4) { animation-delay: .4s; }
+.rain-cloud--forecast { animation: rain-cloud-drift 4s ease-in-out infinite; }
+.rain-cloud--forecast .rain-cloud__body { fill: none; stroke: currentColor; stroke-width: 1.8; }
+@keyframes rain-cloud-drop { 0% { transform: translateY(-3px); opacity: 0; } 40% { opacity: 1; } 100% { transform: translateY(4px); opacity: 0; } }
+@keyframes rain-cloud-drift { 50% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .rain-cloud, .rain-cloud__drop { animation: none; } }
+/* Stop button motion (owner 2026-12-20: press darken only): the fill darkens
+   on press and eases back in 120ms. Nothing scales, slides or starts by itself. */
+.stop-action-btn { transition-duration: 120ms; }
+@media (prefers-reduced-motion: reduce) { .stop-action-btn { transition: none; } }
 :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] {
+  flex: 0 0 46px;
   min-width: 46px;
   width: 46px;
   padding: 0;
@@ -113,10 +130,7 @@
   .phone-day-tools > span { flex-basis: 0; }
   .phone-day-tools button { padding-inline: 0; }
   .phone-stop-actions { gap: 6px; }
-  .phone-stop-actions > :is(a, button) { padding: 0 12px; }
-  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > a { min-width: 104px; }
-  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button.phone-en-route-btn { min-width: 118px; }
-  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { min-width: 44px; width: 44px; padding: 0; }
+  :is(.phone-stop-actions, html.admin-app .admin-shell-v2 .phone-stop-actions) > button[aria-haspopup="dialog"] { flex: 0 0 44px; min-width: 44px; width: 44px; padding: 0; }
 }
 
 .schedule-status-header,
@@ -243,6 +257,7 @@ html.admin-app[data-admin-theme="dark"] .schedule-status-item--caution .schedule
 .phone-day-stop[data-next-visit] .phone-visit-info > .text-ink-secondary { color: white; }
 .phone-day-stop[data-next-visit] .phone-visit-address { font-weight: 600; }
 .phone-day-stop[data-next-visit] .phone-visit-rain { color: white; }
+.phone-day-stop[data-next-visit] .phone-visit-tags > .ui-tag { color: white; }
 .phone-day-stop[data-next-visit] .phone-visit-rain .text-alert-fg { background: var(--surface-primary); padding-inline: 4px; border-radius: 4px; }
 .phone-next-note { display: block; margin-top: 7px; padding: 6px 9px; border-radius: 8px; font-size: 14px; background: #04395e; }
 .phone-next-warning { color: #78350f; background: #fef3c7; font-weight: 600; }

@@ -6,12 +6,13 @@ import { SPRAYERS } from '../../lib/protocol-mix-amounts';
 import { formatGenericTag } from '../../lib/approved-product-generics';
 import TechMixSafetySection from '../../components/tech/TechMixSafetySection';
 import ProtocolGlancePanel from '../../components/protocols/ProtocolGlancePanel';
+import SafeMarkdown from '../../components/SafeMarkdown';
 
 const API = import.meta.env.VITE_API_URL || '';
 
 const SECTIONS = [
   { key: 'all', label: 'All' },
-  { key: 'articles', label: 'SOPs' },
+  { key: 'articles', label: 'Guides' },
   { key: 'protocols', label: 'Protocols' },
   { key: 'products', label: 'Products' },
   { key: 'species', label: 'Pest ID' },
@@ -21,7 +22,7 @@ function flattenReference(data, displayedPrograms = []) {
   const articles = (data.articles || []).map((item) => ({
     uid: `article:${item.id}`,
     kind: 'articles',
-    badge: 'SOP',
+    badge: 'Guide',
     title: item.title,
     subtitle: item.category,
     searchText: [item.title, item.category, item.summary, item.content, ...(item.tags || [])].join(' ').toLowerCase(),
@@ -298,11 +299,22 @@ function SpeciesBody({ item }) {
   );
 }
 
+const TECH_ARTICLE_THEME = {
+  '--safe-md-navy': 'var(--tf-ink)',
+  '--safe-md-ink': 'var(--tf-body)',
+  '--safe-md-soft': 'var(--tf-subtle)',
+  '--safe-md-rule': 'var(--tf-line)',
+  '--safe-md-accent': 'var(--tf-ocean)',
+  '--safe-md-link-rule': 'var(--tf-ocean)',
+};
+
 function ArticleBody({ article }) {
   return (
-    <div style={{ marginTop: 10, fontSize: 14, lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>
-      {article.content}
-    </div>
+    <SafeMarkdown
+      markdown={article.content}
+      className="mt-2.5"
+      style={TECH_ARTICLE_THEME}
+    />
   );
 }
 
@@ -473,7 +485,7 @@ export default function TechFieldReferencePage() {
           <div className="tf-card tf-muted" style={{ padding: 20, textAlign: 'center' }}>
             {query.trim()
               ? 'No matching field reference items.'
-              : (section === 'articles' ? 'No approved field SOPs yet.' : 'No field reference items available.')}
+              : (section === 'articles' ? 'No approved field guides yet.' : 'No field reference items available.')}
           </div>
         )}
 

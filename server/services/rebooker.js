@@ -378,6 +378,28 @@ function autoPackSharedOpts(initiatedBy, windowStart, parseHHMM, maxConsecutive)
   return { maxConsecutiveSharedHours: maxConsecutive, targetHour: startMin == null ? null : Math.floor(startMin / 60) };
 }
 
+function canDeferWholeDaySharedCheck(opts) {
+  return opts.deferSharedArrivalCheckToCaller === true && Boolean(opts.trx) && isNightWriter(opts.initiatedBy);
+}
+
+function isCallerTrxDeferral(options) {
+  return options?.deferSharedArrivalCheckToCaller === true && Boolean(options?.trx);
+}
+
+async function resolveNonOverlappingReturnClash(opts, endMin, deferWholeDay) {
+  const { trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, sharedHourAllowed } = opts;
+  const needsLateReturnCheck = sharedHourAllowed && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
+  if (!needsLateReturnCheck || deferWholeDay) return { blocked: false, cleared: false, routeOrder: null };
+  const { verifyNonOverlappingReturnCutoff } = require('./scheduling/shared-arrival-windows');
+  const { candidateStop } = await loadSharedCandidateStop(trx, {
+    service, serviceId, keptTechId, updates, occupancyGateEnd,
+  });
+  const verdict = await verifyNonOverlappingReturnCutoff(trx, {
+    dateStr: newDateStr, techId: keptTechId, candidateStop, serviceId, excludeServiceIds,
+  });
+  return { blocked: verdict.fits !== true, cleared: false, routeOrder: null };
+}
+
 async function resolveSharedArrivalRebookerClash(opts) {
   const {
     trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds, occupancyClash, sharedHourAllowed,
@@ -387,22 +409,15 @@ async function resolveSharedArrivalRebookerClash(opts) {
   if (!sharedHourAllowed && !coVisitSameHourAllowed) return NOOP;
   const hasClash = Array.isArray(occupancyClash) && occupancyClash.length > 0;
   const { parseHHMM } = require('./scheduling/window-rules');
-  const endMin = parseHHMM(occupancyGateEnd);
-  const needsLateReturnCheck = sharedHourAllowed && !hasClash && ((endMin != null && endMin > SHARED_LATE_HOUR_START_MIN) || techShiftHoursLive());
-  if (!hasClash && !needsLateReturnCheck) return NOOP;
+  const deferWholeDay = canDeferWholeDaySharedCheck(opts);
+  if (!hasClash) return resolveNonOverlappingReturnClash(opts, parseHHMM(occupancyGateEnd), deferWholeDay);
   const {
-    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, canShareHour, verifyTechDaySharedHours, verifyNonOverlappingReturnCutoff,
+    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, canShareHour, verifyTechDaySharedHours,
   } = require('./scheduling/shared-arrival-windows');
-  if (hasClash && occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return NOOP;
+  if (occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return NOOP;
   const { coords, candidateStop } = await loadSharedCandidateStop(trx, {
     service, serviceId, keptTechId, updates, occupancyGateEnd,
   });
-  if (!hasClash) {
-    const verdict = await verifyNonOverlappingReturnCutoff(trx, {
-      dateStr: newDateStr, techId: keptTechId, candidateStop, serviceId, excludeServiceIds,
-    });
-    return { blocked: verdict.fits !== true, cleared: false, routeOrder: null };
-  }
   if (!coords) return NOOP;
   if (coVisitSameHourAllowed) {
     const clearedCoVisit = await tryClearCoVisitRebookerClash(trx, {
@@ -411,6 +426,10 @@ async function resolveSharedArrivalRebookerClash(opts) {
     if (clearedCoVisit) return clearedCoVisit;
   }
   if (!sharedHourAllowed || !canShareHour(candidateStop)) return NOOP;
+  // Atomic full-day repack shifts neighbors before calling reschedule() inside one trx
+  // and immediately enforces assertNoClash() under the new planned route_order. Deferring
+  // the redundant whole-day simulation avoids reading stale pre-repack route_order values.
+  if (deferWholeDay) return { blocked: false, cleared: true, routeOrder: null };
   const verdict = await verifyTechDaySharedHours(trx, {
     dateStr: newDateStr,
     techId: keptTechId,
@@ -1947,6 +1966,20 @@ async function makeSeriesProjector({ service, parent, newDate, seriesDateStr, co
   return { pattern, isMonthBasedPattern, seriesSkipWeekends, opts, deltaDays, cadenceSlotDate, projectOccurrenceDate, assertClosedDaysUnchanged };
 }
 
+const PLAN_CADENCE_COLUMNS = ['recurring_pattern', 'recurring_interval_days', 'recurring_nth', 'recurring_weekday', 'skip_weekends', 'weekend_shift'];
+
+// A plan's first visit as the mover reads it. A visit booked one-time and then adopted as a prepaid plan's first
+// visit can carry neither plan mark (is_recurring, recurring_pattern); its child being moved then carries the plan's
+// settings, on an in-memory copy (nothing is written). A marked first visit, or a moved visit that is not its marked
+// child, returns the row unchanged, so the callers' "not part of a series" check still refuses it.
+function planRootFor(root, moved) {
+  if (!root || root.is_recurring || root.recurring_pattern) return root;
+  const markedChild = moved.is_recurring === true && moved.recurring_pattern
+    && String(moved.recurring_parent_id || '') === String(root.id);
+  if (!markedChild) return root;
+  return { ...root, is_recurring: true, ...Object.fromEntries(PLAN_CADENCE_COLUMNS.map((col) => [col, moved[col]])) };
+}
+
 // projectNextVisitDates: the plan rows from the moved visit on, and the first
 // later row a series move would write. Null when the visit is not on a plan
 // or nothing later can move.
@@ -1954,7 +1987,7 @@ async function loadNextVisitSweep(conn, serviceId) {
   const service = await conn('scheduled_services').where({ id: serviceId }).first();
   if (!service || service.is_recurring !== true) return null;
   const parentId = service.recurring_parent_id || service.id;
-  const parent = await conn('scheduled_services').where({ id: parentId }).first();
+  const parent = planRootFor(await conn('scheduled_services').where({ id: parentId }).first(), service);
   if (!parent || (!parent.is_recurring && !parent.recurring_pattern)) return null;
   // A parent on another customer's account never drives this page's dates.
   if (String(parent.customer_id) !== String(service.customer_id)) return null;
@@ -2907,8 +2940,8 @@ class SmartRebooker {
         // Present means exact; [] asserts clear under the occupancy lock.
         assertConflictSnapshot(snapshot, options);
         const sharedCheck = await resolveSharedArrivalRebookerClash({
-          trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd,
-          excludeServiceIds: probeExcludeIds, occupancyClash, sharedHourAllowed, coVisitSameHourAllowed, initiatedBy,
+          trx, service, serviceId, keptTechId, newDateStr, updates, occupancyGateEnd, excludeServiceIds: probeExcludeIds,
+          occupancyClash, sharedHourAllowed, coVisitSameHourAllowed, initiatedBy, deferSharedArrivalCheckToCaller: isCallerTrxDeferral(options),
         });
         sharedRouteOrder = sharedCheck.routeOrder;
         if (shouldRejectOccupancy(occupancyClash, sharedCheck)) {
@@ -3438,7 +3471,7 @@ class SmartRebooker {
     const wasLive = LIVE_OVERRIDE_STATUSES.has(service.status);
 
     const parentId = service.recurring_parent_id || service.id;
-    const parent = await db('scheduled_services').where({ id: parentId }).first();
+    const parent = planRootFor(await db('scheduled_services').where({ id: parentId }).first(), service);
     if (!parent || (!parent.is_recurring && !parent.recurring_pattern)) {
       throw new Error('Service is not part of a recurring series');
     }
@@ -3685,8 +3718,9 @@ class SmartRebooker {
           'date_exception', 'date_exception_source', 'date_exception_at', 'date_exception_cadence_date',
           // Quick Move customer-pick hand-off marker (customerPickEnd below).
           'customer_pick_by',
-          // The size rule (datesMoveSeries) judges the anchor on this locked read.
-          'recurring_pattern',
+          // The size rule (datesMoveSeries) judges the anchor on this locked read, and an unmarked
+          // first visit takes the plan's settings from it (planRootFor).
+          'is_recurring', 'recurring_parent_id', ...PLAN_CADENCE_COLUMNS,
           // Feeds the duration-aware occupancy fallbacks below.
           'estimated_duration_minutes', 'auto_dispatch_locked', 'auto_dispatch_excluded', 'customer_confirmed',
           // Rewind evidence for needsLifecycleRewind below — a pending
@@ -4173,9 +4207,10 @@ class SmartRebooker {
           // to the sibling fingerprint. Re-read the config under the lock
           // and abort the same way when it moved — the projection (and the
           // dates locked for it) belong to the old cadence (codex r9 P1).
-          const lockedParent = await trx('scheduled_services').where({ id: parentId })
-            .first('recurring_pattern', 'recurring_interval_days', 'recurring_nth', 'recurring_weekday', 'skip_weekends', 'weekend_shift');
-          const cadenceConfig = (row) => ['recurring_pattern', 'recurring_interval_days', 'recurring_nth', 'recurring_weekday', 'skip_weekends', 'weekend_shift']
+          // An unmarked first visit takes its settings from the moved visit's LOCKED row, as the outer read did.
+          const lockedRoot = await trx('scheduled_services').where({ id: parentId }).first('id', 'is_recurring', ...PLAN_CADENCE_COLUMNS);
+          const lockedParent = planRootFor(lockedRoot, siblings[droppedIdx]);
+          const cadenceConfig = (row) => PLAN_CADENCE_COLUMNS
             .map((col) => String(row?.[col] ?? '')).join('|');
           // The projector also honored the customer's LIVE weekday preference
           // (customerPrefersNoWeekends) — re-judged here as well: a preference
@@ -5502,7 +5537,7 @@ class SmartRebooker {
       return empty;
     }
     const parentId = service.recurring_parent_id || service.id;
-    const parent = await conn('scheduled_services').where({ id: parentId }).first();
+    const parent = planRootFor(await conn('scheduled_services').where({ id: parentId }).first(), service);
     if (!parent || (!parent.is_recurring && !parent.recurring_pattern)) return empty;
     const TERMINAL = ['completed', 'cancelled'];
     const siblings = await conn('scheduled_services')

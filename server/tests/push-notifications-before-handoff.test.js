@@ -3,11 +3,12 @@
 // after its OAuth fetch (fcm.js shouldContinue). A false answer skips that
 // device and every later one (codex #5421 r2/r3: a status change that commits
 // mid-send must not be followed by a stale lock-screen alert).
+jest.mock('web-push', () => { throw new Error('No web provider in this test'); });
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockApnsSend = jest.fn();
 const mockFcmSend = jest.fn();
-jest.mock('../services/apns', () => ({ send: (...a) => mockApnsSend(...a), status: () => ({ configured: true }) }));
+jest.mock('../services/apns', () => ({ STAFF_APP_BUNDLE_ID: 'test.staff', send: (...a) => mockApnsSend(...a), status: () => ({ configured: true }) }));
 jest.mock('../services/fcm', () => ({ send: (...a) => mockFcmSend(...a), status: () => ({ configured: true }) }));
 jest.mock('../config/feature-gates', () => ({ gateEnvValue: jest.fn(() => false), adminMfaLive: () => false, adminMfaEnforceLive: () => false }));
 
@@ -103,4 +104,77 @@ test('the per-device form gets each device row, so a caller can word a push for 
   await Push.sendToAdminUser('tech-1', forDevice);
   expect(platforms).toEqual(['ios', null]);
   expect(mockApnsSend).toHaveBeenCalledWith('t-a', { title: 'x', body: 'detail' });
+});
+
+const staff = (id) => ({ ...IOS(id), role: 'technician', customer_id: null, subscription_data: { topic: 'test.staff' } });
+
+test('a customer, missing staff topic, or recycled registration cannot get a staff milestone', async () => {
+  primeSubs([{ ...staff('a'), role: 'customer' }, { ...staff('b'), customer_id: 'unrelated' },
+    { ...staff('c'), subscription_data: { topic: 'test.customer' } }, { ...staff('d'), subscription_data: {} }]);
+  const beforeHandoff = jest.fn(async () => true);
+  await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff, permittedDevices: new Set(['a', 'b', 'c', 'd']) });
+  expect(mockApnsSend).not.toHaveBeenCalled();
+  expect(beforeHandoff).not.toHaveBeenCalled();
+});
+
+test('configured devices only skips unavailable providers before reserving a push', async () => {
+  const apns = jest.spyOn(require('../services/apns'), 'status').mockReturnValue({ configured: false });
+  try {
+    primeSubs([staff('a'), { id: 'w', role: 'technician', platform: 'web', subscription_data: '{}' }]);
+    const beforeHandoff = jest.fn(async () => true);
+    await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff, permittedDevices: new Set(['a', 'one', 'customer-app']) });
+    expect(beforeHandoff).not.toHaveBeenCalled();
+    expect(mockApnsSend).not.toHaveBeenCalled();
+  } finally { apns.mockRestore(); }
+});
+
+test('the last guard receives the actual device for a configured staff push', async () => {
+  primeSubs([staff('one')]);
+  const beforeHandoff = jest.fn(async () => true);
+  await Push.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff, permittedDevices: new Set(['a', 'one', 'customer-app']) });
+  expect(beforeHandoff).toHaveBeenCalledWith(staff('one'));
+});
+
+test('an unverified device cannot suppress a push-only win on a later verified device', async () => {
+  primeSubs([staff('other'), staff('verified')]);
+  const beforeHandoff = jest.fn(async (sub) => sub?.id === 'verified');
+  await Push.sendToAdminUser('tech-1', { title: 'Estimate accepted' }, {
+    staffMilestone: true, permittedDevices: new Set(['verified']), beforeHandoff,
+  });
+  expect(beforeHandoff).toHaveBeenCalledTimes(1);
+  expect(beforeHandoff).toHaveBeenCalledWith(staff('verified'));
+  expect(mockApnsSend).toHaveBeenCalledTimes(1);
+});
+
+test('staff milestones never route through customer Android channels or spend their slot there', async () => {
+  primeSubs([{ ...ANDROID('customer-app'), role: 'technician' }]);
+  const beforeHandoff = jest.fn(async () => true);
+  await Push.sendToAdminUser('tech-1', { title: 'New activity', silent: true }, { staffMilestone: true, beforeHandoff, permittedDevices: new Set(['a', 'one', 'customer-app']) });
+  expect(mockFcmSend).not.toHaveBeenCalled();
+  expect(beforeHandoff).not.toHaveBeenCalled();
+});
+
+test('only browser registrations with an endpoint and both push keys can claim a milestone', async () => {
+  const endpoint = 'https://push.example.test/device';
+  const keys = { auth: Buffer.alloc(16, 1).toString('base64url'),
+    p256dh: require('node:crypto').createECDH('prime256v1').generateKeys().toString('base64url') };
+  const records = ['{', JSON.stringify({ endpoint }), JSON.stringify({ keys }),
+    JSON.stringify({ endpoint, keys: { auth: keys.auth } }),
+    JSON.stringify({ endpoint, keys: { ...keys, p256dh: Buffer.alloc(65, 4).toString('base64url') } }),
+    JSON.stringify({ endpoint, keys })];
+  primeSubs(records.map((subscription_data, i) => ({
+    id: String(i), admin_user_id: 'tech-1', role: 'technician', platform: 'web', subscription_data,
+  })));
+  const beforeHandoff = jest.fn(async () => true);
+  const mockWeb = { setVapidDetails: jest.fn(), sendNotification: jest.fn(async () => ({})) };
+  const env = jest.replaceProperty(process, 'env', { ...process.env, VAPID_PUBLIC_KEY: 'sample', VAPID_PRIVATE_KEY: 'sample' });
+  try {
+    jest.doMock('web-push', () => mockWeb);
+    await jest.isolateModulesAsync(async () => {
+      const service = require('../services/push-notifications');
+      await service.sendToAdminUser('tech-1', { title: 'New activity' }, { staffMilestone: true, beforeHandoff });
+    });
+    expect(beforeHandoff.mock.calls.map(([device]) => device.id)).toEqual(['5']);
+    expect(mockWeb.sendNotification).toHaveBeenCalledTimes(1);
+  } finally { env.restore(); }
 });

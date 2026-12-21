@@ -224,7 +224,7 @@ test('historical signature forms with invalid single-character names preserve th
   expect(html).toContain('>x<');
 });
 
-test('staff PDF letterhead includes Waves company details, FL license, and status badges for issued and draft copies', async () => {
+test('staff PDF letterhead matches the internal staff screen masthead and shared table header style', async () => {
   const page = { route: jest.fn(), setContent: jest.fn(), pdf: jest.fn().mockResolvedValue(Buffer.from('pdf')) };
   launchBrowser.mockResolvedValue({ newPage: jest.fn().mockResolvedValue(page), close: jest.fn() });
   const draftDoc = {
@@ -234,10 +234,13 @@ test('staff PDF letterhead includes Waves company details, FL license, and statu
   };
   await renderStaffDocumentPdf(draftDoc);
   const draftHtml = page.setContent.mock.calls[0][0];
+  expect(draftHtml).toContain('Waves Pest Control');
+  expect(draftHtml).toContain('Controlled staff document');
   expect(draftHtml).toContain('Waves Pest Control, LLC');
-  expect(draftHtml).toContain('FL License #');
-  expect(draftHtml).toContain('(941) 297-5749');
-  expect(draftHtml).toContain('13649 Luxe Ave #110, Bradenton, FL 34211');
+  expect(draftHtml).toContain('Employee Record &amp; Policy');
+  expect(draftHtml).not.toContain('(941) 297-5749');
+  expect(draftHtml).not.toContain('13649 Luxe Ave');
+  expect(draftHtml).not.toContain('FL License #');
   expect(draftHtml).toContain('status-pill draft');
   expect(draftHtml).toContain('Draft — not issued');
 
@@ -250,5 +253,43 @@ test('staff PDF letterhead includes Waves company details, FL license, and statu
   const pdfOpts = page.pdf.mock.calls[1][0];
   expect(pdfOpts.headerTemplate).not.toMatch(/style="[^"]*font-family:[^"]*"[^"]*display:flex/);
   expect(pdfOpts.footerTemplate).not.toMatch(/style="[^"]*font:[^"]*"[^"]*display:flex/);
-  expect(issuedHtml).toContain('.copy th strong,.copy th em,.copy th a{color:#FFFFFF}');
+  expect(issuedHtml).toContain('.copy th{padding:7px 10px;background:#F1F7FA;border-bottom:2px solid #04395E;color:#04395E;');
+  expect(issuedHtml).toContain('.copy th strong,.copy th em,.copy th a{color:#04395E}');
+});
+
+test('staff PDF styles ### subheadings, inline code, nested lists, and table line breaks consistently', async () => {
+  const page = { route: jest.fn(), setContent: jest.fn(), pdf: jest.fn().mockResolvedValue(Buffer.from('pdf')) };
+  launchBrowser.mockResolvedValue({ newPage: jest.fn().mockResolvedValue(page), close: jest.fn() });
+  const { renderSource } = require('../services/staff-document-source');
+  const rendered = renderSource({
+    title: 'Synthetic Safety Sheet',
+    body: [
+      '## Controls {#controls}',
+      '### Pre-check',
+      'Use `KIT-1` before starting.',
+      '- Parent item',
+      '  - Nested item',
+      '',
+      '| Item | Rule |',
+      '|---|---|',
+      '| Mask | **Check:** seal<br>**Store:** cab case |',
+    ].join('\n'),
+    metadata: { owner_role: 'Operations Lead', review_on: '2027-06-30', citations: [], fields: [] },
+  }, {
+    pay_frequency: 'weekly', pay_schedule: 'QA', pto_accrual: [{ after_years: 0, hours_per_year: 40 }],
+    paid_holidays: [], unpaid_holidays: [], equipment_deduction_terms: 'QA',
+  });
+  await renderStaffDocumentPdf({
+    document: { staff_kind: 'policy', template_key: 'staff.synthetic-safety' },
+    version: { version_number: 1, content_hash: 'a'.repeat(64), effective_at: '2027-01-15T14:00:00Z' },
+    rendered: { ...rendered, kind: 'policy' },
+  });
+  const html = page.setContent.mock.calls[0][0];
+  expect(html).toContain('.copy h3{');
+  expect(html).toContain('.copy li>ul,.copy li>ol{');
+  expect(html).toContain('.copy code{');
+  expect(html).toContain('<h3>Pre-check</h3>');
+  expect(html).toContain('<code>KIT-1</code>');
+  expect(html).toContain('<ul><li>Parent item<ul><li>Nested item</li></ul></li></ul>');
+  expect(html).toContain('<strong>Check:</strong> seal<br><strong>Store:</strong> cab case');
 });

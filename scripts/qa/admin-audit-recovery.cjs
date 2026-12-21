@@ -43,7 +43,6 @@ async function main() {
         const req = route.request(), url = new URL(req.url());
         if (url.origin !== server.baseUrl) return route.abort();
         if (url.pathname === '/qa-compliance') return route.fulfill({ contentType: 'text/html', body: html('CompliancePage') });
-        if (url.pathname === '/qa-hygiene') return route.fulfill({ contentType: 'text/html', body: html('DataHygienePage') });
         if (url.pathname === '/qa-shadow') return route.fulfill({ contentType: 'text/html', body: html('AgentShadowDraftsPage') });
         if (url.pathname === '/qa-staff') return route.fulfill({ contentType: 'text/html', body: html('TimeTrackingPage', 'TeamTab') });
         if (url.pathname === '/qa-services') return route.fulfill({ contentType: 'text/html', body: html('ServiceLibraryPage') });
@@ -65,8 +64,6 @@ async function main() {
         assert.equal(req.method(), 'GET', 'No business write expected in this fixture');
         if (url.pathname === '/api/admin/agent-decisions') return route.fulfill({ json: { decisions: [{ id: 'fixture-decision', status: 'pending', customerName: 'Fixture decision customer', detectedIntent: 'GENERAL', confidence: 0.9, inboundMessage: 'Fixture inbound message', suggestedMessage: 'Fixture suggested reply', recommendedActions: [] }] } });
         if (url.pathname === '/api/admin/agent-decisions/fixture-decision/context') return route.fulfill({ json: { context: {} } });
-        if (url.pathname === '/api/admin/data-hygiene/proposals') return route.fulfill({ json: { proposals: [{ id: 'fixture-proposal', status: 'approved', field: 'property_notes', proposedValue: 'Fixture note', customer: { name: 'Fixture hygiene customer' } }] } });
-        if (url.pathname === '/api/admin/data-hygiene/metrics') return route.fulfill({ json: {} });
         if (url.pathname === '/api/admin/agents/shadow-drafts') return route.fulfill({ json: { drafts: [{ id: 'fixture-draft', customerName: 'Fixture shadow customer', intent: 'GENERAL', draftResponse: 'Fixture draft', inboundMessage: 'Fixture question', createdAt: '2035-01-01T12:00:00Z', judgment: { verdict: 'equivalent', humanReplied: true, humanReplyText: 'Fixture human reply', scores: { safety: 9, overall: 9 } } }] } });
         if (url.pathname === '/api/admin/agents/shadow-scores') return route.fulfill({ json: { intents: [{ intent: 'GENERAL', drafts: 12, judged: 12 }] } });
         if (url.pathname === '/api/admin/agents/intent-modes') return route.fulfill({ json: { intents: [{ intent: 'GENERAL', mode: 'shadow' }] } });
@@ -143,21 +140,14 @@ async function main() {
         await capture(`schedule-${label.toLowerCase().replaceAll(' ', '-')}`);
       }
       await page.goto(`${server.baseUrl}/qa-services`);
-      if (width < 768) await page.getByRole('button', { name: /Services/ }).click();
       await page.getByText('Fixture Pest Service', { exact: true }).first().click();
-      const nameField = width < 768 ? page.getByLabel('Name', { exact: true }) : page.getByRole('textbox', { name: 'Name', exact: true });
-      await nameField.fill('Fixture renamed service');
+      await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Fixture renamed service');
       await capture('service-editor');
-      if (width < 768) {
-        await page.getByRole('button', { name: 'Cancel', exact: true }).click();
-        await page.goto(`${server.baseUrl}/qa-services`);
-        await page.getByRole('button', { name: /Categories/ }).click();
-        await capture('service-categories');
-      } else {
-        await page.goto(`${server.baseUrl}/qa-services?tab=discounts`);
-        await page.getByRole('button', { name: '+ New Discount', exact: true }).click();
-        await capture('discount-editor');
-      }
+      page.once('dialog', dialog => dialog.accept());
+      await page.goto(`${server.baseUrl}/qa-services?tab=discounts`);
+      await page.getByRole('button', { name: 'Add Discount', exact: true }).click();
+      await page.getByText('New Discount', { exact: true }).waitFor();
+      await capture('discount-editor');
       await page.goto(`${server.baseUrl}/qa-staff`);
       await page.getByRole('button', { name: 'Deactivate', exact: true }).click();
       const staffDialog = page.getByRole('dialog', { name: 'Deactivate Fixture Technician?' });
@@ -165,12 +155,6 @@ async function main() {
       await capture('staff-deactivate-dialog');
       await staffDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
       await staffDialog.waitFor({ state: 'detached' });
-      await page.goto(`${server.baseUrl}/qa-hygiene`);
-      await page.getByRole('button', { name: 'Revert', exact: true }).click();
-      const hygieneDialog = page.getByRole('dialog');
-      await capture('data-hygiene-revert');
-      await hygieneDialog.getByRole('button', { name: 'Cancel' }).click();
-      await hygieneDialog.waitFor({ state: 'detached' });
       await page.goto(`${server.baseUrl}/qa-shadow`);
       await page.getByText('Fixture shadow customer', { exact: true }).waitFor();
       await page.getByRole('button', { name: 'Read profile', exact: true }).click();

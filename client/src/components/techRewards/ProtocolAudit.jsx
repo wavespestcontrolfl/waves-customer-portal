@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useState } from 'react';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -38,7 +39,7 @@ const productAmount = p => [
 function Products({ products }) {
   if (!products.length) return <p className="m-0 text-ui-caption text-ink-secondary">No products on the record.</p>;
   return <Table aria-label="Products on the record">
-    <THead><TR><TH>Product</TH><TH>Rate, area and total</TH><TH>Targets</TH></TR></THead>
+    <THead><TR><TH>Product</TH><TH>Amount</TH><TH>Targets</TH></TR></THead>
     <TBody>
       {products.map((p, i) => <TR key={`${p.name}-${i}`}>
         <TD>{p.name}</TD>
@@ -154,15 +155,9 @@ export default function ProtocolAudit() {
   }));
 
   return <Card className="grid gap-4 p-4" aria-label="Protocol audit">
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h2 className="m-0 text-ui-title font-medium">Protocol audit</h2>
-        <p className="m-0 text-ui-caption text-ink-secondary">Five completed lawn and tree &amp; shrub visits for each technician. Compare each record with the protocol, then mark it match or mismatch.</p>
-      </div>
-      <div className="flex flex-wrap items-end gap-2">
-        <Field label="Month"><Input type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
-        <Button type="button" onClick={() => setReloadTick(t => t + 1)}>Reload</Button>
-      </div>
+    <div className="flex flex-wrap items-end gap-2">
+      <Field label="Month"><Input type="month" value={month} onChange={event => MONTH_RE.test(event.target.value) && setMonth(event.target.value)} /></Field>
+      <Button type="button" onClick={() => setReloadTick(t => t + 1)}>Reload</Button>
     </div>
     {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-ui-caption text-alert-fg">
       <span>{error}</span>

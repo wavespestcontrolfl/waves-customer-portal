@@ -21,10 +21,25 @@ function adminRoutePatterns() {
   const start = app.indexOf('<Route path="/admin"');
   const end = app.indexOf('\n          </Route>', start);
   if (start < 0 || end < 0) throw new Error('admin route block not found in App.jsx');
-  // `path="…"` also matches Route declarations split across lines. Every
-  // child route in the block is flat (self-closing), so a child's full path
-  // is /admin/<path>. The "*" catch-all is the failure being guarded.
-  const children = [...app.slice(start, end).matchAll(/\bpath="([^"/*][^"]*)"/g)].map((m) => m[1]);
+  // Walk nested <Route path="…"> blocks (e.g. <Route path="today"><Route path="more" /></Route>)
+  // so nested child paths resolve to their full /admin/<parent>/<child> path.
+  const block = app.slice(start, end);
+  const children = [];
+  const stack = [];
+  let first = true;
+  for (const m of block.matchAll(/<Route\b([\s\S]*?)(\/?)>(?=\s|$)|<\/Route>/g)) {
+    if (first) { first = false; continue; }
+    if (m[0] === '</Route>') {
+      stack.pop();
+      continue;
+    }
+    const attrs = m[1] || '';
+    const selfClosing = m[2] === '/';
+    const pathMatch = attrs.match(/\bpath="([^"/*][^"]*)"/);
+    const seg = pathMatch ? pathMatch[1] : null;
+    if (seg) children.push([...stack, seg].join('/'));
+    if (!selfClosing) stack.push(seg || '');
+  }
   const absolute = [...app.matchAll(/\bpath="\/admin\/([^"]+)"/g)].map((m) => m[1]);
   return [...children, ...absolute].map((route) => ({
     route,
@@ -66,6 +81,7 @@ test('link paths resolve the way the router does', () => {
   const patterns = adminRoutePatterns();
   const mounted = (p) => patterns.some(({ re }) => re.test(p));
   expect(mounted('customers')).toBe(true);
+  expect(mounted('today/more')).toBe(true); // nested child under <Route path="today">
   expect(mounted('kb')).toBe(true); // multi-line <Route> declaration
   expect(mounted('estimates/X/proposal')).toBe(true); // :param segment
   expect(mounted('login')).toBe(true); // absolute /admin/login route

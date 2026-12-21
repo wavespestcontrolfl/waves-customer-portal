@@ -64,6 +64,7 @@ import {
   UNIT_CHOICES, amountText, categoryLabel, hasAmount, measureUnit, productUnits, seededAmount, stockHolds,
 } from '../../lib/fast-complete-products';
 import { submittedAmount } from '../../lib/measure-units';
+import { customerMessagesFromContext } from './CustomerMessages';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
   AmountEntry, CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, ProductTileButton, SavedView,
@@ -73,7 +74,7 @@ import {
 import { CollectPayment, CustomerHomeSection, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
-import { ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HotspotMemoryStrip, LastTechHandoffStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
+import { ClockHeader, CollapsibleWrapUp, CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import { withPestCheck } from '../../lib/tree-shrub-pest-check';
@@ -409,6 +410,7 @@ function contextFrom(data, service) {
     lastVisit,
     fastCompletePhase1: fastCompletePhase1FromContext(data),
     lastTechHandoff: handoffFromContext(data),
+    customerMessages: customerMessagesFromContext(data),
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
     fieldFindingContext: fieldFindingContextFromContext(data),
@@ -864,8 +866,6 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     isMobile,
     onFullForm,
     onPick: products.addProduct,
-    // With a catalog the search sits in the Products section: no sheet to open.
-    inline: true,
   });
 
   const photoList = photos.list;
@@ -922,7 +922,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           </ClockHeader>
         )}
         <fieldset className="tech-visit-form" disabled={locked}>
-          <LastTechHandoffStrip enabled={phase1} handoff={ctx.lastTechHandoff} />
+          <HandoffAndMessages enabled={phase1} ctx={ctx} />
           <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
@@ -1439,6 +1439,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Products used</h3>
       </div>
+      {inlineSearch}
       {sectionWarnings.map((warning) => (
         <p key={`${warning.type}-${warning.productId}-${warning.message}`} className="tech-visit-warning" role="status"><WarningIcon /> {warning.message}</p>
       ))}
@@ -1453,7 +1454,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
           {`Apply this month’s mix: ${eligibleMonthRows.map(mixRowSummary).join(', ')}`}
         </Button>
       )}
-      <div className="tech-visit-tile-grid">
+      <div className="tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines tech-product-lines--suggested">
         {rows.map((row) => (
           <ProductTile key={row.productId} row={row} locked={locked} onClick={() => updateRow(row.productId, { active: !row.active })} />
         ))}
@@ -1479,7 +1480,7 @@ function ProductsSection({ ctx, products, form, setField, neonicLines, locked, o
           onRemove={() => removeRow(row.productId)}
         />
       ))}
-      {inlineSearch || <OtherProductButton {...other} popover={popover} />}
+      {!inlineSearch && <OtherProductButton {...other} popover={popover} />}
     </section>
   );
 }

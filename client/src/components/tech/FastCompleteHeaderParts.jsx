@@ -56,7 +56,7 @@ export function HeaderMetaLines({ service, visit, address, contactLinks, custome
       <HeaderAddressLine address={address} />
       {contactLinks.length > 0 && (
         <p className="tech-visit-muted tech-visit-contact">
-          {contactLinks.map((link) => <a key={link.key} href={link.href(link.value)}>{link.label(link.value)}</a>)}
+          {contactLinks.map((link) => <a key={link.key} href={link.href(link.value)} aria-label={link.name?.(link.value)}>{link.label(link.value)}</a>)}
         </p>
       )}
     </>

@@ -1,6 +1,7 @@
 // Shared Waves press-1 call bridge hook for Today / Actionable Arrival Sheet (owner 2026-10-06 + 2026-12-19).
 // Uses POST /api/tech/line/call exclusively when the signed-in staff member holds a Waves line; never falls back to personal tel:.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import useLockedConfirm from '../../hooks/useLockedConfirm';
 import { serviceWindowLabel } from './routeStops';
 
 const CALL_LOCK_MS = 15000;
@@ -14,6 +15,7 @@ function formatCallPrompt(service, lineLabel) {
 
 export default function useWavesBridgeCall({ techLine, request, onBusyChange = null }) {
   const [state, setState] = useState({ busy: false, serviceId: null, note: '', error: '' });
+  const [confirmAndRun, confirmDialog] = useLockedConfirm();
   const timerRef = useRef(null);
 
   useEffect(() => () => clearTimeout(timerRef.current), []);
@@ -24,19 +26,21 @@ export default function useWavesBridgeCall({ techLine, request, onBusyChange = n
 
   const startCall = useCallback(async (service) => {
     if (!canCall || state.busy || !service?.id || !request) return false;
-    if (!window.confirm(formatCallPrompt(service, lineLabel))) return false;
-    setState({ busy: true, serviceId: service.id, note: '', error: '' });
-    try {
-      await request('/tech/line/call', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id }) });
-      setState({ busy: true, serviceId: service.id, note: 'Ringing your phone — press 1 to connect.', error: '' });
-      clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setState((prev) => ({ ...prev, busy: false })), CALL_LOCK_MS);
-      return true;
-    } catch (err) {
-      setState({ busy: false, serviceId: service.id, note: '', error: String(err?.message || err || 'Could not start call.').slice(0, 160) });
-      return false;
-    }
-  }, [canCall, state.busy, request, lineLabel]);
+    let started = false;
+    await confirmAndRun(formatCallPrompt(service, lineLabel), { title: 'Start bridge call?', confirmLabel: 'Call now' }, async () => {
+      setState({ busy: true, serviceId: service.id, note: '', error: '' });
+      try {
+        await request('/tech/line/call', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id }) });
+        setState({ busy: true, serviceId: service.id, note: 'Ringing your phone — press 1 to connect.', error: '' });
+        clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => setState((prev) => ({ ...prev, busy: false })), CALL_LOCK_MS);
+        started = true;
+      } catch (err) {
+        setState({ busy: false, serviceId: service.id, note: '', error: String(err?.message || err || 'Could not start call.').slice(0, 160) });
+      }
+    });
+    return started;
+  }, [canCall, state.busy, request, lineLabel, confirmAndRun]);
 
   const forService = useCallback((service) => {
     const id = service?.id ? String(service.id) : '';
@@ -51,5 +55,5 @@ export default function useWavesBridgeCall({ techLine, request, onBusyChange = n
     };
   }, [canCall, lineLabel, state, startCall]);
 
-  return { canCall, lineLabel, busy: state.busy, forService };
+  return { canCall, lineLabel, busy: state.busy, forService, confirmDialog };
 }

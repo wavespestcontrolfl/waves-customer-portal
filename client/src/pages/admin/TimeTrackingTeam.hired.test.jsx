@@ -104,14 +104,14 @@ describe('TeamTab Hired button (Google press)', () => {
     expect(within(dialog).getByLabelText(/^Email/)).toHaveValue('');
 
     // Email is empty: nothing is sent, and the dialog says why.
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Hire with Google sign-in' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hire' }));
     expect(posts(fetchMock)).toHaveLength(0);
     expect(within(dialog).getByRole('alert')).toHaveTextContent('Name, email and first day are required.');
 
     fireEvent.change(within(dialog).getByLabelText(/^Email/), { target: { value: ' new.hire@example.test ' } });
     fireEvent.change(within(dialog).getByLabelText(/^Employment type/), { target: { value: 'w2' } });
     const listCallsBefore = fetchMock.mock.calls.filter(([, o = {}]) => !o.method).length;
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Hire with Google sign-in' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hire' }));
 
     await waitFor(() => expect(showToast)
       .toHaveBeenCalledWith('Hired. Placeholder One signs in with Google. No email was sent.'));
@@ -161,7 +161,7 @@ describe('TeamTab Hired button (Google press)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Hired' }));
     const dialog = await screen.findByRole('dialog', { name: 'Hire Placeholder One' });
     fireEvent.change(within(dialog).getByLabelText(/^Email/), { target: { value: 'taken@example.test' } });
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Hire with Google sign-in' }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Hire' }));
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Email already in use');
     expect(showToast).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -176,5 +176,33 @@ describe('TeamTab Hired button (Google press)', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(posts(fetchMock)).toHaveLength(0);
+  });
+
+  it('brings the required message into view: on a phone the pinned buttons can hide it', async () => {
+    const scrolled = [];
+    // jsdom has no scrollIntoView; record which element asked to be shown.
+    Element.prototype.scrollIntoView = function scrollIntoView() { scrolled.push(this); };
+    try {
+      stubApi({ technicians: [{ ...LINKED, email: null }] });
+      render(<TeamTab showToast={vi.fn()} />);
+      fireEvent.click(await screen.findByRole('button', { name: 'Hired' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Hire Placeholder One' });
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Hire' }));
+      expect(scrolled).toContain(within(dialog).getByRole('alert'));
+    } finally {
+      delete Element.prototype.scrollIntoView;
+    }
+  });
+
+  it('the return key in a filled field hires nobody: only a tap on Hire sends', async () => {
+    const fetchMock = stubApi();
+    render(<TeamTab showToast={vi.fn()} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Hired' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Hire Placeholder One' });
+    // Every required field is filled. A phone's return key submits a form from the field it is in.
+    fireEvent.submit(within(dialog).getByLabelText(/^Email/));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(posts(fetchMock)).toHaveLength(0);
+    expect(screen.getByRole('dialog', { name: 'Hire Placeholder One' })).toBeInTheDocument();
   });
 });

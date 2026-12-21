@@ -27,7 +27,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-trigger:hover {
   --bell-bg: #ffffff;
   --bell-page: #f3f7fa;
   --bell-surface-soft: #eef4f9;
-  --bell-unread-bg: #eef7fe;
   --bell-border: #d7e4ef;
   --bell-border-strong: #bfd2e2;
   --bell-text: #1b2c5b;
@@ -55,7 +54,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   --bell-bg: #161b22;
   --bell-page: #10141a;
   --bell-surface-soft: #1f2631;
-  --bell-unread-bg: rgba(56, 189, 248, 0.11);
   --bell-border: #2a3340;
   --bell-border-strong: #3b4759;
   --bell-text: #f1f5f9;
@@ -202,9 +200,6 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 
 .admin-bell-card {
   position: relative;
-  display: flex;
-  gap: 10px;
-  align-items: flex-start;
   min-width: 0;
   padding: 12px 14px;
   border-radius: 14px;
@@ -213,39 +208,12 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.admin-bell-card--unread {
-  background: var(--bell-unread-bg);
-  border-color: var(--bell-border-strong);
-}
-
 .admin-bell-card--clickable {
   cursor: pointer;
 }
 
 .admin-bell-card--clickable:hover {
   border-color: var(--bell-accent);
-}
-
-.admin-bell-icon-box {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  background: var(--bell-surface-soft);
-  color: var(--bell-accent);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  margin-top: 1px;
-}
-
-.admin-bell-card--unread .admin-bell-icon-box {
-  background: var(--bell-accent-soft);
-}
-
-.admin-bell-card-main {
-  flex: 1;
-  min-width: 0;
 }
 
 .admin-bell-card-head {
@@ -264,9 +232,13 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   flex: 1 1 auto;
   overflow: hidden;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 1;
   -webkit-box-orient: vertical;
   overflow-wrap: anywhere;
+}
+
+.admin-bell-card:not(.admin-bell-card--unread) .admin-bell-card-title {
+  color: var(--bell-body);
 }
 
 .admin-bell-card--unread .admin-bell-card-title {
@@ -312,25 +284,47 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   color: var(--bell-muted);
 }
 
+.admin-bell-area {
+  font-weight: 600;
+  color: var(--bell-text);
+}
+
+.admin-bell-sep {
+  opacity: 0.6;
+}
+
 .admin-bell-source {
-  margin-top: 4px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border-left: 3px solid var(--bell-border-strong);
+  border-radius: 0 8px 8px 0;
+  background: var(--bell-surface-soft);
   font-size: 14px;
   color: var(--bell-text);
   line-height: 1.4;
 }
 
+.admin-bell-source > span,
 .admin-bell-body {
-  margin-top: 4px;
-  font-size: 14px;
-  color: var(--bell-body);
-  line-height: 1.4;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: anywhere;
 }
 
-.admin-bell-customer {
-  margin-top: 4px;
+/* Show full text (More) lifts every clamp on the card. */
+.admin-bell-card--expanded :is(.admin-bell-card-title, .admin-bell-source > span, .admin-bell-body) {
+  display: block;
+  overflow: visible;
+  -webkit-line-clamp: unset;
+}
+
+.admin-bell-body {
+  margin-top: 8px;
   font-size: 14px;
-  color: var(--bell-muted);
+  color: var(--bell-body);
+  line-height: 1.4;
 }
 
 .admin-bell-customer a {
@@ -359,10 +353,23 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 /* Unified Waves Admin button grammar */
 .admin-bell-actions {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   gap: 8px;
   margin-top: 10px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.admin-bell-actions::-webkit-scrollbar {
+  display: none;
+}
+
+/* Every action is the same size; a row with more than fits scrolls sideways. */
+.admin-bell-actions > .admin-bell-btn {
+  flex: 0 0 auto;
+  min-width: 96px;
 }
 
 .admin-bell-btn {
@@ -404,27 +411,35 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 }
 
 .admin-bell-btn--primary,
-.admin-bell-btn--secondary,
-.admin-bell-btn--close {
+.admin-bell-btn--secondary {
   background: var(--waves-gold);
   color: var(--waves-gold-ink);
   border: 1px solid var(--waves-gold-border);
 }
 
-.admin-bell-btn:is(.admin-bell-btn--primary, .admin-bell-btn--secondary, .admin-bell-btn--close):hover:not(:disabled) {
+.admin-bell-btn:is(.admin-bell-btn--primary, .admin-bell-btn--secondary):hover:not(:disabled) {
   background: var(--waves-gold-hover);
   color: var(--waves-gold-ink);
 }
 
-.admin-bell-btn--close {
-  margin-left: auto;
+.admin-bell-btn--done {
+  background: var(--bell-bg);
+  color: var(--bell-text);
+  border: 1px solid var(--bell-border-strong);
 }
 
-.admin-bell-btn--more {
+.admin-bell-btn--done:hover:not(:disabled) {
+  background: var(--bell-surface-soft);
+}
+
+.admin-bell-card-head .admin-bell-btn--more {
+  flex-shrink: 0;
+  /* Compact look, full 44px phone target: negative margins keep it from pushing the title row. */
+  margin: -12px -12px -12px 0;
+  padding: 0;
   background: transparent;
   color: var(--bell-muted);
   border: 1px solid transparent;
-  padding-inline: 10px;
 }
 
 .admin-bell-btn--more:hover:not(:disabled),
@@ -475,7 +490,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   gap: 8px;
 }
 
-.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions) {
+.admin-bell-panel--mobile .admin-bell-more-actions {
   flex-wrap: nowrap;
   align-items: stretch;
   max-width: 100%;
@@ -484,7 +499,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   scrollbar-width: none;
 }
 
-.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions) > .admin-bell-btn {
+.admin-bell-panel--mobile .admin-bell-more-actions > .admin-bell-btn {
   flex: 1 1 0;
   min-width: 0;
   white-space: normal;
@@ -493,7 +508,7 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
   padding: 8px 12px;
 }
 
-.admin-bell-panel--mobile :is(.admin-bell-actions, .admin-bell-more-actions):has(> :nth-child(3)) > .admin-bell-btn {
+.admin-bell-panel--mobile .admin-bell-more-actions:has(> :nth-child(3)) > .admin-bell-btn {
   flex: 1 0 auto;
   max-width: 85%;
 }
@@ -554,6 +569,12 @@ html.admin-app[data-admin-theme="dark"] .admin-bell-panel {
 .admin-bell-footer-block {
   padding: 8px 16px;
   text-align: center;
+}
+
+.admin-bell-footer-links {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .admin-bell-done-list {

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -125,7 +125,7 @@ describe('AdminTwoStepPage', () => {
   });
 
   it('turning it off continues this session on the fresh token', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(reply(200, { available: true, enabled: true, enrollmentRequired: false, enforced: false, recoveryCodesRemaining: 9 }))
       .mockResolvedValueOnce(reply(200, { ok: true, token: 'after-off-jwt', user: { id: 'a', role: 'admin' } }))
@@ -134,10 +134,40 @@ describe('AdminTwoStepPage', () => {
     renderPage();
     fireEvent.change(await screen.findByLabelText('Current password'), { target: { value: 'pw' } });
     fireEvent.change(screen.getByLabelText('Code from your authenticator', { selector: '#two-step-off-code' }), { target: { value: '123456' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Turn off two-step sign-in' }));
+    const turnOff = screen.getByRole('button', { name: 'Turn off two-step sign-in' });
+    fireEvent.click(turnOff);
+    expect(await screen.findByText(/protected by its password alone/)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it on' }));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText('Current password')).toHaveValue('pw');
+    fireEvent.click(turnOff);
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn off' }));
     expect(await screen.findByText('Set up two-step sign-in')).toBeInTheDocument();
+    expect(fetchMock.mock.calls[1][0]).toMatch(/\/mfa\/disable$/);
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual({ currentPassword: 'pw', code: '123456' });
     expect(store.get('waves_admin_token')).toBe('after-off-jwt');
     expect(fetchMock.mock.calls[2][1].headers.Authorization).toBe('Bearer after-off-jwt');
+  });
+
+  it('keeps Google two-step sign-in on after Escape or a session change during confirmation', async () => {
+    vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    const fetchMock = vi.fn(async () => reply(200, {
+      enabled: true, googleOnly: true, googleReauthValid: true, recoveryCodesRemaining: 3,
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    const turnOff = await screen.findByRole('button', { name: 'Turn off two-step sign-in' });
+    fireEvent.change(screen.getByLabelText('Code from your authenticator', { selector: '#two-step-off-code' }), { target: { value: '123456' } });
+    fireEvent.click(turnOff);
+    expect(await screen.findByText(/rely on Google sign-in alone/)).toBeInTheDocument();
+    fireEvent.keyDown(document.activeElement, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(turnOff);
+    store.delete('waves_admin_token');
+    const confirm = await screen.findByRole('button', { name: 'Turn off' });
+    await act(async () => { fireEvent.click(confirm); });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('another tab signing out mid-enrollment still shows the one-time codes, then leaves on Done', async () => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // "Record vendor cancellation" on the Restock tab: an automatic order that is
-// out offers it in place of Cancel. Record stays disabled until the admin
+// out offers it in place of Not buying. Record stays disabled until the admin
 // confirms the vendor cancelled the order; it posts the order the tab showed
 // once, then closes and reloads the queue. A 409 shows its message in the
 // dialog. A late order on a received request keeps the request received.
@@ -70,44 +70,44 @@ beforeEach(() => { vi.stubGlobal('localStorage', { getItem: () => 'synthetic-tes
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Record vendor cancellation', () => {
-  it('an order that is out offers it in place of Cancel', async () => {
+  it('an order that is out offers it in place of Not buying', async () => {
     installFetch();
     mount();
     expect(await screen.findByRole('button', { name: 'Record vendor cancellation' })).toBeEnabled();
     expect(screen.getByText('Order out — receive it when it arrives, or record a vendor cancellation.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Not buying' })).not.toBeInTheDocument();
   });
 
-  it('a post-submit park without its placed time still offers it (the server marks it outstanding), never Cancel', async () => {
+  it('a post-submit park without its placed time still offers it (the server marks it outstanding), never Not buying', async () => {
     const request = { ...ORDERED_REQUEST, status: 'open', order: { ...ORDER, status: 'needs_review', placedAt: null, error: 'ambiguous_after_submit: unknown', outstanding: true } };
     installFetch({ requests: [request] });
     mount();
     expect(await screen.findByRole('button', { name: 'Record vendor cancellation' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Not buying' })).not.toBeInTheDocument();
   });
 
-  it('Mark Ordered is hidden for an open request whose order may be out (the status cell uses the same outstanding check)', async () => {
+  it('Bought is hidden for an open request whose order may be out', async () => {
     const maybeOut = { ...ORDERED_REQUEST, status: 'open', order: { ...ORDER, status: 'needs_review', placedAt: null, error: 'ambiguous_after_submit: unknown', outstanding: true } };
     installFetch({ requests: [maybeOut] });
     mount();
     await screen.findByRole('button', { name: 'Record vendor cancellation' });
-    expect(screen.queryByRole('button', { name: 'Mark Ordered' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Bought/ })).not.toBeInTheDocument();
     cleanup();
     // A pre-click park (nothing out) still offers it.
     installFetch({ requests: [{ ...ORDERED_REQUEST, status: 'open', order: { ...ORDER, status: 'needs_review', placedAt: null, error: 'item_not_found: x', outstanding: false } }] });
     mount();
-    expect(await screen.findByRole('button', { name: 'Mark Ordered' })).toBeEnabled();
+    expect(await screen.findByRole('button', { name: /^Bought/ })).toBeEnabled();
   });
 
-  it('a cancelled request whose order may be out offers Receive, Close already counted and Record vendor cancellation, never Cancel', async () => {
+  it('a cancelled request whose order may be out offers Receive, Close already counted and Record vendor cancellation, never Not buying', async () => {
     const cancelled = { ...ORDERED_REQUEST, status: 'cancelled', order: { ...ORDER, status: 'needs_review', placedAt: null, error: 'ambiguous_after_submit: unknown', outstanding: true } };
     installFetch({ requests: [cancelled] });
     mount();
     expect(await screen.findByRole('button', { name: 'Record vendor cancellation' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Receive' })).toBeEnabled();
     expect(screen.getByRole('button', { name: 'Close, already counted' })).toBeEnabled();
-    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Mark Ordered' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Not buying' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Bought/ })).not.toBeInTheDocument();
   });
 
   it('Record stays disabled until the vendor cancellation is confirmed, and Keep order sends nothing', async () => {
@@ -175,4 +175,27 @@ describe('Record vendor cancellation', () => {
     fireEvent.click(within(dialog).getByRole('button', { name: 'Record cancellation' }));
     expect(await screen.findByText('Vendor cancellation recorded. The request stays received.')).toBeInTheDocument();
   });
+});
+
+// Owner 2026-12-20: buttons never stack. A request's three rare actions share one row that swipes when
+// it is too narrow.
+describe('Restock action row', () => {
+  const labels = (row) => [...row.children].map((el) => el.textContent);
+
+  it('an order that is out keeps Receive, Close and Record vendor cancellation in one swipe row', async () => {
+    installFetch();
+    mount();
+    const row = (await screen.findByRole('button', { name: 'Record vendor cancellation' })).parentElement;
+    expect(labels(row)).toEqual(['Receive', 'Close, already counted', 'Record vendor cancellation']);
+    expect(row).toHaveClass('u-scroll-strip');
+  });
+
+  it('an open request with nothing out keeps its three rare actions in one swipe row', async () => {
+    installFetch({ requests: [{ ...ORDERED_REQUEST, status: 'open', order: null }] });
+    mount();
+    const row = (await screen.findByRole('button', { name: 'Receive' })).parentElement;
+    expect(labels(row)).toEqual(['Receive', 'Close, already counted', 'Not buying']);
+    expect(row).toHaveClass('u-scroll-strip');
+  });
+
 });

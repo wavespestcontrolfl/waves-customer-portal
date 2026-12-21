@@ -1,3 +1,4 @@
+/* admin-ui-standard: v1 */
 /* The technician workspace inherits the Admin palette. Large controls and
    stronger text keep route and safety details legible in the field. */
 .tech-field,
@@ -124,7 +125,10 @@
 .tf-alert-title { display: block; margin-bottom: 2px; font-weight: 700; }
 .tf-error { background: var(--tfx-red-bg, #fcebeb); color: var(--tfx-red, #a32d2d); }
 .tf-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.tf-actions > * { flex: 1 1 auto; }
+/* Peers share the row equally (owner 2026-12-21: same-size buttons); a row wraps only when labels cannot fit. */
+.tf-actions > * { flex: 1 1 0; }
+.tf-actions-stack { flex-direction: column; }
+.tf-actions-stack > * { flex: none; }
 .tf-actions-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .tf-actions-pair .tf-button { min-height: 52px; padding-inline: 5px; }
 .tf-button { overflow-wrap: normal; display: inline-flex; justify-content: center; align-items: center; gap: 6px; box-sizing: border-box; min-height: 48px; padding: 8px 12px; border: 1px solid var(--tf-line-strong); border-radius: 10px; background: var(--tf-surface); color: var(--tf-ink); font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer; text-decoration: none; }
@@ -289,7 +293,7 @@ html.admin-app[data-admin-theme="dark"] .tech-field .ui-control.ui-btn-primary:n
 .tf-more-ask textarea { flex-basis: 100px !important; min-height: 48px !important; border-radius: 10px !important; background: var(--tf-subtle) !important; border-color: var(--tf-line-strong) !important; color: var(--tf-body) !important; font-size: 16px !important; }
 .tf-more-ask [data-own-mic] > button { min-width: 48px; min-height: 48px; }
 .tf-more-ask [data-own-mic] > button[aria-label] { border-radius: 10px !important; }
-.tf-more-ask [data-own-mic] > button[aria-label^="Dictate"], .tf-more-ask button[aria-label="Attach a photo"] { border: 1px solid var(--tf-line-strong) !important; color: var(--tf-ocean) !important; }
+.tf-more-ask button[aria-label="Attach a photo"] { border: 1px solid var(--tf-line-strong) !important; color: var(--tf-ocean) !important; }
 .tf-more-ask textarea:focus-visible { outline: 2px solid var(--tf-ocean) !important; }
 .tf-resource-panel { padding: 0 14px 14px; margin-top: 0; }
 .tf-step-list, .tf-bullet-list { margin: 8px 0 0 18px; padding: 0; }
@@ -499,7 +503,7 @@ html.admin-app .tech-field-portal.tech-service-photos .ui-control.tech-visit-con
 .tf-docs-head .tf-docs-title { font-size: 22px; line-height: 1.3; font-weight: 700; color: var(--tf-ink); margin: 0; }
 @media (max-width: 767px) { .tf-docs-head .tf-docs-title { font-size: 20px; } }
 .tf-docs-error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 0; }
-.tf-docs-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+.tf-docs-filter-grid { --ui-control-height: 48px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 10px; }
 .tf-docs-label { font-weight: 600; color: var(--tf-ink); }
 .tf-docs-row { text-align: left; width: 100%; min-width: 0; cursor: pointer; border-left: 4px solid var(--tf-ocean); }
 .tf-docs-row:hover { background: var(--tf-subtle); }

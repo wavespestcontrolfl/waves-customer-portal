@@ -74,12 +74,12 @@ describe("timesheet day entries", () => {
     render(<TimesheetTab showToast={() => {}} onOpenApprovals={() => {}} />);
 
     fireEvent.click(await screen.findByText("8.0"));
-    expect(await screen.findByText("Entries for 2026-10-26")).toBeInTheDocument();
+    expect(await screen.findByText("Entries for Mon, Oct 26")).toBeInTheDocument();
     fireEvent.click(screen.getByText("9.0"));
     expect(await screen.findByText("Tuesday customer")).toBeInTheDocument();
 
     await act(async () => { finishMonday(json({ entries: [entry("e-mon", "Monday customer")] })); });
-    expect(screen.getByText("Entries for 2026-10-27")).toBeInTheDocument();
+    expect(screen.getByText("Entries for Tue, Oct 27")).toBeInTheDocument();
     expect(screen.getByText("Tuesday customer")).toBeInTheDocument();
     expect(screen.queryByText("Monday customer")).not.toBeInTheDocument();
   });
@@ -125,10 +125,10 @@ describe("timesheet week switch", () => {
     }));
     render(<TimesheetTab showToast={() => {}} onOpenApprovals={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Field Tech, Mon 2026-10-26: 8.0 hours" }));
-    expect(await screen.findByText("Entries for 2026-10-26")).toBeInTheDocument();
+    expect(await screen.findByText("Entries for Mon, Oct 26")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));
-    expect(await screen.findByText("Could not load the timesheet for 2026-11-02 to 2026-11-08.")).toBeInTheDocument();
+    expect(await screen.findByText("Could not load the timesheet for Nov 2 to Nov 8, 2026.")).toBeInTheDocument();
     expect(screen.queryByText("Field Tech")).not.toBeInTheDocument();
     expect(screen.queryByText(/^Entries for /)).not.toBeInTheDocument();
 
@@ -172,13 +172,13 @@ describe("approvals week switch", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith(expect.stringContaining("Load failed")));
-    expect(screen.getByText("Week of 2026-10-26")).toBeInTheDocument();
+    expect(screen.getByText("Oct 26 to Nov 1, 2026")).toBeInTheDocument();
     expect(screen.queryByText("Previous week technician")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Select all pending" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /selected/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
-    expect(screen.queryByText(/No timesheets for week of/)).not.toBeInTheDocument();
-    expect(screen.getByText("Could not load timesheets for week of 2026-10-26.")).toBeInTheDocument();
+    expect(screen.queryByText(/No timesheets for/)).not.toBeInTheDocument();
+    expect(screen.getByText("Could not load timesheets for Oct 26 to Nov 1, 2026.")).toBeInTheDocument();
 
     failNextWeek = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -206,7 +206,7 @@ describe("approvals week switch", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Details" }));
     expect(screen.getByText("Loading detail…")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Next/ }));
-    await waitFor(() => expect(screen.getByText("Week of 2026-10-26")).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText("Oct 26 to Nov 1, 2026")).toBeInTheDocument());
     expect(await screen.findByRole("button", { name: "Details" })).toBeInTheDocument();
 
     await act(async () => {
@@ -215,8 +215,8 @@ describe("approvals week switch", () => {
         entries: [],
       }));
     });
-    expect(screen.queryByText("Daily breakdown")).not.toBeInTheDocument();
-    expect(screen.queryByText("2026-10-19")).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Daily breakdown" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Mon, Oct 19")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Details" })).toBeInTheDocument();
   });
 
@@ -249,20 +249,20 @@ describe("approvals week switch", () => {
     await screen.findByText("Tech Alpha");
     const detailButtons = screen.getAllByRole("button", { name: "Details" });
     fireEvent.click(detailButtons[0]);
-    expect(await screen.findByText("2026-10-19")).toBeInTheDocument();
+    expect(await screen.findByText("Mon, Oct 19")).toBeInTheDocument();
 
     // Start approving Tech Alpha, then expand Tech Beta before approval resolves.
     fireEvent.click(screen.getAllByRole("button", { name: "Approve" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Details" }));
-    expect(await screen.findByText("2026-10-20")).toBeInTheDocument();
+    expect(await screen.findByText("Tue, Oct 20")).toBeInTheDocument();
     expect(detailCalls).toEqual(["tech-a", "tech-b"]);
 
     await act(async () => {
       finishApprove(json({ ok: true }));
     });
     // Tech Beta stays open and Tech Alpha's detail is NOT re-fetched.
-    expect(screen.getByText("2026-10-20")).toBeInTheDocument();
-    expect(screen.queryByText("2026-10-19")).not.toBeInTheDocument();
+    expect(screen.getByText("Tue, Oct 20")).toBeInTheDocument();
+    expect(screen.queryByText("Mon, Oct 19")).not.toBeInTheDocument();
     expect(detailCalls).toEqual(["tech-a", "tech-b"]);
   });
 
@@ -291,7 +291,7 @@ describe("approvals week switch", () => {
     const asked = stubPending();
     openLink("&weekStart=2026-10-05");
 
-    expect(await screen.findByText("Week of 2026-10-05")).toBeInTheDocument();
+    expect(await screen.findByText("Oct 5 to Oct 11, 2026")).toBeInTheDocument();
     expect(await screen.findByText("Field Tech")).toBeInTheDocument();
     expect(asked).toEqual(["2026-10-05"]);
   });
@@ -304,7 +304,7 @@ describe("approvals week switch", () => {
       const asked = stubPending();
       openLink(`&weekStart=${value}`);
 
-      expect(await screen.findByText("Week of 2026-10-19")).toBeInTheDocument();
+      expect(await screen.findByText("Oct 19 to Oct 25, 2026")).toBeInTheDocument();
       expect(asked).toEqual(["2026-10-19"]);
     },
   );
@@ -314,10 +314,10 @@ describe("approvals week switch", () => {
     vi.setSystemTime(new Date("2026-10-28T15:00:00Z"));
     const asked = stubPending();
     const { rerender } = render(<ApprovalsTab showToast={() => {}} weekStartParam={null} />);
-    expect(await screen.findByText("Week of 2026-10-19")).toBeInTheDocument();
+    expect(await screen.findByText("Oct 19 to Oct 25, 2026")).toBeInTheDocument();
 
     rerender(<ApprovalsTab showToast={() => {}} weekStartParam="2026-10-05" />);
-    expect(await screen.findByText("Week of 2026-10-05")).toBeInTheDocument();
+    expect(await screen.findByText("Oct 5 to Oct 11, 2026")).toBeInTheDocument();
     await waitFor(() => expect(asked).toContain("2026-10-05"));
   });
 });
@@ -363,8 +363,9 @@ describe("failed reads are not empty lists", () => {
         <TimeTrackingPage />
       </MemoryRouter>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "SOPs" }));
-    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    const category = await screen.findByLabelText("Category");
+    fireEvent.change(category, { target: { value: "sop" } });
+    fireEvent.change(category, { target: { value: "general" } });
     expect(await screen.findByText("General handbook")).toBeInTheDocument();
 
     await act(async () => { finishSop(json({ documents: [doc("d-sop", "Old SOP")] })); });

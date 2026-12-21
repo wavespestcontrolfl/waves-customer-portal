@@ -1,112 +1,81 @@
-import { cn, UiSurface } from "../../../components/ui";
-import { EmptyState, fmtMoney } from "../../../components/dashboard/charts";
+// admin-ui-standard: v1
+import { cn, UiSurface, buttonStyles } from "../../../components/ui";
+import {
+  BarRow, CHART_ALERT, CHART_INK, CHART_PRIOR, CHART_SUCCESS, EmptyState, fmtMoney,
+} from "../../../components/dashboard/chartPrimitives";
+import { formatETDate } from "../../../lib/timezone";
 import { ebitdaVerdict } from "./scorecard-metrics";
+import { RowLink } from "./RowLink";
 import Verdict from "./Verdict";
-import FormulaNote from "./FormulaNote";
 
-// Company-level adjusted-EBITDA waterfall (/admin/dashboard/ebitda-bridge).
-// Lives NEXT TO the gross-margin tiles in Profit but never mixes with them:
-// gross margin judges jobs after COGS; this judges the company after marketing
-// and overhead. When overhead assumptions are unentered the waterfall stops at
-// Contribution rather than faking an EBITDA (see services/ebitda-bridge.js).
+// Company profit this month (/admin/dashboard/ebitda-bridge, services/ebitda-bridge.js). It sits beside the
+// gross-margin tiles and never mixes with them: gross margin judges jobs, this judges the company after marketing
+// and overhead. With no overhead entered the bridge stops at Contribution.
+const minus = (amount) => `−${fmtMoney(Math.abs(amount))}`;
+
+function barColor(row) {
+  if (row.kind === "minus") return CHART_PRIOR;
+  if (row.kind !== "result") return CHART_INK; // start and running totals
+  return row.amount < 0 ? CHART_ALERT : CHART_SUCCESS;
+}
+
+function Amount({ row }) {
+  const cost = row.kind === "minus";
+  return (
+    <>
+      <span className={cn("font-medium", !cost && row.amount < 0 ? "text-alert-fg" : "text-zinc-900")}>
+        {cost || row.amount < 0 ? minus(row.amount) : fmtMoney(row.amount)}
+      </span>
+      {row.marginPct != null && <span className="ml-2">{row.marginPct}%</span>}
+    </>
+  );
+}
+
+// Job-costing parts under the COGS row. They add up to it through the "Unsplit" line.
+function CogsParts({ parts }) {
+  if (!parts?.length) return null; // the server sends null until one part is above zero
+  return (
+    <ul className="m-0 mt-2 list-none space-y-1 border-0 border-l border-solid border-[var(--border-default)] p-0 pl-3 text-14 text-ink-secondary">
+      {parts.map((part) => (
+        <li key={part.key} className="flex items-baseline justify-between gap-3">
+          <span className="min-w-0 truncate">{part.label}</span>
+          <span className="u-nums whitespace-nowrap">{part.amount < 0 ? `+${fmtMoney(-part.amount)}` : minus(part.amount)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function EbitdaBridgeCard({ bridge }) {
-  if (!bridge) return <EmptyState>Loading…</EmptyState>;
-  if (!Array.isArray(bridge.rows) || !bridge.rows.length || !(bridge.revenue > 0)) {
-    return <EmptyState>No completed revenue yet this month</EmptyState>;
-  }
-
-  // Bar widths are |amount| relative to revenue (the widest bar by
-  // construction); a negative EBITDA can exceed nothing, so clamp anyway.
-  const scale = (amount) =>
-    `${Math.min(100, (Math.abs(amount) / bridge.revenue) * 100)}%`;
-
-  const rowTone = (r) => {
-    if (r.kind === "minus") return { bar: "#D4D4D8", text: "text-ink-secondary" }; // zinc-300
-    if (r.kind === "result") {
-      return r.amount < 0
-        ? { bar: "#C8312F", text: "text-alert-fg" }
-        : { bar: "#10B981", text: "text-emerald-700" };
-    }
-    return { bar: "#18181B", text: "text-zinc-900" }; // start / subtotal
-  };
-
+  if (!bridge?.rows?.length || !(bridge.revenue > 0)) return <EmptyState>No completed revenue yet this month</EmptyState>;
+  const entered = bridge.overheadEntered && bridge.overheadBasis === "entered";
   return (
     <UiSurface>
-      <div className="space-y-2">
-        {bridge.rows.map((r) => {
-          const tone = rowTone(r);
-          const emphasized = r.kind !== "minus";
-          return (
-            <div key={r.key}>
-              <div className="mb-0.5 flex items-baseline justify-between gap-3 text-ui-caption">
-                <span className={cn("min-w-0 truncate", emphasized ? "font-medium text-ink-secondary" : "text-ink-secondary")}>
-                  {r.label}
-                </span>
-                <span className={cn("u-nums whitespace-nowrap", emphasized ? "font-medium" : "", tone.text, r.kind === "result" && "text-14")}>
-                  {r.kind === "minus" || r.amount < 0 ? `−${fmtMoney(Math.abs(r.amount))}` : fmtMoney(r.amount)}
-                  {r.marginPct != null && (
-                    <span className="ml-1.5 text-ui-caption font-normal text-ink-secondary">{r.marginPct}%</span>
-                  )}
-                </span>
-              </div>
-              <div className="h-2 bg-surface-sunken rounded-sm overflow-hidden">
-                <div className="h-full rounded-sm" style={{ width: scale(r.amount), background: tone.bar }} />
-              </div>
-              {/* Job-costing component detail under the headline COGS row —
-                  indented, barless, reconciles via the "Unsplit" line. */}
-              {r.key === "cogs" && Array.isArray(bridge.cogsDetail) && bridge.cogsDetail.length > 0 && (
-                <div className="mt-1 pl-3 border-l border-hairline border-zinc-200 space-y-0.5">
-                  {bridge.cogsDetail.map((d) => (
-                    <div key={d.key} className="flex items-baseline justify-between gap-3 text-ui-caption text-ink-secondary">
-                      <span className="truncate">{d.label}</span>
-                      <span className="u-nums whitespace-nowrap">
-                        {d.amount < 0 ? `+${fmtMoney(Math.abs(d.amount))}` : `−${fmtMoney(d.amount)}`}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      {!bridge.overheadEntered && (
-        <div className="mt-3 rounded-sm border border-dashed border-zinc-300 px-3 py-2 text-ui-caption text-ink-secondary">
-          Overhead not entered — the bridge stops at Contribution. Add monthly
-          operating costs in Settings → Financials → Operating Costs to see
-          adjusted EBITDA.
-        </div>
-      )}
-
-      {/* Basis is stated ON the card, not in a tooltip: an approximated
-          EBITDA must never read as an entered one. */}
-      {bridge.overheadEntered && bridge.overheadBasis === "pricing_defaults" && (
-        <div className="mt-3 rounded-sm border border-zinc-300 bg-surface-sunken px-3 py-2 text-ui-caption text-ink-secondary">
-          Overhead is approximated from pricing-settings assumptions. Enter
-          real monthly operating costs (Settings → Financials → Operating
-          Costs) for a true adjusted EBITDA.
-        </div>
-      )}
-      {bridge.overheadEntered && bridge.overheadBasis === "entered" && bridge.overheadEnteredAt && (
-        <div className="mt-3 text-ui-caption text-ink-secondary">
-          Operating costs entered {String(bridge.overheadEnteredAt).slice(0, 10)}.
-        </div>
-      )}
-
+      <ul className="m-0 list-none space-y-3 p-0">
+        {bridge.rows.map((row) => (
+          <BarRow
+            as="li"
+            key={row.key}
+            label={row.label}
+            value={<Amount row={row} />}
+            share={(Math.abs(row.amount) / bridge.revenue) * 100}
+            color={barColor(row)}
+          >
+            {row.key === "cogs" && <CogsParts parts={bridge.cogsDetail} />}
+          </BarRow>
+        ))}
+      </ul>
       <Verdict verdict={ebitdaVerdict(bridge)} />
-
-      <FormulaNote>
-        Revenue − COGS (labor, materials, drive — from job costing) = gross
-        profit; − marketing actuals (ad platforms, retainers, referral rewards)
-        = contribution; − operating overhead (owner-entered monthly operating
-        costs when present, else pricing-settings assumptions
-        {bridge.period?.elapsedDays != null && bridge.monthFraction < 1
-          ? `; prorated to ${bridge.period.elapsedDays} of ${bridge.period.daysInMonth} days`
-          : ""}
-        ) = adjusted EBITDA. Adjusted: before owner pay, interest, taxes, and
-        depreciation. Formula: server/services/ebitda-bridge.js.
-      </FormulaNote>
+      {entered && bridge.overheadEnteredAt && (
+        <div className="mt-3 text-14 text-ink-secondary">
+          Operating costs entered {formatETDate(bridge.overheadEnteredAt, { month: "short", day: "numeric", year: "numeric" })}.
+        </div>
+      )}
+      {!entered && (
+        <RowLink href="/admin/settings?tab=operating-costs" className={buttonStyles({ density: "comfortable", className: "mt-3 w-full no-underline md:w-auto" })}>
+          Enter operating costs
+        </RowLink>
+      )}
     </UiSurface>
   );
 }

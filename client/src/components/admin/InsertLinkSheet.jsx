@@ -1,11 +1,11 @@
+// admin-ui-standard: v1
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Sheet, SheetHeader, SheetBody } from '../ui/Sheet';
 import { cn } from '../ui/cn';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
-import { Input } from '../ui/Input';
+import { SearchInput } from '../ui/SearchInput';
 import PrepGuideForm, { PREP_GUIDE_LINKS, EMAIL_AGAIN_LINKS } from './PrepGuideForm';
-import { LINK_CHANNELS } from '../../lib/composerLinks';
 
 // The composers' Quick Links picker: one searchable sheet over links, prep
 // guides and how-to guides. A guide row opens the send form (PrepGuideForm)
@@ -118,8 +118,6 @@ export default function InsertLinkSheet({
 }) {
   const [query, setQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
-  // The `channels` row whose Text / Email / Both chooser is open.
-  const [channelRowKey, setChannelRowKey] = useState(null);
   const [prepGuide, setPrepGuide] = useState(null);
   const [prepSending, setPrepSending] = useState(false);
   const searchRef = useRef(null);
@@ -130,7 +128,6 @@ export default function InsertLinkSheet({
     if (open && !prepGuide) {
       setQuery("");
       setActiveCategory("all");
-      setChannelRowKey(null);
     }
   }, [open]);
 
@@ -179,37 +176,19 @@ export default function InsertLinkSheet({
         </SheetBody>
       ) : <>
       <div className="px-5 pt-3 pb-2 border-b border-hairline border-zinc-200 shrink-0">
-        <div className="relative">
-          <svg
-            width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-            strokeWidth="2.4" strokeLinecap="round" aria-hidden="true"
-            className="absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary"
-          >
-            <circle cx="11" cy="11" r="7" />
-            <line x1="21" y1="21" x2="16.5" y2="16.5" />
-          </svg>
-          <Input
-            ref={searchRef}
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            autoComplete="off"
-            aria-label="Search links"
-            className={cn(
-              "w-full h-11 bg-white border-hairline border-zinc-300 rounded-sm",
-              "text-16 text-zinc-900 pl-9 pr-3",
-              "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
-            )}
-          />
-        </div>
-        <div className="flex gap-1.5 overflow-x-auto py-2.5 [scrollbar-width:none]">
+        <SearchInput
+          ref={searchRef}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          autoComplete="off"
+          aria-label="Search links"
+        />
+        <div className="u-scroll-strip -mx-1 flex gap-2 px-1 py-2.5 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           {[["all", "All"], ...LINK_GROUP_ORDER].map(([key, label]) => (
             <Button
               key={key}
-              variant={activeCategory === key ? "primary" : "secondary"}
               aria-pressed={activeCategory === key}
               onClick={() => setActiveCategory(key)}
-              className="shrink-0 rounded-full"
             >
               {label}
             </Button>
@@ -233,23 +212,18 @@ export default function InsertLinkSheet({
               )}
               {rows.map((link) => {
                 const busy = busyKey != null && busyKey === link.key;
-                const chooserOpen = link.channels && channelRowKey === link.key;
                 return (
                   <div key={link.key}>
                   <button
                     type="button"
                     onClick={() => (link.pestType || link.steps || link.sendForm
                       ? setPrepGuide(link)
-                      : link.channels
-                      ? setChannelRowKey(chooserOpen ? null : link.key)
                       : onPick(link))}
                     disabled={busyKey != null}
                     title={link.title || link.name}
-                    aria-expanded={link.channels ? chooserOpen : undefined}
                     className={cn(
                       "w-full min-h-11 appearance-none border-0 bg-white flex items-center gap-3 text-left px-5 py-3 text-ui-body u-focus-ring",
                       "hover:bg-zinc-50 disabled:opacity-60",
-                      chooserOpen && "bg-zinc-50",
                     )}
                   >
                     <span className="shrink-0 w-8 h-8 rounded-sm bg-zinc-100 text-zinc-700 grid place-items-center">
@@ -261,25 +235,6 @@ export default function InsertLinkSheet({
                     </span>
                     {rowBadge(link, busy)}
                   </button>
-                  {chooserOpen && (
-                    <div className="px-5 pb-3 pl-16 flex flex-col gap-1.5" role="group" aria-label={`Send ${link.name} by`}>
-                      {LINK_CHANNELS.map(([value, label, hint]) => (
-                        <button
-                          key={value}
-                          type="button"
-                          onClick={() => onPick(link, value)}
-                          disabled={busyKey != null}
-                          className={cn(
-                            "flex min-h-11 items-baseline gap-2 text-left rounded-sm px-3 py-2 border-hairline border-zinc-300 bg-white text-ui-body u-focus-ring",
-                            "hover:bg-zinc-100 disabled:opacity-60",
-                          )}
-                        >
-                          <span className="text-ui-body font-medium text-zinc-900 w-11 shrink-0">{label}</span>
-                          <span className="text-ui-caption text-ink-secondary">{hint}</span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
                   </div>
                 );
               })}

@@ -44,16 +44,16 @@ const KINDS = {
     ariaLabel: "Label rate review",
     title: "Label rate evidence",
     intro:
-      "Read the EPA label, check each quoted rate passage against its source page, then approve. Approved passages are stored as label evidence; they do not change catalog rates, protocols or pricing.",
+      "Check units, final volume and restrictions against the full label.",
     current: "Current rate review",
-    approve: "Approve rate lines",
+    approve: "Approve selected",
     revoke: "Revoke rate review",
     revokeAsk: "These rate lines are no longer approved label evidence until a new review is approved.",
     confirm:
-      "I matched the exact product and formulation and checked every quoted passage, its site and its pests against the source pages.",
+      "I verified the product, formulation, site, pests and limits for each selected passage.",
     saved: "Review saved.",
     footer:
-      "Each line is the label's own passage. Nothing here is a computed or converted amount.",
+      "Approval shares selected quotes with technicians. Catalog rates stay unchanged.",
   },
 };
 
@@ -69,7 +69,7 @@ async function request(productId, path, action = "", body) {
   return data;
 }
 
-function EvidenceCard({ label, value, strong, quote, note, page, sourceUrl, children }) {
+function EvidenceCard({ label, value, strong, quote, note, page, sourceUrl, children, evidence }) {
   return (
     <Card>
       <CardBody>
@@ -79,7 +79,7 @@ function EvidenceCard({ label, value, strong, quote, note, page, sourceUrl, chil
         </div>
         {children}
         {quote && (
-          <blockquote className="mx-0 my-3 border-0 border-l-2 border-solid border-zinc-200 pl-3 text-ui-body text-ink-secondary">
+          <blockquote className="mx-0 my-3 whitespace-pre-line border-0 border-l-2 border-solid border-zinc-200 pl-3 text-ui-body text-ink-secondary">
             {quote}
           </blockquote>
         )}
@@ -100,12 +100,57 @@ function EvidenceCard({ label, value, strong, quote, note, page, sourceUrl, chil
             Source page {page}
           </a>
         )}
+        {evidence}
       </CardBody>
     </Card>
   );
 }
 
-function Evidence({ entry, kind }) {
+const contextNames = { heading: "Table heading", instructions: "Instructions", restriction: "Restriction" };
+
+function RateContext({ direction, source, index, selection }) {
+  return <>
+    {direction.context?.map((part, i) => (
+      <div key={i} className="mt-2 border-0 border-t border-solid border-zinc-200 text-ui-body">
+        <a className="inline-flex min-h-11 items-center font-medium text-waves-blue-dark underline"
+          href={`${source.url}#page=${part.page}`} target="_blank" rel="noopener noreferrer">
+          {contextNames[part.kind]} · Page {part.page}
+        </a>
+        <div className="whitespace-pre-line">{part.quote}</div>
+      </div>
+    ))}
+    {selection && (["table", "prose"].includes(direction.basis) ? (
+      <div className="mt-2 flex min-h-11 items-center">
+        <Checkbox label={`Include passage ${index + 1}`} checked={selection.indexes.includes(index)}
+          disabled={selection.disabled} onChange={() => selection.toggle(index)} />
+      </div>
+    ) : <p className="my-2 text-ui-body font-medium">On hold · Missing context</p>)}
+  </>;
+}
+
+function RatePassage({ direction, index, source, selection, prepared }) {
+  const card = (
+    <EvidenceCard label={direction.useSite} value="Label passage" quote={direction.quote}
+      page={direction.page} sourceUrl={source.url}
+      evidence={<RateContext direction={direction} source={source} index={index} selection={selection} />}>
+      <p className="my-2 text-ui-body text-ink-secondary">
+        {[direction.targets, direction.method].filter(Boolean).join(" · ")}
+      </p>
+    </EvidenceCard>
+  );
+  if (!prepared) return card;
+  return (
+    <details className="border-0 border-b border-solid border-zinc-200">
+      <summary className="box-border min-h-11 cursor-pointer py-3 text-ui-body font-medium text-zinc-900">
+        {direction.targets} · {direction.useSite}
+        {selection.indexes.includes(index) && <span className="ml-2 text-waves-blue-dark">Selected</span>}
+      </summary>
+      <div className="pb-3">{card}</div>
+    </details>
+  );
+}
+
+function Evidence({ entry, kind, selection, prepared }) {
   return (
     <div className="grid gap-3">
       <div className="rounded-sm bg-zinc-50 p-3">
@@ -130,23 +175,8 @@ function Evidence({ entry, kind }) {
       </div>
       {kind === "rates"
         ? (entry.facts.directions || []).map((direction, index) => (
-            <EvidenceCard
-              key={index}
-              label={direction.useSite}
-              value="Label passage"
-              quote={direction.quote}
-              page={direction.page}
-              sourceUrl={entry.source.url}
-            >
-              <p className="my-2 text-ui-body text-ink-secondary">
-                {[
-                  direction.targets,
-                  direction.method,
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
-              </p>
-            </EvidenceCard>
+            <RatePassage key={index} direction={direction} index={index} source={entry.source}
+              selection={selection} prepared={prepared} />
           ))
         : Object.entries(FIELD_LABELS).map(([key, [label, unit]]) => {
             const fact = entry.facts[key];
@@ -173,22 +203,107 @@ function Evidence({ entry, kind }) {
   );
 }
 
-export default function ProductLabelReview({ product, kind = "weather" }) {
+// The first saved drafts predate linked citations. These are navigation
+// aids for the matching PDF edition only, never evidence for approval.
+const earlierPages = new Map([
+  // Atticus Antapex WSG
+  ["844e3d09cfe3ddcf701285c9b61fdd43a247dc8c25ade8de65202f96b6812363", [[7, "Indoor units"], [8, "Packet limits"], [10, "Outdoor units"], [11, "Outdoor limits"]]],
+  // Taurus SC
+  ["ad2d7018860c8d06a0fe006d66aaee352b3529dc17b29d5e8db7d15a31dc75ce", [[17, "Finished volume and frequency"], [18, "Perimeter limits"]]],
+  // LESCO Crosscheck Plus
+  ["d2a4e91c81cc4964bade3326cfe90717a205fb53f54038f0c3c194414b3e2de1", [[5, "Surface restrictions"], [9, "Perimeter directions"]]],
+]);
+
+function EarlierRateDraft({ source }) {
+  const pages = earlierPages.get(source.sha256);
+  return <>
+    <ActionFeedback>On hold. This earlier draft lacks context checks and cannot be approved.</ActionFeedback>
+    {pages && <div className="flex flex-wrap gap-x-4 text-ui-body">
+      {pages.map(([page, name]) => <a key={page} href={`${source.url}#page=${page}`}
+        className="inline-flex min-h-11 items-center font-medium text-waves-blue-dark underline" target="_blank" rel="noopener noreferrer">
+        {name} · Page {page}
+      </a>)}
+    </div>}
+  </>;
+}
+
+function DraftChoice({ review, productId, kind, disabled, act }) {
+  const [original, setOriginal] = useState(false);
+  const alternative = kind === "rates" && review.preparedDraft;
+  const prepared = Boolean(alternative && !original);
+  const draft = prepared ? alternative : review.draft;
+  const decide = (decision, extra) => act("/decision", { candidateId: draft.id, decision, ...extra });
+  return <>
+    {alternative && <div className="space-y-2">
+      <p className="m-0 text-ui-body font-medium">
+        {prepared ? "Prepared passages" : "Original draft"} · {draft.facts.directions.length}
+      </p>
+      <Button variant="ghost" className="w-full" disabled={disabled} onClick={() => setOriginal(!original)}>
+        {prepared ? "Show original draft" : "Show prepared passages"}
+      </Button>
+      <p className="m-0 text-ui-body text-ink-secondary">Switching clears selections. A decision closes both views.</p>
+    </div>}
+    <DraftDecision key={draft.id} draft={draft} productId={productId} kind={kind} disabled={disabled}
+      prepared={prepared} replacing={review.active?.status === "approved"} decide={decide} />
+  </>;
+}
+
+function DraftDecision({ draft, productId, kind, disabled, replacing, decide, prepared }) {
   const copy = KINDS[kind];
+  const rates = kind === "rates";
+  const legacy = rates && draft.promptVersion !== "epa_rates_v2";
+  const [confirmed, setConfirmed] = useState(false);
+  const [indexes, setIndexes] = useState([]);
+  const toggle = index => {
+    setConfirmed(false);
+    setIndexes(list => list.includes(index) ? list.filter(i => i !== index) : [...list, index]);
+  };
+  async function approve() {
+    if (await decide("approve", { identityConfirmed: true, ...(rates && { selectedDirections: indexes }) })) {
+      setConfirmed(false);
+      setIndexes([]);
+    }
+  }
+  const blocked = disabled || (rates && !indexes.length);
+  return <>
+    {legacy && <EarlierRateDraft source={draft.source} />}
+    <Evidence entry={draft} kind={kind} prepared={prepared} selection={rates && !legacy ? { indexes, toggle, disabled } : null} />
+    {!legacy && <>
+      {rates && <p className="text-ui-body font-medium">
+        {indexes.length} of {draft.facts.directions.length} selected. Approval closes this draft.
+        {replacing && " This replaces the current rate review."}
+      </p>}
+      <Checkbox className="shrink-0" id={`${copy.path}-${productId}`} label={copy.confirm}
+        checked={confirmed} disabled={blocked} onChange={event => setConfirmed(event.target.checked)} />
+    </>}
+    <div className="grid grid-flow-col auto-cols-fr gap-2">
+      {!prepared && <Button variant={rates ? "ghost" : "primary"} className="w-full" disabled={disabled} onClick={() => decide("reject")}>
+        Reject candidate
+      </Button>}
+      {!legacy && <Button variant="primary" className="w-full" disabled={blocked || !confirmed}
+        onClick={approve}>
+        {copy.approve}
+      </Button>}
+    </div>
+  </>;
+}
+
+export default function ProductReviewForItem({ product, kind = "weather" }) {
+  return <ProductLabelReview key={`${product.id}-${kind}`} product={product} kind={kind} />;
+}
+
+function useLabelReview(product, copy) {
   const [review, setReview] = useState(null);
   const [activeCurrent, setActiveCurrent] = useState(false);
   const [activeReason, setActiveReason] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [confirmed, setConfirmed] = useState(false);
   const [notice, setNotice] = useState("");
-  const [confirm, confirmDialog] = useConfirmDialog();
-
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setConfirmed(false);
+    setReview(null);
     setError("");
     setNotice("");
     request(product.id, copy.path)
@@ -215,17 +330,20 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
     setError("");
     setNotice("");
     try {
-      await request(product.id, copy.path, action, body);
+      const saved = await request(product.id, copy.path, action, body);
+      setReview(saved.review);
+      setActiveCurrent(false);
+      setActiveReason("Reload to verify the current label");
       const data = await request(product.id, copy.path);
       setReview(data.review);
       setActiveCurrent(data.activeCurrent === true);
       setActiveReason(data.activeReason || "");
-      setConfirmed(false);
       setNotice(
         action === "/extract"
           ? "Candidate ready for source review."
           : copy.saved,
       );
+      return true;
     } catch (requestError) {
       setError(requestError.message);
     } finally {
@@ -233,10 +351,16 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
     }
   }
 
+  return { review, activeCurrent, activeReason, loading, busy, error, notice, act };
+}
+
+function ProductLabelReview({ product, kind }) {
+  const copy = KINDS[kind];
+  const { review, activeCurrent, activeReason, loading, busy, error, notice, act } = useLabelReview(product, copy);
+  const [confirm, confirmDialog] = useConfirmDialog();
   const draft = review?.draft;
   const active = review?.active;
   const disabled = busy || loading;
-  const decide = (decision, extra) => act("/decision", { candidateId: draft.id, decision, ...extra });
 
   return (
     <UiSurface
@@ -306,33 +430,7 @@ export default function ProductLabelReview({ product, kind = "weather" }) {
                 {product.formulation || "formulation not recorded"} · EPA{" "}
                 {product.epaRegNumber || "not recorded"}
               </p>
-              <Evidence entry={draft} kind={kind} />
-              <Checkbox
-                className="shrink-0"
-                id={`${copy.path}-${product.id}`}
-                label={copy.confirm}
-                checked={confirmed}
-                disabled={disabled}
-                onChange={(event) => setConfirmed(event.target.checked)}
-              />
-              <div className="grid grid-cols-2 gap-2">
-                <Button
-                  variant="primary"
-                  className="w-full"
-                  disabled={disabled}
-                  onClick={() => decide("reject")}
-                >
-                  Reject candidate
-                </Button>
-                <Button
-                  variant="primary"
-                  className="w-full"
-                  disabled={disabled || !confirmed}
-                  onClick={() => decide("approve", { identityConfirmed: true })}
-                >
-                  {copy.approve}
-                </Button>
-              </div>
+              <DraftChoice key={draft.id} review={review} productId={product.id} kind={kind} disabled={disabled} act={act} />
             </div>
           ) : (
             <Button

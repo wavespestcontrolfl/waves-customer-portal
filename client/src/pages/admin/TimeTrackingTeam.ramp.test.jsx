@@ -74,11 +74,11 @@ describe('TeamTab Month-1 ramp buffer', () => {
 
     fireEvent.change(input, { target: { value: '75' } });
     expect(screen.getByRole('alert')).toHaveTextContent('Enter a whole number from 0 to 60');
-    expect(screen.getByRole('button', { name: 'Update' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 
     fireEvent.change(input, { target: { value: '25' } });
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => expect(writes).toHaveLength(1));
     expect(writes[0].body.rampExtraMinutes).toBe(25);

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import React, { useEffect, useMemo, useRef } from "react";
 import { cn } from "../ui";
 
@@ -158,7 +159,7 @@ export default function CallTranscriptSync({
               className={cn(
                 "w-full text-left flex flex-col md:flex-row md:items-start gap-0.5 md:gap-2",
                 "px-2 py-1.5 md:py-1 rounded-md border-0 u-focus-ring",
-                "text-14 md:text-12 leading-relaxed",
+                "text-14 leading-relaxed",
                 isActive
                   ? "bg-zinc-200 text-ink-primary"
                   : "bg-transparent text-ink-secondary hover:bg-zinc-100",

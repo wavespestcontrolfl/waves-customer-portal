@@ -26,6 +26,7 @@ import { UiSurface, ActionFeedback, Button, Field, Input, Select, Textarea, cn }
 import { Search } from 'lucide-react';
 import { HeaderMetaLines, resolveHeaderContact } from './FastCompleteHeaderParts';
 import CompleteServiceContactBlock from './CompleteServiceContactBlock';
+import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import '../../styles/tech-workflow.css';
 
 // Tips shown before the tech searches or opens the whole list.
@@ -298,12 +299,13 @@ function phoneLabel(phone) {
 // `contact` (owner 2026-10-22): the customer's phone and email under the address, each a link
 // (call, email). Absent or empty = no link; neither = no line.
 const CONTACT_LINKS = [
-  { key: 'phone', href: (value) => `tel:${value.replace(/[^\d+]/g, '')}`, label: phoneLabel },
+  { key: 'phone', href: (value) => `tel:${value.replace(/[^\d+]/g, '')}`, label: () => 'Call', name: (value) => `Call ${phoneLabel(value)}` },
   { key: 'email', href: (value) => `mailto:${value}`, label: (value) => value },
 ];
-const contactLinksOf = (contact) => CONTACT_LINKS
+const contactLinksOf = (contact, showNumber) => CONTACT_LINKS
   .map((link) => ({ ...link, value: String(contact?.[link.key] ?? '').trim() }))
-  .filter((link) => link.value);
+  .filter((link) => link.value)
+  .map((link) => (showNumber && link.key === 'phone' ? { ...link, label: phoneLabel, name: undefined } : link));
 
 // The stop's gate and access codes in large digits under the contact lines
 // (owner ruling 2026-10-26): the lines the day
@@ -349,7 +351,7 @@ export function SheetHeader({ titleId, title, service, visit, contact, done, loc
   const compact = useAdminPortalShellClass() && bodyContact;
   const detailsDisabled = locked || dictationPending;
   const address = liveAddressLine(visit?.address) || liveAddressLine(service?.address);
-  const contactLinks = contactLinksOf(resolveHeaderContact(contact, service));
+  const contactLinks = contactLinksOf(resolveHeaderContact(contact, service), keepsClassicCompleteSheet(service));
   return (
     <header className={cn('tech-visit-header', compact && 'tech-visit-header--compact')}>
       <div className="tech-visit-header-text">
@@ -788,11 +790,11 @@ export function OtherProductButton({ buttonRef, locked, onClick, hasPicker, expa
 // list loaded it opens the full completion screen, as it always did.
 // `commonProducts` is the picker's "Used most" list, already without the
 // products the sheet starts with; `rows` are the products on the sheet.
-// `inline` (the lawn sheet) also returns `inlineSearch`: a search box that
+// `inlineSearch`: a search box that
 // lives in the Products section itself and adds a product on one tap, with no
 // sheet to open. With no catalog it is null and the button's full-form hand-off stays.
 // `waiting` + `waitingNote` (the lawn sheet's inline search only): products listed but held, see FastCompleteProductPicker.
-export function useProductPicker({ products, waiting = null, waitingNote = null, commonProducts, rows, locked, isMobile, onFullForm, onPick, line, inline = false }) {
+export function useProductPicker({ products, waiting = null, waitingNote = null, commonProducts, rows, locked, isMobile, onFullForm, onPick, line }) {
   const buttonRef = useRef(null);
   const [open, setOpen] = useState(false);
   const hasCatalog = products.length > 0;
@@ -811,7 +813,8 @@ export function useProductPicker({ products, waiting = null, waitingNote = null,
       onClose={() => setOpen(false)}
     />
   ) : null;
-  const inlineSearch = inline && hasCatalog ? (
+  // One search box at a time: the picker has its own.
+  const inlineSearch = hasCatalog && !shown ? (
     <FastCompleteProductPicker
       variant="inline"
       {...(line ? { line } : {})}
@@ -1152,7 +1155,7 @@ function OwnTipField({ customTip, onCustom, locked, mic }) {
   }, []);
   const ownId = useId();
   const field = (
-    <Input id={ownId} className="tech-visit-control" value={customTip} maxLength={CUSTOM_TIP_MAX_CHARS} onChange={(e) => onCustom(e.target.value)} placeholder="Goes on the report as a note from you" />
+    <Input id={ownId} data-own-mic={mic ? "true" : undefined} className="tech-visit-control" value={customTip} maxLength={CUSTOM_TIP_MAX_CHARS} onChange={(e) => onCustom(e.target.value)} placeholder="Goes on the report as a note from you" />
   );
   return (
     <>

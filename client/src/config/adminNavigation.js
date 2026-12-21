@@ -114,7 +114,7 @@ export const ADMIN_NAV_ITEMS = {
     id: "services",
     path: "/admin/service-library",
     label: "Services",
-    keywords: ["operations", "catalog", "treatments"],
+    keywords: ["operations", "catalog", "treatments", "discounts", "mixing", "mix safety", "truck cards"],
     icon: BookOpen,
     adminOnly: true,
   },
@@ -608,6 +608,7 @@ function pathnameFor(path) {
 // role middleware stays the real enforcement.
 const TECH_ALLOWED_PATH_PREFIXES = [
   "/admin/today", // technician field workspace
+  "/admin/walkup-estimate", // scoped walk-up estimator (intake-bound server-side)
   "/admin/schedule",
   "/admin/dispatch",
   "/admin/timetracking",

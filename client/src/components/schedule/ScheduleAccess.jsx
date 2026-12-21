@@ -1,7 +1,8 @@
 // Gate and access codes on the office schedule (owner ruling 2026-10-26; lines from lib/schedule-access.js).
 //   ScheduleAccessLine     — one line on the Schedule list row
 //   ScheduleAccessSection  — "Access" in the Details sheet (variant "sheet",
-//                            with Wrong code / Add gate code) and in the
+//                            with Wrong code / Add gate code / Report gate
+//                            issue on gated stops) and in the
 //                            desktop side panel (variant "panel", read only)
 // The section also lists the codes the office accepted for this stop (door,
 // call box, visitor pass…) from GET /admin/access-codes/visits/:id, the read
@@ -16,6 +17,7 @@ import { KeyRound } from 'lucide-react';
 import { adminFetch } from '../../utils/admin-fetch';
 import { withPassLinks } from '../../pages/tech/passLinks';
 import { ACCESS_KIND_LABELS, acceptedRowsFor, accessLinesOf } from '../../lib/schedule-access';
+import { ReportGateSheet } from '../tech/GateNavigationPanel';
 
 const WARN = { background: '#FEF3C7', border: '#FCD34D', text: '#854D0E' };
 
@@ -231,13 +233,50 @@ function AddGateCode({ actions }) {
         className="bg-white border-hairline border-zinc-300 rounded-sm px-3 text-ink-primary focus:outline-none focus:ring-2 focus:ring-zinc-900"
         style={{ fontSize: 16, flex: '1 1 140px', minWidth: 0, height: 44 }}
       />
-      <button type="submit" className={darkButton} style={{ padding: '0 18px', fontSize: 14, height: 44 }} disabled={actions.busy || !typed}>
+      <button type="submit" className={darkButton} style={{ padding: '0 14px', minWidth: 88, fontSize: 14, height: 44 }} disabled={actions.busy || !typed}>
         {actions.busy ? 'Saving…' : 'Save'}
       </button>
-      <button type="button" className={sheetButton} style={{ padding: '0 14px', fontSize: 14, height: 44 }} disabled={actions.busy} onClick={() => { close(); actions.clearNote(); }}>
+      <button type="button" className={sheetButton} style={{ padding: '0 14px', minWidth: 88, fontSize: 14, height: 44 }} disabled={actions.busy} onClick={() => { close(); actions.clearNote(); }}>
         Cancel
       </button>
     </form>
+  );
+}
+
+// A gated stop's Report gate issue sits under Add gate code (the sheet's
+// gate box keeps only what its Map button does not cover).
+function ReportGateIssue({ service }) {
+  const [open, setOpen] = useState(false);
+  const [notice, setNotice] = useState('');
+  const entryGateId = service.gateGuidance?.entryGate?.id || null;
+  return (
+    <div className="mt-3">
+      {!open && (
+        <button type="button" className={`w-full ${sheetButton}`} style={{ padding: '13px 20px', fontSize: 15 }} onClick={() => { setOpen(true); setNotice(''); }}>
+          Report gate issue
+        </button>
+      )}
+      {open && <ReportGateSheet visitId={service.id} gateId={entryGateId} onClose={() => setOpen(false)} onSaved={setNotice} />}
+      {notice && <div role="status" className="text-ink-secondary" style={{ fontSize: 14, marginTop: 8 }}>{notice}</div>}
+    </div>
+  );
+}
+
+// The gate tools the Details sheet offers for a stop, or null: Add gate code
+// where the route takes one, Report gate issue on a gated stop.
+function gateToolsOf(service, actions) {
+  if (!actions || !service) return null;
+  const add = service.neighborhoodGateActions === true;
+  const report = Boolean(service.id && service.gateGuidance);
+  return add || report ? { add, report } : null;
+}
+
+function GateTools({ tools, actions, service }) {
+  return (
+    <>
+      {tools.add && <AddGateCode actions={actions} />}
+      {tools.report && <ReportGateIssue key={service.id} service={service} />}
+    </>
   );
 }
 
@@ -269,9 +308,9 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions = fa
   const panel = variant === 'panel';
   const rows = acceptedRowsFor(current, accepted.rows, lines);
   const act = actions && !panel ? gate : null;
-  const canAdd = !!act && current?.neighborhoodGateActions === true;
+  const tools = gateToolsOf(current, act);
 
-  if (!lines.length && !rows.length && !canAdd && !accepted.failed && !gate.note) return null;
+  if (!lines.length && !rows.length && !tools && !accepted.failed && !gate.note) return null;
 
   const items = (
     <div data-testid={`schedule-access-${variant}`}>
@@ -280,7 +319,7 @@ export function ScheduleAccessSection({ service, variant = 'sheet', actions = fa
         : <SheetLine key={line.key} line={line} actions={act} confirming={confirming === line.key} onConfirming={setConfirming} />))}
       {rows.map((row) => <AcceptedRow key={row.id} row={row} panel={panel} />)}
       {accepted.failed && <LoadFailed onRetry={accepted.retry} />}
-      {canAdd && <AddGateCode actions={gate} />}
+      {tools && <GateTools tools={tools} actions={gate} service={current} />}
       <ActionNote note={gate.note} />
     </div>
   );

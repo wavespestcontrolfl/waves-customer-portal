@@ -29,10 +29,10 @@ jest.mock('../services/logger', () => ({
   beforeAll(async () => {
     db = require('../models/db');
     await db.raw('CREATE SCHEMA ??', [mockSchema]);
-    // Only the columns computeCoreKpis' two unwrapped queries read (completion
-    // rate, then the service_records callback + financial roll-ups, which leave
-    // out the owner's test accounts by customer name); every other query it
-    // runs is wrapped and degrades on the missing tables.
+    // Only the columns computeCoreKpis' unwrapped queries read (completion rate,
+    // the Schedule's callbacks and their cost, then the service_records financial
+    // roll-ups, which leave out the owner's test accounts by customer name); every
+    // other query it runs is wrapped and degrades on the missing tables.
     await db.schema.withSchema(mockSchema).createTable('customers', (t) => {
       t.uuid('id').primary();
       t.string('first_name');
@@ -40,8 +40,15 @@ jest.mock('../services/logger', () => ({
     });
     await db.schema.withSchema(mockSchema).createTable('scheduled_services', (t) => {
       t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
+      t.uuid('customer_id');
       t.date('scheduled_date').notNullable();
       t.string('status');
+      t.boolean('is_callback').defaultTo(false);
+    });
+    await db.schema.withSchema(mockSchema).createTable('job_costs', (t) => {
+      t.uuid('scheduled_service_id');
+      t.decimal('labor_cost', 8, 2);
+      t.decimal('products_cost', 8, 2);
     });
     await db.schema.withSchema(mockSchema).createTable('service_records', (t) => {
       t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));

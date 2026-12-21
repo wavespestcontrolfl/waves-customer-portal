@@ -28,9 +28,9 @@ afterEach(() => {
 });
 
 it.each([
-  ["team", /Add Technician/],
+  ["team", /Add technician/],
   ["entries", /Add missed shift/i],
-  ["documents", /Upload Document/],
+  ["documents", /Upload document/],
   ["subscribers", /Add Subscriber/],
 ])("places one mobile action before the %s navigation", async (tab, name) => {
   const newsletter = tab === "subscribers";
@@ -42,9 +42,10 @@ it.each([
   expect(button.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   if (tab === "documents") {
     fireEvent.click(button);
-    expect(await screen.findByPlaceholderText("Document title")).toBeVisible();
+    expect(await screen.findByRole("textbox", { name: "Title" })).toBeVisible();
     expect(screen.getAllByRole("button", { name })).toHaveLength(1);
-    fireEvent.click(screen.getByRole("button", { name: "Show archived" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+    fireEvent.change(screen.getByLabelText("Status"), { target: { value: "archived" } });
     expect(screen.queryByRole("button", { name })).toBeNull();
   }
 });
@@ -52,19 +53,19 @@ it.each([
 it("keeps the roster creation action hidden for technicians", async () => {
   localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture", role: "technician" }));
   render(<MemoryRouter initialEntries={["/?tab=team"]}><TimeTrackingPage /></MemoryRouter>);
-  expect(await screen.findByText("Technicians")).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Add Technician/ })).toBeNull();
+  expect(await screen.findByText(/No technicians found/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Add technician/ })).toBeNull();
 });
 
-it("hides the duplicate empty document action only on phones", async () => {
+it("keeps one upload action for an empty library on a phone and on a desktop", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ available: false, documents: [], technicians: [] })));
   render(<MemoryRouter initialEntries={["/?tab=documents"]}><TimeTrackingPage /></MemoryRouter>);
   expect(await screen.findByText("No documents yet")).toBeVisible();
-  expect(screen.getByRole("button", { name: /Upload Document/ })).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Upload First Document/ })).toBeNull();
+  expect(screen.getAllByRole("button", { name: /Upload document/ })).toHaveLength(1);
   vi.stubGlobal("innerWidth", 1280);
   fireEvent(window, new Event("resize"));
-  expect(await screen.findByRole("button", { name: /Upload First Document/ })).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Upload document" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /Upload document/ })).toHaveLength(1);
 });
 
 it("moves only the active ledger action above the tabs on phones", async () => {

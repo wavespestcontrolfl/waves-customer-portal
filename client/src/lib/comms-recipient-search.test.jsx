@@ -92,7 +92,7 @@ describe('Call "To" phone lookup and exact-typed-number guard', () => {
         return { ok: true, json: async () => ({ customers: [CUSTOMER_WITH_SECONDARY] }) };
       }
       if (u.includes('/admin/communications/call')) {
-        return { ok: true, json: async () => ({ ok: true, callSid: 'CA-TEST' }) };
+        return { ok: true, json: async () => ({ success: true, callSid: 'CA-TEST' }) };
       }
       return { ok: true, json: async () => ({ calls: [] }) };
     });
@@ -216,7 +216,7 @@ describe('SMS "To" phone lookup and exact-typed-number guard', () => {
         return { ok: true, json: async () => ({ customers: [CUSTOMER_WITH_SECONDARY] }) };
       }
       if (u.includes('/admin/communications/call')) {
-        return { ok: true, json: async () => ({ ok: true, callSid: 'CA-DIRECT' }) };
+        return { ok: true, json: async () => ({ success: true, callSid: 'CA-DIRECT' }) };
       }
       if (u.includes('/admin/communications/sms')) {
         return { ok: true, json: async () => ({ sent: true, providerMessageId: 'SM0123456789abcdef0123456789abcdef' }) };

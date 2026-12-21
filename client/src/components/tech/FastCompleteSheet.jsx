@@ -102,6 +102,9 @@ import {
 } from './FastCompleteSpeedParts';
 import { resolveVisitPhotoPrompt } from '../../lib/service-photo-presets';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
+import { customerMessagesFromContext } from './CustomerMessages';
+import ProductsSummary from './ProductsSummary';
+import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
 import { rowsShowSpray } from '../../lib/spray-evidence';
 import TechServicePhotosModal from './TechServicePhotosModal';
@@ -136,6 +139,7 @@ export { isSendableRateUnit };
 import {
   OfficeNote, ProductHeardLines, VisitHeardLine, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
+import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
 import { Button, Field, Input, ActionFeedback } from '../ui';
 import {
@@ -637,6 +641,7 @@ function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     hotspotMemory: hotspotMemoryFromContext(data),
     customerRequest: customerRequestFromContext(data),
     recentCustomerComms: recentCustomerCommsFromContext(data),
+    customerMessages: customerMessagesFromContext(data),
     fieldFindingContext: fieldFindingContextFromContext(data),
     undoSend: undoSendFromContext(data),
     ...treatmentAddonsContextFrom(data),
@@ -1097,7 +1102,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
             locked={formLocked}
             onToggleEdit={() => setEditAmounts((on) => !on)}
             other={picker.button}
-            popover={picker.popover}
+            popover={picker.popover} search={picker.inlineSearch}
             taurusNote={taurusNoteFor(ctx, rows.filter((row) => row.active), form.method)}
             quickAmounts={ctx.fastCompletePhase1 === true}
             dosageCtx={dosageCtxFor(ctx)}
@@ -1680,8 +1685,8 @@ function taurusNoteFor(ctx, active, sprayMethod) {
   return taurusYearlyNote(ctx?.taurusYearly, rows, { mixVisit: ctx?.houseMix === true, countChecked: Boolean(ctx) });
 }
 
-// The products as one line ("Taurus SC 4 fl oz · …"), opened to the full
-// product tiles on Edit.
+// The products as one line ("Taurus SC 4 fl oz · …"), opened to the full product tiles on Edit: a termite
+// pretreatment only (lib/classic-complete-sheet.js). Every other visit gets ProductsSummary.
 function ProductsLine({ active, locked, onOpen, taurusNote = null, sizing = null }) {
   const listed = active.map((row) => (hasAmount(row) ? `${row.name} ${amountText(row.totalAmount, row.amountUnit)}` : row.name));
   return (
@@ -2209,6 +2214,7 @@ function ReportFlowForm({
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
   const [form, setForm] = useState(() => initialReportFormFromUndo(service, diagnosticInspectionUi(service).initialCustomerHome));
+  const noteOutcome = useDictationOutcome('visit_note', { key: service.id, text: form.note, submitted: submission.done, staged: submission.staged });
   const [adjustedMinutes, setAdjustedMinutes] = useState(() => initialAdjustedMinutes(service));
   const tips = useTipLibrary({ base, request });
   const diagUi = diagnosticInspectionUi(service, form, tips);
@@ -2260,7 +2266,7 @@ function ReportFlowForm({
   }), [service.serviceType, mode, productLane]);
   // One-tap: no AI read of the note for products (the tech picks them); the note's mic and its facts read stay.
   const productVoice = useProductVoiceFill({ enabled: diagUi.productVoiceEnabled(voiceFill, oneTap), request, serviceId: service.id, products, ctx, ops: voiceOps, sprayFromNote: !mode });
-  const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, productVoice, activeRows: active, needsProduct: !!noProductHold(mode), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
+  const oneBreath = useOneBreathCloseout({ gate: ctx.oneBreathCloseout, oneTap, mode, serviceId: service.id, note: form.note, setForm, noteOutcome, productVoice, activeRows: active, needsProduct: !!noProductHold(mode), hasAmountFn: hasAmount, onUpdateRow: products.updateRow, wrapUp, dictationPending, defaultMethod: DEFAULT_METHOD, restoredFromUndo: service?.restoredFromUndo });
   // A sheet with no product on it yet (a lane visit, a first cleanout), or a row
   // still missing its amount, reads the note for products BEFORE the report.
   const [preReading, setPreReading] = useState(false); const [readNote, setReadNote] = useState(null);
@@ -2541,9 +2547,7 @@ function ReportFlowForm({
       onFullForm={onFullForm}
       isMobile={isMobile}
       onAddProduct={addProduct}
-      productVoice={productVoice}
-      noteClipEnabled={voiceFill}
-      stockNotices={stockNotices}
+      productVoice={productVoice} noteClipEnabled={voiceFill} noteOutcome={noteOutcome} stockNotices={stockNotices}
       trace={stepTrace}
       tracer={tracer}
       onTrace={() => openTracer()} outlineReuse={outlineReuse}
@@ -2660,9 +2664,10 @@ function VisitPromisesSlot({ show, visitPromises, marks, locked, onChange }) {
 
 function VisitStepProducts({
   hidden, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
-  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, stockNotices,
+  editAmounts, setEditAmounts, locked, picker, phase1, stationServicedCount, stockNotices, classic,
 }) {
   if (hidden) return null;
+  const Folded = classic ? ProductsLine : ProductsSummary;
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
@@ -2672,12 +2677,12 @@ function VisitStepProducts({
           heardLines={<ProductHeardLines voice={productVoice} rows={products.rows} />}
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
-          other={picker.button} popover={picker.popover} onCollapse={() => setProductsOpen(false)}
+          other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
           taurusNote={taurusNoteFor(ctx, active, sprayMethod)} quickAmounts={phase1}
           dosageCtx={dosageCtxFor(ctx, stationServicedCount)}
         />
       ) : (
-        <ProductsLine active={active} locked={locked} onOpen={() => setProductsOpen(true)} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
+        <Folded active={active} locked={locked} onOpen={() => setProductsOpen(true)} search={picker.inlineSearch} taurusNote={taurusNoteFor(ctx, active, sprayMethod)} sizing={sizingUiFor(ctx, products.rows)} />
       )}
       {stockNotices}
     </>
@@ -2719,7 +2724,7 @@ function VisitStep({
   asks, addonCheck, wrapUp, service, ctx, form, setForm, products, active, sprayMethod, tips, blog, tipBlog, visitPromises, photos, onPhotos, locked, dictationPending,
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
-  productVoice, noteClipEnabled = false, stockNotices, trace, tracer, onTrace,
+  productVoice, noteClipEnabled = false, noteOutcome, stockNotices, trace, tracer, onTrace,
   stationServicedCount = 0, baitAutoAdded = false, outlineReuse,
   diagUi, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
@@ -2745,7 +2750,7 @@ function VisitStep({
   // Voice fill: the note's mic records and our own transcriber answers the words
   // (heard with the sheet's product names). Off, the mic is as it was.
   const setNoteValue = useCallback((value) => setForm((prev) => ({ ...prev, note: value })), [setForm]);
-  const noteClip = useNoteClip({ enabled: noteClipEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note });
+  const noteClip = useNoteClip({ enabled: noteClipEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note, outcome: noteOutcome });
   // The tip's own line is heard by the same transcriber as the note.
   const ownTipRef = useRef(form.customTip);
   ownTipRef.current = form.customTip;
@@ -2765,7 +2770,8 @@ function VisitStep({
     locked: locked || dictationPending || !!photoHold,
     isMobile,
     onFullForm,
-    onPick: (product) => onAddProduct(product, sprayMethod),
+    // The tiles open on the added product, so its amount is the next thing to enter.
+    onPick: (product) => { onAddProduct(product, sprayMethod); setProductsOpen(true); },
   });
   return (
     <div className="tech-visit-form-area">
@@ -2775,13 +2781,13 @@ function VisitStep({
         </ClockHeader>
         <OvernightTimerChips since={onSiteSince} service={service} value={adjustedMinutes} locked={locked} onChange={onAdjustedMinutes} />
         <fieldset className="tech-visit-form" disabled={locked}>
-          <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} />
+          <VisitContextStrips enabled={phase1} ctx={ctx} suppressCustomerRequest={asks.shows} classic={keepsClassicCompleteSheet(service)} />
           <FastCompleteReserviceAsks asks={asks} locked={locked} />
           <VisitPromisesSlot show={phase1} visitPromises={visitPromises} marks={form.promiseMarks} locked={locked} onChange={(next) => setField('promiseMarks', next)} />
           {/* Photos in the note's box (GATE_NOTE_BOX_PHOTOS): the note's mic
               waits while a photo's description is open or a change is
               saving, so one microphone records at a time. */}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} noteClip={noteClip} micInside placeholder={diagUi.notePlaceholder}>
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={dictating.note} serviceId={service?.id} locked={locked || !!photoHold} onClip={noteClip.onClip} noteClip={noteClip} micInside placeholder={diagUi.notePlaceholder}>
             {noteBoxPhotos ? (
               <TechNoteBoxPhotos
                 serviceId={service.id}
@@ -2803,7 +2809,7 @@ function VisitStep({
             hidden={diagUi.active} productVoice={productVoice} products={products} active={active}
             sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
             editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices}
+            phase1={phase1} stationServicedCount={stationServicedCount} stockNotices={stockNotices} classic={keepsClassicCompleteSheet(service)}
           />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
@@ -2888,7 +2894,7 @@ function suggestedDoseForRow(row, dosageCtx) {
 
 function ProductsSection({
   products, heardLines = null, method, editAmounts, locked, onToggleEdit, other, popover, onCollapse,
-  stickyPicks = false, taurusNote = null, quickAmounts = false, dosageCtx = null,
+  stickyPicks = false, taurusNote = null, quickAmounts = false, dosageCtx = null, search, classic,
 }) {
   const { rows, editingId, setEditingId, updateRow, removeRow, addProtocolPickerProduct, scaleRows } = products;
   const editorId = useId();
@@ -2918,16 +2924,15 @@ function ProductsSection({
       <div className="tech-visit-section-head">
         <h3 className="tech-visit-section-title">Products used</h3>
         {/* The report flow folds the products back into one line. */}
-        {onCollapse ? (
-          <span className="tech-visit-head-actions">
-            {editAmountsButton}
-            <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>
-          </span>
-        ) : editAmountsButton}
+        <span className="tech-visit-head-actions">
+          {editAmountsButton}
+          {onCollapse && <Button type="button" variant="ghost" className="tech-visit-action" onClick={onCollapse}>Hide</Button>}
+        </span>
       </div>
+      {search}
       <PickerProductPills pickerProducts={dosageCtx?.pickerProducts} rows={rows} locked={locked} onPick={(item) => addProtocolPickerProduct(item, method)} />
       <ProductSizingControls rows={rows} dosageCtx={dosageCtx} locked={locked} onScale={scaleRows} />
-      <div className="tech-visit-tile-grid">
+      <div className={classic ? 'tech-visit-tile-grid' : 'tech-visit-tile-grid tech-visit-tile-grid--1 tech-product-lines'}>
         {rows.map((row) => (
           <ProductTile
             key={row.productId}
@@ -2942,7 +2947,7 @@ function ProductsSection({
           />
         ))}
       </div>
-      {taurusNote && <p className="tech-visit-muted" role="status">{taurusNote}</p>}
+      {taurusNote && <p className="tech-brief-warning" role="status">{taurusNote}</p>}
       {heardLines}
       {editing && (
         <AddedProductEditor

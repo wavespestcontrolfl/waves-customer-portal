@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { ChevronRight } from "lucide-react";
 import { Card, CardBody, buttonStyles } from "../../../components/ui";
 import { fmtMoney } from "../../../components/dashboard/chartPrimitives";

@@ -18,18 +18,20 @@
 // upload so photos categorize correctly for the missed_photo
 // detector / customer-track view downstream.
 import { useCallback, useEffect, useRef, useState, useId } from 'react';
-import { Camera } from 'lucide-react';
+import { Camera, Glasses } from 'lucide-react';
 import { useTechSurfacePortal } from './fieldPortal';
 import { createPortal } from 'react-dom';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import useServicePhotoRecovery, { createServicePhotoDeviceIdentity } from '../../hooks/useServicePhotoRecovery';
+import useGlassesServicePhoto from '../../hooks/useGlassesServicePhoto';
 import { getAdminAuthToken } from '../../lib/adminAuth';
 import { ensureCurrentDeviceIdentity, getServicePhotos } from '../../lib/service-photo-recovery';
 import { DVH } from '../../lib/viewportUnits';
 import TechPhotoMarksModal from './TechPhotoMarksModal';
 import { UiSurface, Button, Field, Input, ActionFeedback, cn } from '../ui';
+import useLockedConfirm from '../../hooks/useLockedConfirm';
 import '../../styles/tech-workflow.css';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -138,6 +140,41 @@ function useBatchPhotoUpload({ photosCount, photoType, caption, visitSnapshot, v
   return { batchUploading, completedVisit, handleFileSelected };
 }
 
+// Rendered only while Meta glasses are connected to the Waves Admin iOS app.
+function GlassesPhotoButton({ glasses, disabled }) {
+  if (!glasses.connected && !glasses.capturing) return null;
+  return <>
+    <Button className="tech-visit-action tech-visit-primary tech-visit-wide mt-2.5" onClick={glasses.take} loading={glasses.cameraBusy} disabled={disabled}><Glasses size={18} aria-hidden="true" /> Take with glasses</Button>
+    {glasses.capturing && <p role="status" className="tech-visit-muted">Starting the glasses camera…</p>}
+  </>;
+}
+
+function AttachedPhotos({ photos, loading, loadError, onReload, marksSupported, onMark }) {
+  const title = count => <h3 className="tech-visit-section-title">Attached{count}</h3>;
+  if (loading) return <>{title('')}<ActionFeedback className="tech-visit-feedback">Loading…</ActionFeedback></>;
+  if (loadError) return <>
+    {title('')}
+    <ActionFeedback error className="tech-visit-feedback">{loadError}</ActionFeedback>
+    <Button variant="secondary" className="tech-visit-action" onClick={onReload}>Retry photos</Button>
+  </>;
+  return <>
+    {title(` (${photos.length})`)}
+    {photos.length === 0 ? <p className="tech-visit-muted">No photos yet.</p> : (
+      <div className="tech-visit-photo-grid">
+        {photos.map((photo) => <article key={photo.id} className="tech-visit-photo">
+          <a href={photo.url} target="_blank" rel="noopener noreferrer" className="tech-visit-photo-link">
+            <img src={photo.url} alt={photo.caption || photo.photo_type} className="tech-visit-photo-image" />
+            <p className="tech-visit-photo-label">{photo.photo_type}{photo.staged ? ' · staged' : ''}</p>
+            {photo.caption && <p className="tech-visit-photo-label">{photo.caption}</p>}
+          </a>
+          {/* Existing marking gate and eligible photo types stay authoritative. */}
+          {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" onClick={(event) => { event.currentTarget.focus(); onMark(photo); }}>Mark spots</Button>}
+        </article>)}
+      </div>
+    )}
+  </>;
+}
+
 function initialPhotoTypeOf(value) {
   return PHOTO_TYPES.includes(value) ? value : 'after';
 }
@@ -238,12 +275,10 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   });
   const anyUploading = [uploading, batchUploading].some(Boolean);
 
-  const close = () => {
-    if ([uploadInFlight.current, batchUploading].some(Boolean)) return;
-    if (closeNeedsConfirmation
-      && !window.confirm(closeConfirmationMessage(pendingPhoto))) return;
-    onClose?.();
-  };
+  const [confirmAndRun, confirmDialog] = useLockedConfirm();
+  const close = () => (!uploadInFlight.current && !batchUploading && (closeNeedsConfirmation
+    ? void confirmAndRun(closeConfirmationMessage(pendingPhoto), { title: 'Close photos?', confirmLabel: 'Close anyway', cancelLabel: 'Keep open' }, () => onClose?.())
+    : onClose?.()));
 
   // Probe whether this lane takes treated-point marks. Fail-soft in both
   // directions: gate off returns 404 and any error leaves the affordance
@@ -277,7 +312,16 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
   useLockBodyScroll(true);
   const dialogRef = useModalFocus(true, close);
   const titleId = useId();
-  const locked = [uploading, batchUploading, discarding, pendingPhoto, restoring].some(Boolean);
+  const saveLocked = [uploading, batchUploading, discarding, pendingPhoto, restoring].some(Boolean);
+  const glassesBlocked = [saveLocked, !visitReadReady, photos.length >= MAX_SERVICE_PHOTOS].some(Boolean);
+  const glasses = useGlassesServicePhoto({
+    serviceId,
+    blocked: glassesBlocked,
+    onStart: () => { setErrorMsg(''); setStatusMsg(''); },
+    onPhoto: file => selectPhoto(file, { photoType, caption }),
+    onError: setErrorMsg,
+  });
+  const locked = saveLocked || glasses.capturing;
   const photoListLoading = [loading, restoring].some(Boolean);
   // DVH is 'dvh' where the engine supports it, 'vh' on pre-15.4 WebKit — see
   // lib/viewportUnits.js. Bridged in as a single CSS custom property so the
@@ -318,6 +362,7 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
             </Field>
             <Button className="tech-visit-action tech-visit-primary tech-visit-wide" onClick={handlePickFile} loading={anyUploading} disabled={locked || !visitReadReady}><Camera size={18} aria-hidden="true" /> Add Photos ({photos.length}/{MAX_SERVICE_PHOTOS})</Button>
             <input ref={fileInputRef} type="file" accept="image/*" multiple={!completedVisit} onChange={handleFileSelected} disabled={locked || !visitReadReady} className="tech-visit-file-input" aria-label="Choose service photo" />
+            <GlassesPhotoButton glasses={glasses} disabled={glassesBlocked} />
           </div>
           <PendingPhotoRecovery
             serviceId={serviceId}
@@ -337,26 +382,11 @@ export default function TechServicePhotosModal({ serviceId, customerName, onClos
           />
           {errorMsg && <ActionFeedback error className="tech-visit-feedback">{errorMsg}</ActionFeedback>}
           {statusMsg && <p role="status" className="tech-visit-muted">{statusMsg}</p>}
-          <h3 className="tech-visit-section-title">Attached{!photoListLoading && !loadError ? ` (${photos.length})` : ''}</h3>
-          {photoListLoading ? <ActionFeedback className="tech-visit-feedback">Loading…</ActionFeedback> : loadError ? <>
-            <ActionFeedback error className="tech-visit-feedback">{loadError}</ActionFeedback>
-            <Button variant="secondary" className="tech-visit-action" onClick={load}>Retry photos</Button>
-          </> : photos.length === 0 ? <p className="tech-visit-muted">No photos yet.</p> : (
-            <div className="tech-visit-photo-grid">
-              {photos.map((photo) => <article key={photo.id} className="tech-visit-photo">
-                <a href={photo.url} target="_blank" rel="noopener noreferrer" className="tech-visit-photo-link">
-                  <img src={photo.url} alt={photo.caption || photo.photo_type} className="tech-visit-photo-image" />
-                  <p className="tech-visit-photo-label">{photo.photo_type}{photo.staged ? ' · staged' : ''}</p>
-                  {photo.caption && <p className="tech-visit-photo-label">{photo.caption}</p>}
-                </a>
-                {/* Existing marking gate and eligible photo types stay authoritative. */}
-                {marksSupported && MARKABLE_PHOTO_TYPES.has(photo.photo_type) && <Button variant="secondary" className="tech-visit-action" onClick={(event) => { event.currentTarget.focus(); setMarkTarget(photo); }}>Mark spots</Button>}
-              </article>)}
-            </div>
-          )}
+          <AttachedPhotos photos={photos} loading={photoListLoading} loadError={loadError} onReload={load} marksSupported={marksSupported} onMark={setMarkTarget} />
         </div>
       </section>
       {markTarget && <TechPhotoMarksModal serviceId={serviceId} photo={markTarget} darkSurface={darkSurface} onClose={() => setMarkTarget(null)} />}
+      {confirmDialog}
     </UiSurface>, document.body,
   );
 }

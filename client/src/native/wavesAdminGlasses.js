@@ -275,7 +275,7 @@ export async function startNativeGlassesRecorder({ onComplete, onError }) {
 
 export async function startGlassesDictationSession({
   clip, slot, clipMaxMs, mountedRef, recorderRef, unguardRef,
-  setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly,
+  setNativeRecording, setListening, uploadClip, doneStarting, readToken, guardRecording, stopOnLoginChange, stopQuietly, onMicError,
 }) {
   if (!isGlassesBridgeAvailable()) return false;
   const finishNative = () => {
@@ -287,7 +287,7 @@ export async function startGlassesDictationSession({
   try {
     nativeRec = await startNativeGlassesRecorder({
       onComplete: (blob, secs) => { finishNative(); uploadClip(blob, secs, clip); },
-      onError: (msg) => { finishNative(); if (mountedRef.current) alert(`Dictation error: ${msg}`); },
+      onError: (msg) => { finishNative(); onMicError(`Dictation error: ${msg}`); },
     });
   } catch { return false; }
   if (!nativeRec) return false;

@@ -5,6 +5,7 @@ jest.mock('../middleware/admin-auth', () => ({
   requireAdmin: (_req, _res, next) => next(),
 }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../routes/admin-ads', () => ({ capitalAllocationFor: jest.fn(async () => ({ headline: { blendedCac: null } })) }));
 jest.mock('../services/lead-attribution', () => ({
   calculateAllSourceROI: jest.fn(async () => []),
   logFirstResponse: jest.fn(),
@@ -27,8 +28,10 @@ function appServer(router = leadsRouter) {
 // Chainable knex mock that distinguishes the three db('leads') chains the
 // overview runs: the month cohort (awaited array), the open-backlog query
 // (has where('status','new'), awaited array), and the rolling-7d responded
-// query (terminated by .pluck).
+// query (terminated by .pluck). `raw` serves the backlog's internal-test-name
+// exclusion (lead-waiting-queue.js).
 function mockLeadsDb({ monthLeads, openLeads, recentMinutes }, captured = {}, dbFn = db) {
+  dbFn.raw = (sql) => ({ sql });
   dbFn.mockImplementation(() => {
     const calls = [];
     const builder = {
@@ -120,6 +123,9 @@ describe('GET /admin/leads/analytics/overview — response-time headline', () =>
       );
       expect(floor).toBeTruthy();
       expect(new Date(floor[3]).toISOString()).toBe(body.speedToLeadSince);
+      // Internal / test leads never count, as on the dashboard's waiting queue.
+      const testNames = captured.openWheres.find((c) => c[0] === 'whereNotIn');
+      expect(testNames?.[1]?.sql).toMatch(/first_name.*last_name/);
     } finally {
       await new Promise((r) => server.close(r));
     }
@@ -161,4 +167,43 @@ describe('GET /admin/leads/analytics/overview — response-time headline', () =>
     // isolateModules recompiles the full admin-leads route graph, which can
     // exceed jest's 5s default under coverage + parallel workers.
   }, 30000);
+});
+
+describe('GET /admin/leads/analytics/overview — cost per customer and ad return (dashboard plan step 2)', () => {
+  const { capitalAllocationFor } = require('../routes/admin-ads');
+  const leadAttribution = require('../services/lead-attribution');
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockLeadsDb({ monthLeads: [], openLeads: [], recentMinutes: [] });
+    leadAttribution.calculateAllSourceROI.mockResolvedValueOnce([
+      { totalCost: 100, totalRevenue: 300, conversions: 2 }, // a paid source
+      { totalCost: 0, totalRevenue: 900, conversions: 5 }, // a referral: revenue that cost nothing
+    ]);
+  });
+
+  test('cost per customer is the 90-day cost to win; the return counts paid sources only', async () => {
+    capitalAllocationFor.mockResolvedValueOnce({ headline: { blendedCac: 412 } });
+    const { server, baseUrl } = appServer();
+    try {
+      const body = await (await fetch(`${baseUrl}/admin/leads/analytics/overview`)).json();
+      expect(capitalAllocationFor).toHaveBeenCalledWith('quarter');
+      expect(body.cpa).toBe(412);
+      expect(body.roi).toBe(200); // (300 - 100) / 100: the referral's 900 is no return on spend
+      expect(body.revenue).toBe(1200);
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
+
+  test('a cost to win that cannot be read is null, never $0, and the overview still answers', async () => {
+    capitalAllocationFor.mockRejectedValueOnce(new Error('ads tables unavailable'));
+    const { server, baseUrl } = appServer();
+    try {
+      const res = await fetch(`${baseUrl}/admin/leads/analytics/overview`);
+      expect(res.status).toBe(200);
+      expect((await res.json()).cpa).toBeNull();
+    } finally {
+      await new Promise((r) => server.close(r));
+    }
+  });
 });

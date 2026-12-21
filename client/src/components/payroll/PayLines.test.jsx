@@ -95,6 +95,18 @@ describe('dollarsToCents', () => {
 });
 
 describe('Pay lines panel (GATE_PAYROLL_PAY_LINES on)', () => {
+  // Phone first: up to 1100px each pay line is a card, and each value names its column.
+  it('labels each value of a pay line with its column heading, so a phone card names it', async () => {
+    render(<PayrollSettings />);
+    const view = within(await panel());
+    const table = await view.findByRole('table', { name: 'Pay lines waiting' });
+    expect(table.parentElement.classList.contains('ui-records-table')).toBe(true);
+    const headings = within(table).getAllByRole('columnheader').map(heading => heading.textContent);
+    const labels = Array.from(table.querySelectorAll('tbody tr')[0].querySelectorAll('td')).map(cell => cell.getAttribute('data-label'));
+    // The last column holds the actions: no caption, so the buttons get the full width of the card.
+    expect(labels).toEqual([...headings.slice(0, -1), null]);
+  });
+
   it('lists the lines waiting for a pay run and the last paid ones', async () => {
     render(<PayrollSettings />);
     const view = within(await panel());
@@ -218,10 +230,13 @@ describe('overtime coverage setting', () => {
     render(<PayrollSettings />);
     const table = await screen.findByRole('table', { name: 'W-2 employees' });
     expect(within(table).getByText('Federal overtime law covers')).toBeInTheDocument();
-    const alpha = within(table).getByLabelText('Federal overtime law covers Sample Alpha');
-    const beta = within(table).getByLabelText('Federal overtime law covers Sample Beta');
+    // The card shows the value; the box to change it is in the Settings dialog of the employee.
+    const cell = name => within(table).getByText(name).closest('tr').querySelector('[data-label="Federal overtime law covers"]');
+    expect(cell('Sample Alpha')).toHaveTextContent('Not set');
+    expect(cell('Sample Beta')).toHaveTextContent('Covered');
+    fireEvent.click(within(table).getByRole('button', { name: 'Pay settings for Sample Alpha' }));
+    const alpha = within(await screen.findByRole('dialog', { name: 'Pay settings for Sample Alpha' })).getByLabelText('Federal overtime law covers Sample Alpha');
     expect(alpha).toHaveValue('unset');
-    expect(beta).toHaveValue('yes');
     fireEvent.change(alpha, { target: { value: 'yes' } });
     const row = alpha.closest('form');
     fireEvent.click(within(row).getByRole('button', { name: 'Save' }));
@@ -265,7 +280,7 @@ describe('pay run with pay lines', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Stub for Sample Alpha' }));
     const stub = within(await screen.findByLabelText('Pay stub'));
     const amounts = within(stub.getByRole('table', { name: 'Pay stub amounts' }));
-    expect(amounts.getByText('Tech rewards (season bonus, stay bonus or December gift)')).toBeInTheDocument();
+    expect(amounts.getByText('Tech rewards')).toBeInTheDocument();
   });
 
   it('lists a gift that waits, and shows no such list on a run with none', async () => {

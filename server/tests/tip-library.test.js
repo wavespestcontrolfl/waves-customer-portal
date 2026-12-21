@@ -1018,5 +1018,31 @@ describe('tips written for tips with facts (sourcedOnly, owner 2026-10-24, part 
     expect(tip.copy).not.toMatch(/Saturday|Sunday/);
     expect(tip.copy).toMatch(/^Unless your sprinklers run only on reclaimed water/);
   });
+
+  test('IRRIGATION_RESTRICTION_POLICY=none hides lawn_watering_day and strips SWFWMD restriction wording and citations from watering tips', () => {
+    const prev = process.env.IRRIGATION_RESTRICTION_POLICY;
+    process.env.IRRIGATION_RESTRICTION_POLICY = 'none';
+    try {
+      const visit = { serviceLine: 'lawn', date: '2026-12-21', yard: { irrigationSystem: true, county: 'Manatee', city: 'bradenton' } };
+      expect(ids(visit).has('lawn_watering_day')).toBe(false);
+      expect(freezeTechTips({ ids: ['lawn_watering_day'] }, { date: '2026-12-21' }).tips).toEqual([]);
+
+      const [morning, deep, plug] = resolveTipIds(['lawn_water_morning', 'lawn_deep_water', 'plug_light_water'], { date: '2026-12-21' });
+      expect(morning.copy).toContain('starting between 4 and 6 a.m.');
+      expect(morning.copy).not.toMatch(/water-shortage order|end by 4 a\.m\.|March 31, 2027/i);
+      expect(morning.citations.map((c) => c.label)).toEqual(['UF/IFAS']);
+
+      expect(deep.copy).not.toMatch(/watering rules/i);
+      expect(plug.copy).not.toMatch(/watering rules|assigned day/i);
+      expect(plug.citations.map((c) => c.label)).toEqual(['UF/IFAS']);
+
+      const [newPlant] = resolveTipIds(['ts_new_plantings_water'], { date: '2026-12-21' });
+      expect(newPlant.copy).not.toMatch(/watering rules/i);
+      expect(newPlant.citations.map((c) => c.label)).toEqual(['UF/IFAS']);
+    } finally {
+      if (prev === undefined) delete process.env.IRRIGATION_RESTRICTION_POLICY;
+      else process.env.IRRIGATION_RESTRICTION_POLICY = prev;
+    }
+  });
 });
 

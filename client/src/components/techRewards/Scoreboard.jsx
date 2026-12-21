@@ -24,10 +24,11 @@ const RING_RADIUS = 44;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 const STAY_FALLBACKS = {
-  no_hire_date: { value: 'Hire date not on file', note: 'Add a hire date on file to track the $1,500 / $3,000 / $5,000 stay bonuses.' },
-  hire_date_invalid: { value: 'Hire date needs correction', note: 'Update the hire date on the staff profile so payroll can schedule stay bonuses.' },
-  hired_future: { value: 'Starts after hire date', note: 'The 1, 3 and 5 year stay bonuses begin once employment starts.' },
-  all_complete: { value: 'All milestones earned', note: 'All 1, 3 and 5 year stay bonuses are settled.' },
+  no_hire_date: { value: 'Hire date not on file', note: 'Add a hire date on file to track anniversary dates.' },
+  hire_date_invalid: { value: 'Hire date needs correction', note: 'Update the hire date on the staff profile.' },
+  hired_future: { value: 'Starts after hire date', note: 'Starts once employment begins.' },
+  all_complete: { value: 'All milestones earned', note: 'All anniversary milestones are settled.' },
+  retired: { value: 'Not active', note: 'Anniversary stay bonuses are not part of the current pay plan.' },
 };
 
 function fmtScore(value) {
@@ -89,7 +90,7 @@ function ScoreRing({ monthly }) {
         Safety cap active: held at 79 (uncapped {fmtScore(monthly.uncappedScore)}).
       </p>}
       <p className="m-0 text-ui-caption text-ink-secondary">
-        Gold 90+ = $200/mo ($300 on 3rd+ straight Gold) · Silver 80–89 = $100/mo.
+        Gold starts at 90. Silver starts at 80. Quality and commission are tracked separately.
       </p>
     </div>
   </div>;
@@ -104,32 +105,12 @@ function reviewNoteText(reviews) {
   return `${reviews.count} confirmed Google ${reviews.count === 1 ? 'review' : 'reviews'} · ${rateWords}${capWords}${stepFlag}.`;
 }
 
-function MoneySummaryCard({ scoreboard, personal = false }) {
+function MoneySummaryCard({ scoreboard }) {
   const { moneyThisMonth, reviews, commission } = scoreboard;
-  const monthlyBonusNote = moneyThisMonth.planPending ? 'Signed rewards plan pending' : personal
-    ? (moneyThisMonth.monthlyBonusPaid ? 'Paid' : moneyThisMonth.monthlyBonusEligible === false ? 'Not eligible' :
-      moneyThisMonth.monthlyBonusPayDate ? `Estimate for ${dayLabel(moneyThisMonth.monthlyBonusPayDate)}. Must be employed on payday.` : 'Estimate only')
-    : moneyThisMonth.monthlyBonusEligible === false
-    ? 'Monthly score bonuses begin Jan 2027.'
-    : moneyThisMonth.monthlyBonusPaid
-      ? 'Paid on your paycheck.'
-      : moneyThisMonth.monthlyBonusCents > 0 && moneyThisMonth.monthlyBonusPayDate
-        ? `Estimate. Paid ${dayLabel(moneyThisMonth.monthlyBonusPayDate)} if employed on payday.`
-        : 'Score 80+ for Silver ($100) or 90+ for Gold ($200).';
-
-  return <Card className="grid gap-4 p-4" aria-label={personal ? 'Monthly reward details' : 'Money earned this month'}>
-    <h3 className="m-0 text-ui-title font-semibold waves-heading">{personal ? 'Reward details' : 'Money earned'} — {scoreboard.monthLabel}</h3>
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <Stat
-        label="Total rewards this month"
-        value={centsToDollars(moneyThisMonth.totalCents)}
-        note="Monthly score bonus + confirmed Google review bonuses."
-      />
-      <Stat
-        label="Monthly score bonus"
-        value={moneyThisMonth.planPending ? 'Pending' : centsToDollars(moneyThisMonth.monthlyBonusCents)}
-        note={monthlyBonusNote}
-      />
+  return <Card className="grid gap-4 p-4" aria-label="Recorded incentives">
+    <h3 className="m-0 text-ui-title font-semibold waves-heading">Recorded incentives · {scoreboard.monthLabel}</h3>
+    <div className="grid gap-4 sm:grid-cols-2">
+      {moneyThisMonth.monthlyBonusPaid && <Stat label="Monthly score bonus on paycheck" value={centsToDollars(moneyThisMonth.monthlyBonusCents)} />}
       <Stat
         label="Google review bonuses"
         value={centsToDollars(moneyThisMonth.reviewBonusCents)}
@@ -168,17 +149,19 @@ function partStatusBadge(part) {
 }
 
 function PartsCard({ parts }) {
+  const weighted = parts.filter(part => part.weight > 0);
+  if (weighted.length === 0) return <Card className="p-4">No quality measurements for this month.</Card>;
   return <Card className="grid gap-3 p-4" aria-label="Monthly score parts">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 className="m-0 text-ui-title font-semibold waves-heading">Six measured parts</h3>
-      <span className="text-ui-caption text-ink-secondary">Missing office data scores full points; low-volume parts re-weight automatically.</span>
+      <h3 className="m-0 text-ui-title font-semibold waves-heading">Quality factors</h3>
+      <span className="text-ui-caption text-ink-secondary">Missing office data gets full credit. If there is too little work, the other factors carry more weight.</span>
     </div>
     <Table aria-label="Score parts">
       <THead>
         <TR><TH>Part</TH><TH>Details</TH><TH align="right">Weight</TH><TH align="right">Score</TH></TR>
       </THead>
       <TBody>
-        {parts.map(part => <TR key={part.key}>
+        {weighted.map(part => <TR key={part.key}>
           <TD>
             <div className="grid gap-0.5">
               <span className="font-medium">{part.label}</span>
@@ -202,7 +185,7 @@ function PartsCard({ parts }) {
 function chipStyle(chip) {
   if (chip.tier === 'gold') return 'waves-tint-warn border';
   if (chip.tier === 'silver') return 'waves-pill-selected';
-  if (chip.status === 'upcoming' || chip.status === 'pre_hire') return 'border border-dashed border-zinc-200 bg-zinc-50 text-ink-tertiary';
+  if (chip.status === 'upcoming' || chip.status === 'pre_hire') return 'border border-dashed border-default text-ink-secondary';
   return 'waves-surface-tile text-ink-primary';
 }
 
@@ -213,69 +196,18 @@ function MonthChip({ chip }) {
   </div>;
 }
 
-function StreakAndSeasonCard({ streak, planPending, busySeason, onSelectPrizeChoice, prizeBusy }) {
-  const streakLine = planPending ? 'Gold streak tracked. Bonus pending a signed rewards plan.' : streak.streakBonusUnlocked
-    ? 'Three qualifying Gold months unlocked the $300 monthly rate.'
-    : 'Score 90+ for three straight months under the signed plan to unlock $300 per month.';
-
-  const canChoosePrize = onSelectPrizeChoice && busySeason.eligible === true && busySeason.paidCents == null;
-  const prizeStatus = busySeason.planPending ? 'Seasonal award pending a signed rewards plan.' : busySeason.eligible === false
-    ? 'Busy-season top prize starts Mar 2027 ($500 flat or 2 paid days off for Gold in 5 of 6 months).'
-    : busySeason.paidCents != null
-      ? `Paid ${centsToDollars(busySeason.paidCents)} on paycheck.`
-      : busySeason.choice === 'paid_days_off'
-        ? 'Elected: 2 paid days off (cash payout skipped).'
-        : busySeason.qualified && busySeason.payDate
-          ? `Qualified! $500 flat (or 2 paid days off) due ${dayLabel(busySeason.payDate)}.`
-          : `${busySeason.goldMonths} of ${busySeason.requiredGoldMonths} Gold months needed (Mar–Aug).`;
-
-  return <div className="grid gap-4 lg:grid-cols-2">
-    <Card className="grid gap-3 p-4" aria-label="Gold streak">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="m-0 text-ui-title font-semibold waves-heading">Gold streak</h3>
-        <Badge tone={streak.streakBonusUnlocked ? 'strong' : 'neutral'}>{streak.currentGoldStreak} in a row</Badge>
-      </div>
-      <p className="m-0 text-ui-caption text-ink-secondary">{streakLine}</p>
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-        {streak.chips.map(chip => <MonthChip key={chip.month} chip={chip} />)}
-      </div>
-    </Card>
-
-    <Card className="grid gap-3 p-4" aria-label="Busy-season top prize">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="m-0 text-ui-title font-semibold waves-heading">{busySeason.year} busy-season top prize</h3>
-        <Badge tone={busySeason.qualified ? 'strong' : 'neutral'}>{busySeason.goldMonths} / 6 Gold</Badge>
-      </div>
-      <p className="m-0 text-ui-caption text-ink-secondary">{prizeStatus}</p>
-      <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-        {busySeason.months.map(chip => <MonthChip key={chip.month} chip={chip} />)}
-      </div>
-      {canChoosePrize && (
-        <div className="flex flex-wrap items-center gap-2 border-t border-zinc-200 pt-2">
-          <span className="text-ui-caption text-ink-secondary">Top prize choice:</span>
-          {Object.entries({ cash: '$500 flat cash', paid_days_off: '2 paid days off' }).map(([choice, label]) => (
-            <Button
-              key={choice}
-              type="button"
-              aria-pressed={busySeason.choice === choice}
-              disabled={prizeBusy || busySeason.choice === choice}
-              onClick={() => onSelectPrizeChoice(busySeason.year, choice)}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-      )}
-    </Card>
+function QualityHistory({ streak }) {
+  return <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+    {streak.chips.map(chip => <MonthChip key={chip.month} chip={chip} />)}
   </div>;
 }
 
 function StayBonusCard({ stayBonus }) {
+  if (stayBonus?.reason === 'retired') return null;
   const fallback = stayBonus?.reason ? (STAY_FALLBACKS[stayBonus.reason] || STAY_FALLBACKS.all_complete) : null;
   return <Card className="grid gap-2 p-4" aria-label="Anniversary stay bonus">
     <div className="flex flex-wrap items-baseline justify-between gap-2">
       <h3 className="m-0 text-ui-title font-semibold waves-heading">Anniversary stay bonus</h3>
-      <span className="text-ui-caption text-ink-secondary">Flat milestones: $1,500 Yr 1 · $3,000 Yr 3 · $5,000 Yr 5</span>
     </div>
     {fallback
       ? <Stat label="Next milestone" value={fallback.value} note={fallback.note} />
@@ -287,7 +219,7 @@ function StayBonusCard({ stayBonus }) {
   </Card>;
 }
 
-export function ScoreboardView({ scoreboard, onMonthChange, onSelectPrizeChoice, prizeBusy }) {
+export function ScoreboardView({ scoreboard, onMonthChange }) {
   return <UiSurface density="comfortable" className="grid gap-4" aria-label={`Scoreboard for ${scoreboard.technician.name}`}>
     <LeanScoreboardTopCards scoreboard={scoreboard} />
     <Card className="grid gap-4 p-4" aria-label="Monthly score summary">
@@ -311,39 +243,31 @@ export function ScoreboardView({ scoreboard, onMonthChange, onSelectPrizeChoice,
     <MoneySummaryCard scoreboard={scoreboard} />
     <FridayPayCard fridayPay={scoreboard.leanV3?.fridayPay} />
     <PartsCard parts={scoreboard.monthly.parts || []} />
-    <StreakAndSeasonCard
-      streak={scoreboard.streak}
-      planPending={scoreboard.moneyThisMonth.planPending}
-      busySeason={scoreboard.busySeason}
-      onSelectPrizeChoice={onSelectPrizeChoice}
-      prizeBusy={prizeBusy}
-    />
+    <QualityHistory streak={scoreboard.streak} />
     <StayBonusCard stayBonus={scoreboard.stayBonus} />
+    {scoreboard.busySeason.paidCents != null && <Stat label="Busy-season prize on paycheck" value={centsToDollars(scoreboard.busySeason.paidCents)} />}
   </UiSurface>;
 }
 
 // Staff page, Time > Scoreboard: the signed-in technician's own board (GATE_TECH_REWARDS_SCOREBOARD).
 export default function Scoreboard() {
   const [selectedMonth, setSelectedMonth] = useState('');
-  const board = useTechScoreboard(selectedMonth);
+  const [refresh, setRefresh] = useState(0);
+  const reload = () => setRefresh(n => n + 1);
+  const board = useTechScoreboard(selectedMonth, refresh);
   if (board.status === 'off') return null;
 
   const data = board.scoreboard;
   return <UiSurface density="touch" aria-label="Scoreboard">
     {board.status === 'loading' && <p role="status">Loading…</p>}
-    {board.status === 'error' && <p role="alert" className="text-alert-fg">{board.error}</p>}
+    {board.status === 'error' && <div><p role="alert" className="text-alert-fg">{board.error}</p>
+      <Button type="button" className="w-full" onClick={reload}>Try again</Button></div>}
     {board.status === 'ready' && <PersonalScorecard
-      key={`${data.technician.id}:${data.month}`} board={data} onMonthChange={setSelectedMonth}
+      key={`${data.technician.id}:${data.month}`} board={data} onMonthChange={setSelectedMonth} onRefresh={reload}
       parts={<PartsCard parts={data.monthly.parts || []} />}
-      history={<div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-        {data.streak.chips.map(chip => <MonthChip key={chip.month} chip={chip} />)}
-      </div>}
+      history={<QualityHistory streak={data.streak} />}
       notice={<InstantReviewNotice reviews={data.reviews} monthLabel={data.monthLabel} />}
-      privateDetails={<>
-        <MoneySummaryCard scoreboard={data} personal />
-        <StayBonusCard stayBonus={data.stayBonus} />
-        <YearStatement path="/tech/rewards-scoreboard/year-statement" />
-      </>}
+      privateDetails={<YearStatement path="/tech/rewards-scoreboard/year-statement" />}
     />}
   </UiSurface>;
 }
@@ -361,10 +285,7 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
 
   return <Card className="grid gap-3 p-4" aria-label="Waiting on you">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div>
-        <h3 className="m-0 text-ui-title font-semibold waves-heading">Waiting on you</h3>
-        <p className="m-0 text-ui-caption text-ink-secondary">Only flagged truck checks, busy-season prize choices, and missing hire dates appear here.</p>
-      </div>
+      <h3 className="m-0 text-ui-title font-semibold waves-heading">Waiting on you</h3>
       <Badge tone={totalCount > 0 ? 'strong' : 'neutral'}>{totalCount} open</Badge>
     </div>
 
@@ -415,14 +336,6 @@ function WaitingOnYouPanel({ waiting, busyId, onResolveTruckCheck, onSavePrizeCh
             onClick={() => onSavePrizeChoice(item.technicianId, item.seasonYear, 'cash')}
           >
             $500 cash
-          </Button>
-          <Button
-            type="button"
-            aria-pressed={item.choice === 'paid_days_off'}
-            disabled={busyId === item.technicianId || item.choice === 'paid_days_off'}
-            onClick={() => onSavePrizeChoice(item.technicianId, item.seasonYear, 'paid_days_off')}
-          >
-            2 paid days off
           </Button>
         </div>
       </div>)}
@@ -508,26 +421,18 @@ export function ScoreboardPreview() {
       onSavePrizeChoice={handleSavePrizeChoice}
     />
     <Card className="grid gap-4 p-4" aria-label="Scoreboard preview">
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <h2 className="m-0 text-ui-title font-semibold waves-heading">Scoreboard preview</h2>
-          <p className="m-0 text-ui-caption text-ink-secondary">What one technician sees on their own Scoreboard tab. Check the numbers here before turning the technician view on.</p>
-        </div>
-        <Field label="Technician">
-          <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
-            <option value="">Choose a technician</option>
-            {(technicians || []).map(t => <option key={t.id} value={t.id}>{t.active === false ? `${t.name} (no longer active)` : t.name}</option>)}
-          </Select>
-        </Field>
-      </div>
+      <Field label="Technician">
+        <Select value={technicianId} onChange={event => { setTechnicianId(event.target.value); setSelectedMonth(''); }} disabled={!technicians}>
+          <option value="">Choose a technician</option>
+          {(technicians || []).map(t => <option key={t.id} value={t.id}>{t.active === false ? `${t.name} (no longer active)` : t.name}</option>)}
+        </Select>
+      </Field>
       {notice && <p role="status" className="m-0 text-ui-caption text-ink-primary">{notice}</p>}
       {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
       {technicianId && !board && !error && <p role="status" className="m-0">Loading…</p>}
       {board && <ScoreboardView
         scoreboard={board}
         onMonthChange={setSelectedMonth}
-        onSelectPrizeChoice={(year, choice) => handleSavePrizeChoice(technicianId, year, choice)}
-        prizeBusy={busyId === technicianId}
       />}
       {technicianId && <YearStatement key={technicianId} path={`/admin/tech-rewards-scoreboard/${encodeURIComponent(technicianId)}/year-statement`} />}
     </Card>

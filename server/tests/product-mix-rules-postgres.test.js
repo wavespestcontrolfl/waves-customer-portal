@@ -179,8 +179,8 @@ const mix = require('../services/product-mix-rules');
     const newer = await mix.upsertRule({ ...edit, version: loaded.version }, { id: loaded.id });
     expect(newer).toMatchObject({ version: 2, updatedAt: loaded.updatedAt });
     await expect(mix.upsertRule({ ...edit, reason: 'Older form.', version: loaded.version }, { id: loaded.id }))
-      .rejects.toMatchObject({ statusCode: 409, message: 'This rule changed. Reload it.' });
-    await expect(mix.deactivateRule(loaded.id, { version: loaded.version })).rejects.toMatchObject({ statusCode: 409 });
+      .rejects.toMatchObject({ status: 409, code: 'record_changed', message: 'This rule changed since you opened it. Check the latest values, then make your change again.' });
+    await expect(mix.deactivateRule(loaded.id, { version: loaded.version })).rejects.toMatchObject({ status: 409, code: 'record_changed' });
     expect(await mockTrx('product_mix_rules').where({ id: loaded.id }).first()).toMatchObject({ reason: 'Newer.', active: true, version: 2 });
     await expect(mix.upsertRule(edit, { id: loaded.id })).rejects.toMatchObject({ statusCode: 400 });
     await expect(mix.deactivateRule(loaded.id, {})).rejects.toMatchObject({ statusCode: 400 });

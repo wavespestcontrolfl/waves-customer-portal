@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { usePhoneInbox, useReplyPages, useReplyLayout, requestInboxPreview, unpackInboxPage } from "../../hooks/usePhoneInbox";
 import { usePhoneListReturn, usePhoneListPosition, PhoneListPreview, PhoneListLoading } from "../../hooks/usePhoneListReturn";
 import { useTabReady } from "../../hooks/useMobileTabTiming";
@@ -56,6 +57,7 @@ import { useTabReady } from "../../hooks/useMobileTabTiming";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import AiDraftMetaPanel, {
   AgentDraftRichExtras,
+  AiDraftError,
   buildCustomerLinkRequestBody,
   dispatchSuggestedAction,
   useRichAiDraft,
@@ -89,12 +91,13 @@ import {
 } from "../../lib/sms-inbox-order";
 import {
   SmsTriageActionButton,
+  NewTextButton,
+  SmsListControls,
   SmsThreadSectionHeader,
   SmsThreadRowTriageButton,
   SmsWaitBadge,
   useSmsInboxTriage,
 } from "../../components/admin/SmsInboxTriageControls";
-import PhoneInboxControls, { phoneInboxSections } from "../../components/admin/PhoneInboxControls";
 import PartnerHeadsUpBar, { usePartnerReferralHeadsUp } from "../../components/admin/PartnerHeadsUpBar";
 const LINK_SHEET_GROUP_CAPTIONS = {
   customer: "Personal links — each one is looked up for this recipient",
@@ -111,17 +114,15 @@ import React, {
   useMemo,
   useRef,
 } from "react";
-import { createPortal } from "react-dom";
+import { flushSync } from "react-dom";
 import { lazyPanel } from "../../components/LazyPanel";
 import useLinkLibrary from "../../hooks/useLinkLibrary";
-import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES, reviewEmailNote } from "../../lib/composerLinks";
+import { STATIC_COMPOSER_LINKS, STATIC_BOOKING_LINKS, appendStaticLinkClause, staticLinkPresent, libraryLinkClause, combineAppendedDraft, consultationLineOf, removeConsultationClause, bodyHasLink, stripLinkLines, buildCustomerLinkPrefill, CUSTOMER_LINK_NOTES } from "../../lib/composerLinks";
 import {
   Bot,
   Loader2,
   Link2,
   MessageSquare,
-  Ban,
-  PhoneCall,
   ScanSearch,
   Sparkles,
 } from "lucide-react";
@@ -130,7 +131,8 @@ import { ALL_NUMBERS, NUMBER_LABEL_MAP, REPLY_LINE_NUMBERS } from "../../constan
 import LiveCallPanelV2 from "./LiveCallPanelV2";
 import { MessageMediaV2 } from "../../components/admin/MessageMediaV2";
 import { SmsTemplatesTabV2 } from "./CommunicationsTabsV2";
-import { callViaBridge } from "../../components/admin/CallBridgeLink";
+import { LogCallApproval, callViaBridge } from "../../components/admin/CallBridgeLink";
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import InsertLinkSheet from "../../components/admin/InsertLinkSheet";
 import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 
@@ -144,6 +146,8 @@ const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
 const MessengerTabV2 = lazyPanel(() => import("./MessengerTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
+// These panels draw the Messages header themselves, with their sections as its second row.
+const TABS_WITH_OWN_HEADER = new Set(["email", "email_templates"]);
 const NotificationEventsTabV2 = lazyPanel(() => import("./NotificationEventsTabV2"));
 const CallRoutingSettingsV2 = lazyPanel(() => import("../../components/admin/CallRoutingSettingsV2"));
 const Customer360ProfileV2 = lazyPanel(
@@ -168,12 +172,13 @@ import {
   Input,
   Textarea,
   Select,
+  UiSurface,
   cn,
-  SearchInput,
 } from "../../components/ui";
 import { useCanAccessCalls } from "../../hooks/useStaffCallAccess";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
-import SmsDictationAssist, { SmsMicButton, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
+import SmsDictationAssist, { SmsTalkComposer, useSmsComposerDictation } from "../../components/admin/SmsDictationAssist";
 import ReviewPraiseCardInline from "../../components/admin/ReviewPraiseCardInline";
 import useSmsDraft from "../../hooks/useSmsDraft";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
@@ -406,15 +411,23 @@ function useVisitedTabs(initialTab, activeTab) {
   return visited;
 }
 
-function CallsPanelMount({ isAdmin, visited, active, mobileActionTarget }) {
-  if (!isAdmin || !visited) return null;
-  return <div hidden={!active}><CallLogTabV2 active={active} mobileActionTarget={active ? mobileActionTarget : null} /></div>;
+// One call log serves Calls and Voicemail (owner 2026-12-21), so the list loads and auto-processes once.
+function CallsPanelMount({ isAdmin, visitedTabs, activeTab, mobileActionTarget, onVoicemailChange }) {
+  const view = ["calls", "voicemail"].includes(activeTab) ? activeTab : null;
+  if (!isAdmin || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
+  return (
+    <div hidden={!view}>
+      <CallLogTabV2 active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onVoicemailChange={onVoicemailChange} />
+    </div>
+  );
 }
 // One row of direct tabs: where people write to us, then the work lists, then the setup parts.
 // Triage is reached by link only (owner 2026-12-01). A tab with a `summary` shows its count in the label.
 const TABS = [
   { key: "sms", label: "SMS" },
   { key: "calls", label: "Calls" },
+  // Open voicemails callers left (owner 2026-12-21): the count drops as each is marked done.
+  { key: "voicemail", label: "Voicemail", summary: "/admin/voicemail/summary", countField: "count" },
   { key: "email", label: "Email" },
   // What customers asked for inside the customer portal and nobody answered.
   { key: "portal", label: "Portal", Component: PortalInboxTabV2, summary: "/admin/portal-inbox/summary", countField: "count" },
@@ -675,12 +688,10 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 : "text-ink-secondary",
             )}
           >
+            <LogCallApproval phone={contactPhone} name={contactLabel} line={ourNumber}
+              message={m} expanded={expanded} canCall={canCall} />
             {m.body
-              ? expanded
-                ? m.body
-                : isLong
-                  ? m.body.slice(0, 80) + "…"
-                  : m.body
+              ? !expanded && isLong ? m.body.slice(0, 80) + "…" : m.body
               : hasMedia
                 ? `${m.media.length} photo${m.media.length === 1 ? "" : "s"}`
                 : ""}
@@ -702,13 +713,12 @@ function SmsLogItemV2({ msg: m, onReply }) {
           {contactPhone && canCall && (
             <Button
               size="sm"
-              variant="secondary"
+              variant="primary"
               onClick={(e) => {
                 e.stopPropagation();
                 callViaBridge(contactPhone, contactLabel, ourNumber, m.linkedCustomerId || m.customerId);
               }}
             >
-              <PhoneCall size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
               Call back
             </Button>
           )}
@@ -721,13 +731,12 @@ function SmsLogItemV2({ msg: m, onReply }) {
                 onReply(contactPhone, ourNumber, m.customerId, { messageId: m.id, messageType: m.messageType, createdAt: m.createdAt || null });
               }}
             >
-              <MessageSquare size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
               Text back
             </Button>
           )}
           <Button
             size="sm"
-            variant="secondary"
+            variant="primary"
             onClick={async (e) => {
               e.stopPropagation();
               try {
@@ -767,7 +776,7 @@ function spamTagState(thread, { canAct }) {
 function SpamLabel({ message }) {
   if (message.direction === "outbound" || message.spamEnforced !== true) return null;
   return (
-    <span className="text-ui-body uppercase tracking-label text-ink-tertiary">
+    <span className="text-ui-body text-ink-tertiary">
       Spam · no alert sent
     </span>
   );
@@ -805,8 +814,8 @@ function applyRefreshedHouseholdMessages(refreshedMessages, setMessages, loadDat
 function ThreadLockNotice({ threadLock, onOverride }) {
   if (!threadLock) return null;
   return (
-    <div className="grid grid-cols-[1fr_auto] md:flex items-center gap-x-2 px-3 py-2 bg-zinc-50 border-hairline border-zinc-900 rounded-sm mb-3">
-      <Badge tone="strong" className="justify-self-start">Locked</Badge>
+    <div className="grid grid-cols-[1fr_auto] md:flex items-center gap-x-2 px-3 py-2 bg-surface-sunken border-hairline border-zinc-200 rounded-sm mb-3">
+      <Badge className="justify-self-start">Locked</Badge>
       <span className="col-span-2 row-start-2 text-ui-label text-zinc-900 flex-1 min-w-0 break-words">
         Replying from <strong>{threadLock.label}</strong>{" "}to continue
         thread with {threadLock.contactPhone}
@@ -814,7 +823,7 @@ function ThreadLockNotice({ threadLock, onOverride }) {
       <Button
         variant="ghost"
         onClick={onOverride}
-        className="text-ui-body md:text-ui-caption min-h-[44px] md:min-h-0 inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
+        className="text-ui-body md:text-ui-caption min-h-[44px] inline-flex items-center px-2 text-ink-secondary underline hover:text-zinc-900 u-focus-ring"
       >
         Override
       </Button>
@@ -902,6 +911,17 @@ function phoneReadingTarget(thread, compact) {
   return (visible.find((m) => m.direction === "inbound" && !m.isRead) || visible.at(-1))?.id;
 }
 
+// A conversation can be reassigned without changing its phone number.
+function useConversationActions(thread, canCall, onNotSpam) {
+  const key = JSON.stringify([canCall, thread.contactPhone, thread.ourNumber, thread.customerName,
+    thread.customerId, thread.linkedCustomerId, thread.householdContact?.customerId]);
+  const { ask, dialog } = useRowDialogs([key]);
+  const start = (phone, name, line, customerId) => callViaBridge(phone, name, line, customerId, undefined,
+    (message, options) => ask(key, message, options));
+  const spam = spamTagState(thread, { canAct: !!thread.contactPhone && typeof onNotSpam === "function" });
+  return { ...spam, callViaBridge: start, callDialog: dialog };
+}
+
 // Keep the whole thread for read status, replies and reactions. Anchor on an
 // ID so a background refresh cannot push a message off the top mid-read.
 function useConversationView(messages, compact, highlight, unread, olderHistory) {
@@ -921,7 +941,7 @@ function useConversationView(messages, compact, highlight, unread, olderHistory)
   return {
     ...likeView, visible: visible.slice(start),
     earlier: (
-      <Button type="button" variant="secondary" className="staff-earlier min-h-11"
+      <Button type="button" variant="ghost" className="staff-earlier min-h-11"
         onClick={() => setFirstId(start === count ? null : visible[start - count].id)}>
         Show {count} earlier {count === 1 ? "message" : "messages"}
       </Button>
@@ -929,8 +949,34 @@ function useConversationView(messages, compact, highlight, unread, olderHistory)
   };
 }
 
+// Mounted only while its conversation shows in the active SMS tab. Leaving the tab or the
+// conversation unmounts it, which dismisses an open spam question unanswered.
+function SpamTagButton({ thread, contactPhone, canNotSpam, canMarkSpam, onMarkSpam, onNotSpam }) {
+  const { ask, dialog } = useAdminDialogs(contactPhone);
+  return (
+    <>
+      {dialog}
+      {canNotSpam ? (
+        <Button size="sm" variant="primary" className="flex-1 md:flex-none"
+          title="Bring this number's texts back as needing a reply"
+          onClick={async () => { if (await ask(`Bring ${contactPhone}'s texts back as needing a reply?`, { confirmLabel: "Not spam" })) onNotSpam(thread); }}
+        >
+          Not spam
+        </Button>
+      ) : canMarkSpam ? (
+        <Button size="sm" variant="ghost" className="flex-1 md:flex-none"
+          title="Tag this number as spam: its texts stay here, marked read, with no alerts"
+          onClick={async () => { if (await ask(`Mark ${contactPhone} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`, { confirmLabel: "Mark as spam" })) onMarkSpam(thread); }}
+        >
+          Mark spam
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 function ConversationViewV2({
-  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts,
+  thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts, active,
   onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
 }) {
   // "Call back" rides the owner-only call bridge: a technician gets no button.
@@ -941,7 +987,7 @@ function ConversationViewV2({
   const canOpenProfile = !!(thread.customerName && profileCustomerId);
   const hasInbound = Array.isArray(thread.messages) && thread.messages.some((m) => m.direction === "inbound");
   const canMarkSpam = !profileCustomerId && !thread.customerName && !!contactPhone && hasInbound && typeof onMarkSpam === "function";
-  const { spamTagged, canNotSpam } = spamTagState(thread, { canAct: !!contactPhone && typeof onNotSpam === "function" });
+  const { spamTagged, canNotSpam, callViaBridge, callDialog } = useConversationActions(thread, canCall, onNotSpam);
   // Customer likes become badges on our quoted text, and the
   // customer's newest text gets the like button.
   const likeView = useConversationView(messages, compact, highlightMessageId, thread.unread, olderHistory);
@@ -949,14 +995,14 @@ function ConversationViewV2({
     <div className="flex flex-col h-full">
       <div className="staff-conversation-header flex flex-col md:flex-row md:flex-wrap md:items-center gap-2 md:gap-3 mb-4 pb-3 border-b border-hairline border-zinc-200">
         <div className="flex items-center gap-2 min-w-0 md:flex-1">
-          <Button size="sm" variant="secondary" onClick={onBack}>Back</Button>
+          <Button size="sm" variant="ghost" className="min-w-11" onClick={onBack}>Back</Button>
           <div className="min-w-0 flex-1">
             {canOpenProfile ? (
               <button type="button" onClick={() => onOpenProfile(profileCustomerId)}
-                className="text-14 font-medium text-zinc-900 truncate hover:underline text-left block max-w-full"
+                className="flex min-h-11 max-w-full items-center text-left text-14 font-medium text-zinc-900 hover:underline"
                 title="Open customer profile"
               >
-                {contactName}
+                <span className="truncate">{contactName}</span>
               </button>
             ) : (
               <div className="text-14 font-medium text-zinc-900 truncate">
@@ -970,37 +1016,14 @@ function ConversationViewV2({
         </div>{" "}
         <div className="flex items-center gap-2 md:gap-3 shrink-0 flex-wrap">
           <SmsTriageActionButton thread={thread} spamTagged={spamTagged} disabled={triageDisabled} onTriageThread={onTriageThread} triageBusy={triageBusy} />
-          {canNotSpam ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="flex-1 md:flex-none"
-              title="Bring this number's texts back as needing a reply"
-              onClick={() => onNotSpam(thread)}
-            >
-              <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
-              Not spam
-            </Button>
-          ) : canMarkSpam && !spamTagged ? (
-            <Button
-              size="sm"
-              variant="secondary"
-              className="flex-1 md:flex-none"
-              title="Tag this number as spam: its texts stay here, marked read, with no alerts"
-              onClick={() => onMarkSpam(thread)}
-            >
-              <Ban size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
-              Mark spam
-            </Button>
-          ) : null}
+          {active && <SpamTagButton thread={thread} contactPhone={contactPhone} canNotSpam={canNotSpam} canMarkSpam={canMarkSpam && !spamTagged} onMarkSpam={onMarkSpam} onNotSpam={onNotSpam} />}
           {canCall && (
             <Button
               size="sm"
-              variant="secondary"
+              variant="primary"
               className="flex-1 md:flex-none"
               onClick={() => callViaBridge(contactPhone, contactName, thread.ourNumber, thread.linkedCustomerId || thread.customerId)}
             >
-              <PhoneCall size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
               Call back
             </Button>
           )}{" "}
@@ -1012,7 +1035,6 @@ function ConversationViewV2({
               onReply(contactPhone, thread.ourNumber, thread.customerId, latestInboundContext(thread.messages))
             }
           >
-            <MessageSquare size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
             Text back
           </Button>{" "}
         </div>{" "}
@@ -1071,7 +1093,7 @@ function ConversationViewV2({
                   {m.messageType && (
                     <span
                       className={cn(
-                        "text-ui-body uppercase tracking-label",
+                        "text-ui-body",
                         isOut ? "text-white/70" : "text-ink-tertiary",
                       )}
                     >
@@ -1104,7 +1126,7 @@ function ConversationViewV2({
           );
         })}
       </div>{" "}
-      {likeView.olderHistory}
+      {callDialog}{likeView.olderHistory}
     </div>
   );
 }
@@ -1163,10 +1185,8 @@ export const CUSTOMER_COMPOSER_LINKS = [
   { key: "reschedule", name: "Reschedule link", keywords: "appointment move change visit time", dynamic: true },
   { key: "reservice", name: "Re-service link", keywords: "free callback between visit retreat", dynamic: true },
   { key: "moving", name: "Moving link", keywords: "moving move relocating new address new home moved", dynamic: true },
-  // channels: picking the row asks Text / Email / Both (owner ruling
-  // 2026-09-03) — Text inserts the link, Email sends the review email now,
-  // Both inserts the link and emails when the text is sent.
-  { key: "review_request", name: "Review request", keywords: "rate rating feedback stars ask google email", dynamic: true, channels: true },
+  // Review requests send by SMS only (owner ruling 2026-12-21): 1-tap inserts the personal link.
+  { key: "review_request", name: "Review request", keywords: "rate rating feedback stars ask google", dynamic: true },
   { key: "pay_balance", name: "Pay balance link", keywords: "pay payment invoice bill billing owe money", dynamic: true },
   { key: "estimate", name: "Latest estimate link", keywords: "estimate proposal open pending price quote", dynamic: true },
   { key: "referral", name: "Referral link", keywords: "refer friend neighbor share reward", dynamic: true },
@@ -1374,7 +1394,7 @@ function AnalyzePhotosDialog({ open, onClose, photos, fixedCustomerId, fixedCust
         {error ? <div className="text-14 text-alert-fg">{error}</div> : null}
       </DialogBody>
       <DialogFooter>
-        <Button variant="secondary" onClick={onClose} disabled={busy}>Cancel</Button>
+        <Button variant="ghost" onClick={onClose} disabled={busy}>Cancel</Button>
         <Button onClick={submit} disabled={busy || !selectedKeys.size}>{busy ? "Analyzing…" : "Run analysis"}</Button>
       </DialogFooter>
     </Dialog>
@@ -1403,7 +1423,7 @@ function AnalyzePhotosAction({ active, isAdmin, activeThread, customerMessages, 
   return (
     <>
       <Button
-        variant="secondary"
+        variant="primary"
         onClick={() => setOpen(true)}
         title="Run a lawn, pest, or tree & shrub assessment on photos from this thread"
         aria-label="Analyze photos"
@@ -1470,98 +1490,11 @@ export function isStaffComposerActive(s) {
     window.location.search : ""),
   ].some(Boolean);
 }
-// Mark all read covers older texts too. Both layouts require a whole-list
-// snapshot, even when the current filter already changed during a refresh.
+// Mark all read covers older texts too. It needs a whole-list snapshot,
+// even when the current filter already changed during a refresh.
 function canMarkInboxRead({ smsIsTechnicianRole, hasMessages, smsSearch, statusFilter, smsLoadedScope }) {
-  return !smsIsTechnicianRole && hasMessages && !smsSearch.trim()
-    && (statusFilter === "all" || statusFilter === "unread")
+  return !smsIsTechnicianRole && hasMessages && !smsSearch.trim() && statusFilter === "unread"
     && smsLoadedScope?.search === "" && smsLoadedScope.statusFilter !== "unanswered";
-}
-
-function SmsInboxToolbar({ active, mobileActionTarget, phone, filters, search, composerForcedOpen, composerOpen, onToggleCompose, refreshing, onRefresh, loadError }) {
-  const toggle = <Button variant="primary" className="md:hidden staff-inbox-new-text" aria-expanded={composerOpen} aria-controls="sms-compose-v2" onClick={onToggleCompose}>
-    {composerForcedOpen ? "View composer" : composerOpen ? "Hide composer" : "New text"}
-  </Button>;
-  const compose = active && mobileActionTarget ? createPortal(toggle, mobileActionTarget) : toggle;
-  const feedback = loadError && <ActionFeedback error onRetry={onRefresh}>{loadError}</ActionFeedback>;
-  if (phone) return <>
-    <PhoneInboxControls compose={compose} search={search} filters={filters} refreshing={refreshing} onRefresh={onRefresh} />
-    {feedback}
-    {filters.listReadError && <ActionFeedback error className="mb-3">{filters.listReadError}</ActionFeedback>}
-  </>;
-  return <div className="mb-3 flex flex-wrap items-center gap-3 staff-inbox-toolbar">
-    {compose}
-    <Button variant="secondary" disabled={refreshing} onClick={onRefresh}>{refreshing ? "Refreshing…" : "Refresh messages"}</Button>
-    <span className="hidden md:inline text-14 text-ink-secondary">Updates automatically while this inbox is open.</span>
-    {feedback}
-  </div>;
-}
-
-function ConversationFilters({ count, canMarkAllRead, statusFilter, chipCounts, markAllReadFromList, bulkReadBusy, listReadError, onFilter }) {
-  return (
-    <>
-      <div className="flex items-center justify-between mb-3">
-        <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
-          Conversations
-          <span className="ml-2 u-nums">
-            ({count})
-          </span>{" "}
-        </div>{" "}
-        {canMarkAllRead && (
-          <button
-            type="button"
-            onClick={markAllReadFromList}
-            disabled={bulkReadBusy}
-            className="u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-50 disabled:opacity-50 disabled:hover:bg-white"
-          >
-            Mark all read
-          </button>
-        )}
-      </div>
-      {listReadError && <ActionFeedback error className="mb-3">{listReadError}</ActionFeedback>}
-      <div className="mb-3">
-        <label htmlFor="sms-thread-filter" className="sr-only">
-          Filter conversations
-        </label>
-        <Select
-          id="sms-thread-filter"
-          value={statusFilter}
-          onChange={(e) => onFilter(e.target.value)}
-        >
-          {[
-            { key: "all", label: "All", count: chipCounts.all },
-            { key: "unread", label: "Unread", count: chipCounts.unread },
-            {
-              key: "unanswered",
-              label: "Unanswered",
-              count: chipCounts.unanswered,
-            },
-            { key: "unknown", label: "Unknown", count: chipCounts.unknown },
-            { key: "spam", label: "Spam", count: chipCounts.spam },
-          ].map((opt) => (
-            <option key={opt.key} value={opt.key}>
-              {opt.label} ({opt.count})
-            </option>
-          ))}
-        </Select>
-      </div>
-    </>
-  );
-}
-
-function inboxLayout({ outlet, customer, smsView, threads, search, ...options }) {
-  const phone = outlet?.phoneLists && outlet.user?.role === "admin" && !customer && smsView === "threads";
-  const filters = { ...options, count: threads.length, canMarkAllRead: canMarkInboxRead(options) };
-  const sections = phone ? phoneInboxSections(threads, options.statusFilter) : null;
-  return {
-    toolbar: { phone, filters, search },
-    search: !phone && <div className="mb-3">
-      <SearchInput {...search} aria-label="Search texts by name, phone, or message" />
-    </div>,
-    listClass: phone ? "phone-inbox-list" : "p-5",
-    filters: phone ? !threads.length && sections[0] : <ConversationFilters {...filters} />,
-    section: (index) => phone ? sections[index] : <SmsThreadSectionHeader statusFilter={options.statusFilter} threads={threads} index={index} />,
-  };
 }
 
 function useInboxPosition({ outlet, place, inboxReady, smsView, smsLoadedScope, smsSearch, statusFilter, smsPage }) {
@@ -1646,7 +1579,7 @@ function OpeningConversation({ thread, active, route, onBack }) {
   const inbound = thread.lastDirection === "inbound";
   return (
     <div className="space-y-3">
-      <Button variant="secondary" onClick={onBack}>Back to conversations</Button>
+      <Button variant="ghost" onClick={onBack}>Back to conversations</Button>
       <section aria-busy="true" aria-label="Conversation preview" className="admin-waves-panel p-4">
         <div className="flex items-center gap-3">
           <span aria-hidden className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-700">{getInitials(thread.name)}</span>
@@ -1688,9 +1621,6 @@ export function SmsTab({
   customerMessages = [],
   customerReadScope = null,
   customerHistoryPreview,
-  customerHistoryError = "",
-  feedbackEnabled = false,
-  onRetryCustomerHistory,
   onSent,
   linkRequest = 0,
 }) {
@@ -1762,7 +1692,7 @@ export function SmsTab({
   // delivered-marking and suppress an ask the customer actually received.
   const sendInFlightRef = useRef(false);
   const [sendResult, setSendResult] = useState(null);
-  const { aiDrafting, aiDraftMeta, runAiDraft } = useRichAiDraft({
+  const { aiDrafting, aiDraftMeta, aiDraftError, runAiDraft } = useRichAiDraft({
     ownerId: smsDraftOwnerId, draftRecipientKey: smsDraftRecipientKey, customer, customerMessages, messages,
     toNumber, fromNumber, selectedCustomerId, replyContext, isTechnician: smsIsTechnicianRole,
     msgBody, setMsgBody, setDraftForRecipient, phoneKey, smsThreadKey,
@@ -1885,7 +1815,7 @@ export function SmsTab({
   useEffect(() => () => toSearchAbortRef.current?.abort(), []);
   const smsRequestRef = useRef(null);
   const deepLinkRequestRef = useRef(0);
-  const composerRef = useRef(null);
+  const toInputRef = useRef(null);
   const [composeOpen, setComposeOpen] = useState(false);
   const activeThreadRef = useRef(activeThread);
   activeThreadRef.current = activeThread;
@@ -2783,8 +2713,6 @@ export function SmsTab({
             // The send that just left IS the review ask — the server marks
             // the inline review_requests row delivered (see /sms route).
             reviewRequestId: insertedCustomerLinks.review_request?.requestId || undefined,
-            // Both: email the same ask once the text has really sent.
-            reviewRequestEmail: insertedCustomerLinks.review_request?.emailToo ? true : undefined,
             // A freshly inserted contract signing link is unwritten until
             // this send activates it — the server needs the contract it names.
             contractId: insertedCustomerLinks.contract?.contractId || undefined,
@@ -2793,12 +2721,11 @@ export function SmsTab({
             linkedVisitIds: linkedVisitIds.length ? linkedVisitIds : undefined,
           }),
         });
-        setSendResult(smsSendResult(sent, msgBody.trim(), reviewEmailNote(sent?.reviewEmail)));
+        setSendResult(smsSendResult(sent, msgBody.trim()));
         if (sent.recruiting) applicantContext = replyContext;
         else partnerHeadsUp.recordAcceptedSend(msgBody, sent);
       }
-      // the text the translation card answered has now been answered
-      setTranslationAssist(null);
+      smsDict.markSubmitted(msgBody.trim()); setTranslationAssist(null);
       notifyUnreadChanged();
       const { cleared, persisted } = clearDraft(draftRevision);
       if (cleared && persisted) resetComposer(applicantContext);
@@ -2824,7 +2751,7 @@ export function SmsTab({
     approvalDraftRequestRef.current += 1;
     const { cleared, persisted } = clearDraft(draftRevision);
     if (!cleared) return;
-    for (const attachment of attachments) {
+    smsDict.markDiscarded(msgBody); for (const attachment of attachments) {
       if (attachment.previewUrl) URL.revokeObjectURL(attachment.previewUrl);
     }
     const url = new URL(window.location.href);
@@ -2840,7 +2767,7 @@ export function SmsTab({
   };
 
   const discardAgentDraft = () => {
-    setMsgBody("");
+    smsDict.markDiscarded(); setMsgBody("");
     setSelectedAgentDraft(null);
     setSendResult({ ok: true, text: "Agent draft discarded." });
   };
@@ -3314,25 +3241,6 @@ export function SmsTab({
   // auto-sends), the customer's next insert reuses it, and only a claimed
   // /sms send delivers it.
 
-  // Email channel: the server sent the review email — nothing to insert,
-  // and a Text/Both review link still in the draft comes OUT: the email
-  // started the ask's cooldown, so the composer send would be refused for
-  // the stale reviewRequestId (GH Codex #3856 r2 P2).
-  const applyEmailedReviewAsk = (kind, d) => {
-    const staleUrl = insertedCustomerLinks[kind]?.url || null;
-    if (staleUrl) {
-      setMsgBody((b) => stripLinkLines(b, staleUrl));
-      setInsertedCustomerLinks((m) => {
-        const { [kind]: _dropped, ...rest } = m;
-        return rest;
-      });
-    }
-    setSendResult({
-      ok: true,
-      text: `Review request emailed${d.firstName ? ` to ${d.firstName}` : ""}.${staleUrl ? " The review link was removed from the text." : ""}`,
-    });
-  };
-
   // Owner-bound kinds (Auto Pay, prep guide, appointment page, service
   // report) hand back the resolved owner: adopt it as the selected customer
   // when none was picked, so the send carries customerId and the
@@ -3413,9 +3321,6 @@ export function SmsTab({
         leadId: d.leadId || null,
         // The appointment-page link's visit: carried through the send (see insertedResched).
         visitId: d.appointment?.id || null,
-        // Both: the send posts reviewRequestEmail so the same ask is
-        // emailed once the text has really gone out.
-        emailToo: channel === "both",
         // Expiring / immediate-only bearer links refuse scheduled and
         // draft sends (see the send boundary) — the server says which.
         expiresAt: d.expiresAt || null,
@@ -3448,25 +3353,20 @@ export function SmsTab({
     try {
       // POST body, never a query string — same request-log redaction reason
       // as the reschedule/re-service lookups.
+      const resolvedChannel = kind === "review_request" ? "sms" : channel;
       const d = await adminFetch("/admin/communications/customer-link", {
         method: "POST",
         body: JSON.stringify(buildCustomerLinkRequestBody({
           phone: requestRecipient,
           customerId: requestCustomerId,
           kind,
-          channel,
+          channel: resolvedChannel,
           extra,
         })),
       });
       if (contextChanged()) {
         // The mint landed after the operator moved on — just drop it. The
         // shared pending row stays reusable (see the withdrawal note above).
-        // (An Email-channel review ask has already been sent by the server;
-        // the toast is the only thing dropped.)
-        return;
-      }
-      if (d.sent && channel === "email") {
-        applyEmailedReviewAsk(kind, d);
         return;
       }
       if (d.autoSecured) {
@@ -3767,38 +3667,22 @@ export function SmsTab({
     return true;
   });
 
-  const chipCounts = useMemo(() => {
-    let unread = 0,
-      unanswered = 0,
-      unknown = 0,
-      spam = 0;
-    threads.forEach((t) => {
-      if (t.unread) unread++;
-      if (matchesReplyFilter(t, true)) unanswered++;
-      if (!t.customerName) unknown++;
-      if (t.spamTagged) spam++;
-    });
-    return { all: threads.length, unread, unanswered, unknown, spam };
-  }, [threads]);
-
   // Mark spam: tag the sender. Nothing is removed: its texts stay in the
   // inbox, marked read with a Spam tag and no alerts, and calls still ring.
   // Only offered on threads with no customer behind them; the server refuses a
   // customer's or an open lead's number.
+  const { dialog: spamDialog, inform: informSpam } = useAdminDialogs();
   const handleTagSpam = async (thread) => {
     const number = thread?.contactPhone;
     if (!number) return;
-    if (!window.confirm(`Mark ${number} as spam? Its texts stay in the inbox with a Spam tag and no alerts. Calls are not blocked.`)) return;
     try {
       const result = await adminFetch(`/admin/communications/spam-senders`, {
         method: "POST",
         body: JSON.stringify({ number, reason: "Marked spam from the SMS inbox" }),
       });
-      if (result?.readFailed) {
-        alert(`${number} is tagged as spam, but marking its texts read failed. They may still show as unread.`);
-      }
+      if (result?.readFailed) await informSpam(`${number} is tagged as spam, but marking its texts read failed. They may still show as unread.`);
     } catch (e) {
-      alert(`Could not mark spam: ${e.message}`);
+      await informSpam(`Could not mark spam: ${e.message}`);
       return;
     }
     returnToThreads();
@@ -3810,11 +3694,10 @@ export function SmsTab({
   const handleNotSpam = async (thread) => {
     const number = thread?.contactPhone;
     if (!number) return;
-    if (!window.confirm(`Bring ${number}'s texts back as needing a reply?`)) return;
     try {
       await adminFetch(`/admin/communications/spam-senders/${encodeURIComponent(number)}`, { method: "DELETE" });
     } catch (e) {
-      alert(`Could not undo spam: ${e.message}`);
+      await informSpam(`Could not undo spam: ${e.message}`);
       return;
     }
     returnToThreads();
@@ -3834,8 +3717,8 @@ export function SmsTab({
     if (sending || uploading || hearing) return;
     setComposeOpen(true);
     selectSmsRecipient(contactPhone, ourNumber, customerId, replyTo);
-    returnToThreads();
-    setTimeout(() => composerRef.current?.scrollIntoView?.({ behavior: "smooth" }), 100);
+    // The chat stays open; its reply box sits under it. Focus inside the tap, so an iPhone shows its keyboard.
+    smsComposerRef.current?.focus();
   };
 
   const messageTypes = [
@@ -3891,7 +3774,7 @@ export function SmsTab({
       <div className="pt-4 flex justify-center">
         <Button
           type="button"
-          variant="secondary"
+          variant="ghost"
           onClick={handleLoadMoreSmsHistory}
           disabled={smsLoadingMore}
         >
@@ -3996,41 +3879,65 @@ export function SmsTab({
     ...recipientIdentity, active, customer, thread: activeThread, threads, context: threadAssist.context,
     recipient: translationRecipientRef.current, busy: [sending, uploading, hearing].some(Boolean),
   });
-  const toggleCompose = () => (composerForcedOpen ? composerRef.current?.scrollIntoView?.({ block: "nearest" }) : setComposeOpen((open) => !open));
+  // "New text" opens the form with the To field ready to type in. An iPhone shows
+  // its keyboard only when the focus moves inside the tap itself.
+  const toggleCompose = () => {
+    flushSync(() => setComposeOpen(!composeOpen));
+    if (!composeOpen) toInputRef.current?.focus();
+  };
+  // The Log lists every text, so it reads the list behind "All".
+  const choosePile = (next) => {
+    setSmsView(next === "log" ? "log" : "threads");
+    // As main's Log View did, the Log reuses the loaded list: only the Unanswered rows or one-line previews need a fresh read.
+    const fresh = next === "log" ? statusFilterRef.current === "unanswered" || inboxRows.some((m) => m.inboxPreview) : next !== statusFilterRef.current;
+    if (!fresh) return;
+    const nextFilter = next === "log" ? "all" : next;
+    statusFilterRef.current = nextFilter;
+    setStatusFilter(nextFilter);
+    void loadData(smsSearchRef.current, { statusFilter: nextFilter });
+  };
+  const canMarkAllRead = canMarkInboxRead({ smsIsTechnicianRole, hasMessages: inboxRows.length > 0, smsSearch, statusFilter, smsLoadedScope });
+  // "All" lists the texts that wait for a reply first.
+  const waiting = filteredThreads.filter((t) => statusFilter === "all" && t.needsReply).length;
 
-  const layout = inboxLayout({
-    outlet: smsOutletContext, customer, smsView, threads: filteredThreads, hasMessages: inboxRows.length > 0,
-    smsIsTechnicianRole, smsSearch, statusFilter, smsLoadedScope, chipCounts, markAllReadFromList, bulkReadBusy, listReadError,
-    search: { value: smsSearch, onChange: (e) => {
-      smsSearchRef.current = e.target.value.trim();
-      setSmsSearch(e.target.value);
-    } },
-    onFilter: (nextFilter) => {
-      statusFilterRef.current = nextFilter;
-      setStatusFilter(nextFilter);
-      void loadData(smsSearchRef.current, { statusFilter: nextFilter });
-    },
-  });
-
+  // An open chat comes first and its reply box sits under it, as in a messaging app.
+  const chatOpen = !customer && smsView === "conversation" && !!activeThread;
+  const listControls = (
+    <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError} shown={filteredThreads.length}
+      refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
+      markAllRead={{ offered: canMarkAllRead, busy: bulkReadBusy, run: markAllReadFromList }}
+      search={{ value: smsSearch, onChange: (e) => {
+        smsSearchRef.current = e.target.value.trim();
+        setSmsSearch(e.target.value);
+      } }} />
+  );
   return (
     <div className={customer ? undefined : "staff-inbox-sms"}>
-      {customer && feedbackEnabled && customerHistoryError && (
-        <ActionFeedback error onRetry={onRetryCustomerHistory} className="mb-3">
-          {customerHistoryError}
-        </ActionFeedback>
-      )}
+      {spamDialog}
       {!customer && (
         <>
-          <SmsInboxToolbar {...layout.toolbar} active={active} mobileActionTarget={mobileActionTarget} composerForcedOpen={composerForcedOpen} composerOpen={composerOpen} onToggleCompose={toggleCompose}
-            refreshing={smsRefreshing} onRefresh={() => loadData(smsSearchRef.current, { refresh: true })}
-            loadError={smsLoadError} />
+          <NewTextButton slot={active ? mobileActionTarget : null} forced={composerForcedOpen} open={composeOpen} onToggle={toggleCompose} />
           <ThreadBookingLink view={smsView} thread={activeThread} {...recipientIdentity} />
         </>
       )}
+      {chatOpen && <>
+        {listControls}
+        <Card className="p-5 mb-5">
+          <ConversationReadError error={listReadError} />
+          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)} active={active} shortcuts={recordLinks.header} compact={compact}
+            olderHistory={renderLoadMore("Load older SMS history")} thread={activeThread} messages={activeThread.messages.slice().reverse()}
+            highlightMessageId={highlightMessageId} onReply={handleThreadReply} onBack={returnToThreads} onOpenProfile={(id) => setSelected360Id(id)}
+            onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
+            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={smsIsTechnicianRole}
+            triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
+            isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
+          />{" "}
+        </Card>
+      </>}
       {/* Compose */}
       <Card id="sms-compose-v2" className={cn("p-5 mb-5 staff-inbox-composer", !composerOpen && "staff-inbox-composer-collapsed")}>
         {recoveryWarning && <ActionFeedback error>{recoveryWarning}</ActionFeedback>}
-        <fieldset ref={composerRef} disabled={sending} className="m-0 min-w-0 border-0 p-0">
+        <fieldset disabled={sending} className="m-0 min-w-0 border-0 p-0">
         {" "}
         {customer && <h3 className="mb-4 text-18 font-medium">Text message</h3>}
         <ThreadLockNotice threadLock={threadLock} onOverride={() => setThreadLock(null)} />
@@ -4041,7 +3948,7 @@ export function SmsTab({
           onChange={(e) => setFromNumber(e.target.value)}
           disabled={!!threadLock || sending || uploading || hearing}
           className={cn(
-            "w-full bg-white border-hairline rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 min-h-[44px] md:min-h-0",
+            "w-full bg-white border-hairline rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
             "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
             threadLock
               ? "border-zinc-900 opacity-60 cursor-not-allowed"
@@ -4072,6 +3979,7 @@ export function SmsTab({
         {!customer && <>
         <Field label="To">
         <Input
+          ref={toInputRef}
           type="text"
           aria-label="Search by name or enter phone number"
           disabled={sending || uploading || hearing}
@@ -4111,7 +4019,7 @@ export function SmsTab({
             }
           }}
           className={cn(
-            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 min-h-[44px] md:min-h-0",
+            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
             "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
             toResults.length ? "mb-0" : "mb-3",
           )}
@@ -4170,7 +4078,7 @@ export function SmsTab({
             return (
               <div className="mb-3 px-3 py-2.5 bg-zinc-50 border-hairline border-zinc-200 rounded-sm">
                 {" "}
-                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-tertiary mb-1">
+                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal text-zinc-900 md:text-ink-tertiary mb-1">
                   Last message from customer
                 </div>{" "}
                 <div className="text-16 md:text-ui-body text-zinc-900 leading-normal whitespace-pre-wrap">
@@ -4206,7 +4114,7 @@ export function SmsTab({
                 <Bot size={15} strokeWidth={2} />
               </span>
               <div className="flex-1 min-w-0">
-                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
+                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal text-zinc-900 md:text-ink-secondary">
                   {translationAssist.language ? `Customer wrote in ${translationAssist.language}` : "Customer wrote in another language"}
                 </div>
               </div>
@@ -4214,7 +4122,7 @@ export function SmsTab({
               {translationAssist.replyTranslated && !loadedMessageDraft?.id && (
                 <Button
                   size="sm"
-                  variant="secondary"
+                  variant="primary"
                   onClick={() => {
                     setMsgBody(translationAssist.replyTranslated);
                     // A translated reply is not the Agent Review draft: it is sent as an ordinary staff message.
@@ -4264,7 +4172,7 @@ export function SmsTab({
                 <Bot size={15} strokeWidth={2} />
               </span>
               <div className="flex-1 min-w-0">
-                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
+                <div className="text-ui-body md:text-ui-caption font-medium md:font-normal text-zinc-900 md:text-ink-secondary">
                   Agent review draft
                 </div>
                 {agentDraft?.workflow && (
@@ -4279,7 +4187,7 @@ export function SmsTab({
               {agentDraft?.suggestedMessage && (
                 <Button
                   size="sm"
-                  variant="secondary"
+                  variant="primary"
                   onClick={() => {
                     setMsgBody(agentDraft.suggestedMessage);
                     setSelectedAgentDraft(agentDraft);
@@ -4338,24 +4246,31 @@ export function SmsTab({
           onRunAction={runSuggestedAction}
         />
         <div>
-          <Field label="Message">
-          <Textarea
-            ref={smsComposerRef}
-            aria-label="Text message"
-            name="smsMessage"
-            data-own-mic="true"
-            placeholder={listening ? "Listening…" : "Type your message…"}
-            value={msgBody}
-            onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
-            readOnly={rewritingSms || sending}
-            rows={3}
-            className="w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 resize-y focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900"
-          />
-          </Field>
+          <SmsTalkComposer
+            dict={smsDict}
+            hasDraft={Boolean(msgBody.trim())}
+            dictationSupported={dictationSupported}
+            disabled={rewritingSms || smsDict.busy}
+            onToggle={toggleDictation}
+          >
+            <Textarea
+              id="sms-composer-message"
+              ref={smsComposerRef}
+              aria-label="Text message"
+              name="smsMessage"
+              data-own-mic="true"
+              placeholder="Type your message…"
+              value={msgBody}
+              onChange={(e) => { setMsgBody(e.target.value); smsDict.clearTransient(); }}
+              readOnly={rewritingSms || sending}
+              rows={3}
+              className="ui-talk-composer__input w-full text-16 md:text-ui-body text-zinc-900"
+            />
+          </SmsTalkComposer>
           <GreetingNameNote check={nameCheck} disabled={rewritingSms || sending} />
-          <div className="mt-2 flex items-center gap-2">
+          <div className={`mt-2 flex items-center gap-2${smsDict.hearing ? " opacity-40" : ""}`}>
             <Button
-              variant="secondary"
+              variant="primary"
               onClick={handleRewriteSms}
               disabled={
                 rewritingSms ||
@@ -4374,20 +4289,12 @@ export function SmsTab({
                 <Sparkles size={16} strokeWidth={2.2} />
               )}
             </Button>
-            {dictationSupported && (
-              <SmsMicButton
-                dictation={smsDict.dictation}
-                listening={listening}
-                disabled={rewritingSms || smsDict.busy}
-                onClick={toggleDictation}
-              />
-            )}
-            <Button variant="secondary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
+            <Button variant="primary" onClick={smsDict.insertParagraphBreak} disabled={smsDict.breakDisabled} aria-label="Insert paragraph break" title="Insert paragraph break" className="sms-writing-tool ui-icon-action font-semibold">¶</Button>
             {/* Insert Link — opens the searchable link library sheet: the
                 per-customer minted links, per-office review links, the whole
                 website, app stores, and socials. */}
             <Button
-              variant="secondary"
+              variant="primary"
               onClick={(event) => {
                 event.currentTarget.focus({ preventScroll: true });
                 openLinkSheet();
@@ -4420,7 +4327,7 @@ export function SmsTab({
             <div className="relative">
               {" "}
               <Button
-                variant="secondary"
+                variant="primary"
                 onClick={() => setShowAttachSheet((v) => !v)}
                 disabled={uploading}
                 aria-label="Add attachment"
@@ -4545,14 +4452,13 @@ export function SmsTab({
           value={sendTiming}
           onChange={(e) => setSendTiming(e.target.value)}
           className={cn(
-            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 min-h-[44px] md:min-h-0",
+            "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px]",
             "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
           )}
         >
-          {" "}
-          <option value="now">Immediately</option>{" "}
-          <option value="tomorrow_8">Tomorrow at 8 AM</option>{" "}
-          <option value="custom">Custom time…</option>{" "}
+          <option value="now">Immediately</option>
+          <option value="tomorrow_8">Tomorrow at 8 AM</option>
+          <option value="custom">Custom time…</option>
         </Select>
         </Field>}
         {!smsIsTechnicianRole && sendTiming === "custom" && (
@@ -4562,15 +4468,14 @@ export function SmsTab({
             value={sendCustomAt}
             onChange={(e) => setSendCustomAt(e.target.value)}
             className={cn(
-              "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 md:text-ui-body text-zinc-900 min-h-[44px] md:min-h-0 mb-3",
+              "w-full bg-white border-hairline border-zinc-300 rounded-sm py-2 px-3 text-16 text-zinc-900 min-h-[44px] mb-3",
               "focus:outline-none focus:ring-2 focus:ring-zinc-900 focus:border-zinc-900",
             )}
           />
         )}
-        <div className="flex flex-wrap gap-2 items-center">
+        <div className="grid grid-cols-2 gap-2">
           <Button
             variant="primary"
-            className="flex-1"
             onClick={handleSend}
             disabled={
               sending ||
@@ -4604,16 +4509,17 @@ export function SmsTab({
                   : "Schedule"}
           </Button>{" "}
           <Button
-            variant="secondary"
+            variant="primary"
             onClick={handleAiDraft}
             disabled={aiDrafting || sending || uploading || rewritingSms || hearing || !toNumber.trim()}
           >
             {aiDrafting ? "Drafting…" : "AI Draft"}
           </Button>{" "}
         </div>
+        <AiDraftError error={aiDraftError} />
         {loadedMessageDraft?.id && (
           <Button
-            variant="secondary"
+            variant="ghost"
             className="mt-3"
             disabled={sending || uploading || hearing || rewritingSms || aiDrafting || insertingResched || insertingReservice || insertingMoving || !!insertingCustomerLink}
             onClick={leaveApprovalDraft}
@@ -4623,7 +4529,7 @@ export function SmsTab({
         )}
         {!loadedMessageDraft?.id && selectedAgentDraft?.decisionId && (
           <Button
-            variant="secondary"
+            variant="ghost"
             className="mt-3"
             disabled={sending}
             onClick={discardAgentDraft}
@@ -4666,68 +4572,25 @@ export function SmsTab({
         </fieldset>
       </Card>
       {!customer && <>
-      {/* View toggle — desktop power-user feature; mobile just shows Conversations */}
-      <div className="hidden md:flex items-center gap-3 mb-3 flex-wrap">
-        {" "}
-        <div className="flex border-hairline border-zinc-300 rounded-sm p-0.5 bg-white">
-          {" "}
-          <button
-            type="button"
-            onClick={returnToThreads}
-            aria-pressed={smsView === "threads" || smsView === "conversation"}
-            className="ui-btn-secondary border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 normal-case tracking-normal rounded-xs u-focus-ring transition-colors"
-          >
-            Conversations
-          </button>{" "}
-          <button
-            type="button"
-            onClick={() => {
-              setSmsView("log");
-              setActiveThread(null);
-              if (statusFilterRef.current === "unanswered" || inboxRows.some((m) => m.inboxPreview)) {
-                statusFilterRef.current = "all";
-                setStatusFilter("all");
-                void loadData(smsSearchRef.current, { statusFilter: "all" });
-              }
-            }}
-            aria-pressed={smsView === "log"}
-            className="ui-btn-secondary border-0 appearance-none px-3.5 py-2.5 md:py-1 min-h-[44px] md:min-h-0 text-14 normal-case tracking-normal rounded-xs u-focus-ring transition-colors"
-          >
-            Log View
-          </button>{" "}
-        </div>{" "}
-      </div>
-      {layout.search}
+      {!chatOpen && listControls}
       {pendingRead && (
         <div
           role="status"
           className="fixed z-[300] left-4 right-4 md:left-auto md:right-6 md:w-80 bottom-[calc(80px+env(safe-area-inset-bottom))] md:bottom-6 flex items-center justify-between gap-3 rounded-sm bg-zinc-900 px-4 py-2 text-14 text-white shadow-lg"
         >
           <span>{pendingRead.label}</span>
-          <button type="button" onClick={undoListRead} className="u-focus-ring min-h-[44px] md:min-h-[32px] border-0 bg-transparent px-2 font-medium text-white underline">
+          <button type="button" onClick={undoListRead} className="u-focus-ring min-h-[44px] border-0 bg-transparent px-2 font-medium text-white underline">
             Undo
           </button>
         </div>
       )}
-      {/* Thread list / conversation / log */}
-      {smsView === "conversation" && activeThread ? (
-        <Card className="p-5">
+      {/* Thread list / log */}
+      {chatOpen ? null : smsView === "threads" ? (
+        <Card className="phone-inbox-list">
           <ConversationReadError error={listReadError} />
-          <ConversationViewV2 key={smsThreadKey(activeThread.contactPhone)} shortcuts={recordLinks.header} compact={compact}
-            olderHistory={renderLoadMore("Load older SMS history")} thread={activeThread} messages={activeThread.messages.slice().reverse()}
-            highlightMessageId={highlightMessageId} onReply={handleThreadReply} onBack={returnToThreads} onOpenProfile={(id) => setSelected360Id(id)}
-            onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
-            onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={smsIsTechnicianRole}
-            triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
-            isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
-          />{" "}
-        </Card>
-      ) : smsView === "threads" ? (
-        <Card className={layout.listClass}>
-          {layout.filters}
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filteredThreads.length === 0 ? (
-              <div className="p-5 text-center text-13 text-ink-secondary">
+              <div className="p-5 text-center text-14 text-ink-secondary">
                 {smsLoadError ? "Messages are unavailable. Try refreshing the inbox." : "No conversations found."}
               </div>
             ) : (
@@ -4737,7 +4600,7 @@ export function SmsTab({
                 const initials = getInitials(displayName);
                 return (
                   <React.Fragment key={smsThreadKey(t.contactPhone) || i}>
-                    {layout.section(i)}
+                    <SmsThreadSectionHeader waiting={waiting} index={i} />
                     <div
                       data-place-id={t.messages.at(-1).id} data-place-name={t.customerName}
                       data-place-detail={timeAgo(t.lastTimestamp)}
@@ -4766,7 +4629,7 @@ export function SmsTab({
                             )}
                             <SmsWaitBadge waitLabel={t.waitLabel} />
                           </div>
-                          {!t.waitLabel && <span className="font-mono text-12 md:text-11 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
+                          {!t.waitLabel && <span className="font-mono text-14 text-ink-tertiary flex-shrink-0">{timeAgo(t.lastTimestamp)}</span>}
                         </div>
                         <InboxRowActions thread={t} displayName={displayName} booking={booking}>
                           <SmsThreadRowTriageButton thread={t} displayName={displayName} hasUnseen={hasUnseen} rowBusy={triageBusyKey === smsThreadKey(t.contactPhone)} isTechnician={smsIsTechnicianRole} onDone={handleTriageThread} onMarkRead={markThreadReadFromList} onLiked={handleLiked} onLikeError={setListReadError} />
@@ -4786,43 +4649,20 @@ export function SmsTab({
       ) : (
         <Card className="p-5">
           {" "}
-          <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-            {" "}
-            <div className="text-14 md:text-11 font-medium md:font-normal md:uppercase tracking-normal md:tracking-label text-zinc-900 md:text-ink-secondary">
-              SMS log
-            </div>{" "}
-            <div className="flex gap-2">
-              {" "}
-              <select
-                value={dirFilter}
-                onChange={(e) => setDirFilter(e.target.value)}
-                className="bg-white border-hairline border-zinc-300 rounded-xs py-2 md:py-1 px-2 text-16 md:text-12 text-zinc-900 min-h-[44px] md:min-h-0 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-              >
-                {" "}
-                <option value="all">All directions</option>{" "}
-                <option value="inbound">Inbound</option>{" "}
-                <option value="outbound">Outbound</option>{" "}
-              </select>{" "}
-              <select
-                value={typeFilter}
-                onChange={(e) => setTypeFilter(e.target.value)}
-                className="bg-white border-hairline border-zinc-300 rounded-xs py-2 md:py-1 px-2 text-16 md:text-12 text-zinc-900 min-h-[44px] md:min-h-0 focus:outline-none focus:ring-2 focus:ring-zinc-900"
-              >
-                {" "}
-                <option value="all">All types</option>
-                {messageTypes.map((t) => (
-                  <option key={t} value={t}>
-                    {t}
-                  </option>
-                ))}
-              </select>{" "}
-            </div>{" "}
-          </div>{" "}
+          <div className="mb-3 grid grid-cols-2 gap-2 md:ml-auto md:max-w-md">
+            <Select aria-label="Direction" value={dirFilter} onChange={(e) => setDirFilter(e.target.value)}>
+              <option value="all">All directions</option>
+              <option value="inbound">Inbound</option>
+              <option value="outbound">Outbound</option>
+            </Select>
+            <Select aria-label="Type" value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)}>
+              <option value="all">All types</option>
+              {messageTypes.map((t) => <option key={t} value={t}>{t}</option>)}
+            </Select>
+          </div>
           <div className="md:max-h-[600px] md:overflow-y-auto">
             {filtered.length === 0 ? (
-              <div className="p-5 text-center text-13 text-ink-secondary">
-                No messages found.
-              </div>
+              <div className="p-5 text-center text-14 text-ink-secondary">No messages found.</div>
             ) : (
               filtered.map((m) => (
                 <SmsLogItemV2
@@ -4850,7 +4690,6 @@ export function SmsTab({
         <Suspense fallback={null}>
           <Customer360ProfileV2
             customerId={selected360Id}
-            feedbackEnabled={feedbackEnabled}
             onClose={() => setSelected360Id(null)}
           />
         </Suspense>
@@ -4937,7 +4776,6 @@ export default function CommunicationsPageV2() {
   const SimpleTab = SIMPLE_TABS[activeTab];
   const InboxTab = INBOX_TABS.find(({ key }) => key === activeTab)?.Component;
   const smsParams = new URLSearchParams(location.search);
-  const feedbackEnabled = smsParams.get("feedback") === "1";
   const smsTarget = ["thread", "message", "phone", "fromNumber", "draftId", "draft"].map((key) => smsParams.get(key) || "");
   const smsTargetKey = smsTarget.some(Boolean) ? JSON.stringify(smsTarget) : "";
   const [openedSmsTarget, setOpenedSmsTarget] = useState(smsTargetKey);
@@ -4963,17 +4801,17 @@ export default function CommunicationsPageV2() {
   useRenderedTabBeacon("/admin/communications", usageLeafFor(activeTab));
 
   const navigation = {
-    title: "Communications",
+    title: "Messages", workspaceKey: "communications",
     icon: MessageSquare,
     sections: tabs.filter((t) => !t.hiddenFromNav)
       .map((t) => (counts[t.key] > 0 ? { ...t, label: `${t.label} (${counts[t.key]})` } : t)),
     activeKey: activeTab,
     onSectionChange: selectTab,
-    ariaLabel: "Communications section",
+    ariaLabel: "Messages section",
   };
 
   return (
-    <div className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
+    <UiSurface density="comfortable" className="min-h-full font-sans text-zinc-900 max-w-[1300px] mx-auto">
       {isAdminRole && <LiveCallPanelV2 />}
       <div ref={setMobileActionSlot} className="md:hidden comms-mobile-action-slot" />
       {isAdminRole && visitedTabs.has("email") && <div hidden={activeTab !== "email"}>
@@ -4981,18 +4819,18 @@ export default function CommunicationsPageV2() {
           <EmailPage key={outletContext.user.id} active={activeTab === "email"} navigation={navigation} />
         </Suspense>
       </div>}
-      {activeTab !== "email" && <AdminCommandHeader {...navigation} />}
+      {!TABS_WITH_OWN_HEADER.has(activeTab) && <AdminCommandHeader {...navigation} />}
       <Suspense fallback={<div className="p-6 text-14 text-ink-secondary">Loading…</div>}>
         {activeTab === "events" && <NotificationEventsTabV2 isAdminRole={isAdminRole} />}
-        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} feedbackEnabled={feedbackEnabled} mobileActionTarget={mobileActionSlot} /></div>}
-        <CallsPanelMount isAdmin={isAdminRole} visited={visitedTabs.has("calls")} active={activeTab === "calls"} mobileActionTarget={mobileActionSlot} />
+        {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></div>}
+        <CallsPanelMount isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onVoicemailChange={refreshInboxCounts} />
         {SimpleTab && <SimpleTab />}
         {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {InboxTab && <InboxTab onCount={countSetters[activeTab]} onMutate={refreshInboxCounts} routeHash={location.hash} />}
         {activeTab === "templates" && <SmsTemplatesTabV2 />}
-        {activeTab === "email_templates" && <EmailTemplatesPanelV2 mobileActionTarget={mobileActionSlot} routeHash={location.hash} />}
+        {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
       </Suspense>
-    </div>
+    </UiSurface>
   );
 }

@@ -55,5 +55,5 @@ it("rejects a malformed aging worklist instead of displaying empty collections",
   vi.stubGlobal("fetch", vi.fn(async () => response({ statement_count: 0 })));
   render(<PayerArAgingDialog onClose={vi.fn()} />);
   await screen.findByText("Could not load payer aging.");
-  expect(screen.queryByText(/No outstanding payer statements/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/No unpaid statements/)).not.toBeInTheDocument();
 });

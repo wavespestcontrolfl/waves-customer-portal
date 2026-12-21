@@ -208,9 +208,11 @@ function applyLeadSearch(query, search, serviceTexts = [], wholeList = false) {
 // Speed-to-Lead fresh-start baseline — the live backlog gauge (Avg Speed to
 // Lead + the "waiting" count) only counts leads first contacted on/after this
 // ET date. Resolution (env override, fail-open validation, rolled-over-date
-// rejection) lives in the shared module, which the dashboard Action Inbox
-// also uses so the two "still waiting" definitions can't drift.
+// rejection) lives in the shared module. The gauge's filter lives in
+// lead-waiting-queue.js, which the dashboard Action Inbox also uses so the two
+// "still waiting" definitions can't drift.
 const { SPEED_TO_LEAD_FRESH_START } = require('../utils/speed-to-lead-fresh-start');
+const { applySpeedToLeadBacklogFilter } = require('../services/lead-waiting-queue');
 const { ensureCustomerAccount } = require('./admin-customers');
 const { createDefaultCustomerRows } = require('../services/customer-default-rows');
 const { applyContactNormalization } = require('../utils/intake-normalize');
@@ -325,17 +327,9 @@ router.get('/analytics/overview', async (req, res, next) => {
     // only while status is 'new' — the sole pre-first-response state; every
     // other status ('contacted', 'estimate_sent', terminal, etc.) implies a
     // first response has happened. response_time_minutes IS NULL is kept as a
-    // belt-and-suspenders guard against status/timestamp drift.
-    const openLeadsQuery = db('leads')
-      .whereNull('deleted_at')
-      .where('status', 'new')
-      .whereNull('response_time_minutes')
-      .whereNotNull('first_contact_at');
-    // Fresh-start floor: exclude the pre-reset backlog so the gauge measures the
-    // team's speed-to-lead from the reset date forward, not against leads that
-    // predate the clean slate.
-    if (SPEED_TO_LEAD_FRESH_START) openLeadsQuery.where('first_contact_at', '>=', SPEED_TO_LEAD_FRESH_START);
-    const openLeads = await openLeadsQuery;
+    // belt-and-suspenders guard against status/timestamp drift. The fresh-start
+    // floor keeps out the pre-reset backlog, and internal / test leads never count.
+    const openLeads = await applySpeedToLeadBacklogFilter(db('leads'), db);
     const nowMs = Date.now();
     const avgSpeedToLead = openLeads.length > 0
       ? Math.round(openLeads.reduce((s, l) =>
@@ -373,13 +367,21 @@ router.get('/analytics/overview', async (req, res, next) => {
     const sourceRoi = await leadAttribution.calculateAllSourceROI(start, end);
     const revenue = sourceRoi.reduce((s, r) => s + parseFloat(r.totalRevenue || 0), 0);
     const costTotal = sourceRoi.reduce((s, r) => s + parseFloat(r.totalCost || 0), 0);
-    // CPA divides by the SAME attributed cohort as cost/revenue (sourced
-    // conversions), not the all-leads `won` count — otherwise active-source cost
-    // over all wins (incl. unattributed / inactive-source) understates CPA.
-    const attributedConversions = sourceRoi.reduce((s, r) => s + (r.conversions || 0), 0);
+    // Ad return counts paid sources only (dashboard plan step 2, owner 2026-12-20): a
+    // referral's or organic search's revenue is not a return on any spend.
+    const paidRevenue = sourceRoi.filter((r) => parseFloat(r.totalCost || 0) > 0)
+      .reduce((s, r) => s + parseFloat(r.totalRevenue || 0), 0);
+    const roi = costTotal > 0 ? Math.round((paidRevenue - costTotal) / costTotal * 1000) / 10 : 0;
 
-    const cpa = attributedConversions > 0 ? Math.round(costTotal / attributedConversions * 100) / 100 : 0;
-    const roi = costTotal > 0 ? Math.round((revenue - costTotal) / costTotal * 1000) / 10 : 0;
+    // Cost per customer is the business's one cost to win a customer, as the scorecard
+    // shows it: all paid marketing in the last 90 days over the customers it won (owner
+    // 2026-12-20). It does not follow this page's dates. A failure leaves it null.
+    let cpa = null;
+    try {
+      cpa = (await require('./admin-ads').capitalAllocationFor('quarter')).headline.blendedCac;
+    } catch (err) {
+      logger.warn('[leads] cost to win unavailable', { code: err?.code || 'unknown' });
+    }
 
     res.json({
       total, won, lost, active, conversionRate,

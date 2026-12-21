@@ -4170,8 +4170,8 @@ function recapStatusForReason(reason) {
 }
 
 async function stripRecentCommsIfReassigned(req, ctx, payload) {
-  if (!payload.recentCustomerComms || req.techRole === 'admin') return payload;
-  const omit = () => { const { recentCustomerComms: _omitted, ...rest } = payload; return rest; };
+  if (!(payload.recentCustomerComms || payload.customerMessages) || req.techRole === 'admin') return payload;
+  const omit = () => { const { recentCustomerComms: _comms, customerMessages: _messages, ...rest } = payload; return rest; };
   const day = dateOnlyString(ctx.service?.scheduledDate);
   if (!ctx.service?.id || !ctx.service?.customerId || !day) return omit();
   try {
@@ -4184,6 +4184,23 @@ async function stripRecentCommsIfReassigned(req, ctx, payload) {
     return omit();
   }
 }
+
+// GET /:serviceId/customer-messages — what the customer reported and their recent texts and emails, for the assessment
+// sheet and the full form (the other complete sheets carry `customerMessages` in their own context). Same screens, gate
+// and reassignment recheck as the contexts. {} when there is nothing to show.
+router.get('/:serviceId/customer-messages', async (req, res, next) => {
+  try {
+    if (!(await assertRecapOwnership(req, res))) return;
+    const row = await db('scheduled_services').where({ id: req.params.serviceId })
+      .first('id', 'customer_id', 'scheduled_date', 'service_type');
+    if (!row) return res.status(404).json({ error: 'Service not found' });
+    const service = {
+      id: row.id, customerId: row.customer_id, scheduledDate: dateOnlyString(row.scheduled_date), serviceType: row.service_type,
+    };
+    const found = await require('../services/closeout-handoff').customerMessagesForVisit(db, service);
+    return res.json(await stripRecentCommsIfReassigned(req, { service }, found));
+  } catch (err) { return next(err); }
+});
 
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
 // ?include=common_products adds the Fast Complete picker's most-used list.
@@ -4228,6 +4245,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
         && (ctx.service?.isRecurring === true || ctx.service?.isCallback === true || ctx.service?.serviceKey === 'pest_re_service')
         ? { oneTap: true } : {}),
       ...(stockAdvisory ? { stockAdvisory: true } : {}),
+      ...require('../utils/closeout-voice-split').oneBreathContextField(req.techRole),
     });
   } catch (err) { next(err); }
 });
@@ -5286,7 +5304,8 @@ router.get('/:serviceId/tree-shrub/fast-context', async (req, res, next) => {
       enabled: true,
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
-      ...await require('../services/closeout-handoff').handoffContextField(db, body, 'tree_shrub', { techRole: req.techRole }),
+      ...await stripRecentCommsIfReassigned(req, body, await require('../services/closeout-handoff')
+        .handoffContextField(db, body, 'tree_shrub', { includeRecentComms: true, techRole: req.techRole })),
       ...await require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'tree_shrub'),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
@@ -5312,12 +5331,14 @@ router.get('/:serviceId/lawn-reservice/fast-context', async (req, res, next) => 
       return res.status(status).json({ error: ctx.reason, code: ctx.reason });
     }
     const { ok, ...body } = ctx;
-    const handoff = await require('../services/closeout-handoff').handoffContextField(db, body, 'lawn', { techRole: req.techRole });
+    const handoff = await stripRecentCommsIfReassigned(req, body, await require('../services/closeout-handoff')
+      .handoffContextField(db, body, 'lawn', { includeRecentComms: true, techRole: req.techRole }));
     res.json({
       enabled: true,
       ...body,
       ...require('../services/closeout-handoff').phase1ContextField(),
       ...(handoff.lastTechHandoff ? { lastTechHandoff: handoff.lastTechHandoff } : {}),
+      ...(handoff.customerMessages ? { customerMessages: handoff.customerMessages } : {}),
       ...await require('../services/staged-service-completion').undoSendContextField(db, body, req, 'lawn'),
     });
   } catch (err) { next(err); }
@@ -5441,6 +5462,7 @@ router.get('/:lawnFastServiceId/lawn-fast/context', async (req, res, next) => {
       ...safeHandoff,
       ...treatmentAddons,
       ...undoSend,
+      ...(require('../config/feature-gates').oneBreathCloseoutAllowedForRole?.(req.techRole) ? { oneBreathCloseout: true } : {}),
       ...(isLawnTsStockAdvisoryCompletion({ service_type: body.service?.serviceType }) ? { stockAdvisory: true } : {}),
     });
   } catch (err) { next(err); }
@@ -5730,7 +5752,7 @@ router.post('/:serviceId/fast-complete/voice-fill/dictation', fastCompleteVoiceF
     if (!filename) return res.status(415).json({ error: `Unsupported audio type: ${baseType || 'unknown'}`, code: 'bad_audio_type' });
     const durationSeconds = Number(req.body?.duration_seconds) || 0;
     const result = await VoiceFill.transcribeVisitClip({
-      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename, durationSeconds,
+      serviceId: req.params.serviceId, audio: req.file.buffer, mimeType: baseType, filename, durationSeconds, techRole: req.techRole,
     });
     const size = `bytes=${req.file.buffer.length} type=${baseType} durationSec=${durationSeconds}`;
     const captureMeta = formatCaptureTelemetry(req);
@@ -5765,14 +5787,16 @@ router.post('/:serviceId/fast-complete/voice-fill/products', fastCompleteVoiceFi
     const note = req.body?.note;
     if (typeof note !== 'string') return res.status(400).json({ error: 'note must be text', code: 'bad_note' });
     const VoiceFill = require('../services/fast-complete-voice-fill');
-    const result = await VoiceFill.voiceProductsFromNote({ serviceId: req.params.serviceId, note });
+    const { buildCloseoutVoiceExtras } = require('../utils/closeout-voice-split');
+    const { split, extras } = await buildCloseoutVoiceExtras({ serviceId: req.params.serviceId, note, req, knex: db });
+    const result = await VoiceFill.voiceProductsFromNote({ serviceId: req.params.serviceId, note: split.hasExplicitMarker ? split.customerNote : note, techRole: req.techRole });
     if (!result.ok) {
       logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${note.trim().length} ok=false reason=${result.reason}`);
       if (VOICE_FILL_VISIT_REASONS.has(result.reason)) return voiceFillVisitRefusal(res, result.reason);
-      return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [] });
+      return res.json({ enabled: true, available: true, status: 'failed', reason: result.reason, products: [], unclear: [], ...extras });
     }
     logger.info(`[voice-fill] products service=${req.params.serviceId} tech=${req.technicianId} chars=${result.chars} ok=true products=${result.fill.products.length} unclear=${result.fill.unclear.length}`);
-    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear });
+    return res.json({ enabled: true, available: true, status: 'read', products: result.fill.products, unclear: result.fill.unclear, ...extras });
   } catch (err) { next(err); }
 });
 

@@ -1,3 +1,5 @@
+// admin-ui-standard: v1
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 // client/src/pages/admin/CustomerEstimatesPanel.jsx
 // Slide-over panel opened from EstimatesPageV2 when the operator clicks
 // a customer name. Summarizes the customer + their full estimate history
@@ -107,6 +109,7 @@ export default function CustomerEstimatesPanel({
   onEstimateChanged,
 }) {
   const [data, setData] = useState(null);
+  const { ask, dialog, inform } = useAdminDialogs(data);
   const [comms, setComms] = useState([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState("");
@@ -194,6 +197,7 @@ export default function CustomerEstimatesPanel({
       ariaLabel="Customer + estimate history"
       className="sm:max-w-[480px]"
     >
+      {dialog}
       <SheetHeader className="gap-2 px-3 py-2.5">
         {" "}
         <Button
@@ -209,7 +213,7 @@ export default function CustomerEstimatesPanel({
         </Button>
         <div className="flex-1 text-center min-w-0 px-2">
           {" "}
-          <div className="text-ui-body uppercase tracking-label text-ink-tertiary">
+          <div className="text-ui-body text-ink-tertiary">
             Customer
           </div>{" "}
         </div>
@@ -327,20 +331,19 @@ export default function CustomerEstimatesPanel({
               </div>{" "}
             </Card>
             {/* Quick actions */}
-            <section className="grid grid-cols-2 gap-2">
+            <section className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
               {c.phone && (
                 <Button
                   type="button"
                   disabled={calling}
                   onClick={async () => {
                     if (callingRef.current) return;
-                    if (
-                      !window.confirm(
-                        `Call ${c.first_name || ""} ${c.last_name || ""}`.trim() +
-                          ` at ${c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
-                      )
-                    )
-                      return;
+                    const ok = await ask(
+                      `Call ${c.first_name || ""} ${c.last_name || ""}`.trim() +
+                        ` at ${c.phone}?\n\nWaves will call your phone first — press 1 to connect.`,
+                      { confirmLabel: "Call" },
+                    );
+                    if (!ok) return;
                     callingRef.current = true;
                     setCalling(true);
                     try {
@@ -354,11 +357,9 @@ export default function CustomerEstimatesPanel({
                       });
                       const res = await r.json().catch(() => ({}));
                       if (!res?.success)
-                        alert(
-                          "Call failed: " + (res?.error || "unknown error"),
-                        );
+                        await inform("Call failed: " + (res?.error || "unknown error"));
                     } catch (e) {
-                      alert("Call failed: " + e.message);
+                      await inform("Call failed: " + e.message);
                     } finally {
                       callingRef.current = false;
                       setCalling(false);
@@ -386,7 +387,7 @@ export default function CustomerEstimatesPanel({
               <Link
                 to={prefillHref}
                 className={buttonStyles({
-                  variant: "secondary",
+                  variant: "primary",
                   density: "comfortable",
                   className: "gap-2",
                 })}
@@ -398,7 +399,7 @@ export default function CustomerEstimatesPanel({
               <Link
                 to={`/admin/customers?customerId=${encodeURIComponent(c.id)}`}
                 className={buttonStyles({
-                  variant: "secondary",
+                  variant: "primary",
                   density: "comfortable",
                   className: "gap-2",
                 })}
@@ -439,7 +440,7 @@ export default function CustomerEstimatesPanel({
                 {" "}
                 <strong className="text-zinc-900">
                   {fmtMoney(stats.acceptedLifetimeMonthly)}/mo
-                </strong>
+                </strong>{" "}
                 across accepted estimates
               </div>
             )}
@@ -449,7 +450,7 @@ export default function CustomerEstimatesPanel({
                 on this panel; comms is supplementary. */}
             <section>
               {" "}
-              <div className="text-ui-body uppercase tracking-label text-ink-tertiary mb-2">
+              <div className="text-ui-body text-ink-tertiary mb-2">
                 Estimate history ({estimates.length})
               </div>
               {estimates.length === 0 ? (
@@ -481,7 +482,7 @@ export default function CustomerEstimatesPanel({
                 {" "}
                 <div className="flex items-center justify-between mb-2">
                   {" "}
-                  <div className="uppercase tracking-label text-ui-body text-ink-tertiary">
+                  <div className="text-ui-body text-ink-tertiary">
                     Communications history{" "}
                     {comms.length > 0 && `(${comms.length})`}
                   </div>
@@ -534,9 +535,12 @@ export default function CustomerEstimatesPanel({
   );
 }
 
+const DELETE_DRAFT_QUESTION = "Delete this draft estimate?\n\nThis permanently removes it from the admin portal.";
+
 // Humanize lead_source enum values for display.
 function EstimateHistoryRow({ estimate: e, onDeleted }) {
   const [deleting, setDeleting] = useState(false);
+  const { ask, dialog, inform } = useAdminDialogs(e);
   const deletingRef = useRef(false);
   const tone = STATUS_TONES[e.status] || "neutral";
   const label = STATUS_LABELS[e.status] || e.status;
@@ -545,6 +549,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
   const price = estimateRowPrice(e);
   return (
     <div className="border border-hairline border-zinc-200 rounded-sm p-2.5 flex items-start justify-between gap-2 hover:bg-zinc-50">
+      {dialog}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2 flex-wrap">
           <Badge tone={tone}>{label}</Badge>
@@ -599,10 +604,7 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
               title="Delete this draft estimate"
               onClick={async () => {
                 if (deletingRef.current) return;
-                const ok = window.confirm(
-                  "Delete this draft estimate?\n\nThis permanently removes it from the admin portal.",
-                );
-                if (!ok) return;
+                if (!(await ask(DELETE_DRAFT_QUESTION, { confirmLabel: "Delete draft" }))) return;
                 deletingRef.current = true;
                 setDeleting(true);
                 try {
@@ -615,13 +617,13 @@ function EstimateHistoryRow({ estimate: e, onDeleted }) {
                   }
                   onDeleted?.();
                 } catch (err) {
-                  window.alert("Delete failed: " + err.message);
+                  await inform("Delete failed: " + err.message);
                 } finally {
                   deletingRef.current = false;
                   setDeleting(false);
                 }
               }}
-              className="h-9 w-9 px-0 text-alert-fg hover:bg-alert-bg"
+              className="h-11 w-11 px-0"
             >
               <Trash2 size={14} strokeWidth={1.75} />
             </Button>
@@ -663,7 +665,7 @@ function StatCell({ label, value, sub, accent }) {
       >
         {value}
       </div>{" "}
-      <div className="text-ui-body text-ink-tertiary uppercase tracking-label">
+      <div className="text-ui-body text-ink-tertiary">
         {label}
       </div>
       {sub && (

@@ -5,6 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import SettingsPage from "./SettingsPage";
+import IntegrationHealthSection from "../../components/admin/IntegrationHealthSection";
+import TokensTab from "./knowledge-base/TokensTab";
 import { KPI_METRIC_LABELS } from "./dashboard/kpi-targets";
 
 vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
@@ -169,7 +171,7 @@ describe("Settings new UI foundation", () => {
     const payroll = await screen.findByLabelText("Office payroll");
     fireEvent.change(payroll, { target: { value: "1750.5" } });
     fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
-    await screen.findByText(/Saved\. The dashboard's EBITDA bridge/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(call).toBeTruthy();
     expect(JSON.parse(call[1].body)).toEqual({ ovhOfficePayroll: 1750.5 });
@@ -181,7 +183,7 @@ describe("Settings new UI foundation", () => {
     fireEvent.change(screen.getByLabelText("Your office hourly rate"), { target: { value: "40" } });
     expect(screen.getByText("$500")).toBeInTheDocument(); // the allowance counted, 12.5 x 40
     fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
-    await screen.findByText(/Saved\. The dashboard's EBITDA bridge/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 12.5, ownerOfficeHourlyRate: 40 });
   });
@@ -205,7 +207,7 @@ describe("Settings new UI foundation", () => {
     expect(screen.getByText("$53.23")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Your field hourly wage"), { target: { value: "25" } });
     fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
-    await screen.findByText(/Saved\. The dashboard's EBITDA bridge/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates/);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ownerOfficeHoursPerMonth: 2.5, ownerOfficeHourlyRate: 21.29, ownerFieldHourlyRate: 25 });
   });
@@ -412,26 +414,30 @@ describe("Settings audit fixes", () => {
       expect(await screen.findByText(/website pages last synced 9\/30\/2026, 10:30:00\sPM/)).toBeInTheDocument();
     });
 
-    it("LinkedIn shows the token expiry day in Eastern", async () => {
+    it("LinkedIn shows refresh copy and the token expiry day in Eastern inside its detail sheet", async () => {
+      vi.stubGlobal("scrollTo", vi.fn());
       override({
         "/admin/settings/linkedin/status": () => response({
           configured: true, connected: true, orgVerified: true, hasRefreshToken: true, tokenExpiresAt: "2026-12-01T03:00:00.000Z",
         }),
       });
       mount("integrations");
-      expect(await screen.findByText(/token expires 11\/30\/2026/)).toBeInTheDocument();
+      expect(await screen.findByText("Sign-in renews itself")).toBeInTheDocument();
+      fireEvent.click(screen.getByText("LinkedIn"));
+      expect(await screen.findByText(/expires 11\/30\/2026/)).toBeInTheDocument();
     });
 
-    it("Operating Costs shows the Eastern day the figures were entered", async () => {
+    it("Operating Costs shows the Eastern day and n-of-6 count until all six are filled", async () => {
       override({
         "/admin/revenue/settings": () => response({ settings: { ovh_office_payroll: "1200", overhead_entered_at: "2026-10-01T02:30:00.000Z" } }),
       });
       mount("operating-costs");
-      expect(await screen.findByText("Last entered 9/30/2026.")).toBeInTheDocument();
+      expect(await screen.findByText(/1 of 6 entered\. Last entered 9\/30\/2026\. The dashboard keeps pricing estimates until all 6 are filled/)).toBeInTheDocument();
     });
   });
 
   it("a failed Google or LinkedIn read says so with a retry, never 'Not configured'", async () => {
+    vi.stubGlobal("scrollTo", vi.fn());
     let fail = true;
     override({
       "/admin/gbp/locations": () => (fail ? response({ error: "GBP read failed" }, 500) : undefined),
@@ -443,7 +449,11 @@ describe("Settings audit fixes", () => {
     expect(screen.queryByText(/Not configured/)).not.toBeInTheDocument();
     fail = false;
     screen.getAllByRole("button", { name: "Try again" }).forEach((button) => fireEvent.click(button));
+    await waitFor(() => expect(screen.queryByText(/GBP read failed/)).not.toBeInTheDocument());
+    fireEvent.click(screen.getByText("Google Business Profile"));
     expect(await screen.findByText("Bradenton")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByText("LinkedIn"));
     expect(await screen.findByText("Waves Pest Control")).toBeInTheDocument();
   });
 
@@ -497,6 +507,8 @@ describe("Settings audit fixes", () => {
     expect(screen.queryByText(/Could not load Visit Timeline settings/)).not.toBeInTheDocument();
     // A restore whose reply has no settings is an error, and the form stays.
     fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
+    const confirmButtons = await screen.findAllByRole("button", { name: "Restore defaults" });
+    fireEvent.click(confirmButtons[confirmButtons.length - 1]);
     expect((await screen.findByText("The reply had no settings.")).closest('[role="alert"]')).not.toBeNull();
     expect(screen.getByDisplayValue("Synthetic timeline source note.")).toBeInTheDocument();
   });
@@ -529,11 +541,19 @@ describe("Settings audit fixes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
     fireEvent.change(screen.getByLabelText("Rent / storage"), { target: { value: "900" } });
     put.resolve();
-    await screen.findByText(/Saved\. The dashboard's EBITDA bridge/);
+    await screen.findByText(/Saved \(1 of 6 entered\)\. The dashboard keeps pricing estimates until all 6 are filled/);
     expect(screen.getByLabelText("Rent / storage")).toHaveValue(900);
     expect(screen.getAllByText("Unsaved")).toHaveLength(1);
     const call = fetch.mock.calls.find(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT");
     expect(JSON.parse(call[1].body)).toEqual({ ovhOfficePayroll: 1750 });
+  });
+
+  it("refuses out-of-range or >2-decimal operating overhead on the client before calling PUT", async () => {
+    mount("operating-costs");
+    fireEvent.change(await screen.findByLabelText("Office payroll"), { target: { value: "100000000" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save costs" }));
+    expect(await screen.findByText(/"Office payroll" must be from 0 to 99999999\.99 with at most two decimals/)).toBeInTheDocument();
+    expect(fetch.mock.calls.filter(([url, options]) => url === "/api/admin/revenue/settings" && options?.method === "PUT")).toHaveLength(0);
   });
 
   it("keeps a KPI target typed while a save runs", async () => {
@@ -701,18 +721,17 @@ describe("Settings audit fixes", () => {
   });
 
   it.each([
-    // Both fixtures are connected, so each card's button reads "Reconnect":
-    // Google's card renders first, LinkedIn's second.
-    ["Google", "/admin/settings/google/auth-url?location=bradenton", 0],
-    ["LinkedIn", "/admin/settings/linkedin/auth-url", 1],
-  ])("a failed %s connect shows its error in the card, not a browser alert", async (_label, path, index) => {
+    ["Google Business Profile", "/admin/settings/google/auth-url?location=bradenton"],
+    ["LinkedIn", "/admin/settings/linkedin/auth-url"],
+  ])("a failed %s connect shows its error in the detail sheet, not a browser alert", async (cardName, path) => {
+    vi.stubGlobal("scrollTo", vi.fn());
     const alertSpy = vi.fn();
     vi.stubGlobal("alert", alertSpy);
     override({ [path]: () => response({ error: "Auth service unavailable" }, 500) });
     mount("integrations");
-    const buttons = await screen.findAllByRole("button", { name: "Reconnect" });
-    expect(buttons).toHaveLength(2);
-    fireEvent.click(buttons[index]);
+    fireEvent.click(await screen.findByText(cardName));
+    const button = await screen.findByRole("button", { name: "Reconnect" });
+    fireEvent.click(button);
     expect((await screen.findByText("Connect failed: Auth service unavailable")).closest('[role="alert"]')).not.toBeNull();
     expect(alertSpy).not.toHaveBeenCalled();
   });
@@ -918,5 +937,143 @@ describe("Settings hardening (Track 3)", () => {
     mount("gates");
     await waitFor(() => expect(removeItem).toHaveBeenCalledWith("waves_admin_token"));
     expect(loc.href).toBe(`/admin/login?next=${encodeURIComponent("/admin/settings?tab=gates")}`);
+  });
+
+  it("omits dead Reports controls and honors Show address / Show service date in the preview", async () => {
+    mount("service-reports");
+    await screen.findByText("Service coverage", { exact: true });
+    expect(screen.queryByLabelText("Default layout")).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: /Show technician notes/ })).not.toBeInTheDocument();
+    const precision = screen.getByLabelText("Map precision");
+    expect([...precision.options].map((o) => o.value)).toEqual(["exact", "hidden"]);
+
+    expect(screen.getByText("742 Sample Palm Way, Bradenton, FL 34202")).toBeInTheDocument();
+    expect(screen.getByText("Sunday, May 17, 2026")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show address" }));
+    expect(screen.queryByText("742 Sample Palm Way, Bradenton, FL 34202")).not.toBeInTheDocument();
+    expect(screen.getByText("Sunday, May 17, 2026")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Show service date" }));
+    expect(screen.queryByText("Sunday, May 17, 2026")).not.toBeInTheDocument();
+  });
+});
+
+describe("Settings audit polish (PR C)", () => {
+  it("filters Feature gates by name and description and shows empty state", async () => {
+    override({
+      "/admin/settings/gates": () => response({
+        flipAvailable: false,
+        gates: [
+          { name: "GATE_ALPHA_TEST", set: true, value: "true", readsOn: true, readByCode: true, description: "Alpha billing flow" },
+          { name: "GATE_BETA_MAIL", set: false, value: null, readsOn: false, readByCode: true, description: "Seasonal postcards" },
+        ],
+      }),
+    });
+    mount("gates");
+    expect(await screen.findByText("GATE_ALPHA_TEST")).toBeInTheDocument();
+    expect(screen.getByText("GATE_BETA_MAIL")).toBeInTheDocument();
+
+    const search = screen.getByLabelText("Search feature gates");
+    fireEvent.change(search, { target: { value: "postcards" } });
+    expect(screen.queryByText("GATE_ALPHA_TEST")).not.toBeInTheDocument();
+    expect(screen.getByText("GATE_BETA_MAIL")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1 of 2 gates.")).toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "nonexistent-xyz" } });
+    expect(screen.getByText(/No feature gates match/)).toBeInTheDocument();
+  });
+
+  it("retries Day start on failed load and warns on unsaved tab switch", async () => {
+    let reads = 0;
+    override({
+      "/admin/schedule/departure-time": (options) => {
+        if (options.method === "PUT") return response({ success: true, departureTime: "07:00", inUse: true });
+        reads += 1;
+        return reads === 1
+          ? response({ error: "Day start read failed" }, 500)
+          : response({ departureTime: "07:30", saved: true, inUse: true });
+      },
+    });
+    mount("day-start");
+    expect(await screen.findByText(/Could not load Day start settings\. Day start read failed/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    const select = await screen.findByLabelText("Van leaves at");
+    expect(select).toHaveValue("07:30");
+
+    fireEvent.change(select, { target: { value: "07:00" } });
+    fireEvent.click(screen.getByRole("button", { name: "General" }));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByLabelText("Van leaves at")).toHaveValue("07:00");
+  });
+
+  it("asks confirmation before restoring defaults on both report cards", async () => {
+    const resetCalls = [];
+    override({
+      "/admin/settings/visit-timeline/reset": () => {
+        resetCalls.push("visit-timeline");
+        return response({ config: visitTimeline });
+      },
+      "/admin/settings/service-coverage/reset": () => {
+        resetCalls.push("service-coverage");
+        return response({ config: serviceCoverage });
+      },
+    });
+    mount("service-reports");
+    await screen.findByText("Service coverage", { exact: true });
+
+    // Cancel Visit Timeline restore -> no POST sent
+    fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[0]);
+    expect(await screen.findByText(/Restore Visit Timeline settings to their defaults/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(resetCalls).toEqual([]);
+
+    // Confirm Service Coverage restore -> POST sent
+    fireEvent.click(screen.getAllByRole("button", { name: "Restore defaults" })[1]);
+    expect(await screen.findByText(/Restore Service Coverage settings to their defaults/)).toBeInTheDocument();
+    const confirmBtns = screen.getAllByRole("button", { name: "Restore defaults" });
+    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
+    await screen.findByText("Service Coverage settings restored to defaults.");
+    expect(resetCalls).toEqual(["service-coverage"]);
+  });
+
+  it("shows expiring_soon on IntegrationsHubTab and explicit glyphs on IntegrationHealthSection and TokensTab", async () => {
+    override({
+      "/admin/integrations/health": () => response({
+        generatedAt: "2026-12-21T00:00:00.000Z",
+        integrations: [
+          {
+            id: "sendgrid",
+            category: "Messaging",
+            name: "SendGrid",
+            description: "Email",
+            env: [],
+            gates: [],
+            health: { status: "expiring_soon", label: "Expiring soon", reason: "Expires soon.", children: [] },
+          },
+        ],
+      }),
+      "/admin/kb/tokens/status": () => response({
+        tokens: [
+          { id: 1, platform: "beehiiv", env_var_name: "BEEHIIV_API_KEY", status: "not_configured" },
+          { id: 2, platform: "gbp_lwr", env_var_name: "GBP_LWR", status: "expiring-soon" },
+        ],
+      }),
+    });
+    const view = mount("integrations");
+    expect(await screen.findByText("SendGrid")).toBeInTheDocument();
+    expect(await screen.findByText("Expires soon.")).toBeInTheDocument();
+    expect(screen.getAllByText("Expiring soon").length).toBeGreaterThanOrEqual(1);
+    view.unmount();
+
+    render(
+      <MemoryRouter>
+        <IntegrationHealthSection />
+        <TokensTab />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText("Expiring soon")).toBeInTheDocument();
+    expect(await screen.findByText("- not_configured")).toBeInTheDocument();
+    expect(screen.getByText("! expiring-soon")).toBeInTheDocument();
   });
 });

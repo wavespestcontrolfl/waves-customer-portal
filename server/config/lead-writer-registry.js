@@ -201,6 +201,13 @@ const LEAD_WRITERS = [
     identityResolver: 'none',
     reason: PENDING_RULING_REASON,
   },
+  {
+    file: 'services/tech-walkup-estimates.js',
+    anchor: "const [newLead] = await trx('leads').insert({",
+    context: 'createWalkupIntake — Quote QR hand-phone walk-up intake (POST /api/tech/walkup-estimates/intakes)',
+    identityResolver: 'findOpenLeadForWalkup',
+    note: 'phone-locked check for existing customer + open lead before inserting; attaches to open lead when present',
+  },
 ];
 
 // Dynamic-table inserts — `db(tableVar).insert(` where the table name is a

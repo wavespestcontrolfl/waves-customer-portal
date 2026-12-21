@@ -290,6 +290,13 @@ describe("OfferTimeline", () => {
     const dialog = await screen.findByRole("dialog", { name: "Signed copy" });
     expect(dialog.querySelector(".signed-offer-dialog")).toBeInTheDocument();
     expect(dialog.querySelector(".signed-offer-dialog-body")).toBeInTheDocument();
-    expect(dialog.querySelector(".signed-offer-copy")).toHaveTextContent("Full agreement text.");
+    const copySheet = dialog.querySelector(".signed-offer-copy");
+    expect(copySheet).toHaveClass("waves-field-document-body");
+    expect(copySheet.querySelector(".field-document-masthead--staff")).toBeInTheDocument();
+    expect(copySheet).toHaveTextContent("Controlled staff document");
+    expect(copySheet).toHaveTextContent("Waves Pest Control, LLC");
+    expect(copySheet).toHaveTextContent("Signed Job Offer & Technician Terms");
+    expect(copySheet).toHaveTextContent("Signature hash abc123");
+    expect(copySheet).toHaveTextContent("Full agreement text.");
   });
 });

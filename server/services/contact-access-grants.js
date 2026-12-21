@@ -315,6 +315,9 @@ function buildAdminContactAccessUpdate(lockedRow, options) {
   const adminVerified = new Set(adminVerifiedLoginPhoneKeys(lockedRow));
   const noLogin = phoneKeySetFrom(prefs.no_login_slot_phone_keys);
   const grants = { ...readContactAccessGrants(lockedRow) };
+  // The stored grant before this save, whatever the contact's login state:
+  // the holder email goes out only when a save creates or renews a lapsed one.
+  const hadLiveGrant = grants[key]?.level === 'full_access' && !isGrantExpired(grants[key], now.getTime());
 
   if (accessLevel === 'none') {
     attested.delete(key);
@@ -342,7 +345,7 @@ function buildAdminContactAccessUpdate(lockedRow, options) {
 
   writeAdminPrefCollections(prefs, { attested, adminVerified, noLogin, grants });
   const shouldRevoke = accessLevel === 'none' || (previousLevel === 'full_access' && accessLevel !== 'full_access');
-  return { phoneKey: key, slot, previousLevel, nextLevel: accessLevel, prefs, revokeKeys: shouldRevoke ? [key] : [] };
+  return { phoneKey: key, slot, previousLevel, hadLiveGrant, nextLevel: accessLevel, prefs, revokeKeys: shouldRevoke ? [key] : [] };
 }
 
 async function touchFullAccessLastUsed(customer, phoneKey, { now = new Date(), database = db } = {}) {

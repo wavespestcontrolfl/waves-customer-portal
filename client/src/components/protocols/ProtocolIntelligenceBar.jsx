@@ -63,7 +63,43 @@ function LabelSections({ product }) {
   </div>;
 }
 
+const partTitle = { heading: "Table heading", instructions: "Instructions", restriction: "Restriction" };
+
+function RatePassage({ direction }) {
+  const parts = direction.context || [];
+  const ordered = [...parts.filter(c => c.kind === "heading"), direction, ...parts.filter(c => c.kind !== "heading")];
+  return <div className="mt-2">
+    {ordered.map((part, i) => <div key={i}>
+      <p className="whitespace-pre-line break-words">{part.quote}</p>
+      <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={part.url}>
+        {partTitle[part.kind] || "Label"} · Page {part.page}
+      </a>
+    </div>)}
+  </div>;
+}
+
+// A service lists products. That association alone does not verify which
+// pest, site or method applies, even for a product with one reviewed use.
+function RateUses({ product, direct, selected, select }) {
+  if (!product.directions?.length) return <p>{product.noMatch ? "No reviewed match for that use." : "Rate not verified."} Check the label.</p>;
+  return <div className="mt-2 space-y-2">
+    {!direct && <p>Choose the label use that matches the job.</p>}
+    {product.directions.map((d, index) => {
+      const title = [d.useSite, d.targets, d.method].filter(Boolean).join(" · ");
+      const open = selected === d;
+      return <div key={index}>
+        {direct ? <strong>{title}</strong> :
+          <button type="button" aria-expanded={open} className={active(open) + " w-full text-left py-2 break-words"}
+            onClick={() => select(open ? null : d)}>{title}</button>}
+        {(direct || open) && <RatePassage direction={d} />}
+      </div>;
+    })}
+  </div>;
+}
+
 function Sources({ products, rates, reference }) {
+  const [selected, select] = useState(null);
+  const single = products.flatMap(p => p.directions || []).length === 1;
   if (!products.length) return <p>See the booked job for product details.</p>;
   return products.map((p, i) => {
     const label = productLabelLink({ labelUrl: p.labelUrl, epaRegNumber: p.epa });
@@ -72,12 +108,7 @@ function Sources({ products, rates, reference }) {
       <span>{[p.formulation, p.epa && p.epa !== "N/A" && "EPA " + p.epa].filter(Boolean).map((v, j) => <React.Fragment key={j}>{(!reference || j > 0) && " · "}{v}</React.Fragment>)}</span>
       {!rates && <LabelSections product={p} />}
       {p.documentNote && <p>{p.documentNote}</p>}
-      {rates && (!p.directions?.length ? <p>{p.noMatch ? "No reviewed match for that use." : "Rate not verified."} Check the label.</p> :
-        p.directions.map((d, j) => <div key={j} className="mt-2">
-          <strong>{[d.useSite, d.targets, d.method].filter(Boolean).join(" · ")}</strong>
-          <p>{d.quote}</p>
-          <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={d.url}>Label · Page {d.page}</a>
-        </div>))}
+      {rates && <RateUses product={p} direct={single && p.qualified} selected={selected} select={select} />}
       <div className="flex flex-wrap items-center gap-x-4">
         {label ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={label.href}>{p.archived ? "Archived label" : label.text}</a> : <span>Label unavailable</span>}
         {p.sdsUrl ? <a className={linkStyle} target="_blank" rel="noopener noreferrer" href={p.sdsUrl}>Safety sheet</a> : <span>SDS unavailable</span>}
@@ -116,7 +147,7 @@ function QuickAnswer({ topic, detail, question, reference }) {
       <div className="pg-tile p-3 space-y-2">
         {text.length ? text.map((line, i) => <p key={i}>{line}</p>) : <p>{month ? "Open the SOP for this visit." : "Check the product label and safety sheet."}</p>}
         {month && text.length > 0 && <p className="pg-muted">Check the booked job for conditions and amounts.</p>}
-      </div> : <Sources products={matchingProducts(data.products, question)} rates={topic === "Mix rate"} reference={reference} />}
+      </div> : <Sources key={topic} products={matchingProducts(data.products, question)} rates={topic === "Mix rate"} reference={reference} />}
   </section>;
 }
 
@@ -254,7 +285,7 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
   function openProduct(p) {
     setSelection(""); setStage(""); setProductId(p.id);
     const exact = namedProduct([p], query);
-    setAnswer({ topic: exact && topicFor(query) === "Mix rate" ? "Mix rate" : "Label", question: exact ? query : "" });
+    setAnswer({ topic: exact && topicFor(query) === "Mix rate" ? "Mix rate" : "Label", question: p.choiceQuestion ?? query });
     setMessage(""); change("");
   }
   function ask(e) {
@@ -277,7 +308,7 @@ export default function ProtocolIntelligenceBar({ searchParams, query: sharedQue
       choose={t => { setAnswer({ topic: t, question: query || question }); setMessage(""); change(""); }} />
     <Filters {...{ catalog, grass }}
       chooseGrass={value => { setGrass(value); reset(); }}>
-      <form onSubmit={ask} className="flex w-full items-center gap-2" aria-label="Protocol search">
+      <form data-own-mic="true" onSubmit={ask} className="flex w-full items-center gap-2" aria-label="Protocol search">
         <SearchInput aria-label="Search protocols" value={query} density="comfortable" className="flex-1 min-h-12"
           onChange={e => type(e.target.value)} />
         <DictationButton size={48} title="Dictate search" onAppend={said => type(query ? query + " " + said : said)} />

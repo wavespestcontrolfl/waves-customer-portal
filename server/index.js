@@ -143,7 +143,6 @@ const adminSeoRoutes = require('./routes/admin-seo-v2');
 const adminContentRoutes = require('./routes/admin-content-v2');
 const adminKnowledgeRoutes = require('./routes/admin-knowledge');
 const adminCsrRoutes = require('./routes/admin-csr');
-const adminCustomerIntelRoutes = require('./routes/admin-customer-intel');
 const techKnowledgeRoutes = require('./routes/tech-knowledge');
 const dispatchRoutes = require('./routes/dispatch');
 const dispatchKnowledgeRoutes = require('./routes/knowledge');
@@ -964,7 +963,6 @@ app.use('/api/admin/visit-closeouts', require('./routes/admin-visit-closeouts'))
 app.use('/api/admin/intelligence-bar', adminIntelligenceBarRoutes);
 app.use('/api/admin/agent-estimate', adminAgentEstimateRoutes);
 app.use('/api/admin/tool-health', toolHealthRoutes);
-app.use('/api/admin/customers/intelligence', adminCustomerIntelRoutes);
 // Mounted before adminCustomerRoutes so the customer router doesn't
 // shadow the turf-profile sub-routes. Both routers share the
 // /api/admin/customers prefix; Express tries them in mount order.
@@ -1248,6 +1246,7 @@ app.use('/api/review', reviewPublicRoutes);
 app.use('/api/admin/review-requests', adminReviewRequestRoutes);
 app.use('/api/admin/requests', require('./routes/admin-requests'));
 app.use('/api/admin/portal-inbox', require('./routes/admin-portal-inbox'));
+app.use('/api/admin/voicemail', require('./routes/admin-voicemail'));
 app.use('/api/admin/messenger', require('./routes/admin-messenger'));
 app.use('/api/admin/wiki', require('./routes/admin-wiki'));
 app.use('/api/admin/health', require('./routes/admin-health'));
@@ -1285,6 +1284,8 @@ app.use('/api/admin/rate-review', require('./routes/admin-rate-review'));
 app.use('/api/tech/field-lead', require('./routes/tech-field-lead'));
 // Technician estimate tool (GATE_TECH_ESTIMATES, dark): every path answers 404 {enabled:false} while the gate or the technician's switch is off.
 app.use('/api/tech/estimates', require('./routes/tech-estimates'));
+// Scoped walk-up Quote QR -> full estimator flow (GATE_WALKUP_TECH_ESTIMATE, dark by default).
+app.use('/api/tech/walkup-estimates', require('./routes/tech-walkup-estimates'));
 app.use('/api/tech/lawn-diagnostic', require('./routes/tech-lawn-diagnostic'));
 app.use('/api/tech/pest-id', require('./routes/tech-pest-id'));
 app.use('/api/tech/social', require('./routes/tech-social'));
@@ -1303,6 +1304,7 @@ app.use('/api/tech/sos', require('./routes/tech-sos'));
 app.use('/api/tech/spot-mix', require('./routes/tech-spot-mix'));
 const adminVehiclesRouter = require('./routes/admin-vehicles');
 app.use('/api/admin/vehicles', adminVehiclesRouter);
+app.use('/api/admin/mic-test', require('./routes/admin-mic-test'));
 app.use('/api/admin', require('./routes/admin-billing-health'));
 
 // Health check. Public and unauthenticated (Railway probes it), so it must
@@ -1956,8 +1958,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
     // other automated jobs (GATE_CRON_JOBS) and wrapped in runExclusive so
     // overlapping deploy instances don't double-run.
     {
-      const { isEnabled } = require('./config/feature-gates');
-      if (config.nodeEnv !== 'test' && isEnabled('cronJobs')) {
+      if (config.nodeEnv !== 'test' && require('./config/feature-gates').isEnabled('cronJobs')) {
         const cron = require('./utils/scheduled-cron');
         const { runExclusive } = require('./utils/cron-lock');
         // Recipient double opt-in recovery sweep (gated inside the service;
@@ -1971,6 +1972,7 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
           } catch (err) {
             logger.error(`[cron] recipient opt-in sweep failed: ${err.message}`);
           }
+          try { await require('./services/tech-walkup-alerts').runScheduledWalkupSweep(runExclusive); } catch (err) { logger.error(`[cron] walkup unsent intake sweep failed: ${err.message}`); }
         }, { timezone: 'America/New_York' });
 
         cron.schedule('0 4 * * 0', async () => {

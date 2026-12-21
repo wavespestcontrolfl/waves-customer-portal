@@ -320,7 +320,8 @@ function assertPricingConsistency(merged) {
   if (min != null && max != null && min > max) {
     throw validationError('price_range_min cannot exceed price_range_max');
   }
-  if (merged.pricing_type === 'fixed' && !(num(merged.base_price) > 0)) {
+  // In whole cents, as the column keeps it: 0.004 would save as $0.00.
+  if (merged.pricing_type === 'fixed' && !(Math.round(num(merged.base_price) * 100) > 0)) {
     throw validationError('Fixed pricing requires a base price greater than zero');
   }
 }
@@ -652,8 +653,8 @@ async function getServiceByKey(serviceKey) {
  */
 async function createService(data, { audit } = {}) {
   validateServicePayload(data);
-  // Generate service_key if not provided
-  if (!data.service_key && data.name) {
+  // Generate service_key if not provided (the check above refuses a create without a name)
+  if (!data.service_key) {
     data.service_key = normalizeServiceKey(data.name);
   }
   // Only insert known columns; convert empty-string numerics to null
@@ -687,7 +688,7 @@ async function createService(data, { audit } = {}) {
         val = normalizeBoolean(val, key);
       }
       if (numericKeys.has(key)) {
-        if (val === '' || val === null || (typeof val === 'number' && isNaN(val))) {
+        if (val === '' || val === null || Number.isNaN(val)) {
           val = null;
         } else if (typeof val === 'string') {
           const parsed = Number(val);
@@ -696,10 +697,7 @@ async function createService(data, { audit } = {}) {
       }
       if (jsonbKeys.has(key)) {
         if (typeof val === 'string') {
-          if (!val.trim()) val = null;
-          else {
-            try { val = JSON.parse(val); } catch { throw validationError(`${key} must be valid JSON`); }
-          }
+          try { val = val.trim() ? JSON.parse(val) : null; } catch { throw validationError(`${key} must be valid JSON`); }
         }
         if (val !== null && val !== undefined) {
           val = JSON.stringify(val);
@@ -716,6 +714,7 @@ async function createService(data, { audit } = {}) {
   }
   assertPricingConsistency(insert);
   assertOperationalConsistency(insert);
+  assertArchivedStaysOff(insert);
 
   return db.transaction(async (trx) => {
     const [row] = await trx('services').insert(insert).returning('*');
@@ -724,10 +723,20 @@ async function createService(data, { audit } = {}) {
   }).then(refreshAfterCatalogWrite);
 }
 
+// An archived service is always off: phone booking and the visit pickers read is_active and
+// booking_enabled, not is_archived (call-booking-catalog.js). Only Restore, which takes it out of
+// the archive, switches it on again. A new row left without is_active gets the column's true.
+function assertArchivedStaysOff(row) {
+  if (row.is_archived === true && row.is_active !== false) {
+    throw validationError('An archived service stays off. Restore it to switch it on');
+  }
+}
+
 // Writes a prepared update with its audit event. The UPDATE checks that the row is still the copy
 // this update was prepared from, for a write that landed in between: a row lock taken first can
 // deadlock with a capacity certification (see deactivateService).
 async function writeServiceUpdate(before, update, { audit }) {
+  assertArchivedStaysOff({ ...before, ...update });
   return db.transaction(async (trx) => {
     let references = null;
     if (update.is_archived === true && before.is_archived !== true) {

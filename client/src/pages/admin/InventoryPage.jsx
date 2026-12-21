@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState, useEffect, useCallback, useRef } from "react";
 import {
   useLocation,
@@ -21,9 +22,9 @@ import {
 } from "lucide-react";
 import ProductLabelReview from "../../components/admin/ProductLabelReview";
 import { MobileActionScope, MobileCreateAction, MobileInlineFormReveal } from "../../components/admin/AdminMobileActionSlot";
-import StickerMuleAutoOrderCard from "../../components/admin/StickerMuleAutoOrderCard";
 import VendorCancellationDialog from "../../components/admin/VendorCancellationDialog";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
+import { OrderAddCard } from "./InventoryOrderSection";
 import "./inventoryCompact.css";
 import {
   ConfirmDeleteDialog,
@@ -46,6 +47,11 @@ import {
   Button,
   Card,
   Checkbox,
+  Dialog,
+  DialogBody,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Input,
   Select,
   Table,
@@ -114,7 +120,7 @@ const TAB_GROUPS = [
     key: "products",
     label: "Products",
     Icon: Package,
-    tabs: ["products"],
+    tabs: ["products", "restock"], // the shared list opens from any phone without a swipe
   },
   {
     key: "vendors",
@@ -126,7 +132,7 @@ const TAB_GROUPS = [
     key: "planning",
     label: "Planning",
     Icon: ShoppingCart,
-    tabs: ["forecast", "limits", "unit-review", "restock"],
+    tabs: ["forecast", "limits", "unit-review"],
   },
   {
     key: "content",
@@ -173,7 +179,7 @@ const LEAF_META = {
     Icon: ClipboardList,
   },
   restock: {
-    label: "Restock",
+    label: "Order",
     Icon: ShoppingCart,
   },
   registry: {
@@ -337,7 +343,7 @@ export default function InventoryPage() {
     if (key === "approvals" && stats?.approvals?.pending > 0)
       return `Approvals (${stats.approvals.pending})`;
     if (key === "restock" && stats?.restockRequests?.open > 0)
-      return `Restock (${stats.restockRequests.open})`;
+      return `Order (${stats.restockRequests.open})`;
     return LEAF_META[key].label;
   };
   return (
@@ -413,12 +419,29 @@ export default function InventoryPage() {
     </MobileActionScope></UiSurface>
   );
 }
+
+// A form in a popup. A tap outside closes a popup, so closing asks first when something was typed.
+function useEditorForm(closeEditor) {
+  const [form, setForm] = useState({});
+  const opened = useRef(form);
+  const [saving, setSaving] = useState(false); // locks the form: the save closes it
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const openForm = (values) => {
+    opened.current = values;
+    setForm(values);
+  };
+  const close = async () => {
+    if (form === opened.current || (await confirm("Close without saving?", { confirmLabel: "Close" }))) closeEditor();
+  };
+  return { form, setForm, openForm, close, confirmDialog, saving, setSaving };
+}
+
 function LawnFactsTab({ showToast }) {
   const [facts, setFacts] = useState([]);
   const [summary, setSummary] = useState(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({});
+  const { form, setForm, openForm, close, confirmDialog, saving, setSaving } = useEditorForm(() => setEditing(null));
   const [statusFilter, setStatusFilter] = useState("all");
   const [loadError, setLoadError] = useState(null);
   const load = useCallback(() => {
@@ -439,7 +462,7 @@ function LawnFactsTab({ showToast }) {
     const p = row.product || {};
     const suggestion = row.suggestedCopy || {};
     setEditing(row);
-    setForm({
+    openForm({
       productType:
         p.productType ||
         row.readiness?.productType ||
@@ -447,18 +470,13 @@ function LawnFactsTab({ showToast }) {
         "",
       customerVisibility: p.customerVisibility || "internal_only",
       contentStatus: p.contentStatus || "draft",
-      epaRegNumber: p.epaRegNumber || "",
-      publicSummary: p.publicSummary || "",
-      portalSummary: p.portalSummary || "",
-      customerSafetySummary: p.customerSafetySummary || "",
-      customerPrecautionSummary: p.customerPrecautionSummary || "",
-      petKidGuidanceText: p.petKidGuidanceText || "",
+      ...Object.fromEntries(["epaRegNumber", "labelVersion", "publicSummary", "portalSummary", "customerSafetySummary",
+        "customerPrecautionSummary", "petKidGuidanceText"].map((key) => [key, p[key] || ""])),
       reentrySummary: p.reentrySummary || p.reentryText || "",
       labelSourceUrl: p.labelSourceUrl || p.labelUrl || "",
       labelVerifiedAt: p.labelVerifiedAt
         ? String(p.labelVerifiedAt).slice(0, 10)
         : "",
-      labelVersion: p.labelVersion || "",
     });
   };
   const applySuggestedCopy = () => {
@@ -477,6 +495,7 @@ function LawnFactsTab({ showToast }) {
   };
   const save = async (approve = false) => {
     if (!editing?.product?.id) return;
+    setSaving(true);
     try {
       await adminFetch(`/admin/inventory/lawn-outline-facts/${editing.product.id}`, {
         method: "PATCH",
@@ -491,6 +510,8 @@ function LawnFactsTab({ showToast }) {
       load();
     } catch (err) {
       showToast(err.message || "Save failed");
+    } finally {
+      setSaving(false);
     }
   };
   const approveRow = async (row) => {
@@ -522,62 +543,19 @@ function LawnFactsTab({ showToast }) {
     statusFilter === "all"
       ? facts
       : facts.filter((row) => row.readiness?.status === statusFilter);
-  const missingFieldEntries = Object.entries(summary?.missingFields || {})
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6);
   return (
     <div>
-      <Card className="p-5 mb-3 grid grid-cols-[repeat(auto-fit,minmax(130px,1fr))] gap-[12px]">
+      {confirmDialog}
+      <div role="group" aria-label="Fact status" className="inv-tabs-row u-scroll-strip mb-3">
         {[
-          ["Protocol Products", "total"],
-          ["Approved", "approved"],
-          ["Ready", "ready_to_approve"],
-          ["Needs Facts", "needs_facts"],
-          ["Missing", "missing_product"],
-        ].map(([label, key]) => (
-          <div key={label}>
-            <div className="text-22 font-medium text-zinc-900 u-nums">{summary?.[key] || 0}</div>
-            <div className="text-ui-body text-ink-secondary">{label}</div>
-          </div>
+          ["all", "All", "total"], ["needs_facts", "Needs facts", "needs_facts"], ["ready_to_approve", "Ready to approve", "ready_to_approve"],
+          ["approved", "Approved", "approved"], ["missing_product", "No product match", "missing_product"],
+        ].map(([key, label, count]) => (
+          <CountTab key={key} label={label} showCount value={summary?.[count] || 0} active={statusFilter === key} onClick={() => setStatusFilter(key)} />
         ))}
-      </Card>
-
-      {missingFieldEntries.length > 0 && (
-        <Card className="p-5 mb-3">
-          <div className="text-ui-body font-medium text-zinc-900 mb-[10px]">Most Common Readiness Gaps</div>
-          <div className="flex gap-[8px] flex-wrap">
-            {missingFieldEntries.map(([field, count]) => (
-              <Badge key={field} tone="warn">{field} · {count}</Badge>
-            ))}
-          </div>
-        </Card>
-      )}
-
-      <Card className="p-5 mb-3">
-        <div className="flex justify-between gap-[12px] flex-wrap items-center mb-[16px]">
-          <div>
-            <div className="text-18 font-medium text-zinc-900 mb-[6px]">
-              Lawn Estimate Product Facts
-            </div>
-            <div className="text-ui-body text-ink-secondary">
-              Product cards in lawn service outlines only render from products
-              approved here. Draft or incomplete products stay hidden.
-            </div>
-          </div>
-          <Select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            className="min-w-[190px]"
-          >
-            <option value="all">All statuses</option>
-            <option value="missing_product">Missing product</option>
-            <option value="needs_facts">Needs facts</option>
-            <option value="ready_to_approve">Ready to approve</option>
-            <option value="approved">Approved</option>
-          </Select>
-        </div>
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+      </div>
+      <Card>
+          <Table layout="records" aria-label="Lawn product facts">
             <THead>
               <TR>
                 <TH>Protocol item</TH>
@@ -599,18 +577,15 @@ function LawnFactsTab({ showToast }) {
                       {row.expectedCategory}
                     </div>
                   </TD>
-                  <TD>
-                    <div className="text-ui-body text-zinc-900">
+                  <TD data-label="Used in">
+                    <div>
                       {(row.turfTracks || []).join(", ")}
-                    </div>
-                    <div className="text-ui-body text-ink-secondary">
-                      {(row.months || []).join(", ")} ·{" "}
-                      {row.referenceCount || 0} refs
+                      <div className="text-ink-secondary">{(row.months || []).join(", ")}</div>
                     </div>
                   </TD>
-                  <TD>
+                  <TD data-label="Product">
                     {row.product ? (
-                      <>
+                      <div>
                         <div className="font-medium text-zinc-900">
                           {row.product.name}
                         </div>
@@ -619,15 +594,15 @@ function LawnFactsTab({ showToast }) {
                             row.readiness?.productType ||
                             "type pending"}{" "}
                           · {row.product.contentStatus} ·{" "}
-                          {row.product.customerVisibility}
+                          {String(row.product.customerVisibility || "").replaceAll("_", " ")}
                         </div>
-                      </>
+                      </div>
                     ) : (
                       <span className="text-alert-fg">No product match</span>
                     )}
                   </TD>
-                  <TD>{badge(row.readiness?.status)}</TD>
-                  <TD>
+                  <TD data-label="Status"><div>{badge(row.readiness?.status)}</div></TD>
+                  <TD data-label="Missing">
                     {(row.readiness?.missing || []).length ? (
                       <ul className="m-0 pl-[18px] max-w-[360px]">
                         {row.readiness.missing.map((m) => (
@@ -640,24 +615,11 @@ function LawnFactsTab({ showToast }) {
                   </TD>
                   <TD>
                     {row.product && (
-                      <div className="flex gap-[8px] flex-wrap">
-                        <Button
-                          type="button"
-                          onClick={() => startEdit(row)}
-                          variant="secondary"
-                        >
-                          Edit
-                        </Button>
-                        {row.readiness?.eligible &&
-                          row.readiness?.status !== "approved" && (
-                            <Button
-                              type="button"
-                              onClick={() => approveRow(row)}
-                              variant="primary"
-                            >
-                              Approve
-                            </Button>
-                          )}
+                      <div className="flex gap-2">
+                        <Button variant="primary" className="flex-1" onClick={() => startEdit(row)}>Edit</Button>
+                        {row.readiness?.eligible && row.readiness?.status !== "approved" && (
+                          <Button variant="primary" className="flex-1" onClick={() => approveRow(row)}>Approve</Button>
+                        )}
                       </div>
                     )}
                   </TD>
@@ -665,33 +627,14 @@ function LawnFactsTab({ showToast }) {
               ))}
             </TBody>
           </Table>
-          {visibleFacts.length === 0 && (
-            <div className="p-[18px] text-ink-secondary">
-              No products match this status.
-            </div>
-          )}
-        </div>
+          {visibleFacts.length === 0 && <div className="p-4 text-ui-body text-ink-secondary">No products match this status.</div>}
       </Card>
 
       {editing && (
-        <Card className="p-5 mb-3">
-          <div className="flex justify-between gap-[12px] items-center mb-[14px]">
-            <div>
-              <div className="text-18 font-medium text-zinc-900">
-                Edit Product Fact
-              </div>
-              <div className="text-ui-body text-ink-secondary">
-                {editing.product?.name}
-              </div>
-            </div>
-            <Button
-              type="button"
-              onClick={() => setEditing(null)}
-              variant="secondary"
-            >
-              Close
-            </Button>
-          </div>
+        <Dialog open size="lg" onClose={close} aria-label="Edit product fact">
+          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.product?.name}</DialogTitle><Button variant="ghost" className="shrink-0" onClick={close}>Close</Button></DialogHeader>
+          <DialogBody>
+          <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
           {editing.suggestedCopy && (
             <Card className="p-3 mb-[14px] bg-zinc-50">
               <div className="text-ui-body font-medium text-zinc-900">
@@ -702,40 +645,28 @@ function LawnFactsTab({ showToast }) {
                 category. It does not approve EPA numbers, label claims, or
                 product eligibility.
               </div>
-              <Button
-                type="button"
-                onClick={applySuggestedCopy}
-                variant="secondary"
-                className="mt-[10px]"
-              >
-                Fill empty copy fields
-              </Button>
+              <Button variant="primary" className="mt-3 w-full md:w-auto" onClick={applySuggestedCopy}>Fill empty copy fields</Button>
             </Card>
           )}
           <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-[12px]">
             {[
               ["productType", "Product type"],
-              ["customerVisibility", "Visibility"],
-              ["contentStatus", "Content status"],
+              ["customerVisibility", "Visibility", VISIBILITY_OPTIONS],
+              ["contentStatus", "Content status", STATUS_OPTIONS],
               ["epaRegNumber", "EPA registration number"],
               ["labelSourceUrl", "Label source URL"],
               ["labelVerifiedAt", "Label verified date"],
               ["labelVersion", "Label version"],
-            ].map(([key, label]) => (
-              <Field label={label} key={key} className="block">
-                <Input
-                  type={key === "labelVerifiedAt" ? "date" : "text"}
-                  value={form[key] || ""}
-                  onChange={(e) =>
-                    setForm((f) => ({
-                      ...f,
-                      [key]: e.target.value,
-                    }))
-                  }
-                  className="w-full"
-                />
-              </Field>
-            ))}
+            ].map(([key, label, options]) => {
+              const box = { value: form[key] || "", className: "w-full", onChange: (e) => setForm((f) => ({ ...f, [key]: e.target.value })) };
+              return (
+                <Field label={label} key={key} className="block">
+                  {options
+                    ? <Select {...box}>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</Select>
+                    : <Input type={key === "labelVerifiedAt" ? "date" : "text"} {...box} />}
+                </Field>
+              );
+            })}
           </div>
           {[
             ["publicSummary", "Public summary"],
@@ -758,15 +689,13 @@ function LawnFactsTab({ showToast }) {
               />
             </Field>
           ))}
-          <div className="flex gap-[10px] mt-[16px] flex-wrap">
-            <Button type="button" onClick={() => save(false)} variant="primary">
-              Save
-            </Button>
-            <Button type="button" onClick={() => save(true)} variant="primary">
-              Save + Approve
-            </Button>
-          </div>
-        </Card>
+          </fieldset>
+          </DialogBody>
+          <DialogFooter className="grid grid-cols-2 gap-2 max-md:portrait:pb-[140px]">
+            <Button variant="primary" className="w-full" disabled={saving} onClick={() => save(false)}>Save</Button>
+            <Button variant="primary" className="w-full" disabled={saving} onClick={() => save(true)}>Save + Approve</Button>
+          </DialogFooter>
+        </Dialog>
       )}
     </div>
   );
@@ -774,9 +703,8 @@ function LawnFactsTab({ showToast }) {
 function LawnContentModulesTab({ showToast }) {
   const [modules, setModules] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [selectedKey, setSelectedKey] = useState("all");
   const [editing, setEditing] = useState(null);
-  const [form, setForm] = useState({});
+  const { form, setForm, openForm, close, confirmDialog, saving, setSaving } = useEditorForm(() => setEditing(null));
   const [loadError, setLoadError] = useState(null);
   const load = useCallback(() => {
     setLoading(true);
@@ -798,14 +726,9 @@ function LawnContentModulesTab({ showToast }) {
     seen.add(module.key);
     latest.push(module);
   }
-  const keys = ["all", ...latest.map((module) => module.key)];
-  const visible =
-    selectedKey === "all"
-      ? latest
-      : latest.filter((module) => module.key === selectedKey);
   const startEdit = (module) => {
     setEditing(module);
-    setForm({
+    openForm({
       title: module.title || "",
       audience: module.audience || "estimate_packet",
       status: module.status || "draft",
@@ -815,6 +738,7 @@ function LawnContentModulesTab({ showToast }) {
   };
   const save = async (status = form.status) => {
     if (!editing?.id) return;
+    setSaving(true);
     try {
       await adminFetch(`/admin/service-outlines/content-modules/${editing.id}`, {
         method: "PATCH",
@@ -829,6 +753,8 @@ function LawnContentModulesTab({ showToast }) {
       load();
     } catch (err) {
       showToast(err.message || "Save failed");
+    } finally {
+      setSaving(false);
     }
   };
   if (loading)
@@ -836,26 +762,9 @@ function LawnContentModulesTab({ showToast }) {
   if (loadError) return <LoadRetry what="lawn content" error={loadError} onRetry={load} />;
   return (
     <div>
-      <Card className="p-5 mb-3">
-        <div className="flex justify-between gap-[12px] flex-wrap items-center">
-          <div className="text-18 font-medium text-zinc-900">Lawn Outline Content Library</div>
-          <Select
-            value={selectedKey}
-            onChange={(e) => setSelectedKey(e.target.value)}
-            className="min-w-[240px]"
-          >
-            {keys.map((key) => (
-              <option key={key} value={key}>
-                {key === "all" ? "All modules" : key}
-              </option>
-            ))}
-          </Select>
-        </div>
-      </Card>
-
-      <Card className="p-5 mb-3">
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+      {confirmDialog}
+      <Card>
+          <Table layout="records" aria-label="Lawn content modules">
             <THead>
               <TR>
                 <TH>Key</TH>
@@ -867,7 +776,7 @@ function LawnContentModulesTab({ showToast }) {
               </TR>
             </THead>
             <TBody>
-              {visible.map((module) => (
+              {latest.map((module) => (
                 <TR key={module.id}>
                   <TD>
                     <div className="text-ui-body">{module.key}</div>
@@ -875,55 +784,29 @@ function LawnContentModulesTab({ showToast }) {
                       v{module.version}
                     </div>
                   </TD>
-                  <TD>{module.title}</TD>
-                  <TD>{module.audience}</TD>
-                  <TD>
-                    {/* Main: green when approved, amber otherwise (draft/
-                        review/deprecated/retired) — the module status enum
-                        has no failed/rejected state to reserve alert for.
-                        The kit has no success tone, so approved is strong. */}
-                    <Badge tone={module.status === "approved" ? "strong" : "warn"}>
-                      {module.status}
-                    </Badge>
+                  <TD data-label="Title">{module.title}</TD>
+                  <TD data-label="Audience">{module.audience.replaceAll("_", " ")}</TD>
+                  <TD data-label="Status">
+                    <div><Badge tone={module.status === "approved" ? "accent" : "warn"}>{module.status}</Badge></div>
                   </TD>
                   <TD className="max-w-[460px]">
                     <div className="line-clamp-3 overflow-hidden">{module.plain_text}</div>
                   </TD>
                   <TD>
-                    <Button
-                      type="button"
-                      onClick={() => startEdit(module)}
-                      variant="secondary"
-                    >
-                      Edit
-                    </Button>
+                    <Button variant="primary" className="w-full" onClick={() => startEdit(module)}>Edit</Button>
                   </TD>
                 </TR>
               ))}
             </TBody>
           </Table>
-        </div>
+          {modules.length === 0 && <div className="p-4 text-ui-body text-ink-secondary">No lawn content yet.</div>}
       </Card>
 
       {editing && (
-        <Card className="p-5 mb-3">
-          <div className="flex justify-between gap-[12px] items-center mb-[14px]">
-            <div>
-              <div className="text-18 font-medium text-zinc-900">
-                Edit Content Module
-              </div>
-              <div className="text-ui-body text-ink-secondary">
-                {editing.key}
-              </div>
-            </div>
-            <Button
-              type="button"
-              onClick={() => setEditing(null)}
-              variant="secondary"
-            >
-              Close
-            </Button>
-          </div>
+        <Dialog open size="lg" onClose={close} aria-label="Edit content module">
+          <DialogHeader className="flex items-start justify-between gap-3"><DialogTitle className="min-w-0 [overflow-wrap:anywhere]">{editing.key}</DialogTitle><Button variant="ghost" className="shrink-0" onClick={close}>Close</Button></DialogHeader>
+          <DialogBody>
+          <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
           <div className="grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-[12px]">
             <Field label="Title">
               <Input
@@ -997,19 +880,13 @@ function LawnContentModulesTab({ showToast }) {
               className="w-full min-h-[72px] resize-y"
             />
           </Field>
-          <div className="flex gap-[10px] mt-[16px] flex-wrap">
-            <Button type="button" onClick={() => save()} variant="primary">
-              Save
-            </Button>
-            <Button
-              type="button"
-              onClick={() => save("approved")}
-              variant="primary"
-            >
-              Save + Approve
-            </Button>
-          </div>
-        </Card>
+          </fieldset>
+          </DialogBody>
+          <DialogFooter className="grid grid-cols-2 gap-2 max-md:portrait:pb-[140px]">
+            <Button variant="primary" className="w-full" disabled={saving} onClick={() => save()}>Save</Button>
+            <Button variant="primary" className="w-full" disabled={saving} onClick={() => save("approved")}>Save + Approve</Button>
+          </DialogFooter>
+        </Dialog>
       )}
     </div>
   );
@@ -1028,14 +905,10 @@ function PriceSyncTab({ showToast }) {
   const [csvName, setCsvName] = useState("");
   const [mappingImportCsv, setMappingImportCsv] = useState("");
   const [importResult, setImportResult] = useState(null);
-  const [loginDiscoveryLimit, setLoginDiscoveryLimit] = useState(50);
-  const [loginDiscoveryQueueing, setLoginDiscoveryQueueing] = useState(false);
-  const [loginDiscoveryResult, setLoginDiscoveryResult] = useState(null);
   const [autoMapIds, setAutoMapIds] = useState(() => new Set());
-  const showToastRef = useRef(showToast);
-  useEffect(() => {
-    showToastRef.current = showToast;
-  }, [showToast]);
+  const [importing, setImporting] = useState(false);
+  const [confirm, confirmDialog] = useConfirmDialog();
+  const [loadError, setLoadError] = useState(null);
   const load = useCallback(async () => {
     setLoading(true);
     try {
@@ -1047,8 +920,9 @@ function PriceSyncTab({ showToast }) {
       setVendors(vendorData.vendors || []);
       setNeedsMapping(mappingData.products || []);
       setReviewQueue(reviewData.approvals || []);
+      setLoadError(null);
     } catch (e) {
-      showToastRef.current?.(`Price Sync failed: ${e.message}`);
+      setLoadError(e.message);
     } finally {
       setLoading(false);
     }
@@ -1058,10 +932,7 @@ function PriceSyncTab({ showToast }) {
   }, [load]);
   const loadCsv = async (type) => {
     try {
-      const path =
-        type === "manual_seed"
-          ? "/admin/inventory/price-sync/manual-seed-template"
-          : `/admin/inventory/price-sync/mappings/export?mode=${type}`;
+      const path = `/admin/inventory/price-sync/mappings/export?mode=${type}`;
       const data = await adminFetch(path);
       setCsvPreview(data.csv || "");
       setCsvName(data.filename || "price-sync.csv");
@@ -1072,14 +943,19 @@ function PriceSyncTab({ showToast }) {
   };
   const copyCsv = async () => {
     if (!csvPreview) return;
-    await navigator.clipboard.writeText(csvPreview);
-    showToast?.(`${csvName} copied`);
+    try {
+      await navigator.clipboard.writeText(csvPreview);
+      showToast?.(`${csvName} copied`);
+    } catch {
+      showToast?.("Copy failed. Select the text and copy it by hand.");
+    }
   };
   const importMappings = async () => {
     if (!mappingImportCsv.trim()) {
       showToast?.("Paste mapping CSV first");
       return;
     }
+    setImporting(true);
     try {
       const result = await adminFetch(
         "/admin/inventory/price-sync/mappings/import",
@@ -1093,10 +969,12 @@ function PriceSyncTab({ showToast }) {
       await load();
     } catch (e) {
       showToast?.(`Import failed: ${e.message}`);
+    } finally {
+      setImporting(false);
     }
   };
-  const autoMapVendor = async (vendorId) => {
-    if (autoMapIds.has(vendorId)) return;
+  const autoMapVendor = async ({ id: vendorId, name }) => {
+    if (!(await confirm(`Search the web for up to 8 products at ${name}? This is a paid AI search.`, { confirmLabel: "Auto-map" }))) return;
     setAutoMapIds((prev) => new Set(prev).add(vendorId));
     try {
       const result = await adminFetch("/admin/inventory/price-sync/auto-map", {
@@ -1117,125 +995,27 @@ function PriceSyncTab({ showToast }) {
       });
     }
   };
-  const queueLoginDiscovery = async () => {
-    setLoginDiscoveryQueueing(true);
-    try {
-      const result = await adminFetch("/admin/inventory/price-sync/hermes-login-discovery", {
-        method: "POST",
-        body: JSON.stringify({
-          limit: loginDiscoveryLimit,
-          includePublic: false,
-        }),
-      });
-      setLoginDiscoveryResult(result);
-      showToast?.(result.message || "Hermes login discovery queued");
-      await load();
-    } catch (e) {
-      showToast?.(`Login discovery failed: ${e.message}`);
-    } finally {
-      setLoginDiscoveryQueueing(false);
-    }
-  };
   if (loading) {
     return <ActionFeedback>Loading price sync...</ActionFeedback>;
   }
-  const totalConnections = vendors.reduce(
-    (sum, vendor) => sum + (vendor.connections?.length || 0),
-    0,
-  );
-  const verifiedMappings = vendors.reduce(
-    (sum, vendor) => sum + (vendor.verifiedMappings || 0),
-    0,
-  );
-  const currentPrices = vendors.reduce(
-    (sum, vendor) => sum + (vendor.currentPrices || 0),
-    0,
-  );
-  const loginDiscoveryVendors = vendors.filter(
-    (vendor) => vendor.loginDiscoveryNeeded || vendor.loginDiscoveryStatus,
-  );
+  if (loadError) return <LoadRetry what="prices" error={loadError} onRetry={load} />;
   return (
     <div>
-      <div className="flex gap-[10px] flex-wrap">
+      {confirmDialog}
+      <div role="group" aria-label="Prices view" className="inv-tabs-row u-scroll-strip mb-3">
         {[
-          {
-            label: "Vendors",
-            value: vendors.length,
-          },
-          {
-            label: "Connections",
-            value: totalConnections,
-          },
-          {
-            label: "Needs Mapping",
-            value: needsMapping.length,
-          },
-          {
-            label: "Verified Maps",
-            value: verifiedMappings,
-          },
-          {
-            label: "Current Prices",
-            value: currentPrices,
-          },
-          {
-            label: "Needs Login",
-            value: loginDiscoveryVendors.length,
-          },
-          {
-            label: "Pending Review",
-            value: reviewQueue.length,
-          },
-        ].map((item) => (
-          <Card
-            key={item.label}
-            className="p-5 mb-3 flex-[1_1_130px] min-w-[130px] mb-[12px] text-center"
-          >
-            <div className="text-22 font-medium u-nums">{item.value}</div>
-            <div className="text-ui-body text-ink-secondary mt-[2px]">
-              {item.label}
-            </div>
-          </Card>
-        ))}
-      </div>
-
-      <div className="flex gap-[6px] mb-[12px] md:flex-wrap u-mobile-slider">
-        {[
-          {
-            key: "vendors",
-            label: "Status",
-          },
-          {
-            key: "mapping",
-            label: "Mapping",
-          },
-          {
-            key: "login",
-            label: "Logins",
-          },
-          {
-            key: "csv",
-            label: "CSV",
-          },
-          {
-            key: "review",
-            label: "Review",
-          },
-        ].map((tab) => (
-          <Button
-            key={tab.key}
-            onClick={() => setView(tab.key)}
-            variant={view === tab.key ? "primary" : "secondary"}
-            aria-pressed={view === tab.key}
-          >
-            {tab.label}
-          </Button>
+          ["vendors", "Vendors", vendors.length],
+          ["mapping", "Needs mapping", needsMapping.length],
+          ["csv", "CSV"],
+          ["review", "Review", reviewQueue.length],
+        ].map(([key, label, value]) => (
+          <CountTab key={key} label={label} showCount={value != null} value={value} active={view === key} onClick={() => setView(key)} />
         ))}
       </div>
 
       {view === "vendors" && (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <Card>
+          <Table layout="records" aria-label="Vendor price status">
             <THead>
               <TR>
                 {[
@@ -1256,35 +1036,29 @@ function PriceSyncTab({ showToast }) {
               {vendors.map((vendor) => (
                 <TR key={vendor.id}>
                   <TD className="font-medium text-zinc-900">{vendor.name}</TD>
-                  <TD>
-                    <div className="flex gap-[4px] flex-wrap">
+                  <TD data-label="Connections">
+                    <div className="flex gap-1 flex-wrap">
                       {(vendor.connections || []).map((connection) => (
                         <Badge
                           key={connection.id}
                           title={`${connection.approvalStatus} / ${connection.credentialStatus}`}
                           tone={connection.credentialStatus === "missing" ? "warn" : "neutral"}
                         >
-                          {connection.type}
+                          {String(connection.type || "").replaceAll("_", " ")}
                         </Badge>
                       ))}
                     </div>
                   </TD>
-                  <TD nums>{vendor.mappedProducts}</TD>
-                  <TD nums>{vendor.verifiedMappings}</TD>
-                  <TD nums>{vendor.currentPrices}</TD>
-                  <TD nums>{vendor.bestPrices}</TD>
-                  <TD nums>{vendor.pendingApprovals}</TD>
-                  <TD className="text-ink-secondary">
-                    <div className="flex items-center gap-[8px] flex-wrap">
-                      <span>{vendor.nextAction}</span>
-                      {(vendor.nextAction === "Needs mapping" ||
-                        vendor.nextAction === "Verify mappings") && (
-                        <Button
-                          onClick={() => autoMapVendor(vendor.id)}
-                          disabled={autoMapIds.has(vendor.id)}
-                          title="AI-propose vendor SKUs/URLs for this vendor's unmapped products (writes unverified — review before pricing)"
-                          variant="primary"
-                        >
+                  <TD nums data-label="Mapped">{vendor.mappedProducts}</TD>
+                  <TD nums data-label="Verified">{vendor.verifiedMappings}</TD>
+                  <TD nums data-label="Current">{vendor.currentPrices}</TD>
+                  <TD nums data-label="Best">{vendor.bestPrices}</TD>
+                  <TD nums data-label="Pending">{vendor.pendingApprovals}</TD>
+                  <TD>
+                    <div className="grid gap-2">
+                      <span className="text-ink-secondary">{vendor.nextAction}</span>
+                      {["Needs mapping", "Verify mappings"].includes(vendor.nextAction) && (
+                        <Button variant="primary" className="w-full" onClick={() => autoMapVendor(vendor)} disabled={autoMapIds.has(vendor.id)}>
                           {autoMapIds.has(vendor.id) ? "Mapping…" : "Auto-map"}
                         </Button>
                       )}
@@ -1294,12 +1068,12 @@ function PriceSyncTab({ showToast }) {
               ))}
             </TBody>
           </Table>
-        </div>
+        </Card>
       )}
 
       {view === "mapping" && (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <Card>
+          <Table layout="records" aria-label="Products that need mapping">
             <THead>
               <TR>
                 {[
@@ -1320,205 +1094,44 @@ function PriceSyncTab({ showToast }) {
               {needsMapping.map((product) => (
                 <TR key={product.id}>
                   <TD className="font-medium text-zinc-900">{product.name}</TD>
-                  <TD>{product.category || "—"}</TD>
-                  <TD>{product.sku || "—"}</TD>
-                  <TD>{product.containerSize || "—"}</TD>
-                  <TD>
-                    <Badge tone="warn">
-                      {product.bestPriceStatus || "needs_mapping"}
-                    </Badge>
+                  <TD data-label="Category">{product.category || "—"}</TD>
+                  <TD data-label="SKU">{product.sku || "—"}</TD>
+                  <TD data-label="Package">{product.containerSize || "—"}</TD>
+                  <TD data-label="Status">
+                    <div><Badge tone="warn">{String(product.bestPriceStatus || "needs_mapping").replaceAll("_", " ")}</Badge></div>
                   </TD>
-                  <TD nums>{product.mappedVendors}</TD>
-                  <TD nums>{product.verifiedMappings}</TD>
-                  <TD nums>{product.completePackageMaps}</TD>
+                  <TD nums data-label="Mapped">{product.mappedVendors}</TD>
+                  <TD nums data-label="Verified">{product.verifiedMappings}</TD>
+                  <TD nums data-label="Package maps">{product.completePackageMaps}</TD>
                 </TR>
               ))}
             </TBody>
           </Table>
           {needsMapping.length === 0 && (
-            <Card className="p-5 mb-3 text-ink-secondary text-center">
-              All active products have verified mappings.
-            </Card>
+            <div className="p-4 text-ui-body text-ink-secondary">All active products have verified mappings.</div>
           )}
-        </div>
-      )}
-
-      {view === "login" && (
-        <Card className="p-5 mb-3">
-          <div className="flex justify-between gap-[12px] flex-wrap items-end mb-[14px]">
-            <div>
-              <h3 className="m-0 mb-1 text-zinc-900 text-18">
-                Hermes vendor login discovery
-              </h3>
-              <div className="text-ink-secondary text-ui-body">
-                Queue active vendors missing login setup so Hermes can find
-                portal, registration, and rep-contact paths.
-              </div>
-            </div>
-            <div className="flex gap-[8px] flex-wrap items-end">
-              <Field label="Vendor cap">
-                <Input
-                  type="number"
-                  min="1"
-                  max="200"
-                  value={loginDiscoveryLimit}
-                  onChange={(e) => setLoginDiscoveryLimit(e.target.value)}
-                  className="w-[110px]"
-                />
-              </Field>
-              <Button
-                type="button"
-                onClick={queueLoginDiscovery}
-                disabled={loginDiscoveryQueueing}
-                variant="secondary"
-              >
-                {loginDiscoveryQueueing ? "Queueing..." : "Queue Hermes"}
-              </Button>
-            </div>
-          </div>
-
-          {loginDiscoveryResult && (
-            <ActionFeedback className="mb-[12px]">
-              Queued {loginDiscoveryResult.queued || 0}; skipped open jobs{" "}
-              {loginDiscoveryResult.duplicates || 0}; candidates{" "}
-              {loginDiscoveryResult.candidateCount || 0}.
-            </ActionFeedback>
-          )}
-
-          <div className="overflow-x-auto">
-            <Table className="w-full">
-              <THead>
-                <TR>
-                  {[
-                    "Vendor",
-                    "Website",
-                    "Login URL",
-                    "Credentials",
-                    "Status",
-                    "Hermes",
-                  ].map((h) => (
-                    <TH key={h}>{h}</TH>
-                  ))}
-                </TR>
-              </THead>
-              <TBody>
-                {loginDiscoveryVendors.map((vendor) => {
-                  const websiteHref = safeExternalHref(vendor.website);
-                  const loginHref = safeExternalHref(vendor.loginUrl);
-                  return (
-                    <TR key={vendor.id}>
-                      <TD className="font-medium text-zinc-900">
-                        {vendor.name}
-                      </TD>
-                      <TD>
-                        {websiteHref ? (
-                          <a
-                            href={websiteHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-zinc-900 underline underline-offset-2"
-                          >
-                            {vendor.website}
-                          </a>
-                        ) : (
-                          vendor.website || "—"
-                        )}
-                      </TD>
-                      <TD>
-                        {loginHref ? (
-                          <a
-                            href={loginHref}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-zinc-900 underline underline-offset-2"
-                          >
-                            {vendor.loginUrl}
-                          </a>
-                        ) : (
-                          vendor.loginUrl || "—"
-                        )}
-                      </TD>
-                      <TD>
-                        {vendor.hasCredentials
-                          ? "Saved login metadata"
-                          : "Missing"}
-                      </TD>
-                      <TD>
-                        <Badge tone={vendor.loginDiscoveryNeeded ? "warn" : "neutral"}>
-                          {vendor.credentialStatus || "needs_login"}
-                        </Badge>
-                      </TD>
-                      <TD>{vendor.loginDiscoveryStatus || "not queued"}</TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-            {loginDiscoveryVendors.length === 0 && (
-              <div className="text-ink-secondary text-center p-[18px]">
-                No vendors currently need login discovery.
-              </div>
-            )}
-          </div>
         </Card>
       )}
 
       {view === "csv" && (
-        <Card className="p-5 mb-3">
-          <div className="flex gap-[8px] flex-wrap mb-[12px]">
-            <Button onClick={() => loadCsv("needs_mapping")} variant="primary">
-              Needs Mapping Export
-            </Button>
-            <Button onClick={() => loadCsv("existing")} variant="primary">
-              Existing Mappings Export
-            </Button>
-            <Button onClick={() => loadCsv("manual_seed")} variant="primary">
-              Manual Seed Template
-            </Button>
-            <Button
-              onClick={copyCsv}
-              disabled={!csvPreview}
-              variant="secondary"
-            >
-              Copy CSV
-            </Button>
+        <Card className="grid gap-3 p-4">
+          <div className="grid grid-cols-2 gap-2 md:flex">
+            <Button variant="primary" className="w-full md:w-auto" onClick={() => loadCsv("needs_mapping")}>Export needs mapping</Button>
+            <Button variant="primary" className="w-full md:w-auto" onClick={() => loadCsv("existing")}>Export mappings</Button>
           </div>
-          <div className="text-ui-body text-ink-secondary mb-[8px]">
-            Mapping import writes verified product mappings only. Manual seed
-            price import remains disabled until the pricing approval worker is
-            built.
-          </div>
-          <Textarea
-            readOnly
-            value={csvPreview}
-            placeholder="Choose an export/template..."
-            className="w-full min-h-[260px]"
-          />
-
-          <div className="mt-[16px] border-t border-solid border-zinc-200 pt-[14px]">
-            <div className="text-ui-body text-ink-secondary mb-[8px]">
-              Mapping Import
-            </div>
-            <Textarea
-              value={mappingImportCsv}
-              onChange={(e) => setMappingImportCsv(e.target.value)}
-              placeholder="Paste mapping CSV here..."
-              className="w-full min-h-[180px]"
-            />
-
-            <div className="flex gap-[8px] mt-[8px]">
-              <Button onClick={importMappings} variant="primary">
-                Import Mappings
-              </Button>
-              <Button
-                onClick={() => {
-                  setMappingImportCsv("");
-                  setImportResult(null);
-                }}
-                variant="secondary"
-              >
-                Clear
-              </Button>
+          {csvPreview && (
+            <>
+              <Textarea readOnly aria-label={csvName} value={csvPreview} className="w-full min-h-[260px]" />
+              <Button variant="primary" className="w-full md:w-auto md:justify-self-start" onClick={copyCsv}>Copy CSV</Button>
+            </>
+          )}
+          <div>
+            <Field label="Mapping CSV to import">
+              <Textarea value={mappingImportCsv} onChange={(e) => setMappingImportCsv(e.target.value)} className="w-full min-h-[180px]" />
+            </Field>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <Button variant="ghost" className="w-full" onClick={() => { setMappingImportCsv(""); setImportResult(null); }}>Clear</Button>
+              <Button variant="primary" className="w-full" disabled={importing} onClick={importMappings}>{importing ? "Importing…" : "Import mappings"}</Button>
             </div>
             {/* Structured, multi-row result — ActionFeedback wraps children
                 in a <span>, which can't hold these block-level divs without
@@ -1527,7 +1140,7 @@ function PriceSyncTab({ showToast }) {
             {importResult && (
               <div
                 role="status"
-                className="mt-[10px] rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-[10px] text-ui-caption text-zinc-900"
+                className="mt-[10px] rounded-lg border border-solid border-zinc-200 bg-zinc-50 p-[10px] text-ui-body text-zinc-900"
               >
                 <div>
                   Imported {importResult.imported || 0} of{" "}
@@ -1545,8 +1158,8 @@ function PriceSyncTab({ showToast }) {
       )}
 
       {view === "review" && (
-        <div className="overflow-x-auto">
-          <Table className="w-full">
+        <Card>
+          <Table layout="records" aria-label="Prices to review">
             <THead>
               <TR>
                 {[
@@ -1570,46 +1183,38 @@ function PriceSyncTab({ showToast }) {
                   <TD className="font-medium text-zinc-900">
                     {approval.productName}
                   </TD>
-                  <TD>{approval.vendorName}</TD>
-                  <TD nums>
+                  <TD data-label="Vendor">{approval.vendorName}</TD>
+                  <TD nums data-label="Old">
                     {approval.oldPrice != null
                       ? `$${approval.oldPrice.toFixed(2)}`
                       : "—"}
                   </TD>
-                  <TD nums>
+                  <TD nums data-label="New">
                     {approval.newPrice != null
                       ? `$${approval.newPrice.toFixed(2)}`
                       : "—"}
                   </TD>
-                  <TD nums>
+                  <TD nums data-label="Change">
                     {approval.changePercent != null
                       ? `${approval.changePercent.toFixed(1)}%`
                       : "—"}
                   </TD>
-                  <TD>{approval.sourceType || "—"}</TD>
-                  <TD nums>
+                  <TD data-label="Source">{String(approval.sourceType || "—").replaceAll("_", " ")}</TD>
+                  <TD nums data-label="Confidence">
                     {approval.confidence != null
                       ? `${Math.round(approval.confidence * 100)}%`
                       : "—"}
                   </TD>
-                  <TD className="text-ink-secondary">
-                    {approval.approvalReason || "—"}
-                  </TD>
-                  <TD nums>
-                    {approval.capturedAt
-                      ? new Date(approval.capturedAt).toLocaleDateString()
-                      : "—"}
-                  </TD>
+                  <TD data-label="Reason">{approval.approvalReason || "—"}</TD>
+                  <TD nums data-label="Captured">{approval.capturedAt ? formatETDate(new Date(approval.capturedAt)) : "—"}</TD>
                 </TR>
               ))}
             </TBody>
           </Table>
           {reviewQueue.length === 0 && (
-            <Card className="p-5 mb-3 text-ink-secondary text-center">
-              No pending price approvals.
-            </Card>
+            <div className="p-4 text-ui-body text-ink-secondary">No pending price approvals.</div>
           )}
-        </div>
+        </Card>
       )}
     </div>
   );
@@ -2614,27 +2219,24 @@ export function ProductsTab({
 // Presigned evidence URLs last 1 h server-side; treat them as stale 5 min early.
 const EVIDENCE_LINK_TTL_MS = 55 * 60 * 1000;
 
-const RESTOCK_VIEWS = [
-  ["active", "Open + Ordered"], ["open", "Open"], ["ordered", "Ordered"],
-  ["received", "Received"], ["cancelled", "Cancelled"], ["all", "All"],
-];
-
+// The Order tab: the shared list of what to buy, and the card that adds to it. The office sees and works the whole
+// list; a technician sees their own asks.
 function RestockRequestsTab({
   showToast,
   onUpdate,
-  canAuthor = false,
+  canAuthor,
   refreshId,
-  requestId = null,
+  requestId,
 }) {
   const [, setSearchParams] = useSearchParams();
 
-  const [requests, setRequests] = useState([]);
+  const [requests, setRequests] = useState(null); // null = this view has not loaded yet
+  const [usual, setUsual] = useState(null);
   const [ordersRefreshId, setOrdersRefreshId] = useState(0);
   const [status, setStatus] = useState("active");
   // Back may restore the pinned URL before React commits the intermediate
   // unpinned render. A saved request always includes its terminal state.
   const queueStatus = requestId ? "all" : status;
-  const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const loadSequence = useRef(0);
   const [receivingId, setReceivingId] = useState("");
@@ -2688,19 +2290,19 @@ function RestockRequestsTab({
   };
   const load = useCallback(async () => {
     const sequence = ++loadSequence.current;
-    setLoading(true);
     try {
-      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}`);
+      const data = await adminFetch(`/admin/inventory/restock-requests?status=${encodeURIComponent(queueStatus)}${requestId ? `&requestId=${encodeURIComponent(requestId)}` : ""}&includeUsual=1`);
       if (sequence !== loadSequence.current) return;
       setRequests(data.requests || []);
+      setUsual(data.usual || null);
       setLoadError(null);
     } catch (err) {
       if (sequence === loadSequence.current) setLoadError(err.message);
-    } finally {
-      if (sequence === loadSequence.current) setLoading(false);
     }
   }, [queueStatus, requestId]);
 
+  // Another view starts empty; a refresh of the same view keeps its lines on screen.
+  useEffect(() => { setRequests(null); }, [queueStatus, requestId]);
   useEffect(() => {
     void load();
     return () => {
@@ -2712,7 +2314,7 @@ function RestockRequestsTab({
   // Both end the request for good, so a slip of the thumb asks first.
   async function askThenEnd(request, action) {
     const [question, confirmLabel] = action === "cancel"
-      ? [`Cancel the restock request for ${request.productName}? It cannot be reopened.`, "Cancel request"]
+      ? [`Take ${request.productName} off the list? It cannot be reopened.`, "Not buying"]
       : [`Close the restock request for ${request.productName} as received? Stock does not change.`, "Close request"];
     if (await askFirst(question, { confirmLabel })) await runAction(request, action);
   }
@@ -2742,9 +2344,9 @@ function RestockRequestsTab({
       showToast(
         {
           receive: "Stock received.",
-          mark_ordered: "Marked ordered",
+          mark_ordered: "Marked as bought.",
           close_counted: "Closed. Stock was not changed.",
-          cancel: "Request cancelled",
+          cancel: "Taken off the list.",
         }[action],
       );
       setReceiveDrafts(({ [request.id]: _sent, ...others }) => others);
@@ -2768,125 +2370,67 @@ function RestockRequestsTab({
       setReceivingId("");
     }
   }
-  return (
-    <>
-      <Card className="p-4 mb-3">
-        <h2 className="inv-detail-title">Restock requests</h2>
-        {requestId ? (
-          <Button
-            variant="ghost"
-            className="w-full md:w-auto"
-            onClick={() => {
-              setSearchParams((params) => {
-                const next = new URLSearchParams(params);
-                next.delete("requestId");
-                return next;
-              });
-              setStatus("active");
-            }}
-          >
-            Show all requests
-          </Button>
-        ) : (
-          <div role="group" aria-label="Request status" className="inv-tabs-row u-scroll-strip mb-3">
-            {RESTOCK_VIEWS.map(([key, label]) => (
-              <CountTab key={key} label={label} active={status === key} onClick={() => setStatus(key)} />
-            ))}
-          </div>
-        )}
-      {loading ? (
-        <ActionFeedback>Loading restock requests...</ActionFeedback>
-      ) : loadError ? (
-        <LoadRetry what="restock requests" error={loadError} onRetry={load} />
-      ) : requests.length === 0 ? (
-        <div className="text-ink-secondary text-ui-body">
-          No restock requests in this view.
-        </div>
+  const onAdded = useCallback(() => {
+    setOrdersRefreshId((n) => n + 1);
+    onUpdate?.();
+  }, [onUpdate]);
+  const listTitle = canAuthor ? "To buy" : "My asks";
+  // What is still to buy comes first; a bought line stays below it until its stock is in.
+  const lines = [...(requests || [])].sort((a, b) => REQUEST_ORDER.indexOf(a.status) - REQUEST_ORDER.indexOf(b.status));
+  const list = (
+    <Card className="p-4 mb-3">
+      {requestId ? (
+        <Button
+          variant="ghost"
+          className="w-full md:w-auto"
+          onClick={() => {
+            setSearchParams((params) => {
+              const next = new URLSearchParams(params);
+              next.delete("requestId");
+              return next;
+            });
+            setStatus("active");
+          }}
+        >
+          Show all requests
+        </Button>
       ) : (
-        <div>
-          <Table layout="records" aria-label="Restock requests">
-            <THead>
-              <TR>
-                {["Product", "Need", "Source", "Status", "Receive"].map((h) => (
-                  <TH key={h}>{h}</TH>
-                ))}
-              </TR>
-            </THead>
-            <TBody>
-              {requests.map((request) => {
-                const draft = receiveDrafts[request.id] || {};
-                return (
-                  <TR key={request.id}>
-                    <TD>
-                      <strong>{request.productName}</strong>
-                      <div className="text-ink-secondary text-ui-body">
-                        {request.productCategory || "Product"} · live stock{" "}
-                        {request.liveStock ?? "—"}{" "}
-                        {unitText(request.inventoryUnit || request.unit)}
-                      </div>
-                    </TD>
-                    <TD nums data-label="Need">
-                      <div>
-                      <strong>
-                        {request.requestedQuantity ?? "—"} {unitText(request.unit)}
-                      </strong>
-                      <div className="text-ink-secondary text-ui-body">
-                        Needed {formatETDateOnly(request.neededBy) || "as soon as possible"} ·{" "}
-                        {request.priority}
-                      </div>
-                      {request.vendor && (
-                        <div className="text-ink-secondary text-ui-body">
-                          Vendor: {request.vendor}
-                          {request.vendorSku
-                            ? ` · SKU ${request.vendorSku}`
-                            : ""}
-                        </div>
-                      )}
-                      {safeExternalHref(request.vendorProductUrl) && (
-                        <a
-                          href={safeExternalHref(request.vendorProductUrl)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex min-h-11 items-center text-ui-body underline underline-offset-2"
-                        >
-                          Open order page ↗
-                        </a>
-                      )}
-                      </div>
-                    </TD>
-                    <TD data-label="Source">
-                      <div>
-                      {request.customerName || (request.source === "auto_reorder" ? "Auto-reorder sweep" : request.source)}
-                      <div className="text-ink-secondary text-ui-body">
-                        {formatETDateOnly(request.scheduledDate) || formatETDate(request.createdAt)}{" "}
-                        · {request.serviceType || "inventory"}
-                      </div>
-                      <div className="text-ink-secondary text-ui-body">{request.reason}</div>
-                      </div>
-                    </TD>
-                    <RestockStatusCell
-                      request={request}
-                      canAuthor={canAuthor}
-                      evidence={evidence[request.id]}
-                      loadEvidence={loadEvidence}
-                    />
-                    <RestockActionCell
-                      request={request}
-                      draft={draft}
-                      setReceiveDrafts={setReceiveDrafts}
-                      receivingId={receivingId}
-                      runAction={runAction}
-                      askThenEnd={askThenEnd}
-                      canAuthor={canAuthor}
-                      onVendorCancel={setVendorCancelFor}
-                    />
-                  </TR>
-                );
-              })}
-            </TBody>
-          </Table>
+        <div role="group" aria-label="Request status" className="inv-tabs-row u-scroll-strip mb-1">
+          {[["active", listTitle], ["all", "All"]].map(([key, label]) => (
+            <CountTab key={key} label={label} active={status === key} onClick={() => setStatus(key)} />
+          ))}
         </div>
       )}
+      {loadError ? <LoadRetry what="restock requests" error={loadError} onRetry={load} />
+        : !requests ? <ActionFeedback>Loading restock requests...</ActionFeedback>
+          : !lines.length && <div className="py-2 text-ink-secondary">{emptyListText(canAuthor, requestId)}</div>}
+      <ul className="m-0 list-none p-0" aria-label={listTitle}>
+        {lines.map((request) => (
+          <RestockRequestRow
+            key={request.id}
+            request={request}
+            startOpen={Boolean(requestId)}
+            draft={receiveDrafts[request.id] || {}}
+            setReceiveDrafts={setReceiveDrafts}
+            busy={receivingId === request.id}
+            runAction={runAction}
+            askThenEnd={askThenEnd}
+            canAuthor={canAuthor}
+            evidence={evidence[request.id]}
+            loadEvidence={loadEvidence}
+            onVendorCancel={setVendorCancelFor}
+          />
+        ))}
+      </ul>
+    </Card>
+  );
+  const add = !requestId && (
+    <OrderAddCard usual={usual} canAuthor={canAuthor} refreshKey={ordersRefreshId} onAdded={onAdded} showToast={showToast} />
+  );
+  return (
+    <>
+      {/* The office opens this at the store to read the list; a technician opens it to ask. */}
+      {canAuthor ? <>{list}{add}</> : <>{add}{list}</>}
       {confirmDialog}
       {alreadyCounted && (
         <AlreadyCountedDialog
@@ -2916,11 +2460,85 @@ function RestockRequestsTab({
           }}
         />
       )}
-      </Card>
-      {canAuthor && (
-        <StickerMuleAutoOrderCard showToast={showToast} refreshId={refreshId} ordersRefreshId={ordersRefreshId} />
-      )}
     </>
+  );
+}
+
+function emptyListText(canAuthor, requestId) {
+  if (requestId) return canAuthor ? "Request not found." : "This request is not in your list.";
+  return canAuthor ? "Nothing to buy." : "No asks yet.";
+}
+
+const REQUEST_STATE = { open: "Asked", ordered: "Bought", received: "Received", cancelled: "Not buying" };
+const REQUEST_ORDER = Object.keys(REQUEST_STATE);
+const shortDay = (value) => formatETDate(value, { month: "short", day: "numeric" });
+
+// "1 \u00d7 78 fl oz \u00b7 Matt \u00b7 Dec 21". A technician's list is all their own, so it carries no name.
+function requestSummary(request, canAuthor) {
+  const who = request.source === "auto_reorder" ? "Low-stock check" : String(request.createdByName || "Office").trim().split(/\s+/)[0];
+  return [request.amountText, canAuthor && who, request.createdAt && shortDay(request.createdAt)].filter(Boolean).join(" \u00b7 ");
+}
+
+// One line of the list: the product, how much and who asked, with the one usual action beside it. The office taps the
+// line for the rare ones (receive by hand, close, cancel); a technician's line has nothing more to open.
+function RestockRequestRow({
+  request, startOpen, draft, setReceiveDrafts, busy, runAction, askThenEnd,
+  canAuthor, evidence, loadEvidence, onVendorCancel,
+}) {
+  const [open, setOpen] = useState(startOpen);
+  const words = (
+    <span className="min-w-0">
+      <span className="block font-semibold line-clamp-2">{request.shortName || request.productName}</span>
+      <span className="block font-normal text-ink-secondary u-nums">{requestSummary(request, canAuthor)}</span>
+    </span>
+  );
+  const toBuy = canAuthor && request.status === "open" && !orderOutstanding(request.order);
+  return (
+    <li className="inv-line items-center">
+      {canAuthor ? (
+        <button type="button" className="inv-row-toggle u-focus-ring" aria-expanded={open} onClick={() => setOpen((was) => !was)}>{words}</button>
+      ) : words}
+      {toBuy ? (
+        <Button variant="primary" disabled={busy} aria-label={`Bought ${request.shortName || request.productName}`} onClick={() => runAction(request, "mark_ordered")}>Bought</Button>
+      ) : (
+        <span className="text-ink-secondary">{REQUEST_STATE[request.status]}{request.boughtAt ? ` ${shortDay(request.boughtAt)}` : ""}</span>
+      )}
+      {canAuthor && open && (
+        <div className="col-span-full grid gap-2 py-2">
+          <RestockRequestFacts request={request} />
+          {request.order && <RestockOrderOutcome request={request} evidence={evidence} loadEvidence={loadEvidence} />}
+          <RestockActions
+            request={request} draft={draft} setReceiveDrafts={setReceiveDrafts} busy={busy}
+            runAction={runAction} askThenEnd={askThenEnd} onVendorCancel={onVendorCancel}
+          />
+        </div>
+      )}
+    </li>
+  );
+}
+
+// Everything else the office may want to know about a request, in the order they ask it.
+function RestockRequestFacts({ request }) {
+  const vendorHref = safeExternalHref(request.vendorProductUrl);
+  const visitDay = formatETDateOnly(request.scheduledDate, { month: "short", day: "numeric" });
+  const facts = [
+    request.shortName && request.shortName !== request.productName && request.productName,
+    `${request.liveStock ?? "\u2014"} ${unitText(request.inventoryUnit || request.unit)} on hand`,
+    request.neededBy && `Needed ${formatETDateOnly(request.neededBy, { month: "short", day: "numeric" })}`,
+    request.vendor && `${request.vendor}${request.vendorSku ? ` ${request.vendorSku}` : ""}`,
+    visitDay && [request.customerName, request.serviceType, visitDay].filter(Boolean).join(", "),
+    request.reason,
+  ].filter(Boolean);
+  return (
+    <div className="text-ink-secondary">
+      {facts.map((fact) => <div key={fact}>{fact}</div>)}
+      {vendorHref && (
+        <a href={vendorHref} target="_blank" rel="noopener noreferrer"
+          className="inline-flex min-h-11 items-center underline underline-offset-2">
+          Open order page ↗
+        </a>
+      )}
+    </div>
   );
 }
 // How an automatic order's outcome reads on the Restock tab: colour + label.
@@ -2950,75 +2568,50 @@ function autoOrderSummary(order) {
   };
 }
 
-// Restock tab — the request's status and its automatic order's outcome.
-// The one call site passes every prop, so none needs a default.
-function RestockStatusCell({
-  request,
-  canAuthor,
-  evidence,
-  loadEvidence,
-}) {
+// Restock tab — what became of a request's automatic order, with its screenshots (owner-only: they show the
+// billing account and totals, and the route is requireAdmin).
+function RestockOrderOutcome({ request, evidence, loadEvidence }) {
   const order = request.order;
-  const summary = order ? autoOrderSummary(order) : null;
+  const summary = autoOrderSummary(order);
   // Links show only while their presigned URLs are live; an expired or empty
   // fetch falls back to the button, and live links keep a Refresh beside them.
   const liveShots =
     evidence && evidence.expiresAt > Date.now() ? evidence.screenshots : [];
-  const evidenceButton = (label) => (
-    <Button onClick={() => loadEvidence?.(request.id)} variant="primary">
+  const evidenceButton = (label, className) => (
+    <Button onClick={() => loadEvidence?.(request.id)} variant="primary" className={className}>
       {label}
     </Button>
   );
   return (
-    <TD data-label="Status">
-      <div>
-      <Badge
-        tone={
-          ["cancelled", "failed"].includes(request.status) ? "alert" : "neutral"
-        }
-      >
-        {request.status}
-      </Badge>
-      {order && (
-        <div className={`mt-[6px] text-ui-body u-nums ${summary.tone || ""}`}>
-          {summary.label}
-          {order.status !== "placed" && order.error && (
-            <div className="text-ink-secondary mt-[2px] max-w-[260px]">
-              {order.error}
-            </div>
-          )}
-          {/* Owner-only: the screenshots show the billing account + totals; the route is requireAdmin. */}
-          {canAuthor && (
-            <div className="mt-[4px] flex gap-[8px] flex-wrap items-center">
-              {liveShots.length ? (
-                <>
-                  {liveShots.map((s) => (
-                    <a
-                      key={s.label}
-                      href={s.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex min-h-11 items-center underline underline-offset-2"
-                    >
-                      {s.label} ↗
-                    </a>
-                  ))}
-                  {evidenceButton("Refresh")}
-                </>
-              ) : (
-                evidenceButton("Screenshots")
-              )}
-            </div>
-          )}
-        </div>
-      )}
+    <div className={`u-nums ${summary.tone || ""}`}>
+      {summary.label}
+      {order.status !== "placed" && order.error && <div className="text-ink-secondary">{order.error}</div>}
+      <div className="mt-2 flex md:flex-wrap items-center gap-2 u-mobile-slider u-action-row">
+        {liveShots.length ? (
+          <>
+            {liveShots.map((s) => (
+              <a
+                key={s.label}
+                href={s.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex min-h-11 items-center underline underline-offset-2"
+              >
+                {s.label} ↗
+              </a>
+            ))}
+            {evidenceButton("Refresh")}
+          </>
+        ) : (
+          evidenceButton("Screenshots", "w-full md:w-auto")
+        )}
       </div>
-    </TD>
+    </div>
   );
 }
 
 // `outstanding` is the server's one outstanding-order rule (placed, or a post-submit park even without its
-// timestamp); an older payload falls back to placedAt. Such an order hides Mark Ordered and Cancel.
+// timestamp); an older payload falls back to placedAt. Such an order hides Bought and Not buying.
 const orderOutstanding = (order) => order?.outstanding ?? (!!order?.placedAt && !order.revokedAt);
 
 // Restock tab — the receive draft (quantity / unit) and the Receive / Cancel
@@ -3027,26 +2620,16 @@ const orderOutstanding = (order) => order?.outstanding ?? (!!order?.placedAt && 
 // A received request whose automatic order landed after that receipt gets
 // ONE more receive — the late order's own (the server admits exactly that).
 const lateAutoOrder = (request) => request.status === "received" && !!request.order?.landedAfterReceive;
-// Why a row offers no actions, or "". Receive and Cancel are owner-only writes. A cancelled request whose
-// order may still be out blocks the product's next order, so it keeps Receive and the vendor cancellation.
-function restockReadOnly(request, canAuthor) {
-  if (!canAuthor) return "View only";
+// Why a line offers no actions, or "". A cancelled request whose order may still be out blocks the product's next
+// order, so it keeps Receive and the vendor cancellation.
+function restockReadOnly(request) {
   if (request.order?.status === "placing") return "Auto-order in progress";
   const live = ["open", "ordered"].includes(request.status) || lateAutoOrder(request)
     || (request.status === "cancelled" && orderOutstanding(request.order));
   return live ? "" : "Closed";
 }
 
-function RestockActionCell({
-  request,
-  draft,
-  setReceiveDrafts,
-  receivingId,
-  runAction,
-  askThenEnd,
-  canAuthor,
-  onVendorCancel,
-}) {
+function RestockActions({ request, draft, setReceiveDrafts, busy, runAction, askThenEnd, onVendorCancel }) {
   const setDraft = (patch) =>
     setReceiveDrafts((prev) => ({
       ...prev,
@@ -3055,45 +2638,38 @@ function RestockActionCell({
         ...patch,
       },
     }));
-  const readOnly = restockReadOnly(request, canAuthor);
-  if (readOnly) return <TD className="text-ink-secondary">{readOnly}</TD>;
+  const readOnly = restockReadOnly(request);
+  if (readOnly) return <div className="text-ink-secondary">{readOnly}</div>;
   const lateOrderReceive = lateAutoOrder(request);
   const cancelHere = !lateOrderReceive && !orderOutstanding(request.order);
-  const canMarkOrdered = request.status === "open" && !orderOutstanding(request.order);
-  const busy = receivingId === request.id;
   return (
-    <TD>
-      <div className="grid grid-cols-2 gap-2 md:min-w-[260px]">
-        <Field label="Amount received">
-          <Input
-            type="number"
-            inputMode="decimal"
-            min="0"
-            step="any"
-            disabled={busy}
-            value={draft.quantity ?? request.order?.orderedQuantity ?? request.requestedQuantity ?? ""}
-            onChange={(e) => setDraft({ quantity: e.target.value })}
-          />
-        </Field>
-        <Field label="Unit received">
-          <UnitSelect value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""} onChange={(e) => setDraft({ unit: e.target.value })} disabled={busy} />
-        </Field>
-        <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")} className={canMarkOrdered ? "" : "col-span-full"}>
-          Receive
-        </Button>
-        {canMarkOrdered && (
-          <Button variant="primary" disabled={busy} onClick={() => runAction(request, "mark_ordered")}>Mark Ordered</Button>
-        )}
-        <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")} className={cancelHere ? "" : "col-span-full"}>
-          Close, already counted
-        </Button>
+    <div className="grid grid-cols-2 gap-2 md:max-w-xl">
+      <Field label="Amount received">
+        <Input
+          type="number"
+          inputMode="decimal"
+          min="0"
+          step="any"
+          disabled={busy}
+          value={draft.quantity ?? request.order?.orderedQuantity ?? request.requestedQuantity ?? ""}
+          onChange={(e) => setDraft({ quantity: e.target.value })}
+        />
+      </Field>
+      <Field label="Unit received">
+        <UnitSelect value={draft.unit ?? request.unit ?? request.inventoryUnit ?? ""} onChange={(e) => setDraft({ unit: e.target.value })} disabled={busy} />
+      </Field>
+      {/* Buttons never stack (owner 2026-12-20): the three share one row that swipes when it is too narrow. */}
+      <div className="col-span-full -m-1 flex gap-2 p-1 u-scroll-strip [&>*]:shrink-0 [&>*]:whitespace-nowrap">
+        <Button variant="primary" disabled={busy} onClick={() => runAction(request, "receive")}>Receive</Button>
+        <Button variant="primary" disabled={busy} onClick={() => askThenEnd(request, "close_counted")}>Close, already counted</Button>
         {cancelHere ? (
-          <Button variant="ghost" disabled={busy} onClick={() => askThenEnd(request, "cancel")}>Cancel</Button>
-        ) : (
-          <VendorCancelControls request={request} late={lateOrderReceive} busy={busy} onVendorCancel={onVendorCancel} />
+          <Button variant="ghost" disabled={busy} onClick={() => askThenEnd(request, "cancel")}>Not buying</Button>
+        ) : request.order.id && (
+          <Button variant="primary" disabled={busy} onClick={() => onVendorCancel(request)}>Record vendor cancellation</Button>
         )}
       </div>
-    </TD>
+      {!cancelHere && <OrderOutNote late={lateOrderReceive} />}
+    </div>
   );
 }
 
@@ -3101,20 +2677,13 @@ function RestockActionCell({
 // received by hand) cannot be cancelled: the stock may be on its way. The
 // office receives it, or records the cancellation once the vendor has
 // cancelled it (VendorCancellationDialog; the server checks the same rules).
-function VendorCancelControls({ request, late, busy, onVendorCancel }) {
+function OrderOutNote({ late }) {
   return (
-    <>
-      {request.order.id && (
-        <Button variant="primary" className="col-span-full" disabled={busy} onClick={() => onVendorCancel(request)}>
-          Record vendor cancellation
-        </Button>
-      )}
-      <span className="col-span-full text-ink-secondary text-ui-body">
-        {late
-          ? "Late auto-order — receive it, or record a vendor cancellation."
-          : "Order out — receive it when it arrives, or record a vendor cancellation."}
-      </span>
-    </>
+    <span className="col-span-full text-ink-secondary text-ui-body">
+      {late
+        ? "Late auto-order — receive it, or record a vendor cancellation."
+        : "Order out — receive it when it arrives, or record a vendor cancellation."}
+    </span>
   );
 }
 
@@ -3249,14 +2818,11 @@ function AutoReorderEditor({
         lines={autoForm.perCompletionServiceLines}
         onChange={(lines) => setAutoForm((f) => ({ ...f, perCompletionServiceLines: lines }))}
       />
-      <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">
-        {autoSaving ? "Saving…" : "Save auto-reorder"}
-      </Button>
-      {isStickerMule && (
-        <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>
-          Open Sticker Mule limits
-        </Button>
-      )}
+      {/* Two buttons split the width (owner 2026-12-20); a lone Save fills it. */}
+      <div className={isStickerMule ? "grid grid-cols-2 gap-2 md:flex" : undefined}>
+        {isStickerMule && <Button variant="ghost" className="w-full md:w-auto" onClick={() => navigate({ search: "?tab=restock" })}>Open Sticker Mule limits</Button>}
+        <Button onClick={saveAutoReorder} disabled={autoSaving} variant="primary" className="w-full md:w-auto">{autoSaving ? "Saving…" : "Save auto-reorder"}</Button>
+      </div>
     </DetailSection>
   );
 }

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/pages/admin/CommunicationsTabsV2.jsx
 // Monochrome V2 of the Templates and CSR Coach tabs used inside CommunicationsPageV2.
 // Strict 1:1 with V1 on endpoints, state, and behavior — chrome only.
@@ -34,8 +35,8 @@
 //   tied to the week boundary (not just a per-render call).
 // - Lead-quality breakdown: at scale, /lead-quality?days=30 may
 //   return many records. Confirm reasonable bounded response size.
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useState, useEffect, useRef } from "react";
-import { Trash2 } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -132,6 +133,7 @@ export function SmsTemplatesTabV2() {
   const [saveErrors, setSaveErrors] = useState({});
   const setSaveError = (id, message) => setSaveErrors((prev) => ({ ...prev, [id]: message }));
   const [variantsByKey, setVariantsByKey] = useState({});
+  const { ask, dialog } = useRowDialogs(templates.flatMap((t) => [t, ...(variantsByKey[t.template_key] || [])]));
   const [loadingVariants, setLoadingVariants] = useState(null);
   const [variantDrafts, setVariantDrafts] = useState({});
   const [variantEditing, setVariantEditing] = useState({});
@@ -320,8 +322,9 @@ export function SmsTemplatesTabV2() {
     setVariantSaving(null);
   };
 
-  const deleteVariant = async (templateKey, variantKey) => {
-    if (!window.confirm("Delete this SMS variant? This can't be undone.")) return;
+  const deleteVariant = async (templateKey, variant) => {
+    const variantKey = variant.variant_key;
+    if (!(await ask(variant, "Delete this SMS variant? This can't be undone.", { confirmLabel: "Delete variant" }))) return;
     const draftId = variantDraftId(templateKey, variantKey);
     setVariantSaving(draftId);
     setVariantErrors((prev) => ({ ...prev, [draftId]: "" }));
@@ -342,8 +345,9 @@ export function SmsTemplatesTabV2() {
     setVariantSaving(null);
   };
 
-  const handleDelete = async ({ id, name }) => {
-    if (!window.confirm("Delete this SMS template? This can't be undone.")) return;
+  const handleDelete = async (template) => {
+    const { id, name } = template;
+    if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
     setDeleting(id);
     setToggleError("");
     try {
@@ -403,7 +407,7 @@ export function SmsTemplatesTabV2() {
 
   if (loading)
     return (
-      <div className="p-10 text-center text-ink-tertiary text-13">
+      <div className="p-10 text-center text-ink-tertiary text-14">
         Loading templates…
       </div>
     );
@@ -417,44 +421,28 @@ export function SmsTemplatesTabV2() {
 
   return (
     <div className="flex flex-col gap-4">
+      {dialog}
       {loadError ? (
         <ActionFeedback error onRetry={retryTemplates}>
           SMS templates could not refresh. Showing the last loaded list.
         </ActionFeedback>
       ) : null}
       {toggleError ? <ActionFeedback error>{toggleError}</ActionFeedback> : null}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        {" "}
-        <div className="text-13 text-ink-secondary">
-          {" "}
-          <span className="font-mono u-nums text-ink-primary">
-            {filtered.length}
-          </span>
-          SMS Templates
-        </div>{" "}
-        <div className="flex gap-1.5 flex-wrap">
-          {" "}
-          <button
-            type="button"
-            onClick={() => setFilter("all")}
-            aria-pressed={filter === "all"}
-            className="ui-btn-secondary min-h-[44px] md:min-h-0 md:h-7 px-3 py-2 md:py-0 inline-flex items-center rounded-xs text-14 normal-case tracking-normal border-hairline transition-colors"
-          >
+      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
+        <div className="text-14 text-ink-secondary">
+          <span className="font-mono u-nums text-ink-primary">{filtered.length}</span> SMS templates
+        </div>
+        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Template categories">
+          <Button aria-pressed={filter === "all"} onClick={() => setFilter("all")} className="min-w-11">
             All
-          </button>
+          </Button>
           {categories.map((c) => (
-            <button
-              key={c}
-              type="button"
-              onClick={() => setFilter(c)}
-              aria-pressed={filter === c}
-              className="ui-btn-secondary min-h-[44px] md:min-h-0 md:h-7 px-3 py-2 md:py-0 inline-flex items-center rounded-xs text-14 normal-case tracking-normal border-hairline transition-colors capitalize"
-            >
+            <Button key={c} aria-pressed={filter === c} onClick={() => setFilter(c)}>
               {c}
-            </button>
+            </Button>
           ))}
-        </div>{" "}
-      </div>{" "}
+        </div>
+      </div>
       {issuesError ? (
         <ActionFeedback error onRetry={() => setIssuesAttempt((n) => n + 1)}>
           Recent template issues are unavailable.
@@ -464,11 +452,10 @@ export function SmsTemplatesTabV2() {
         <Card>
           <CardBody>
             <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-              <div className="text-13 font-medium text-ink-primary">
+              <div className="text-14 font-medium text-ink-primary">
                 Recent template issues
               </div>
               <Button
-                variant="secondary"
                 size="sm"
                 onClick={() => adminFetch("/admin/sms-templates/issues?limit=10")
                   .then((d) => {
@@ -491,23 +478,23 @@ export function SmsTemplatesTabV2() {
                     className="w-full text-left rounded-xs border-hairline border-zinc-200 bg-zinc-50 hover:bg-zinc-100 transition-colors p-2"
                   >
                     <div className="flex items-center justify-between gap-3 flex-wrap">
-                      <span className="text-12 font-mono text-ink-primary">
+                      <span className="text-14 font-mono text-ink-primary">
                         {meta.template_key || "unknown_template"}
                       </span>
-                      <span className="text-11 text-ink-tertiary">
+                      <span className="text-14 text-ink-tertiary">
                         {issueTime(issue.created_at)}
                       </span>
                     </div>
-                    <div className="mt-1 text-12 text-ink-secondary">
+                    <div className="mt-1 text-14 text-ink-secondary">
                       {meta.event_type || "render_issue"}: {meta.reason || "Template could not render"}
                     </div>
                     {(meta.workflow || meta.entity_id) ? (
-                      <div className="mt-1 text-11 text-ink-tertiary">
+                      <div className="mt-1 text-14 text-ink-tertiary">
                         {[meta.workflow, meta.entity_type, meta.entity_id].filter(Boolean).join(" · ")}
                       </div>
                     ) : null}
                     {meta.unresolved_placeholders?.length ? (
-                      <div className="mt-1 text-11 text-alert-fg">
+                      <div className="mt-1 text-14 text-alert-fg">
                         {meta.unresolved_placeholders.map((key) => `{${key}}`).join(", ")}
                       </div>
                     ) : null}
@@ -528,23 +515,18 @@ export function SmsTemplatesTabV2() {
               highlightKey === t.template_key && "ring-2 ring-zinc-900 ring-offset-2",
             )}
           >
-            {" "}
             <CardBody>
-              {" "}
               <div className="flex items-center justify-between gap-3 mb-2 flex-wrap">
-                {" "}
                 <div className="flex items-center gap-2 flex-wrap">
-                  {" "}
-                  <span className="text-13 font-medium text-ink-primary">
+                  <span className="text-14 font-medium text-ink-primary">
                     {t.name}
-                  </span>{" "}
+                  </span>
                   <Badge tone="neutral" className="capitalize">
                     {t.category}
                   </Badge>
                   {t.is_internal && <Badge tone="neutral">Internal</Badge>}
-                </div>{" "}
+                </div>
                 <div className="flex items-center gap-2">
-                  {" "}
                   <Switch
                     aria-label={`${t.is_active ? 'Disable' : 'Enable'} ${t.name}`}
                     checked={t.is_active}
@@ -553,26 +535,24 @@ export function SmsTemplatesTabV2() {
                   />
                   {drafts[t.id] !== undefined ? (
                     <>
-                      {" "}
                       <Button
                         variant="primary"
                         size="sm"
                         onClick={() => handleSave(t.id)}
                         disabled={Boolean(saving)}
                       >
-                        {saving === t.id ? "…" : "Save"}
-                      </Button>{" "}
+                        {saving === t.id ? "Saving…" : "Save"}
+                      </Button>
                       <Button
-                        variant="secondary"
+                        variant="ghost"
                         size="sm"
                         onClick={() => setDraft(t.id, undefined)}
                       >
                         Cancel
-                      </Button>{" "}
+                      </Button>
                     </>
                   ) : (
                     <Button
-                      variant="secondary"
                       size="sm"
                       onClick={() => {
                         setDraft(t.id, t.body);
@@ -585,17 +565,15 @@ export function SmsTemplatesTabV2() {
                   )}
                   {canDeleteSmsTemplate(t) ? (
                     <Button
-                      variant="ghost"
-                      size="sm"
-                      className="px-2"
+                      variant="ghost" size="sm"
                       aria-label={`Delete ${t.name}`}
                       onClick={() => handleDelete(t)}
                       disabled={deleting === t.id}
                     >
-                      <Trash2 size={14} />
+                      Delete
                     </Button>
                   ) : null}
-                </div>{" "}
+                </div>
               </div>
               {drafts[t.id] !== undefined ? (
                 <div className="flex flex-col gap-2">
@@ -609,19 +587,18 @@ export function SmsTemplatesTabV2() {
                     rows={4}
                   />
                   {saveErrors[t.id] ? (
-                    <div className="text-12 text-alert-fg">{saveErrors[t.id]}</div>
+                    <div className="text-14 text-alert-fg">{saveErrors[t.id]}</div>
                   ) : null}
                   <div className="rounded-xs border-hairline border-zinc-200 bg-zinc-50 p-3">
                     <div className="flex items-center justify-between gap-3 mb-2">
-                      <div className="text-11 uppercase tracking-label text-ink-tertiary">
+                      <div className="text-14 font-medium text-ink-primary">
                         Variants
                       </div>
                       <div className="flex items-center gap-2">
                         {loadingVariants === t.template_key ? (
-                          <div className="text-11 text-ink-tertiary">Loading...</div>
+                          <div className="text-14 text-ink-tertiary">Loading…</div>
                         ) : null}
                         <Button
-                          variant="secondary"
                           size="sm"
                           onClick={() => startNewVariant(t.template_key)}
                         >
@@ -666,7 +643,7 @@ export function SmsTemplatesTabV2() {
                           placeholder="Variant body"
                         />
                         <div className="mt-2 flex items-center justify-between gap-3 flex-wrap">
-                          <label className="flex items-center gap-2 text-12 text-ink-secondary">
+                          <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
                             <Switch
                               checked={!!variantDrafts[variantDraftId(t.template_key)]?.isControl}
                               onChange={() => setVariantDraftField(
@@ -679,7 +656,7 @@ export function SmsTemplatesTabV2() {
                           </label>
                           <div className="flex items-center gap-2">
                             {variantErrors[variantDraftId(t.template_key)] ? (
-                              <div className="text-12 text-alert-fg">
+                              <div className="text-14 text-alert-fg">
                                 {variantErrors[variantDraftId(t.template_key)]}
                               </div>
                             ) : null}
@@ -691,7 +668,7 @@ export function SmsTemplatesTabV2() {
                               Save Variant
                             </Button>
                             <Button
-                              variant="secondary"
+                              variant="ghost"
                               size="sm"
                               onClick={() => cancelVariantEdit(variantDraftId(t.template_key))}
                             >
@@ -747,7 +724,7 @@ export function SmsTemplatesTabV2() {
                                   rows={3}
                                 />
                                 <div className="mt-2 flex items-center justify-between gap-3 flex-wrap">
-                                  <label className="flex items-center gap-2 text-12 text-ink-secondary">
+                                  <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
                                     <Switch
                                       checked={!!variantDrafts[variantDraftId(t.template_key, variant.variant_key)]?.isControl}
                                       onChange={() => setVariantDraftField(
@@ -767,7 +744,7 @@ export function SmsTemplatesTabV2() {
                                       Save Variant
                                     </Button>
                                     <Button
-                                      variant="secondary"
+                                      variant="ghost"
                                       size="sm"
                                       onClick={() => cancelVariantEdit(variantDraftId(t.template_key, variant.variant_key))}
                                     >
@@ -780,7 +757,7 @@ export function SmsTemplatesTabV2() {
                               <>
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-12 font-medium text-ink-primary">
+                                    <span className="text-14 font-medium text-ink-primary">
                                       {variant.name || variant.variant_key}
                                     </span>
                                     <Badge tone={variant.status === "active" ? "strong" : "neutral"}>
@@ -788,36 +765,33 @@ export function SmsTemplatesTabV2() {
                                     </Badge>
                                     {variant.is_control ? <Badge tone="neutral">Control</Badge> : null}
                                   </div>
-                                  <div className="mt-1 text-12 text-ink-secondary whitespace-pre-wrap">
+                                  <div className="mt-1 text-14 text-ink-secondary whitespace-pre-wrap">
                                     {variant.body}
                                   </div>
                                 </div>
                                 <div className="shrink-0 flex items-center gap-2">
-                                  <div className="text-11 font-mono u-nums text-ink-tertiary">
+                                  <div className="text-14 font-mono u-nums text-ink-tertiary">
                                     w{variant.weight ?? 1}
                                   </div>
                                   <Button
-                                    variant="secondary"
                                     size="sm"
                                     onClick={() => startEditVariant(t.template_key, variant)}
                                   >
                                     Edit
                                   </Button>
                                   <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    className="px-2"
+                                    variant="ghost" size="sm"
                                     aria-label={`Delete ${variant.name || variant.variant_key}`}
-                                    onClick={() => deleteVariant(t.template_key, variant.variant_key)}
+                                    onClick={() => deleteVariant(t.template_key, variant)}
                                     disabled={Boolean(variantSaving)}
                                   >
-                                    <Trash2 size={14} />
+                                    Delete
                                   </Button>
                                 </div>
                               </>
                             )}
                             {variantErrors[variantDraftId(t.template_key, variant.variant_key)] ? (
-                              <div role="alert" className="w-full text-12 text-alert-fg">
+                              <div role="alert" className="w-full text-14 text-alert-fg">
                                 {variantErrors[variantDraftId(t.template_key, variant.variant_key)]}
                               </div>
                             ) : null}
@@ -825,14 +799,14 @@ export function SmsTemplatesTabV2() {
                         ))}
                       </div>
                     ) : (
-                      <div className="text-12 text-ink-tertiary">
+                      <div className="text-14 text-ink-tertiary">
                         No active SMS variants configured for this template.
                       </div>
                     )}
                   </div>
                 </div>
               ) : (
-                <div className="text-12 text-ink-secondary leading-relaxed whitespace-pre-wrap">
+                <div className="text-14 text-ink-secondary leading-relaxed whitespace-pre-wrap">
                   {t.body}
                 </div>
               )}
@@ -853,7 +827,7 @@ export function SmsTemplatesTabV2() {
                     {vars.map((v) => (
                       <span
                         key={v}
-                        className="text-11 px-1.5 py-0.5 rounded-xs bg-zinc-50 text-ink-tertiary border-hairline font-mono"
+                        className="text-14 px-1.5 py-0.5 rounded-xs bg-zinc-50 text-ink-tertiary border-hairline border-zinc-200 font-mono"
                       >
                         {`{${v}}`}
                       </span>
@@ -861,10 +835,10 @@ export function SmsTemplatesTabV2() {
                   </div>
                 ) : null;
               })()}
-            </CardBody>{" "}
+            </CardBody>
           </Card>
         ))}
-      </div>{" "}
+      </div>
     </div>
   );
 }
@@ -1089,7 +1063,7 @@ export function CSRCoachTabV2() {
               )}
             </div>{" "}
             <Button
-              variant="secondary"
+              variant="primary"
               size="sm"
               onClick={() =>
                 navigator.clipboard?.writeText(weeklyRec.recommendation)
@@ -1134,7 +1108,7 @@ export function CSRCoachTabV2() {
                     <div
                       className={cn(
                         "h-full rounded-xs",
-                        isCsr ? "bg-alert-fg" : "bg-zinc-400",
+                        isCsr ? "bg-zinc-900" : "bg-zinc-400",
                       )}
                       style={{
                         width: `${r.pct}%`,
@@ -1272,7 +1246,7 @@ export function CSRCoachTabV2() {
                 Showing 10 of {tasks.tasks.length}
               </span>
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 onClick={() => setShowAllTasks(true)}
               >

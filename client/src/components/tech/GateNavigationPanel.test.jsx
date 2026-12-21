@@ -135,6 +135,23 @@ describe('GateNavigationPanel', () => {
     });
   });
 
+  it('with the host Map button (mapShown), drops the links Map duplicates and the report link', () => {
+    render(<GateNavigationPanel service={GATED_SERVICE} mapShown />);
+    expect(screen.getByText(/South Visitor Guardhouse/)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /Drive to Visitor Gate/i })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Direct to house' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Report gate issue' })).toBeNull();
+  });
+
+  it('with mapShown, renders nothing when Map already covers the stop', () => {
+    const plainGated = {
+      id: 'visit-3', address: '8000 Synthetic Circle, Palmetto, FL',
+      gateGuidance: { neighborhoodId: 'nb-3', entryGate: null, exitGate: null, hasRestrictedExit: false, insideTrack: [] },
+    };
+    const { container } = render(<GateNavigationPanel service={plainGated} mapShown />);
+    expect(container.firstChild).toBeNull();
+  });
+
   it('downsamples >500 recorded GPS points and resets recording when visit changes', async () => {
     let watchCb = null;
     const clearWatch = vi.fn();

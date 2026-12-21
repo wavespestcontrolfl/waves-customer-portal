@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useState } from "react";
 import { useOutletContext } from "react-router-dom";
 import { ThumbsUp } from "lucide-react";
@@ -44,8 +45,7 @@ export function OfficeLikeButton({ messageId, customerName, onLiked }) {
   const label = `Text a thumbs-up to ${customerName || "this customer"}`;
   return (
     <div className="flex flex-col items-start gap-1">
-      <Button size="sm" variant="secondary" onClick={like} disabled={sending} title={label} aria-label={label}>
-        <ThumbsUp size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
+      <Button size="sm" variant="primary" onClick={like} disabled={sending} title={label} aria-label={label}>
         {sending ? "Sending..." : "Like"}
       </Button>
       {error ? <span role="alert" className="text-ui-body text-alert-fg">{error}</span> : null}
@@ -78,17 +78,9 @@ export function SmsThreadRowLikeButton({ thread, displayName, onDone, onLiked, o
   };
   const label = `Text a thumbs-up to ${displayName || "this customer"}`;
   return (
-    <button
-      type="button"
-      disabled={sending}
-      onClick={like}
-      title={label}
-      aria-label={label}
-      className="flex-shrink-0 inline-flex items-center u-focus-ring rounded-sm border-hairline border-zinc-300 bg-white px-3 min-h-[44px] md:min-h-[32px] text-14 text-zinc-900 hover:bg-zinc-100 disabled:opacity-50"
-    >
-      <ThumbsUp size={13} strokeWidth={1.75} className="mr-1.5" aria-hidden />
+    <Button size="sm" variant="primary" className="flex-shrink-0 min-h-11" disabled={sending} onClick={like} title={label} aria-label={label}>
       {sending ? "Sending..." : "Like"}
-    </button>
+    </Button>
   );
 }
 

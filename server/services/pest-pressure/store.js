@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const db = require('../../models/db');
 const { savepointRead } = require('../../utils/savepoint-read');
 const { DEFAULT_CONFIG } = require('./config');
+const { resolveLabel } = require('./label');
 const { classifyScoreScale } = require('./score-scale');
 
 // Fields whose values change what the customer sees on a Pest Pressure
@@ -36,7 +37,21 @@ const VISIBILITY_AFFECTING_FIELDS = [
   'customerExplanationText',
   // Toggles the per-component breakdown table rendered to customers.
   'showComponentBreakdownToCustomer',
+  // Active label names and score bands used when resolving overridden labels at render time.
+  'labels',
 ];
+
+function canonicalLabels(labels) {
+  if (!Array.isArray(labels) || labels.length === 0) return null;
+  return labels.map((l) => ({
+    key: String(l?.key || ''),
+    name: String(l?.name || ''),
+    min: Number(l?.min),
+    max: Number(l?.max),
+  }));
+}
+
+const DEFAULT_LABELS_JSON = JSON.stringify(canonicalLabels(DEFAULT_CONFIG.labels));
 
 function pestPressureVisibilitySignature(config) {
   // Stable hash: sort the allow list so e.g. ['mosquito','pest'] and
@@ -44,6 +59,8 @@ function pestPressureVisibilitySignature(config) {
   const enabledLines = Array.isArray(config && config.enabledServiceLines)
     ? config.enabledServiceLines.slice().sort()
     : null;
+  const labels = canonicalLabels(config && config.labels);
+  const customLabels = labels && JSON.stringify(labels) !== DEFAULT_LABELS_JSON ? labels : null;
   const payload = JSON.stringify({
     enabled: Boolean(config && config.enabled),
     showOnCustomerReport: Boolean(config && config.showOnCustomerReport),
@@ -54,6 +71,7 @@ function pestPressureVisibilitySignature(config) {
     customerExplanationText: (config && typeof config.customerExplanationText === 'string')
       ? config.customerExplanationText
       : null,
+    ...(customLabels ? { labels: customLabels } : {}),
   });
   return crypto.createHash('sha1').update(payload).digest('hex').slice(0, 12);
 }
@@ -194,6 +212,33 @@ async function invalidatePdfCacheForServiceRecord(knex, serviceRecordId) {
   }
 }
 
+function buildPersistedOverrideFields(existing, payload) {
+  if (!existing || !existing.is_overridden || payload.clearOverride) {
+    return {
+      is_overridden: false,
+      original_calculated_score: null,
+      displayed_score: payload.result.score,
+      override_reason: null,
+      overridden_by: null,
+      overridden_at: null,
+    };
+  }
+  const overrideLabels = payload.result?.configSnapshot?.labels || DEFAULT_CONFIG.labels;
+  const preservedLabel = existing.displayed_score != null
+    ? resolveLabel(Number(existing.displayed_score), overrideLabels)
+    : null;
+  return {
+    is_overridden: true,
+    original_calculated_score: existing.original_calculated_score || existing.calculated_score,
+    displayed_score: existing.displayed_score,
+    label_key: preservedLabel ? preservedLabel.key : existing.label_key,
+    label_name: preservedLabel ? preservedLabel.name : existing.label_name,
+    override_reason: existing.override_reason,
+    overridden_by: existing.overridden_by,
+    overridden_at: existing.overridden_at,
+  };
+}
+
 /**
  * Upsert a calculated score for one service_record. UNIQUE(service_record_id)
  * means recalculation on the same report overwrites the prior row; the
@@ -229,27 +274,12 @@ async function persistScore(knex, payload) {
     calculated_at: knex.fn.now(),
   };
 
-  // Preserve existing override when recalculating; clearOverride explicitly resets it.
-  const preserveOverride = existing && existing.is_overridden && !payload.clearOverride;
-  const row = preserveOverride
-    ? {
-      ...baseRow,
-      is_overridden: true,
-      original_calculated_score: existing.original_calculated_score || existing.calculated_score,
-      displayed_score: existing.displayed_score,
-      override_reason: existing.override_reason,
-      overridden_by: existing.overridden_by,
-      overridden_at: existing.overridden_at,
-    }
-    : {
-      ...baseRow,
-      is_overridden: false,
-      original_calculated_score: null,
-      displayed_score: payload.result.score,
-      override_reason: null,
-      overridden_by: null,
-      overridden_at: null,
-    };
+  // Preserve existing override (and its matching label) when recalculating;
+  // clearOverride explicitly resets it.
+  const row = {
+    ...baseRow,
+    ...buildPersistedOverrideFields(existing, payload),
+  };
 
   if (existing) {
     await knex('pest_pressure_scores').where({ id: existing.id }).update({ ...row, updated_at: knex.fn.now() });
@@ -317,12 +347,36 @@ async function updateActiveConfig(knex, { scope = 'global', updatedBy = null, co
  * out of the 0–5 range. Validation of the reason field is the caller's
  * responsibility (route layer enforces non-empty + length cap).
  */
-async function applyOverride(knex, { serviceRecordId, displayedScore, reason, overriddenBy }) {
-  if (!serviceRecordId) throw new TypeError('applyOverride: serviceRecordId is required');
-  const num = Number(displayedScore);
-  if (!Number.isFinite(num) || num < 0 || num > 5) {
+// Strict 0..5 numeric parser for manual overrides: refuses null, undefined,
+// blank/whitespace strings, booleans, hex/scientific notation, and objects so
+// blank inputs can never coerce to 0 via Number('').
+const OVERRIDE_SCORE_STRING_RE = /^\d(?:\.\d+)?$/;
+function parseOverrideScore(value) {
+  if (typeof value === 'number') {
+    if (Number.isFinite(value) && value >= 0 && value <= 5) return value;
     throw new RangeError('applyOverride: displayedScore must be a number between 0 and 5');
   }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (OVERRIDE_SCORE_STRING_RE.test(trimmed)) {
+      const num = Number(trimmed);
+      if (Number.isFinite(num) && num >= 0 && num <= 5) return num;
+    }
+  }
+  throw new RangeError('applyOverride: displayedScore must be a number between 0 and 5');
+}
+
+async function resolveActiveLabels(knex, labels) {
+  if (Array.isArray(labels) && labels.length > 0) return labels;
+  const active = await loadActiveConfig(knex).catch(() => null);
+  return (active && Array.isArray(active.labels) && active.labels.length > 0)
+    ? active.labels
+    : DEFAULT_CONFIG.labels;
+}
+
+async function applyOverride(knex, { serviceRecordId, displayedScore, reason, overriddenBy, labels = null }) {
+  if (!serviceRecordId) throw new TypeError('applyOverride: serviceRecordId is required');
+  const num = parseOverrideScore(displayedScore);
   const existing = await loadScoreForServiceRecord(knex, serviceRecordId);
   if (!existing) {
     const err = new Error('score_not_found');
@@ -330,6 +384,11 @@ async function applyOverride(knex, { serviceRecordId, displayedScore, reason, ov
     throw err;
   }
   const rounded = Math.round(num * 10) / 10;
+  const activeLabels = await resolveActiveLabels(knex, labels);
+  const resolvedLabel = resolveLabel(rounded, activeLabels);
+  if (!resolvedLabel) {
+    throw new RangeError('applyOverride: unable to resolve label for displayedScore');
+  }
   const original = existing.is_overridden
     ? (existing.original_calculated_score !== null && existing.original_calculated_score !== undefined
       ? existing.original_calculated_score
@@ -339,6 +398,8 @@ async function applyOverride(knex, { serviceRecordId, displayedScore, reason, ov
   await knex('pest_pressure_scores').where({ id: existing.id }).update({
     is_overridden: true,
     displayed_score: rounded,
+    label_key: resolvedLabel.key,
+    label_name: resolvedLabel.name,
     original_calculated_score: original,
     override_reason: reason || null,
     overridden_by: overriddenBy || null,
@@ -359,16 +420,31 @@ async function applyOverride(knex, { serviceRecordId, displayedScore, reason, ov
  * and re-mirrors that to service_records.pressure_index. Returns null
  * when no row exists or when the row isn't overridden.
  */
-async function removeOverride(knex, { serviceRecordId }) {
+function snapshotLabels(configSnapshot) {
+  if (!configSnapshot) return null;
+  let parsed = configSnapshot;
+  if (typeof configSnapshot === 'string') {
+    try { parsed = JSON.parse(configSnapshot); } catch { return null; }
+  }
+  return Array.isArray(parsed?.labels) && parsed.labels.length > 0 ? parsed.labels : null;
+}
+
+async function removeOverride(knex, { serviceRecordId, labels = null }) {
   if (!serviceRecordId) throw new TypeError('removeOverride: serviceRecordId is required');
   const existing = await loadScoreForServiceRecord(knex, serviceRecordId);
   if (!existing) return null;
   if (!existing.is_overridden) return existing;
 
   const restored = existing.calculated_score;
+  const historicalLabels = snapshotLabels(existing.config_snapshot) || await resolveActiveLabels(knex, labels);
+  const restoredLabel = restored !== null && restored !== undefined
+    ? resolveLabel(Number(restored), historicalLabels)
+    : null;
   await knex('pest_pressure_scores').where({ id: existing.id }).update({
     is_overridden: false,
     displayed_score: restored,
+    label_key: restoredLabel ? restoredLabel.key : null,
+    label_name: restoredLabel ? restoredLabel.name : null,
     original_calculated_score: null,
     override_reason: null,
     overridden_by: null,
@@ -542,6 +618,7 @@ module.exports = {
   loadPreviousScore,
   loadScoreForServiceRecord,
   persistScore,
+  parseOverrideScore,
   applyOverride,
   removeOverride,
   listRecentScores,

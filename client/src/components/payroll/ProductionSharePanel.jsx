@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -56,7 +57,7 @@ const WATERFALL_LEVEL_PRESETS = {
 };
 
 const LEVEL_PRESET_BUTTONS = [
-  ['tech_1', 'Load Tech I Waterfall defaults'],
+  ['tech_1', 'Tech I (22%)'],
   ['tech_2', 'Tech II (23%)'],
   ['lead', 'Lead (23.5%)'],
 ];
@@ -218,12 +219,12 @@ function SettingsForm({ call, technicians, technicianId, weekStart, current, gen
       </Field>
     </div>
     {waterfall.error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{waterfall.error}</p>}
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
       <Button type="submit" disabled={busy || !ready}>Save numbers</Button>
-      {LEVEL_PRESET_BUTTONS.map(([k, lbl]) => <Button key={k} type="button" variant="secondary" disabled={busy} onClick={() => loadLevelPreset(k)}>{lbl}</Button>)}
-      {message && <span role="status" className="text-ui-caption text-zinc-900">{message}</span>}
-      {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
+      {LEVEL_PRESET_BUTTONS.map(([k, lbl]) => <Button key={k} type="button" disabled={busy} onClick={() => loadLevelPreset(k)}>{lbl}</Button>)}
     </div>
+    {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
+    {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
   </form>;
 }
 
@@ -481,13 +482,10 @@ export default function ProductionSharePanel({ call, technicians }) {
   const options = (technicians || []).filter(tech => !tech.notW2);
   return <Card>
     <div className="grid gap-4 p-4">
-      <header>
+      <header className="flex items-center justify-between gap-3">
         <h2 className="m-0 text-18 font-medium text-zinc-900">Production share preview</h2>
-        <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-          This is an estimate: the credit each employee earned in a pay week and the share it would give. The preview pays nothing. When the production share is turned on for pay runs, a pay run pays the share from these numbers.
-        </p>
+        {!open && <Button aria-label="Open the production share preview" onClick={() => setOpen(true)}>Open</Button>}
       </header>
-      {!open && <div><Button onClick={() => setOpen(true)}>Open the production share preview</Button></div>}
       {open && <>
       <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); load(); }}>
         <Field label="Employee">

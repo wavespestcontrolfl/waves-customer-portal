@@ -26,6 +26,7 @@ const { dispatchWithFallback } = require('./llm/call');
 const PhotoService = require('./photos');
 const { uploadFunnelPhotoToS3 } = require('../utils/funnel-photos');
 const { truckForTechnician } = require('./truck-kit');
+const { stripAlert } = require('./equipment-tech-projection');
 const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { tidyName } = require('./admin-alert-names');
 const { closeAdminAlertKeys } = require('./admin-alert-episodes');
@@ -72,7 +73,8 @@ const MAX_FUTURE_SKEW_MS = 5 * 60 * 1000;
 const RETAKE_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_NOTE_CHARS = 500;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ADMIN_QUEUE_LINK = '/admin/equipment?tab=truck-photos';
+// Flagged checks are resolved in the "Waiting on you" panel on Staff > Scoreboard preview.
+const ADMIN_QUEUE_LINK = '/admin/timetracking?tab=scoreboard-preview';
 
 const TRUCK_PHOTO_SYSTEM_PROMPT = [
   'You are checking a pest control technician\'s work truck for Waves Pest Control, a small company in Southwest Florida. Every payday the technician photographs the truck from seven set angles. Your result decides part of a monthly pay bonus, and the technician reads your reasons on their phone. So be fair, be specific, and judge only what the photos show.',
@@ -403,7 +405,8 @@ async function loadOpenVehicleDefects(vehicleId, conn) {
     .select('a.title', 'a.description', 'e.name as equipment_name');
   return rows.map((r) => {
     const title = String(r.title || r.equipment_name || '').trim();
-    const desc = String(r.description || '').trim();
+    // The technician reads the model's answer: the alert text goes in without its cost.
+    const desc = String(stripAlert(r).description || '').trim();
     return desc && !title.includes(desc) ? `${title} (${desc.slice(0, 120)})` : title;
   }).filter(Boolean);
 }

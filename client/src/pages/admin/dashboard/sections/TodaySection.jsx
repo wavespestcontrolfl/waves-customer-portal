@@ -1,24 +1,20 @@
-import { Suspense } from "react";
+// admin-ui-standard: v1
 import { ActionFeedback, Badge, Card, CardBody, CardHeader, CardTitle, buttonStyles } from "../../../../components/ui";
-import { lazyPanel } from "../../../../components/LazyPanel";
 import FillOpenHoursPanel from "../../../../components/admin/FillOpenHoursPanel";
-import { ChartCard, EmptyState } from "../../../../components/dashboard/chartPrimitives";
+import { ChartCard, fmtMoney } from "../../../../components/dashboard/chartPrimitives";
 import DashboardSection from "../DashboardSection";
 import DashboardFeed from "../DashboardFeed";
 import WorkdayOverview from "../WorkdayOverview";
 import BuyerViewRow from "../BuyerViewRow";
 import OpsScoreboardCard from "../OpsScoreboardCard";
 import WeeklyBiCard from "../WeeklyBiCard";
+import PaidCallbacksCard from "../PaidCallbacksCard";
 import AdvisorPrioritiesCard from "../AdvisorPrioritiesCard";
+import OwnerScorecard from "../OwnerScorecard";
 import { KpiStrip, KpiTile } from "../KpiTile";
-import Verdict from "../Verdict";
-import { completionVerdict } from "../scorecard-metrics";
-
-const CompletionGauge = lazyPanel(() =>
-  import("../../../../components/dashboard/charts").then((module) => ({
-    default: module.CompletionGauge,
-  })),
-);
+import { RowLink } from "../RowLink";
+import FoldCard from "../FoldCard";
+import { formatETDateOnly } from "../../../../lib/timezone";
 
 const CHECK_NAMES = new Map([
   ["ar_overdue_60", "invoices 60+ days overdue"],
@@ -52,14 +48,15 @@ function summarizeAlerts({ alerts, alertsLoading, staleVisits, errors, pending }
   const alertsUnavailable = Boolean(errors.alerts && !alerts);
   const stalePending = Boolean(pending.staleVisits && !staleVisits);
   const staleUnavailable = Boolean(errors.staleVisits && !staleVisits);
-  const overdueCount = Number(staleVisits?.total ?? staleVisits?.visits?.length ?? 0);
+  const overdueCount = staleVisits?.total ?? 0;
 
   const summary = alertsPending && stalePending
     ? "Loading"
     : [
       formatCountPart(alertsPending, alertsUnavailable, urgent.length, "open alert", "open alerts", "alerts unavailable"),
+      criticalCount > 0 && `${criticalCount} critical`,
       formatCountPart(stalePending, staleUnavailable, overdueCount, "overdue visit", "overdue visits", "overdue visits unavailable"),
-    ].join(" · ");
+    ].filter(Boolean).join(" · ");
 
   return {
     totalCount: urgent.length + overdueCount,
@@ -69,6 +66,8 @@ function summarizeAlerts({ alerts, alertsLoading, staleVisits, errors, pending }
     summary,
   };
 }
+
+const LINK_BUTTON = buttonStyles({ density: "comfortable", className: "w-full no-underline sm:w-auto" });
 
 function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, errors, pending, onRetry }) {
   const stats = summarizeAlerts({ alerts, alertsLoading, staleVisits, errors, pending });
@@ -103,63 +102,45 @@ function AlertsHandoffCard({ alerts, alertFailures, alertsLoading, staleVisits, 
           </ActionFeedback>
         )}
         <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
-          <a href="/admin/alerts" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Open Alerts</a>
-          <a href="/admin/alerts?tab=dispatch" className={buttonStyles({ variant: "primary", density: "comfortable", className: "w-full sm:w-auto" })}>Board alerts</a>
+          <RowLink href="/admin/alerts" className={LINK_BUTTON}>Open alerts</RowLink>
+          <RowLink href="/admin/alerts?tab=dispatch" className={LINK_BUTTON}>Board alerts</RowLink>
         </div>
       </CardBody>
     </Card>
   );
 }
 
-function TodayCompletionCard({ today, errors, pending, onRetry }) {
-  const weekday = today?.date
-    ? new Date(`${today.date}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" })
-    : "";
-  return (
-    <ChartCard title="Today's Completion" sub={weekday}>
-      {errors.today && (
-        <ActionFeedback error onRetry={pending.today ? undefined : onRetry} className="mb-3">
-          {today ? "Completion could not be refreshed. Showing last loaded data." : "Today's completion could not be loaded."}
-        </ActionFeedback>
-      )}
-      {today ? (
-        <>
-          <Suspense fallback={<EmptyState>Loading</EmptyState>}>
-            <CompletionGauge {...today} />
-          </Suspense>
-          <Verdict verdict={completionVerdict(today)} />
-        </>
-      ) : !errors.today ? (
-        <EmptyState>Loading</EmptyState>
-      ) : null}
-    </ChartCard>
-  );
-}
-
 function TodayExtraReports({ buyerView, opsScoreboard, weeklyBi, arDays, pending, onRetry }) {
-  const opsSub = opsScoreboard?.window
-    ? `${opsScoreboard.window.from} → ${opsScoreboard.window.to}`
-    : "last 7 completed days";
+  const day = (date) => formatETDateOnly(date, { month: "short", day: "numeric" });
+  const opsSub = opsScoreboard?.window && `${day(opsScoreboard.window.from)} to ${day(opsScoreboard.window.to)}`;
   return (
-    <details className="mt-4 rounded-sm border-hairline border-zinc-200 bg-white">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between px-4 py-3 text-14 font-bold text-zinc-900 u-focus-ring">
-        <span>Weekly &amp; buyer numbers</span>
-      </summary>
-      <div className="space-y-3 border-t border-hairline border-zinc-200 p-4">
+    <FoldCard title="Weekly & buyer numbers" folded>
+      <div className="space-y-3">
         <BuyerViewRow data={buyerView} pending={pending.buyerView} onRetry={onRetry} arDays={arDays} />
         <ChartCard title="Weekly ops scoreboard" sub={opsSub}>
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
             <OpsScoreboardCard data={opsScoreboard} />
           </DashboardFeed>
         </ChartCard>
-        <ChartCard title="Weekly Monday BI briefing" sub="executive summary & action items">
+        <ChartCard title="Weekly Monday BI briefing">
           <DashboardFeed value={weeklyBi} pending={pending.weeklyBi} label="weekly BI briefing" onRetry={onRetry}>
             <WeeklyBiCard data={weeklyBi} />
           </DashboardFeed>
         </ChartCard>
       </div>
-    </details>
+    </FoldCard>
   );
+}
+
+// The callback tile's line: the count, then what the costed callbacks cost in labor and products.
+// A callback with no cost record is named on its own line. A feed without the cost fields keeps the count alone.
+function callbackSub({ callbacks, callbackCost, callbacksCosted }) {
+  const count = `${callbacks} callback${callbacks === 1 ? "" : "s"}`;
+  if (!callbacks || callbackCost == null) return count;
+  if (!callbacksCosted) return <>{count}<span className="block">cost not recorded</span></>;
+  const notCosted = callbacks - callbacksCosted;
+  const line = `${count} · ${fmtMoney(callbackCost)} cost`;
+  return notCosted > 0 ? <>{line}<span className="block">{notCosted} not costed</span></> : line;
 }
 
 export default function TodaySection({
@@ -174,12 +155,15 @@ export default function TodaySection({
   buyerView,
   opsScoreboard,
   weeklyBi,
-  kpis, kpisLoading, kpisError,
-  kpiTargets,
-  kpiHistory,
+  recurringPlansBridge, capAlloc, opsMetrics,
+  kpis, kpisLoading, kpisError, kpiTargets, kpiHistory,
 }) {
   return (
     <DashboardSection id="today" title="Today">
+      <PaidCallbacksCard
+        items={weeklyBi?.advisorPriorities?.paidCallbacks}
+        error={errors.weeklyBi || (weeklyBi != null && !weeklyBi.advisorPriorities)}
+        pending={pending.weeklyBi} onRetry={onRetry} />
       <AlertsHandoffCard
         alerts={alerts}
         alertFailures={alertFailures}
@@ -189,6 +173,7 @@ export default function TodaySection({
         pending={pending}
         onRetry={onRetry}
       />
+      <OwnerScorecard feeds={{ recurringPlansBridge, capAlloc, opsMetrics, buyerView, kpis }} errors={errors} pending={pending} onRetry={onRetry} />
       <WorkdayOverview today={today} kpis={kpis} errors={errors} />
       <AdvisorPrioritiesCard
         data={weeklyBi?.advisorPriorities ?? null}
@@ -198,40 +183,37 @@ export default function TodaySection({
         onRetry={onRetry}
       />
       <FillOpenHoursPanel />
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-        <TodayCompletionCard today={today} errors={errors} pending={pending} onRetry={onRetry} />
-        <div className="md:col-span-2">
-          <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis} gridClassName="grid grid-cols-2 gap-2 sm:gap-3">
-            {kpis && (
-              <>
-                <KpiTile
-                  label="Service Completion"
-                  metricKey="completion_rate"
-                  targets={kpiTargets}
-                  history={kpiHistory}
-                  value={kpis.service.completionRate != null ? `${kpis.service.completionRate}%` : "—"}
-                  sub={`${kpis.service.completed}/${kpis.service.scheduled} jobs`}
-                  chart={{ kind: "gauge", value: kpis.service.completionRate, max: 100 }}
-                />
-                <KpiTile
-                  label="Callback Rate"
-                  metricKey="callback_rate"
-                  targets={kpiTargets}
-                  history={kpiHistory}
-                  value={kpis.service.callbackRate != null ? `${kpis.service.callbackRate}%` : "—"}
-                  sub={`${kpis.service.callbacks} callbacks`}
-                  chart={{ kind: "gauge", value: kpis.service.callbackRate, max: 12 }}
-                />
-              </>
-            )}
-          </KpiStrip>
-        </div>
+      <div className="mb-4">
+        <KpiStrip loading={kpisLoading} error={kpisError} ready={!!kpis}>
+          {kpis && (
+            <>
+              <KpiTile
+                label="Service Completion"
+                metricKey="completion_rate"
+                targets={kpiTargets}
+                history={kpiHistory}
+                value={kpis.service.completionRate != null ? `${kpis.service.completionRate}%` : "—"}
+                sub={`${kpis.service.completed}/${kpis.service.scheduled} jobs`}
+                chart={{ kind: "gauge", value: kpis.service.completionRate, max: 100 }}
+              />
+              <KpiTile
+                label="Callback Rate"
+                metricKey="callback_rate"
+                targets={kpiTargets}
+                history={kpiHistory}
+                value={kpis.service.callbackRate != null ? `${kpis.service.callbackRate}%` : "—"}
+                sub={callbackSub(kpis.service)}
+                chart={{ kind: "gauge", value: kpis.service.callbackRate, max: 12 }}
+              />
+            </>
+          )}
+        </KpiStrip>
       </div>
       <TodayExtraReports
         buyerView={buyerView}
         opsScoreboard={opsScoreboard}
         weeklyBi={weeklyBi}
-        arDays={kpis?.ar?.days ?? null}
+        arDays={kpis?.ar?.days}
         pending={pending}
         onRetry={onRetry}
       />

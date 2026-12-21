@@ -87,6 +87,25 @@ describe('EstimateWalkthroughPhotosPanel', () => {
     expect(await screen.findByText(/Published 1 photo to the estimate link/)).toBeTruthy();
   });
 
+  test('the two note boxes use the shared 16 px text box, so an iPhone does not zoom in on a tap', async () => {
+    global.fetch.mockResolvedValueOnce(jsonResponse({
+      enabled: true,
+      aiEnabled: false,
+      maxPhotos: 6,
+      publishedCount: 0,
+      canPublish: true,
+      photos: [{ id: 'photo-1', serviceKey: 'lawn_care', sortOrder: 0, title: 'Thin side turf', finding: 'Damp soil.', protocolNote: 'Disease care.', aiGenerated: false, reviewedAt: null, visibleToCustomer: false, url: 'https://signed.example/photo-1.jpg' }],
+    }));
+    render(<EstimateWalkthroughPhotosPanel estimateId={EST_ID} />);
+    for (const label of [/What we saw/, /How our protocol handles it/]) {
+      const box = await screen.findByLabelText(label);
+      expect(box.tagName).toBe('TEXTAREA');
+      expect(box.className).toMatch(/\bui-control\b/);
+      expect(box.className).toMatch(/\btext-16\b|\bui-control-(comfortable|compact|touch)\b/);
+      expect(box.className).not.toMatch(/\btext-14\b/);
+    }
+  });
+
   test('shows Draft captions button only when aiEnabled is true and posts to /analyze', async () => {
     const listPayload = {
       enabled: true,

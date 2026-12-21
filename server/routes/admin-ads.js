@@ -857,6 +857,7 @@ router.get('/results', async (req, res, next) => {
     const out = await require('../services/ads/ad-results').adResults({
       since: etDateString(addETDays(now, -(days - 1))),
       until: etDateString(now),
+      includeResponse: true,
     });
     return res.json({ period: `${days}d`, ...out });
   } catch (err) { return next(err); }
@@ -1597,11 +1598,17 @@ router.post('/fixed-costs', requireAdmin, async (req, res, next) => {
 // Meta is dark (META_ADS_* unprovisioned).
 router.get('/capital-allocation', async (req, res, next) => {
   try {
-    const { since, months } = periodWindow(req.query.period);
-    const attribution = await fetchChannelAttribution(since, months);
-    res.json(rankCapitalAllocation(attribution));
+    res.json(await capitalAllocationFor(req.query.period));
   } catch (err) { next(err); }
 });
+
+// The one cost to win a customer (dashboard plan step 2, owner 2026-12-20): all paid
+// marketing in the window over the customers it won. The scorecard reads it for
+// period=quarter (90 days); the Leads page and the Intelligence Bar call this too.
+async function capitalAllocationFor(period) {
+  const { since, months } = periodWindow(period);
+  return rankCapitalAllocation(await fetchChannelAttribution(since, months));
+}
 
 // =========================================================================
 // BUDGET LOG
@@ -1712,5 +1719,6 @@ module.exports = router;
 // dashboard only swaps in its own window semantics (ET calendar periods +
 // attribution fresh-start floor) for this file's trailing-days windows.
 module.exports.fetchChannelAttribution = fetchChannelAttribution;
+module.exports.capitalAllocationFor = capitalAllocationFor;
 module.exports.applyAttributionExclusions = applyAttributionExclusions;
 module.exports.LSA_SUMMARY_EXCLUDE = LSA_SUMMARY_EXCLUDE;

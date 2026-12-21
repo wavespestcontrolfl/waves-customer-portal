@@ -1,4 +1,8 @@
 // @vitest-environment jsdom
+vi.mock("../components/admin/showAdminDialog", () => ({
+  showAdminDialog: async (message, options) => options.cancelLabel === null ? alert(message) : confirm(message),
+}));
+
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import useSpeechDictation from "./useSpeechDictation";
@@ -673,7 +677,7 @@ describe("useSpeechDictation with server dictation off", () => {
     const audioTrack = {
       stop: vi.fn(),
       label: "Adam's iPhone Built-in Mic",
-      getSettings: () => ({ sampleRate: 48000, echoCancellation: true }),
+      getSettings: () => ({ sampleRate: 48000, echoCancellation: true, noiseSuppression: true, autoGainControl: false }),
     };
     navigator.mediaDevices.getUserMedia.mockResolvedValueOnce({
       getTracks: () => [audioTrack],
@@ -692,6 +696,37 @@ describe("useSpeechDictation with server dictation off", () => {
     expect(opts.headers["X-Dictation-Tap-Start-Ms"]).toMatch(/^\d+$/);
     expect(opts.headers["X-Dictation-Sample-Rate"]).toBe("48000");
     expect(opts.headers["X-Dictation-Audio-Ec"]).toBe("1");
-    expect(JSON.stringify(opts.headers)).not.toContain("iPhone");
+    expect(opts.headers["X-Dictation-Audio-Ns"]).toBe("1");
+    expect(opts.headers["X-Dictation-Audio-Agc"]).toBe("0");
+    expect(opts.headers["X-Dictation-Audio-Route"]).toBe("builtin");
+    expect(JSON.stringify(opts.headers)).not.toMatch(/iPhone|Adam/);
+  });
+
+  it("surfaces inline empty-transcript and mic-unavailable feedback when inlineRetry is enabled instead of silent swallow or alert", async () => {
+    stubServer({ clip: yes({ text: "" }) });
+    const onTranscript = vi.fn();
+    const { result } = renderHook(() => useSpeechDictation(onTranscript, { inlineRetry: true }));
+    await waitFor(() => expect(result.current.mode).toBe("upload"));
+
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.listening).toBe(true));
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.failedClip).toEqual({
+      message: "No speech heard. Tap the mic and try again.",
+      retryable: false,
+      kind: "empty",
+    }));
+    expect(onTranscript).not.toHaveBeenCalled();
+    expect(alert).not.toHaveBeenCalled();
+
+    // Mic unavailable with inlineRetry shows inline feedback without calling alert().
+    navigator.mediaDevices.getUserMedia.mockRejectedValueOnce(Object.assign(new Error("permission denied"), { name: "NotAllowedError" }));
+    await act(async () => { result.current.toggle(); });
+    await waitFor(() => expect(result.current.failedClip).toEqual({
+      message: "Microphone unavailable: permission denied",
+      retryable: false,
+      kind: "mic",
+    }));
+    expect(alert).not.toHaveBeenCalled();
   });
 });

@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -45,19 +46,20 @@ function spanWord(line) {
 }
 
 function LinesTable({ title, lines, onRemove, busy }) {
-  return <Table aria-label={title}>
+  // A card for each pay line up to 1100px (payroll-records.css), the same table on wider screens.
+  return <Table aria-label={title} layout="records" containerClassName="payroll-list-records">
     <THead><TR>
       <TH>Employee</TH><TH>Kind</TH><TH align="right">Amount</TH><TH>Week</TH><TH>Covers</TH><TH>Note</TH>
-      {onRemove && <TH><span className="sr-only">Actions</span></TH>}
+      {onRemove && <TH aria-label="Actions" />}
     </TR></THead>
     <TBody>
       {lines.map(line => <TR key={line.id}>
-        <TD>{line.name}</TD>
-        <TD>{kindWord(line.kind)}</TD>
-        <TD nums align="right">{centsToDollars(line.amountCents)}</TD>
-        <TD>{weekLabel(line.earnedWeekStart)}</TD>
-        <TD>{spanWord(line)}</TD>
-        <TD>{line.note || ''}</TD>
+        <TD data-label="Employee">{line.name}</TD>
+        <TD data-label="Kind">{kindWord(line.kind)}</TD>
+        <TD nums align="right" data-label="Amount">{centsToDollars(line.amountCents)}</TD>
+        <TD data-label="Week">{weekLabel(line.earnedWeekStart)}</TD>
+        <TD data-label="Covers">{spanWord(line)}</TD>
+        <TD data-label="Note">{line.note || null}</TD>
         {onRemove && <TD>
           {!SYNCED_LABELS[line.kind] && <Button variant="ghost" disabled={busy} onClick={() => onRemove(line)} aria-label={`Remove ${kindWord(line.kind)} for ${line.name}`}>Remove</Button>}
         </TD>}
@@ -158,15 +160,8 @@ export default function PayLinesPanel({ call, weekStart, refreshKey, onChanged }
     setBusy(false);
   }
 
-  return <section className="grid gap-3" aria-label="Pay lines">
-    <header>
-      <h3 className="m-0 text-ui-body font-medium">Pay lines</h3>
-      <p className="m-0 mt-1 text-ui-caption text-ink-secondary">
-        A review bonus, a commission, a health allowance or the HSA money Waves pays in. The next pay run that reaches the week pays it.
-        The bonus, commission and allowance are taxable wages. The HSA money is not wages. All four count toward overtime pay.
-        For pay that covers several weeks, give the dates it covers.
-      </p>
-    </header>
+  return <section className="grid grid-cols-[minmax(0,1fr)] gap-3" aria-label="Pay lines">
+    <h3 className="m-0 text-ui-body font-medium">Pay lines</h3>
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
 

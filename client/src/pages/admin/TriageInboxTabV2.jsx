@@ -1,7 +1,8 @@
+// admin-ui-standard: v1
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
-import { Inbox, PhoneCall, CheckCircle2, XCircle, AlertTriangle, ThumbsUp, ThumbsDown, Zap } from "lucide-react";
 import {
+  ActionFeedback,
   Badge,
   Button,
   buttonStyles,
@@ -332,8 +333,8 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
   ].filter(Boolean);
   if (!rows.length && !p.confirmation_question) return null;
   return (
-    <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2">
-      <div className="text-11 text-ink-tertiary font-medium mb-1">Confirm before dispatch</div>
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
+      <div className="text-14 text-ink-tertiary font-medium mb-1">Confirm before dispatch</div>
       {rows.map((r) => (
         <div key={`${r.label}-${r.value}`} className="text-14 text-ink-secondary">
           <span className="text-ink-tertiary">{r.label}:</span> {r.value}
@@ -343,10 +344,10 @@ export function ConfirmEvidence({ payload, reasonCode = null, openCustomerIds = 
         <div className="text-14 text-zinc-900 mt-1">Ask: “{p.confirmation_question}”</div>
       )}
       {p.street_level_address && typeof p.visit_link === "string" && ADMIN_LINK_PATTERN.test(p.visit_link) && (
-        <a href={p.visit_link} className="inline-block mt-1 text-13 font-medium text-zinc-900 underline">Open visit</a>
+        <a href={p.visit_link} className="inline-block mt-1 text-14 font-medium text-zinc-900 underline">Open visit</a>
       )}
       {firstNameCustomerIds.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="inline-block mt-1 mr-3 text-14 font-medium text-zinc-900 underline">
+        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {firstNameCustomerIds.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
         </a>
       ))}
@@ -379,8 +380,8 @@ export function FamilyEvidence({ payload, openCustomerIds = null, canAttach = fa
     ["Next", [p.reason]],
   ].map(([label, parts]) => [label, [].concat(parts || []).filter(Boolean).join(" · ")]).filter(([, value]) => value);
   return (
-    <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2">
-      <div className="text-11 text-ink-tertiary font-medium mb-1">Confirm before linking</div>
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
+      <div className="text-14 text-ink-tertiary font-medium mb-1">Confirm before linking</div>
       {p.question && <div className="text-14 font-medium text-zinc-900 mb-1">{p.question}</div>}
       {rows.map(([label, value]) => (
         <div key={`${label}-${value}`} className="text-14 text-ink-secondary">
@@ -388,15 +389,15 @@ export function FamilyEvidence({ payload, openCustomerIds = null, canAttach = fa
         </div>
       ))}
       {ids.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="inline-block mt-1 mr-3 text-14 font-medium text-zinc-900 underline">
+        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {ids.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
         </a>
       ))}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {canAttach && (
-          <label className="flex items-center gap-1.5 text-13 text-ink-secondary">
+          <label className="flex items-center gap-1.5 text-14 text-ink-secondary">
             Role
-            <select value={chosenRole} onChange={(e) => setRole(e.target.value)} className="h-8 px-2 rounded-md border-hairline text-13 bg-white">
+            <select value={chosenRole} onChange={(e) => setRole(e.target.value)} className="h-11 rounded-md border-hairline border-zinc-200 bg-white px-2 text-16 text-zinc-900">
               {ATTACH_ROLE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
             </select>
           </label>
@@ -409,7 +410,7 @@ export function FamilyEvidence({ payload, openCustomerIds = null, canAttach = fa
           </Button>
         ))}
         {canNewCustomer && (
-          <Button size="sm" variant="secondary" disabled={busy}
+          <Button size="sm" variant="primary" disabled={busy}
             title="Closes this card and reprocesses the call, which creates the customer record."
             onClick={onNewCustomer}>
             New customer
@@ -444,14 +445,14 @@ export function CallPrepayEvidence({ payload, callPrepay, isOpenView, isAdmin, b
   // refusal message, or the button.
   const tap = !isOpenView ? null : !isAdmin ? "admin" : live.can_accept ? "accept" : "refused";
   return (
-    <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2">
-      <div className="text-11 text-ink-tertiary font-medium mb-1">Confirm before accepting</div>
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
+      <div className="text-14 text-ink-tertiary font-medium mb-1">Confirm before accepting</div>
       {rows.map(([label, value]) => (
         <div key={`${label}-${value}`} className="text-14 text-ink-secondary">
           <span className="text-ink-tertiary">{label}:</span> {value}
         </div>
       ))}
-      {tap === "admin" && <div className="mt-1 text-12 text-ink-tertiary">Accepting needs an admin.</div>}
+      {tap === "admin" && <div className="mt-1 text-14 text-ink-tertiary">Accepting needs an admin.</div>}
       {tap === "refused" && live.message && <div className="mt-1 text-14 text-zinc-900">{live.message}</div>}
       {tap === "accept" && (
         <Button size="sm" variant="primary" className="mt-2" disabled={busy} onClick={onAcceptPrepay}
@@ -487,9 +488,9 @@ export function PhoneYesEvidence({ payload, isOpenView, isAdmin, busy, phoneYes,
     ["Auto would accept (when filed)", p.auto_would_accept === true ? "Yes" : ["No.", p.auto_message].filter(Boolean).join(" ")],
   ].filter(([, value]) => value);
   return (
-    <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2">
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
       {/* A closed card (resolved, or dismissed when the estimate was accepted) shows its evidence as history. */}
-      <div className="text-11 text-ink-tertiary font-medium mb-1">{isOpenView ? openHeading : "Card closed. What it showed while open"}</div>
+      <div className="text-14 text-ink-tertiary font-medium mb-1">{isOpenView ? openHeading : "Card closed. What it showed while open"}</div>
       {rows.map(([label, value]) => (
         <div key={label} className="text-14 text-ink-secondary">
           <span className="text-ink-tertiary">{label}:</span> {value}
@@ -572,8 +573,8 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
     ? `${p.compared_against.name} (${p.compared_against.source === "customer" ? "customer record" : "name heard on this call"})`
     : null;
   return (
-    <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2">
-      <div className="text-11 text-ink-tertiary font-medium mb-1">Check the name</div>
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
+      <div className="text-14 text-ink-tertiary font-medium mb-1">Check the name</div>
       {p.card_text && <div className="text-14 text-zinc-900 mb-1">{p.card_text}</div>}
       {against && <div className="text-14 text-ink-secondary"><span className="text-ink-tertiary">Compared against:</span> {against}</div>}
       {all.map((d) => (
@@ -584,7 +585,7 @@ export function NameSpellingEvidence({ payload, openCustomerIds = null }) {
         </div>
       ))}
       {ids.map((id, i) => (
-        <a key={id} href={`/admin/customers?customerId=${id}`} className="inline-block mt-1 mr-3 text-14 font-medium text-zinc-900 underline">
+        <a key={id} href={`/admin/customers?customerId=${id}`} className="mt-1 mr-3 inline-flex min-h-11 items-center text-14 font-medium text-zinc-900 underline">
           {ids.length > 1 ? `Open customer ${i + 1}` : "Open customer"}
         </a>
       ))}
@@ -600,7 +601,7 @@ function SecondContactEvidence({ payload, reasonCode, isOpenView, isAdmin, canSa
     <>
       <ConfirmEvidence payload={payload} reasonCode={reasonCode} />
       {isOpenView && isAdmin && canSave && (
-        <Button size="sm" variant="secondary" className="mt-2" disabled={busy} onClick={onSave}
+        <Button size="sm" variant="primary" className="mt-2" disabled={busy} onClick={onSave}
           title="Adds this person to the customer's notes. They do not get messages.">
           {busy ? "Saving…" : "Save to notes"}
         </Button>
@@ -683,10 +684,10 @@ export function PropertyRoleEvidence({ item, payload, draft, isOpenView, isAdmin
   const proposals = Array.isArray(p?.property_role_proposals) ? p.property_role_proposals : [];
   if (!proposals.length) return null;
   return (
-    <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2 flex flex-col gap-1.5">
-      <div className="text-11 text-ink-tertiary font-medium">Proposed property changes</div>
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 flex flex-col gap-1.5">
+      <div className="text-14 text-ink-tertiary font-medium">Proposed property changes</div>
       {proposals.map((pr, i) => (
-        <div key={i} className="text-12 text-ink-secondary">
+        <div key={i} className="text-14 text-ink-secondary">
           {pr.kind === "primary_flip" ? (
             <>
               <span className="font-medium">{pr.new_primary_address || "New property"}</span>
@@ -760,20 +761,20 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
   ));
 
   return (
-    <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2 flex flex-col gap-2">
-      <div className="text-11 text-ink-tertiary font-medium">Proposed additional service addresses (from SMS)</div>
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 flex flex-col gap-2">
+      <div className="text-14 text-ink-tertiary font-medium">Proposed additional service addresses (from SMS)</div>
       {p.sms_text && (
-        <div className="text-12 text-ink-secondary italic">“{p.sms_text}”</div>
+        <div className="text-14 text-ink-secondary italic">“{p.sms_text}”</div>
       )}
       {p.sender_requires_review && (
-        <div className="text-12 text-alert-fg">
-          Sender phone did not match the customer’s primary phone — verify the conversation before applying.
+        <div className="text-14 text-alert-fg">
+          Sender phone did not match the customer’s primary phone. Verify the conversation before applying.
         </div>
       )}
       {current.addresses.map((addr, i) => (
         <div key={i} className="rounded-sm border-hairline border-zinc-200 bg-white p-2 flex flex-col gap-1.5">
           {proposals[i]?.quote && (
-            <div className="text-12 text-ink-tertiary italic">Quote: “{proposals[i].quote}”</div>
+            <div className="text-14 text-ink-tertiary italic">Quote: “{proposals[i].quote}”</div>
           )}
           {isOpenView && isAdmin ? (
             <div className="grid grid-cols-1 sm:grid-cols-6 gap-1.5">
@@ -783,7 +784,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.address_line1}
                 onChange={(e) => updateAddress(i, "address_line1", e.target.value)}
                 placeholder="Street address"
-                className="sm:col-span-3 h-7 px-2 rounded-md border-hairline text-12 bg-white"
+                className="sm:col-span-3 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <input
                 type="text"
@@ -791,7 +792,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.address_line2}
                 onChange={(e) => updateAddress(i, "address_line2", e.target.value)}
                 placeholder="Unit / Apt (optional)"
-                className="sm:col-span-3 h-7 px-2 rounded-md border-hairline text-12 bg-white"
+                className="sm:col-span-3 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <input
                 type="text"
@@ -799,7 +800,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.city}
                 onChange={(e) => updateAddress(i, "city", e.target.value)}
                 placeholder="City"
-                className="sm:col-span-2 h-7 px-2 rounded-md border-hairline text-12 bg-white"
+                className="sm:col-span-2 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <input
                 type="text"
@@ -808,7 +809,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.state}
                 onChange={(e) => updateAddress(i, "state", e.target.value)}
                 placeholder="FL"
-                className="sm:col-span-1 h-7 px-2 rounded-md border-hairline text-12 bg-white"
+                className="sm:col-span-1 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <input
                 type="text"
@@ -816,13 +817,13 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 value={addr.zip}
                 onChange={(e) => updateAddress(i, "zip", e.target.value)}
                 placeholder="ZIP"
-                className="sm:col-span-1 h-7 px-2 rounded-md border-hairline text-12 bg-white"
+                className="sm:col-span-1 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               />
               <select
                 aria-label={`Address ${i + 1} occupancy`}
                 value={addr.occupancy_type}
                 onChange={(e) => updateAddress(i, "occupancy_type", e.target.value)}
-                className="sm:col-span-2 h-7 px-2 rounded-md border-hairline text-12 bg-white"
+                className="sm:col-span-2 h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900"
               >
                 {OCCUPANCY_OPTIONS.map((opt) => (
                   <option key={opt} value={opt}>{occupancyLabel(opt)}</option>
@@ -830,7 +831,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
               </select>
             </div>
           ) : (
-            <div className="text-12 text-ink-secondary">
+            <div className="text-14 text-ink-secondary">
               {[addr.address_line1, addr.address_line2, addr.city, addr.state, addr.zip].filter(Boolean).join(", ")}
               {" · "}
               {occupancyLabel(addr.occupancy_type)}
@@ -840,7 +841,7 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
       ))}
       {isOpenView && isAdmin && (
         <>
-          <label className="flex items-start gap-2 text-12 text-ink-secondary cursor-pointer">
+          <label className="flex items-start gap-2 text-14 text-ink-secondary cursor-pointer">
             <input
               type="checkbox"
               aria-label={`Confirm common responsibility for ${itemId}`}
@@ -860,14 +861,13 @@ export function SmsAdditionalPropertiesForm({ itemId, payload, draft, isOpenView
                 addresses: current.addresses,
               })}
             >
-              <CheckCircle2 size={13} strokeWidth={1.75} className="mr-1" aria-hidden />
               {busy ? "Applying…" : "Apply properties"}
             </Button>
           </div>
         </>
       )}
       {isOpenView && !isAdmin && (
-        <div className="text-12 text-ink-tertiary">
+        <div className="text-14 text-ink-tertiary">
           Applying additional properties needs an admin.
         </div>
       )}
@@ -894,11 +894,11 @@ export function EmailConfirmForm({ itemId, payload, draft, onChange, onConfirm, 
   const typed = draft?.typed || "";
   const canConfirm = selected === "other" ? !!typed.trim() : !!selected;
   return (
-    <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2 flex flex-col gap-2">
-      <div className="text-11 text-ink-tertiary font-medium">Confirm the correct spelling</div>
+    <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2 flex flex-col gap-2">
+      <div className="text-14 text-ink-tertiary font-medium">Confirm the correct spelling</div>
       <div className="flex flex-col gap-1.5">
         {candidates.map((c, i) => (
-          <label key={i} className="flex items-center gap-2 text-13 text-ink-secondary cursor-pointer">
+          <label key={i} className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary cursor-pointer">
             <input
               type="radio"
               name={`email-confirm-${itemId}`}
@@ -908,7 +908,7 @@ export function EmailConfirmForm({ itemId, payload, draft, onChange, onConfirm, 
             {c.value}
           </label>
         ))}
-        <label className="flex items-center gap-2 text-13 text-ink-secondary cursor-pointer">
+        <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary cursor-pointer">
           <input
             type="radio"
             name={`email-confirm-${itemId}`}
@@ -922,7 +922,7 @@ export function EmailConfirmForm({ itemId, payload, draft, onChange, onConfirm, 
             onFocus={() => onChange({ selected: "other" })}
             onChange={(e) => onChange({ selected: "other", typed: e.target.value })}
             placeholder="type the correct address"
-            className="h-7 px-2 rounded-md border-hairline text-13 flex-1 min-w-0"
+            className="h-11 px-2 rounded-md border-hairline border-zinc-200 bg-white text-16 text-zinc-900 flex-1 min-w-0"
           />
         </label>
       </div>
@@ -978,11 +978,10 @@ function ResolveOnlyActions({ item, busy, onResolve, onLineCanText }) {
   return (
     <>
       <Button size="sm" variant="primary" disabled={busy} onClick={onResolve}>
-        <CheckCircle2 size={13} strokeWidth={1.75} className="mr-1" aria-hidden />
         {busy ? "Saving…" : RESOLVE_ONLY_LABELS[item.reason_code]}
       </Button>
       {item.reason_code === "text_number_differs" && (
-        <Button size="sm" variant="secondary" disabled={busy} onClick={onLineCanText}>Line can get texts</Button>
+        <Button size="sm" variant="primary" disabled={busy} onClick={onLineCanText}>Line can get texts</Button>
       )}
     </>
   );
@@ -994,7 +993,7 @@ function ClosedNoTextAction({ item, onLineCanText }) {
   if (item.reason_code !== "text_number_differs" || !["resolved", "dismissed"].includes(item.status)) return null;
   return (
     <div className="mt-2">
-      <Button size="sm" variant="secondary" onClick={onLineCanText}>Line can get texts</Button>
+      <Button size="sm" variant="primary" onClick={onLineCanText}>Line can get texts</Button>
     </div>
   );
 }
@@ -1007,15 +1006,15 @@ function LineCanTextDialog({ item, actioning, onClose, onConfirm }) {
       {item && (
         <>
           <DialogHeader>
-            <DialogTitle>Line can get texts — {callerName(item)}</DialogTitle>
+            <DialogTitle>Line can get texts: {callerName(item)}</DialogTitle>
           </DialogHeader>
           <DialogBody>
-            <p className="text-13 text-ink-secondary">
+            <p className="text-14 text-ink-secondary">
               Texts to {line || "the calling line"} will resume. Confirm only if you checked that this line can get texts.
             </p>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
+            <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
             <Button variant="primary" size="sm" disabled={busy} onClick={() => onConfirm(item)}>
               {busy ? "Saving…" : "Texts will resume"}
             </Button>
@@ -1034,21 +1033,21 @@ function HoldConfirmDialog({ item, readBack, onReadBackChange, actioning, onClos
       {item && (
         <>
           <DialogHeader>
-            <DialogTitle>Confirm address &amp; book — {callerName(item)}</DialogTitle>
+            <DialogTitle>Confirm address &amp; book: {callerName(item)}</DialogTitle>
           </DialogHeader>
           <DialogBody>
-            <p className="text-13 text-ink-secondary mb-2">
+            <p className="text-14 text-ink-secondary mb-2">
               Google matched only the street. Read this address back to the customer before confirming the visit:
             </p>
             <div className="text-14 font-medium text-zinc-900 mb-1">
-              {view.showCurrentLabel && <span className="block text-11 font-medium text-ink-tertiary">Current visit address</span>}
+              {view.showCurrentLabel && <span className="block text-14 font-medium text-ink-tertiary">Current visit address</span>}
               {view.address}
             </div>
-            {view.visitWhen && <div className="text-13 text-ink-secondary mb-3">Visit: {view.visitWhen}</div>}
+            {view.visitWhen && <div className="text-14 text-ink-secondary mb-3">Visit: {view.visitWhen}</div>}
             {!view.addressLoaded && (
-              <div className="text-12 text-alert-fg mb-2">The visit's current address did not load. Reload the inbox before confirming.</div>
+              <div className="text-14 text-alert-fg mb-2">The visit's current address did not load. Reload the inbox before confirming.</div>
             )}
-            <label className="flex items-start gap-2 text-13 text-zinc-900">
+            <label className="flex items-start gap-2 text-14 text-zinc-900">
               <input
                 type="checkbox"
                 className="mt-0.5"
@@ -1059,7 +1058,7 @@ function HoldConfirmDialog({ item, readBack, onReadBackChange, actioning, onClos
             </label>
           </DialogBody>
           <DialogFooter>
-            <Button variant="secondary" size="sm" onClick={onClose}>Cancel</Button>
+            <Button variant="ghost" size="sm" onClick={onClose}>Cancel</Button>
             <Button
               variant="primary"
               size="sm"
@@ -1576,87 +1575,29 @@ export default function TriageInboxTabV2({ isAdmin }) {
 
   return (
     <div className="flex flex-col gap-4 px-3 md:px-0 pb-10">
-      {/* Mode switch: needs-review queue vs auto-routed review */}
-      <div className="flex gap-2 flex-wrap pt-3">
-        <Button
-          type="button"
-          density="comfortable"
-          variant={isTriage ? "primary" : "secondary"}
-          aria-pressed={isTriage}
-          onClick={() => setMode("triage")}
-          className="gap-1.5"
-        >
-          <Inbox size={16} strokeWidth={1.75} aria-hidden /> Needs review
-        </Button>
-        <Button
-          type="button"
-          density="comfortable"
-          variant={!isTriage ? "primary" : "secondary"}
-          aria-pressed={!isTriage}
-          onClick={() => setMode("auto_routed")}
-          className="gap-1.5"
-        >
-          <Zap size={16} strokeWidth={1.75} aria-hidden /> Auto-routed
-        </Button>
+      <div className="u-scroll-strip -m-1 flex gap-2 p-1 pt-4 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage views">
+        <Button density="comfortable" aria-pressed={isTriage} onClick={() => setMode("triage")}>Needs review</Button>
+        <Button density="comfortable" aria-pressed={!isTriage} onClick={() => setMode("auto_routed")}>Auto-routed</Button>
       </div>
 
-      {/* Status filter chips (triage mode only) */}
       {isTriage && (
-        <div className="flex gap-2 flex-wrap">
+        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage status">
           {STATUS_TABS.map((t) => (
-            <Button
-              key={t.key}
-              type="button"
-              density="comfortable"
-              variant={status === t.key ? "primary" : "secondary"}
-              aria-pressed={status === t.key}
-              onClick={() => setStatus(t.key)}
-              className="gap-1.5"
-            >
-              {t.label}
-              <span className={cn("text-ui-caption", status === t.key ? "text-zinc-300" : "text-ink-tertiary")}>
-                {counts[t.key] ?? 0}
-              </span>
+            <Button key={t.key} density="comfortable" aria-pressed={status === t.key} onClick={() => setStatus(t.key)}>
+              {t.label}<span className="font-mono u-nums">{counts[t.key] ?? 0}</span>
             </Button>
           ))}
           <HeldLinesChip held={held} isAdmin={isAdmin} />
           {(status === "resolved" || status === "dismissed") && (
-            <Button
-              type="button"
-              density="comfortable"
-              variant={autoOnly ? "primary" : "secondary"}
-              onClick={() => setAutoOnly((v) => !v)}
-              aria-pressed={autoOnly}
-              className="gap-1.5"
-            >
-              Auto-closed only
-            </Button>
+            <Button density="comfortable" aria-pressed={autoOnly} onClick={() => setAutoOnly((v) => !v)}>Auto-closed only</Button>
           )}
         </div>
       )}
 
-      {error && (
-        <div role="alert" className="flex items-center gap-2 text-13 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2">
-          <AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {error}
-        </div>
-      )}
-      {loadError && (
-        <div role="alert" className="flex items-center justify-between gap-2 text-13 text-alert-fg bg-alert-bg border-hairline border-alert-fg/30 rounded-md px-3 py-2 flex-wrap">
-          <span className="flex items-center gap-2"><AlertTriangle size={14} strokeWidth={1.75} aria-hidden /> {loadError}</span>
-          <Button type="button" variant="secondary" density="comfortable" onClick={() => load(mode, status, autoOnly)}>
-            Retry
-          </Button>
-        </div>
-      )}
+      {error && <ActionFeedback error>{error}</ActionFeedback>}
+      {loadError && <ActionFeedback error onRetry={() => load(mode, status, autoOnly)}>{loadError}</ActionFeedback>}
 
       <HeldLinesPanel held={held} isAdmin={isAdmin} triageMode={isTriage} actioning={actioning} onRelease={setLineCanTextFor} />
-
-      {!isTriage && (
-        <p className="text-12 text-ink-tertiary -mb-1">
-          Calls the AI booked automatically. Press <span className="font-medium">Accept</span> if the appointment is right,
-          <span className="font-medium"> Deny</span> if anything's off — this trains future routing.
-        </p>
-      )}
 
       <Card>
         <CardBody>
@@ -1665,22 +1606,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
           ) : loadError ? (
             <div className="p-10 text-center">
               <div className="text-14 text-ink-secondary">Could not load this list.</div>
-              <div className="mt-3">
-                <Button type="button" variant="secondary" density="comfortable" onClick={() => load(mode, status, autoOnly)}>
-                  Try again
-                </Button>
-              </div>
             </div>
           ) : items.length === 0 ? (
             <div className="p-10 text-center">
-              <Inbox size={28} strokeWidth={1.5} className="mx-auto text-ink-disabled mb-2" aria-hidden />
               <div className="text-14 text-ink-secondary">
                 {isTriage ? (status === "open" ? "No calls awaiting review." : "Nothing here.") : "No auto-routed calls yet."}
-              </div>
-              <div className="text-12 text-ink-tertiary mt-1">
-                {isTriage
-                  ? "Calls the AI can't safely auto-route land here for a quick human check."
-                  : "When the AI books a call automatically, it shows here for an accept/deny check."}
               </div>
             </div>
           ) : (
@@ -1765,7 +1695,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                             <VerdictBadge verdict={item.feedback_verdict} wrongFields={item.feedback_wrong_fields} />
                           )}
                         </div>
-                        <div className="text-12 text-ink-tertiary mt-0.5">
+                        <div className="text-14 text-ink-tertiary mt-0.5">
                           {(item.customer_phone || item.from_phone || "")}{" · "}
                           {timeAgo(item.call_created_at || item.created_at)}
                         </div>
@@ -1776,18 +1706,18 @@ export default function TriageInboxTabV2({ isAdmin }) {
                           so an accidental deny (or a changed mind) can be flipped
                           back to accept — the verdict badge shows current state. */}
                       {(isOpenView || !isTriage) && (
-                        <div className="flex items-center gap-2 flex-wrap sm:shrink-0">
+                        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap sm:shrink-0">
                           {isOpenView && (
                             <Button
                               size="sm"
-                              variant="secondary"
+                              variant="ghost"
                               disabled={actioning === busyKey}
                               onClick={() => isVisitProposal ? dismissRescheduleProposal(item) : setDismissFor(item)}
                             >
-                              <XCircle size={13} strokeWidth={1.75} className="mr-1" aria-hidden /> Dismiss
+                              Dismiss
                             </Button>
                           )}
-                          {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ size: "sm" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
+                          {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "no-underline" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
                             isAdmin ? (
                               <Button
                                 size="sm"
@@ -1795,7 +1725,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                                 disabled={actioning === busyKey}
                                 onClick={() => { setHoldReadBack(false); setConfirmHoldFor(item); }}
                               >
-                                <CheckCircle2 size={13} strokeWidth={1.75} className="mr-1" aria-hidden /> Confirm address &amp; book
+                                Confirm address &amp; book
                               </Button>
                             ) : null
                           ) : isPropertyRoleCard ? (
@@ -1806,7 +1736,6 @@ export default function TriageInboxTabV2({ isAdmin }) {
                                 disabled={actioning === busyKey}
                                 onClick={() => applyPropertyRoles(item)}
                               >
-                                <CheckCircle2 size={13} strokeWidth={1.75} className="mr-1" aria-hidden />
                                 {actioning === busyKey ? "Applying…" : "Apply roles"}
                               </Button>
                             )
@@ -1817,7 +1746,6 @@ export default function TriageInboxTabV2({ isAdmin }) {
                               disabled={actioning === busyKey || isAnalyzing}
                               onClick={() => resolveItem(item)}
                             >
-                              <CheckCircle2 size={13} strokeWidth={1.75} className="mr-1" aria-hidden />
                               {isAnalyzing ? "Analyzing…" : actioning === busyKey ? "Saving…" : "Resolve"}
                             </Button>
                           ) : isPromiseCard ? (
@@ -1833,7 +1761,6 @@ export default function TriageInboxTabV2({ isAdmin }) {
                               disabled={actioning === busyKey}
                               onClick={() => resolveItem(item)}
                             >
-                              <CheckCircle2 size={13} strokeWidth={1.75} className="mr-1" aria-hidden />
                               {actioning === busyKey ? "Saving…" : "Mark handled"}
                             </Button>
                           ) : isAdminResolveCard ? (
@@ -1847,7 +1774,6 @@ export default function TriageInboxTabV2({ isAdmin }) {
                                 disabled={actioning === busyKey}
                                 onClick={() => resolveItem(item)}
                               >
-                                <CheckCircle2 size={13} strokeWidth={1.75} className="mr-1" aria-hidden />
                                 {actioning === busyKey ? "Saving…" : "Resolve"}
                               </Button>
                             ) : null
@@ -1862,11 +1788,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
                             <>
                               <Button
                                 size="sm"
-                                variant="secondary"
+                                variant="primary"
                                 disabled={actioning === busyKey}
                                 onClick={() => openDeny(item, isTriage ? "triage" : "auto_routed")}
                               >
-                                <ThumbsDown size={13} strokeWidth={1.75} className="mr-1" aria-hidden /> Deny
+                                Deny
                               </Button>
                               <Button
                                 size="sm"
@@ -1874,7 +1800,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                                 disabled={actioning === busyKey}
                                 onClick={() => recordVerdict(item, isTriage ? "triage" : "auto_routed", "accept")}
                               >
-                                <ThumbsUp size={13} strokeWidth={1.75} className="mr-1" aria-hidden /> Accept
+                                Accept
                               </Button>
                             </>
                           )}
@@ -1882,7 +1808,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                       )}
                     </div>
 
-                    <p className="text-13 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6">{synopsis}</p>
+                    <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6">{synopsis}</p>
 
                     {isTriage && React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
                     {isTriage && <ClosedNoTextAction item={item} onLineCanText={() => setLineCanTextFor(item)} />}
@@ -1902,7 +1828,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
                       />
                     )}
                     {isEmailDisagreementCard && isOpenView && !isAdmin && (
-                      <div className="mt-2 text-12 text-ink-tertiary">
+                      <div className="mt-2 text-14 text-ink-tertiary">
                         Confirming the email spelling needs an admin.
                       </div>
                     )}
@@ -1919,23 +1845,21 @@ export default function TriageInboxTabV2({ isAdmin }) {
                     )}
 
                     {isStreetLevelHoldCard && isOpenView && !isAdmin && (
-                      <div className="mt-2 text-12 text-ink-tertiary">
+                      <div className="mt-2 text-14 text-ink-tertiary">
                         Confirming the address needs an admin.
                       </div>
                     )}
 
                     {item.resolution_note && (
-                      <div className="text-12 text-ink-tertiary mt-2 italic">Note: {item.resolution_note}</div>
+                      <div className="text-14 text-ink-tertiary mt-2 italic">Note: {item.resolution_note}</div>
                     )}
 
                     {item.recording_available && recId && (
-                      <div className="mt-2 bg-zinc-50 border-hairline rounded-md p-2">
-                        <div className="flex items-center gap-1.5 text-11 text-ink-tertiary font-medium mb-1">
-                          <PhoneCall size={11} strokeWidth={1.75} aria-hidden /> Recording
-                        </div>
+                      <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
+                        <div className="mb-1 text-14 font-medium text-ink-tertiary">Recording</div>
                         <AuthenticatedCallAudio
                           recordingId={recId}
-                          className="w-full h-8"
+                          className="w-full"
                         />
                       </div>
                     )}
@@ -1952,35 +1876,23 @@ export default function TriageInboxTabV2({ isAdmin }) {
         {denyFor && (
           <>
             <DialogHeader>
-              <DialogTitle>What was wrong? — {callerName(denyFor.item)}</DialogTitle>
+              <DialogTitle>What was wrong?</DialogTitle>
             </DialogHeader>
             <DialogBody>
-              <p className="text-13 text-ink-secondary mb-3">
-                Tap each part the AI got wrong. This is how the router learns where it's misfiring.
-              </p>
-              <div className="flex flex-wrap gap-2 mb-3">
+              <p className="mb-3 text-14 font-medium text-zinc-900">{callerName(denyFor.item)}</p>
+              <div className="mb-3 grid grid-cols-2 gap-2" role="group" aria-label="Wrong parts">
                 {WRONG_FIELD_OPTIONS.map((o) => (
-                  <button
-                    key={o.key}
-                    type="button"
-                    onClick={() => toggleDenyField(o.key)}
-                    className={cn(
-                      "h-8 px-3 rounded-md border-hairline text-13 font-medium transition-colors",
-                      denyFields.includes(o.key)
-                        ? "bg-zinc-900 text-white border-zinc-900"
-                        : "bg-surface-card text-ink-secondary border-zinc-200 hover:bg-surface-hover"
-                    )}
-                  >
+                  <Button key={o.key} className="last:odd:col-span-2" aria-pressed={denyFields.includes(o.key)} onClick={() => toggleDenyField(o.key)}>
                     {o.label}
-                  </button>
+                  </Button>
                 ))}
               </div>
-              <Textarea id="deny-note" rows={2} placeholder="Note (optional)…" defaultValue="" />
+              <Textarea id="deny-note" aria-label="Note" rows={2} placeholder="Note (optional)…" defaultValue="" />
             </DialogBody>
             <DialogFooter>
-              <Button variant="secondary" size="sm" onClick={() => setDenyFor(null)}>Cancel</Button>
+              <Button variant="ghost" size="sm" onClick={() => setDenyFor(null)}>Cancel</Button>
               <Button
-                variant="danger"
+                variant="primary"
                 size="sm"
                 disabled={actioning === (denyFor.kind === "triage" ? denyFor.item.id : denyFor.item.call_log_id)}
                 onClick={() => {
@@ -2017,18 +1929,16 @@ export default function TriageInboxTabV2({ isAdmin }) {
         {dismissFor && (
           <>
             <DialogHeader>
-              <DialogTitle>Dismiss — {callerName(dismissFor)}</DialogTitle>
+              <DialogTitle>Dismiss this card?</DialogTitle>
             </DialogHeader>
             <DialogBody>
-              <p className="text-13 text-ink-secondary mb-2">
-                Dismiss this flag (not actionable — no accept/deny recorded). Add a note (optional).
-              </p>
-              <Textarea id="dismiss-note" rows={3} placeholder="Note (optional)…" defaultValue="" />
+              <p className="mb-2 text-14 font-medium text-zinc-900">{callerName(dismissFor)}</p>
+              <Textarea id="dismiss-note" aria-label="Note" rows={3} placeholder="Note (optional)…" defaultValue="" />
             </DialogBody>
             <DialogFooter>
-              <Button variant="secondary" size="sm" onClick={() => setDismissFor(null)}>Cancel</Button>
+              <Button variant="ghost" size="sm" onClick={() => setDismissFor(null)}>Cancel</Button>
               <Button
-                variant="danger"
+                variant="primary"
                 size="sm"
                 disabled={actioning === dismissFor.id}
                 onClick={() => {

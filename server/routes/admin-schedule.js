@@ -9,6 +9,7 @@ const { lockCustomerComms } = require('../utils/customer-comms-lock');
 const { acquireOccupancyLock, acquireOccupancyLocks, findConflictingVisits } = require('../services/scheduling/occupancy');
 const TwilioService = require('../services/twilio');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
+const { recordAuditEvent } = require('../services/audit-log');
 const logger = require('../services/logger');
 const { applyListSearch } = require('../services/list-search-sql');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
@@ -29195,13 +29196,10 @@ router.post('/generate-report', async (req, res) => {
     const { buildReportCopyContext } = require('../services/service-report/report-copy-context');
     const {
       scheduledServiceId, lawnAssessmentId, customerName, serviceType, technicianName, serviceDate, arrivalTime,
-      serviceNotes, productsApplied, products,
-      areasServiced, actionsCompleted, observations, recommendations,
+      serviceNotes: rawServiceNotes, productsApplied, products,
+      areasServiced, actionsCompleted, observations: rawObservations, recommendations: rawRecommendations,
       customerInteraction, customerConcern, pestActivityRating, photoCount,
-      photoCaptions, photoSummary,
-      includeCustomerComms,
-      structuredFindings, companionFindings, typedActivityScore,
-      treeShrubReview,
+      photoCaptions, photoSummary, includeCustomerComms, structuredFindings, companionFindings, typedActivityScore, treeShrubReview,
       // The promise check: [{ id, mark, stillLeft? }] (visit-promises.js).
       promiseMarks,
       // "Write again" (Fast Complete): a fresh draft for the same inputs, so
@@ -29214,10 +29212,9 @@ router.post('/generate-report', async (req, res) => {
       // the Fast Complete sheet, [{ number, status }]; they stand over the note
       // (visit-station-facts.js stationChecksWriterLine).
       stationChecks,
-      // The "Next steps" chip picker was retired (owner ruling 2026-09-27) —
-      // a pre-deploy tab that still submits req.body.nextStepChips has it
-      // accepted and ignored; it is deliberately not destructured here.
+      // Retired "Next steps" chip picker (2026-09-27): ignored by design.
     } = req.body;
+    const { serviceNotes, observations, recommendations, extractedOfficeField } = require('../utils/closeout-voice-split').splitReportNotes(rawServiceNotes, rawObservations, rawRecommendations);
     // GATE_REPORT_WRITER_RULES, read once per request. It applies only to
     // writers in its scope (never lawn or tree/shrub/palm — owner
     // 2026-09-30, another lane owns them); see report-writer-rules.js.
@@ -30230,7 +30227,7 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
     const cached = fresh === true ? null : reportCopyCacheGet(cacheKey);
     // Under the writer rules a cached draft is screened again below before it
     // is served.
-    if (cached && !writerRulesOn) return res.json({ report: lowercaseGermanRoach(cached), cached: true, ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}) });
+    if (cached && !writerRulesOn) return res.json({ report: lowercaseGermanRoach(cached), cached: true, ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}), ...extractedOfficeField });
 
     // Output guard for trade names from THIS visit's own product records —
     // selected products, the free-text productsApplied names, and any typed
@@ -30333,7 +30330,7 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
     // The chip tapped off: a draft that still claims the sweep is never served.
     const sweepClaimRefused = (text) => sweepNotDone === true && reportClaimsSweep(text);
     if (cached && !screenTradeNames(cached) && !writerRulesScreen(cached) && !sweepClaimRefused(cached)) {
-      return res.json({ report: lowercaseGermanRoach(cached), cached: true, ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}) });
+      return res.json({ report: lowercaseGermanRoach(cached), cached: true, ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}), ...extractedOfficeField });
     }
     // The same wall-clock ceiling the provider chain keeps: the last-resort
     // copy's meaning check below is charged against it too.
@@ -30441,7 +30438,7 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
       // No photoGroundingUsed here (Codex #5145 r5): the deterministic
       // fallback is built from structured actions only and never reads the
       // photo captions, so the client must not treat captions as inputs to it.
-      return res.json({ report: lowercaseGermanRoach(fallbackReport), fallback: true, deterministic: true });
+      return res.json({ report: lowercaseGermanRoach(fallbackReport), fallback: true, deterministic: true, ...extractedOfficeField });
     }
 
     const { report } = generated;
@@ -30456,7 +30453,7 @@ Photos taken this visit: ${Number.isInteger(photoCount) ? photoCount : 0} (a cou
       ...contextSignals,
     });
     // "german cockroaches" with a small g (lowercaseGermanRoach), on every path.
-    res.json({ report: lowercaseGermanRoach(report), ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}) });
+    res.json({ report: lowercaseGermanRoach(report), ...(photoGroundingUsed ? { photoGroundingUsed: true } : {}), ...extractedOfficeField });
   } catch (err) {
     logger.error('[generate-report] AI failed', {
       message: err.message,
@@ -31570,9 +31567,9 @@ router.get('/blackout-dates', requireAdmin, async (req, res, next) => {
       .select('id', 'date', 'reason', 'created_at');
     const { getWeeklyDaysOff, getClosedHolidays } = require('../services/scheduling/blackout-dates');
     const { upcomingHolidays } = require('../services/scheduling/holidays');
-    const weekly = await getWeeklyDaysOff();
-    // Strict: a failed read must not show every holiday as open, or the next
-    // whole-list save would silently reopen the closed ones.
+    // Strict: a failed read must not show weekly days off or holidays as all open,
+    // or the next whole-list save would silently overwrite stored closures.
+    const weekly = await getWeeklyDaysOff(db, { strict: true });
     const closedHolidays = await getClosedHolidays(db, { strict: true });
     res.json({
       blackouts: rows.map((r) => ({
@@ -31622,6 +31619,11 @@ router.put('/blackout-dates/weekly', requireAdmin, async (req, res, next) => {
         .merge({ value: JSON.stringify(days), updated_at: trx.fn.now() });
     });
     logger.info(`[schedule] weekly days off set to [${days.join(',')}]`);
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.weekly_update', 'system_setting', null, {
+      key: WEEKLY_DAYS_OFF_KEY,
+      beforeDaysOff: previousDays,
+      afterDaysOff: days,
+    });
     flushEstimateSlotCaches();
     await refreshQualityForBlackoutChange(weeklyBlackoutRefreshDates(previousDays, days));
     res.json({ success: true, weeklyDaysOff: days });
@@ -31663,6 +31665,11 @@ router.put('/blackout-dates/holidays', requireAdmin, async (req, res, next) => {
         .merge({ value: JSON.stringify(closed), updated_at: trx.fn.now() });
     });
     logger.info(`[schedule] holiday closures set to [${closed.join(',')}]`);
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.holidays_update', 'system_setting', null, {
+      key: HOLIDAY_CLOSURES_KEY,
+      beforeClosed: previous,
+      afterClosed: closed,
+    });
     flushEstimateSlotCaches();
     await refreshQualityForBlackoutChange(holidayBlackoutRefreshDates(previous, closed));
     res.json({ success: true, closedHolidays: closed });
@@ -31700,6 +31707,10 @@ router.put('/departure-time', requireAdmin, async (req, res, next) => {
       return res.status(400).json({ error: 'departureTime must be a time from 06:00 to 08:00 in 15-minute steps' });
     }
     const departureTime = departure.formatDepartureTime(minutes);
+    const previousSetting = await departure.readDepartureSetting(db).catch(() => null);
+    const previousDepartureTime = previousSetting
+      ? departure.formatDepartureTime(departure.effectiveDepartureMinutes(previousSetting))
+      : null;
     await db('system_settings')
       .insert({
         key: departure.DEPARTURE_TIME_KEY,
@@ -31710,6 +31721,11 @@ router.put('/departure-time', requireAdmin, async (req, res, next) => {
       .onConflict('key')
       .merge({ value: JSON.stringify(departureTime), updated_at: db.fn.now() });
     logger.info(`[schedule] departure time set to ${departureTime}`);
+    await auditScheduleSettings(req, 'scheduling.departure_time.update', 'system_setting', null, {
+      key: departure.DEPARTURE_TIME_KEY,
+      beforeDepartureTime: previousDepartureTime,
+      afterDepartureTime: departureTime,
+    });
     res.json({
       success: true,
       departureTime,
@@ -31744,6 +31760,10 @@ router.post('/blackout-dates', requireAdmin, async (req, res, next) => {
     // Reason is free-form admin text — never log it (PII rule): a staffer
     // may type a name/phone/address into it. Date + presence only.
     logger.info(`[schedule] blackout date ${date} set${reason ? ' (with reason)' : ''}`);
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.add', 'schedule_blackout_date', row.id, {
+      date,
+      hasReason: Boolean(reason),
+    });
     flushEstimateSlotCaches();
     await refreshQualityForBlackoutChange([date]);
     res.json({ success: true, blackout: { id: row.id, date, reason: row.reason || null } });
@@ -31769,11 +31789,27 @@ router.delete('/blackout-dates/:id', requireAdmin, async (req, res, next) => {
       return { row: existing, deleted: count };
     });
     if (!deleted) return res.status(404).json({ error: 'Not found' });
+    await auditScheduleSettings(req, 'scheduling.blackout_dates.remove', 'schedule_blackout_date', req.params.id, {
+      date: blackoutDateString(row && row.date),
+    });
     flushEstimateSlotCaches();
     await refreshQualityForBlackoutChange([blackoutDateString(row && row.date)]);
     res.json({ success: true });
   } catch (err) { next(err); }
 });
+
+function auditScheduleSettings(req, action, resourceType, resourceId, metadata) {
+  return recordAuditEvent({
+    actor_type: 'technician',
+    actor_id: req.technicianId || null,
+    action,
+    resource_type: resourceType,
+    resource_id: resourceId,
+    metadata,
+    ip_address: req.ip,
+    user_agent: req.get?.('user-agent') || null,
+  });
+}
 
 // A blackout mutation changes a schedule-wide fact — flush the estimate
 // slot wrapper cache (5-min TTL) so no cached list keeps offering (or

@@ -45,7 +45,7 @@ function mount(role, entry = "/admin/communications") {
   );
 }
 
-const sections = () => within(screen.getByRole("navigation", { name: "Communications section" }))
+const sections = () => within(screen.getByRole("navigation", { name: "Messages section" }))
   .getAllByRole("button").map((button) => button.textContent.trim());
 
 describe("Communications tabs by role", () => {
@@ -88,7 +88,7 @@ describe("Communications tabs by role", () => {
   it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
     await screen.findByText("Synthetic customer text");
-    expect(sections()).toEqual(["SMS", "Calls", "Email", "Portal", "Messenger", "Queue", "Promises", "Text templates", "Email templates", "Automations", "Routing", "Emergency"]);
+    expect(sections()).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Messenger", "Queue", "Promises", "Text templates", "Email templates", "Automations", "Routing", "Emergency"]);
     expect(screen.queryByRole("button", { name: /^More/ })).not.toBeInTheDocument();
   });
 });

@@ -160,7 +160,7 @@ describe('estimate property input ownership', () => {
       change('Bed Area (sq ft)', '375');
       change('Palms on property', '3');
       if (replacement === 'customer selection') {
-        fireEvent.change(screen.getByPlaceholderText('Name, phone, email, or address...'), { target: { value: 'QA Contact' } });
+        fireEvent.change(screen.getByRole('searchbox', { name: /Search customers/ }), { target: { value: 'QA Contact' } });
         fireEvent.click(await screen.findByRole('button', { name: /QA Contact/ }));
       } else if (replacement === 'saved property') {
         await screen.findByRole('option', { name: /200 Example Court/ });
@@ -432,7 +432,7 @@ describe('tree & shrub large palms', () => {
     change('Palms on property', '2');
     change('Large palms (canopy over ~15 ft)', '3');
     fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
-    await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Large palms must be a whole number no greater than the palm count.'));
+    expect(await screen.findByText('Large palms must be a whole number no greater than the palm count.')).toBeInTheDocument();
     expect(callsTo('/calculate-estimate')).toHaveLength(0);
   });
 });

@@ -16,11 +16,11 @@ const {
 const root = path.resolve(__dirname, "../..");
 const sections = [
   ["Products", "products"],
+  ["Order", "restock"],
   ["Prices", "price-sync"],
   ["Approvals", "approvals"],
   ["Vendors", "vendors"],
   ["Forecast", "forecast"],
-  ["Restock", "restock"],
   ["Product usage", "protocols"],
 ];
 const bookmarks = [
@@ -94,10 +94,8 @@ function responseFor(url) {
   if (pathname === "/api/admin/inventory/stats")
     return {
       products: { total: 1, priced: 1, needsPrice: 0, lowStock: 0 },
-      vendors: { total: 1 },
       approvals: { pending: 1 },
       restockRequests: { open: 0 },
-      scrapeJobs: { completed: 1 },
     };
   if (pathname === "/api/admin/inventory/label-pipeline")
     return { enabled: true };
@@ -138,7 +136,9 @@ function responseFor(url) {
   if (pathname === "/api/admin/inventory/unit-review")
     return { products: [{ ...product, inventoryUnit: "unknown", suggestedUnit: "fl_oz", reasons: [{ code: "unsupported", message: "Choose a supported unit" }] }], forecastRows: [], counts: {} };
   if (pathname === "/api/admin/inventory/restock-requests")
-    return { requests: [] };
+    return { requests: [], usual: [] };
+  if (pathname === "/api/admin/inventory/order-catalog")
+    return { products: [] };
   if (pathname === "/api/admin/inventory/auto-order-policy")
     return {
       policy: {
@@ -207,22 +207,6 @@ function responseFor(url) {
           cogsRows: 1,
           missingCostRows: 0,
           warnings: [],
-        },
-      ],
-    };
-  if (pathname === "/api/admin/inventory/scrape-jobs")
-    return {
-      jobs: [
-        {
-          id: "job-1",
-          vendor_name: vendor.name,
-          status: "completed",
-          products_found: 1,
-          prices_updated: 1,
-          prices_new: 0,
-          errors: 0,
-          duration_ms: 900,
-          created_at: "2026-09-11T12:00:00.000Z",
         },
       ],
     };
@@ -492,8 +476,7 @@ async function main() {
           .getByLabel("Category", { exact: true })
           .fill("Fixture category");
         await page
-          .getByRole("button", { name: "Save", exact: true })
-          .first()
+          .getByRole("button", { name: "Save product", exact: true })
           .click();
         await page.getByText("Product added", { exact: true }).waitFor();
       }
@@ -503,21 +486,19 @@ async function main() {
         Approvals: "Synthetic review",
         Vendors: vendor.name,
         Forecast: "No forecasted WaveGuard product demand in this window.",
-        Restock: "No restock requests in this view.",
-        "Product usage": "Treatment Protocols by Service Line",
+        Order: "Nothing to buy.",
+        "Product usage": "New service type",
         Limits: "No products with use to suggest limits for.",
         Facts: "No products match this status.",
-        Lawn: "Lawn Outline Content Library",
+        Lawn: "No lawn content yet.",
       };
       for (const [leaf, key] of [...sections.slice(1), ...bookmarks]) {
         await openInventoryView(page, server.baseUrl, strip, current, leaf, key);
         if (readyText[leaf]) await page.getByText(readyText[leaf], { exact: true }).first().waitFor();
         if (hasTouch && leaf === "Approvals") await checkPhoneDecisions(page);
         if (leaf === "Prices" || leaf === "Registry") {
-          const initial = leaf === "Prices" ? "Status" : "All Products";
-          const next = leaf === "Prices" ? "Mapping" : "Public";
-          const initialButton = page.getByRole("button", { name: initial, exact: true });
-          const nextButton = page.getByRole("button", { name: next, exact: true });
+          const initialButton = page.getByRole("button", { name: leaf === "Prices" ? /^Vendors \d/ : /^All \d/ });
+          const nextButton = page.getByRole("button", { name: leaf === "Prices" ? /^Needs mapping/ : /^Public/ });
           await initialButton.waitFor();
           assert.equal(await initialButton.getAttribute("aria-pressed"), "true");
           await nextButton.click();

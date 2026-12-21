@@ -885,23 +885,29 @@ async function tryClearOneTwoStopDay(entryA, entryB, run, helpers) {
   });
 }
 
-function groupCandidateBuckets(pairEligible, quarantinedIds) {
+function groupCandidateBuckets(pairEligible, quarantinedIds, claimedIds = null, priorLoneStopIds = null) {
   const buckets = new Map();
   for (const entry of pairEligible.values()) {
-    if (quarantinedIds.has(String(entry.service.id))) continue;
+    const id = String(entry.service.id);
+    if (quarantinedIds.has(id)) continue;
+    if (claimedIds && claimedIds.has(id)) continue;
     const key = techDayKey(entry.service.technician_id, entry.service.scheduled_date);
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(entry);
   }
   return [...buckets.entries()]
-    .filter(([, list]) => list.length === 2)
+    .filter(([, list]) => list.length === 2
+      && (!priorLoneStopIds || list.every((e) => !priorLoneStopIds.has(String(e.service.id)))))
     .sort(([k1], [k2]) => k1.localeCompare(k2))
     .slice(0, MAX_PAIR_DAYS_PER_RUN);
 }
 
 async function runTwoStopClearPass(run, helpers) {
   if (!isEnabled(run.config) || !run.pairEligible || run.pairEligible.size < 2) return 0;
-  const buckets = groupCandidateBuckets(run.pairEligible, run.quarantinedIds);
+  if (run.priorLoneStopClearFailed === true) return 0;
+  const buckets = groupCandidateBuckets(
+    run.pairEligible, run.quarantinedIds, run.claimedPairIds, run.priorLoneStopClearIds,
+  );
   let cleared = 0;
   for (const [, [entryA, entryB]] of buckets) {
     if (run.config.mode === 'apply' && run.totals.changed + 2 > run.config.maxChangesPerRun) break;
@@ -925,6 +931,14 @@ module.exports = {
   runTwoStopClearPass,
   _internals: {
     PAIR_TOP_SLOTS,
+    LIVE_PAIR_STATUSES,
+    techDayKey,
+    homeDepartureMin,
+    routeSignatureOf,
+    loadLiveDaySignature,
+    verifyDestinationSignatures,
+    thresholdFor,
+    buildPairEval,
     pairSourceDrive,
     filterPairCandidates,
     jointDestinationMetrics,

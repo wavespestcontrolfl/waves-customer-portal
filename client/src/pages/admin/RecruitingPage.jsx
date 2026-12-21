@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 /**
  * <RecruitingPage> — /admin/recruiting. The applicant queue for the public
  * careers funnel (GATE_JOB_APPLICATIONS).
@@ -13,9 +14,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { UserPlus, Phone, MessageSquare, Mail } from "lucide-react";
+import ActionSlider from "../../components/admin/ActionSlider";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
+import { formatPhone } from "../../lib/formatPhone";
 import OfferDialog from "../../components/admin/recruiting/OfferDialog";
 import OfferSection from "../../components/admin/recruiting/OfferSection";
 import PrehireVettingSection from "../../components/admin/recruiting/PrehireVettingSection";
@@ -90,18 +93,17 @@ const ROLE_LABELS = {
 const roleLabel = (role) => ROLE_LABELS[role] || role;
 
 // Contact actions in the detail dialog, in display order. Each renders only
-// when its snapshot field is present; the label falls back to the value.
+// when its snapshot field is present; the label falls back to the value. They
+// share one row that slides sideways when it would wrap (the owner's button rule).
+// While the contact editor is open it holds every contact value, so it takes the
+// row's place.
 const CONTACT_LINKS = [
-  { key: "phone", scheme: "tel", Icon: Phone },
+  { key: "phone", scheme: "tel", Icon: Phone, format: formatPhone },
   { key: "phone", scheme: "sms", Icon: MessageSquare, label: "Text" },
   { key: "email", scheme: "mailto", Icon: Mail },
 ];
 
-const contactLinkClass = buttonStyles({
-  variant: "ghost",
-  density: "comfortable",
-  className: "max-w-full break-all whitespace-normal",
-});
+const contactLinkClass = buttonStyles({ density: "comfortable", className: "shrink-0 no-underline" });
 
 export const ANSWER_LABELS = {
   drivers_license: "FL driver's license / insurable record",
@@ -605,7 +607,7 @@ function StageChangeDialog({
           )
         )}
       </DialogBody>
-      <DialogFooter>
+      <DialogFooter className="max-md:portrait:pb-[140px]">
         {sendResult ? (
           <Button size="sm" onClick={onClose}>
             Close
@@ -909,7 +911,6 @@ function InterviewSchedulingBlock({ detail, onOpenStageDialog, disabled }) {
           {detail.status === "interview" && (
             <Button
               size="sm"
-              variant="ghost"
               onClick={() => onOpenStageDialog("interview", { resend: true })}
               disabled={disabled}
             >
@@ -1083,7 +1084,7 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
           <ScoreCapNote screen={screen} score={detail.ai_score} />
           <span className="text-14 text-zinc-400">AI screen — ranking assist only</span>
         </div>
-        <Button size="sm" variant="ghost" onClick={onRescreen} disabled={rescreening}>
+        <Button size="sm" onClick={onRescreen} disabled={rescreening}>
           {rescreening ? "Screening…" : "Re-screen"}
         </Button>
       </div>
@@ -1100,29 +1101,27 @@ function AiScreenCard({ detail, rescreening, rescreenError, onRescreen }) {
   );
 }
 
+// Every other stage in one row that slides sideways when it would wrap (the owner's button rule), the usual next
+// stage first. Rejected and Withdrawn are quiet; each stage opens its own confirm step.
 function StageActionFooter({ status, refreshError, offerPending, onStageButton, onClose }) {
+  const isNext = ({ key }) => Number(key === NEXT_STAGE[status]);
+  const moves = STATUS_TABS.filter(({ key }) => key !== status).sort((a, b) => isNext(b) - isNext(a));
   return (
-    <DialogFooter>
-      <div className="flex flex-wrap gap-1.5">
-        {STATUS_TABS.filter(({ key }) => key !== status).map(({ key, label }) => {
-          const variant = key === NEXT_STAGE[status]
-            ? "primary"
-            : TERMINAL_STAGES.has(key)
-              ? "ghost"
-              : "secondary";
-          return (
-            <Button
-              key={key}
-              size="sm"
-              variant={variant}
-              onClick={() => onStageButton(key)}
-              disabled={Boolean(refreshError) || (key === "offer" && offerPending)}
-            >
-              {label}
-            </Button>
-          );
-        })}
-        <Button size="sm" variant="ghost" onClick={onClose}>
+    <DialogFooter className="items-center max-md:portrait:pb-[140px]">
+      <ActionSlider
+        label="Move to stage"
+        className="flex-1"
+        actions={moves.map(({ key, label }) => ({
+          key,
+          label,
+          quiet: TERMINAL_STAGES.has(key),
+          onClick: () => onStageButton(key),
+          disabled: Boolean(refreshError) || (key === "offer" && offerPending),
+        }))}
+      />
+      {/* Wrapped: a phone gives each button directly in a dialog footer half the row, which would squeeze the slider. */}
+      <div className="shrink-0">
+        <Button variant="ghost" onClick={onClose}>
           Close
         </Button>
       </div>
@@ -1157,7 +1156,7 @@ function ApplicationDetailContent({
   const offerForm = offerFlow.enabled && technician && !closed;
   const offerPending = technician && !closed && (offerFlow.loading || Boolean(offerFlow.error) || Boolean(offerFlow.refreshError));
   const onStageButton = (key) => (key === "offer" && offerForm ? offerFlow.openForm() : onOpenStageDialog(key));
-  const callSummary = detail?.source?.call_summary || null;
+  const callSummary = detail.source?.call_summary;
 
   useEffect(() => {
     setEditingContact(false);
@@ -1189,30 +1188,29 @@ function ApplicationDetailContent({
             This application could not be reloaded after the offer change, so its stage may be out of date. Stage moves stay off until it loads.
           </ActionFeedback>
         )}
-        <div className="flex flex-wrap items-center gap-3 mb-4">
-          {CONTACT_LINKS.filter(({ key }) => contact[key]).map(
-            ({ key, scheme, Icon, label }) => (
-              <a key={scheme} className={contactLinkClass} href={`${scheme}:${contact[key]}`}>
-                <Icon className="w-4 h-4" />
-                {label || contact[key]}
-              </a>
-            ),
-          )}
-          {contact.city && <span className="text-14 text-zinc-500">{contact.city}</span>}
-          <Badge>{detail.status}</Badge>
-          {!editingContact && (
-            <Button size="sm" variant="ghost" onClick={() => setEditingContact(true)}>
-              Edit contact
-            </Button>
-          )}
-        </div>
-
-        {editingContact && (
+        <p className="mb-2 text-14 text-zinc-500">
+          <Badge className="mr-2">{STATUS_LABEL[detail.status] || detail.status}</Badge>{contact.city}
+        </p>
+        {editingContact ? (
           <ContactEditor
             contact={contact}
             onSave={(fields) => onSaveContact(detail.id, fields)}
             onCancel={() => setEditingContact(false)}
           />
+        ) : (
+          <div role="group" aria-label="Contact" className="u-mobile-slider u-action-row flex items-center gap-2 mb-4">
+            {CONTACT_LINKS.filter(({ key }) => contact[key]).map(
+              ({ key, scheme, Icon, label, format }) => (
+                <a key={scheme} className={contactLinkClass} href={`${scheme}:${contact[key]}`}>
+                  <Icon className="w-4 h-4" />
+                  {label || (format ? format(contact[key]) : contact[key])}
+                </a>
+              ),
+            )}
+            <Button size="sm" className="shrink-0" onClick={() => setEditingContact(true)}>
+              Edit contact
+            </Button>
+          </div>
         )}
 
         <SamePhoneBlock records={samePhone} onOpenApplication={onOpenApplication} />
@@ -1268,7 +1266,7 @@ function RecruitingFilterBar({
       value={roleFilter}
       onChange={(e) => onRoleFilterChange(e.target.value)}
       className={cn(
-        "min-h-11 md:min-h-9 rounded-md border border-hairline bg-white px-3 text-14 text-zinc-800 u-focus-ring",
+        "min-h-11 md:min-h-9 rounded-md border border-hairline bg-white px-3 text-16 text-zinc-800 u-focus-ring",
         isMobile && "w-full",
       )}
     >

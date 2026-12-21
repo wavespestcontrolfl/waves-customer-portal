@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { clearEmailDrafts, loadEmailDrafts, updateEmailDrafts } from '../../lib/emailDrafts';
 import { AdminPortalShellContext } from './fieldPortal';
@@ -52,8 +52,7 @@ describe('Admin Complete Service', () => {
     expect(new URL(address.href).searchParams.get('waypoints')).toBe('27,-82');
   });
 
-  test('uses the Waves call confirmation and targets the portal text composer without sending on open', () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+  test('uses the Waves call confirmation and targets the portal text composer without sending on open', async () => {
     mount();
     expect(document.querySelector('a[href^="tel:"],a[href^="mailto:"]')).toBeNull();
     const text = new URL(screen.getByRole('link', { name: 'Text' }).href);
@@ -61,11 +60,14 @@ describe('Admin Complete Service', () => {
     expect(Object.fromEntries(text.searchParams)).toEqual({ phone: service.customerPhone, action: 'sms', customerId: service.customerId });
     expect(text.hash).toBe('#tab=sms');
     const call = screen.getByRole('button', { name: /Call .* via Waves/ });
+    expect(call.textContent).toBe('Call');
     fireEvent.click(call);
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Waves will call your phone first'));
+    const question = () => screen.getByRole('dialog', { name: 'Confirmation' });
+    expect(question().textContent).toContain('Waves will call your phone first');
+    await act(async () => { fireEvent.click(within(question()).getByRole('button', { name: 'Cancel' })); });
     expect(fetch).not.toHaveBeenCalled();
-    confirm.mockReturnValue(true);
     fireEvent.click(call);
+    await act(async () => { fireEvent.click(within(question()).getByRole('button', { name: 'Call' })); });
     expect(fetch).toHaveBeenCalledTimes(1);
     const [url, options] = fetch.mock.calls[0];
     expect(url).toMatch(/\/admin\/communications\/call$/);

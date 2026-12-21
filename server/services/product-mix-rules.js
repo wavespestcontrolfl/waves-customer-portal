@@ -1,9 +1,10 @@
 // Mix safety rules (owner 2026-11-27): may two products, or a product and a product group, go in the same tank?
 // Table product_mix_rules (migration 20261127143000_product_mix_rules). A verdict is a WARNING only and never blocks a
-// visit or a product (owner rule 2026-11-26). The admin screen is Services -> Treatments -> Mix safety; reads are open to
+// visit or a product (owner rule 2026-11-26). The admin screen is Services -> Mix safety; reads are open to
 // technicians so a tank sheet can show them, writes are admin-only (routes/admin-product-mix-rules.js).
 const db = require('../models/db');
 const { recordAuditEvent } = require('./audit-log');
+const { recordChanged } = require('../utils/record-version');
 
 const VERDICTS = ['ok', 'caution', 'never'];
 const REASON_MAX = 200;
@@ -294,10 +295,9 @@ async function createRule(trx, fields, actorId) {
   return row;
 }
 
-const STALE = 'This rule changed. Reload it.';
-
 // `version` is the rule's version as the screen loaded it (migration 20261127170000; every write adds 1). An edit or a
-// remove from an older screen is a 409, so a stale form never overwrites a newer verdict or removes a re-pointed rule.
+// remove from an older screen is a 409 record_changed, so a stale form never overwrites a newer verdict or removes a
+// re-pointed rule, and the screen can offer the latest copy.
 function loadedVersion(version) {
   const n = Number(version);
   if (version == null || version === '' || !Number.isInteger(n) || n < 1) throw httpError(400, 'Reload the rule before saving it.');
@@ -309,7 +309,7 @@ async function lockCurrent(trx, id, version) {
   const expected = loadedVersion(version);
   const target = await trx('product_mix_rules').where({ id }).forUpdate().first();
   if (!target) throw httpError(404, 'Rule not found');
-  if (Number(target.version) !== expected) throw httpError(409, STALE);
+  if (Number(target.version) !== expected) throw recordChanged('rule');
   return target;
 }
 

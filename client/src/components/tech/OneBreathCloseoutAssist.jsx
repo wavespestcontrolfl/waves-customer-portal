@@ -125,19 +125,23 @@ function applyGapAnswerToSheet(prompt, heard, { onUpdateRow, latestRef, setGapNo
   if (typeof latestRef.current.setNote !== 'function') return;
   const base = String(latestRef.current.note || '').trim();
   const joined = base ? `${base}\n${heard.trim()}` : heard.trim();
+  const prev = latestRef.current.note;
   latestRef.current.note = joined;
-  latestRef.current.setNote(joined);
+  latestRef.current.setNote(joined, prev);
   void runExtract(joined);
 }
 
 export function useOneBreathCloseout(opts) {
-  const { serviceId, note = '', setNote, setForm, productVoice, activeRows = [], needsProduct = false, hasAmountFn, onUpdateRow, wrapUp, dictationPending = false, defaultMethod = 'perimeter_spray', restoredFromUndo } = opts;
+  const { serviceId, note = '', setNote, setForm, noteOutcome, productVoice, activeRows = [], needsProduct = false, hasAmountFn, onUpdateRow, wrapUp, dictationPending = false, defaultMethod = 'perimeter_spray', restoredFromUndo } = opts;
   const enabled = resolveEnabled(opts);
-  const initialOffice = restoredOfficeNoteOf(restoredFromUndo);
-  const updateNote = useCallback((v) => {
+  const initialOffice = String(opts.initialOfficeNote || '').trim() || restoredOfficeNoteOf(restoredFromUndo);
+  const latestRef = useRef({ note, setNote: null, productVoice, wrapUp, defaultMethod });
+  const updateNote = useCallback((v, prevNote) => {
+    const before = prevNote !== undefined ? prevNote : latestRef.current.note;
+    noteOutcome?.onMachineWrite(before, v, 'machine');
     if (typeof setNote === 'function') setNote(v);
     else if (typeof setForm === 'function') setForm((prev) => ({ ...prev, note: v }));
-  }, [setNote, setForm]);
+  }, [noteOutcome, setNote, setForm]);
   const [extracting, setExtracting] = useState(false);
   const [extractedHash, setExtractedHash] = useState('');
   const [officeNote, setOfficeNote] = useState(() => initialOffice);
@@ -146,7 +150,6 @@ export function useOneBreathCloseout(opts) {
   const [gapNote, setGapNote] = useState('');
   const prevDictatingRef = useRef(dictationPending);
   const reqSeqRef = useRef(0);
-  const latestRef = useRef({ note, setNote: updateNote, productVoice, wrapUp, defaultMethod });
   latestRef.current = { note, setNote: updateNote, productVoice, wrapUp, defaultMethod };
 
   useEffect(() => {
@@ -195,10 +198,10 @@ export function useOneBreathCloseout(opts) {
     enabled, serviceId, extracting, officeNote, setOfficeNote, officeNoteTooLong: officeNote.length > OFFICE_NOTE_MAX_CHARS,
     leftoverMarker: hasLeftoverOfficeMarker(note), stale: Boolean(enabled && curHash && curHash !== extractedHash),
     officeNoteField: officeNote.trim() ? { officeNote: officeNote.trim() } : {},
-    completionOfficeField: (draft) => {
-      const merged = appendOfficeLine(draft?.extractedOfficeNote, officeNote);
-      return merged ? { officeNote: merged } : {};
-    },
+    completionOfficeField: (draft) => ({
+      ...(officeNote.trim() ? { officeNote: officeNote.trim() } : {}),
+      ...(draft?.extractedOfficeNote ? { extractedOfficeNote: draft.extractedOfficeNote } : {}),
+    }),
     ...buildReadGuards(enabled, extractedHash, productVoice),
     holdReason: (baseReason) => ownHold || baseReason, runExtract: () => void runExtract(),
     internalChecks, dismissInternalCheck: (idx) => setInternalChecks((p) => p.filter((_, i) => i !== idx)),

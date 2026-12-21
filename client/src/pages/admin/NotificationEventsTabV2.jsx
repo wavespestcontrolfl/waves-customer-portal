@@ -1,10 +1,6 @@
+// admin-ui-standard: v1
+import { useRowDialogs } from "../../hooks/useRowDialogs";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ExternalLink,
-  MessageSquare,
-  Save,
-  Trash2,
-} from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -94,7 +90,7 @@ function Variables({ variables }) {
       {rows.map((v) => (
         <span
           key={v}
-          className="text-11 px-1.5 py-0.5 rounded-xs bg-zinc-50 text-ink-tertiary border-hairline font-mono"
+          className="text-14 px-1.5 py-0.5 rounded-xs bg-zinc-50 text-ink-tertiary border-hairline border-zinc-200 font-mono"
         >
           {`{${v}}`}
         </span>
@@ -119,11 +115,10 @@ function SmsCard({
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <MessageSquare size={14} />
               <div className="text-14 font-medium text-zinc-900 truncate">{template.name}</div>
               <Badge tone="neutral" className="capitalize">{template.category || "sms"}</Badge>
             </div>
-            <div className="mt-1 text-11 text-ink-tertiary font-mono truncate">
+            <div className="mt-1 text-14 text-ink-tertiary font-mono truncate">
               {template.template_key}
             </div>
           </div>
@@ -137,6 +132,7 @@ function SmsCard({
 
         <Textarea
           rows={5}
+          aria-label={`${template.name} text`}
           value={draft.body}
           disabled={pending || readOnly}
           onChange={(e) => onDraft({ ...draft, body: e.target.value })}
@@ -147,23 +143,21 @@ function SmsCard({
             requireAdmin, so Save/Delete would just 403 for a technician —
             match the staff-wide tab's email half, which already hides its
             template-management controls from non-admin. */}
-        <div className="flex gap-2 flex-wrap">
+        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
           {!readOnly ? (
-            <Button variant="primary" size="sm" className="gap-2" disabled={pending} onClick={onSave}>
-              <Save size={14} /> Save
+            <Button variant="primary" size="sm" disabled={pending} onClick={onSave}>
+              Save
             </Button>
           ) : null}
           <Button
-            variant="secondary"
             size="sm"
-            className="gap-2"
             onClick={() => hashTo({ tab: "templates", key: template.template_key })}
           >
-            <ExternalLink size={14} /> Open in SMS Templates
+            Open in Text templates
           </Button>
           {showDelete && !readOnly ? (
-            <Button variant="ghost" size="sm" className="gap-2" disabled={pending} onClick={onDelete}>
-              <Trash2 size={14} /> Delete
+            <Button variant="ghost" size="sm" disabled={pending} onClick={onDelete}>
+              Delete
             </Button>
           ) : null}
         </div>
@@ -193,13 +187,13 @@ function EventSection({
             {event.fires_when ? <Badge tone="neutral">{event.fires_when}</Badge> : null}
           </div>
           {event.description ? (
-            <div className="mt-1 text-13 text-ink-secondary">{event.description}</div>
+            <div className="mt-1 text-14 text-ink-secondary">{event.description}</div>
           ) : null}
           {event.source ? (
-            <div className="mt-1 text-11 text-ink-tertiary">Source: {event.source}</div>
+            <div className="mt-1 text-14 text-ink-tertiary">Source: {event.source}</div>
           ) : null}
         </div>
-        <div className="text-11 text-ink-tertiary font-mono">{event.event_key}</div>
+        <div className="text-14 text-ink-tertiary font-mono">{event.event_key}</div>
       </div>
 
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3">
@@ -228,7 +222,7 @@ function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsSave, onSms
   const rows = event.sms_templates || [];
   return (
     <details className="rounded-md border-hairline border-zinc-200 bg-white">
-      <summary className="cursor-pointer px-4 py-3 text-13 font-medium text-zinc-900">
+      <summary className="min-h-11 cursor-pointer px-4 py-3 text-14 font-medium text-zinc-900">
         {event.name} ({rows.length})
       </summary>
       <div className="border-t border-hairline border-zinc-200 p-4">
@@ -249,7 +243,7 @@ function SmsOnlyBucket({ event, smsDrafts, pending, onSmsDraft, onSmsSave, onSms
             ))}
           </div>
         ) : (
-          <div className="text-13 text-ink-secondary">No channel-only SMS templates.</div>
+          <div className="text-14 text-ink-secondary">No channel-only SMS templates.</div>
         )}
       </div>
     </details>
@@ -265,9 +259,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   const [toast, setToast] = useState("");
   const loadSeqRef = useRef(0);
 
-  const markPending = (key, value) => {
-    setPending((prev) => ({ ...prev, [key]: value }));
-  };
+  const markPending = (key, value) => setPending((prev) => ({ ...prev, [key]: value }));
 
   const loadEvents = useCallback(() => {
     const seq = ++loadSeqRef.current;
@@ -302,6 +294,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
     [events],
   );
   const smsOnlyEvent = events.find((event) => event.event_key === "__sms_only__");
+  const { ask, dialog } = useRowDialogs(isAdminRole ? smsOnlyEvent?.sms_templates || [] : []);
 
   const saveSms = async (template) => {
     const key = `sms:${template.id}`;
@@ -329,7 +322,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   };
 
   const deleteSms = async (template) => {
-    if (!window.confirm("Delete this SMS template? This can't be undone.")) return;
+    if (!(await ask(template, "Delete this SMS template? This can't be undone.", { confirmLabel: "Delete template" }))) return;
     const key = `delete-sms:${template.id}`;
     markPending(key, true);
     setToast("");
@@ -350,7 +343,7 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
   };
 
   if (loading) {
-    return <div className="p-10 text-center text-13 text-ink-secondary">Loading notification events...</div>;
+    return <div className="p-10 text-center text-14 text-ink-secondary">Loading automations…</div>;
   }
   if (loadError) {
     return <ActionFeedback error onRetry={loadEvents}>Automations could not load: {loadError}</ActionFeedback>;
@@ -358,7 +351,8 @@ export default function NotificationEventsTabV2({ isAdminRole }) {
 
   return (
     <div className="space-y-5">
-      {toast ? <div className="text-12 text-ink-secondary">{toast}</div> : null}
+      {dialog}
+      {toast ? <ActionFeedback error={toast.includes(" failed: ")}>{toast}</ActionFeedback> : null}
 
       <div className="space-y-5">
         {regularEvents.map((event) => (

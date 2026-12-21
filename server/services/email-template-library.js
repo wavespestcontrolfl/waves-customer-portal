@@ -1276,7 +1276,17 @@ function guardEstimateIdsFor({ estimateId = null, estimateIds = null } = {}) {
   return Array.isArray(estimateIds) && estimateIds.length ? estimateIds : (estimateId ? [estimateId] : []);
 }
 
+// Exact template keys permanently disabled by owner ruling (never prefix-match
+// `review_*` so post-review `review_thank_you_*` emails stay live).
+const DISABLED_TEMPLATE_KEYS = new Set(['review_request_email']);
+
 function assertTemplateSendable(template, { test = false } = {}) {
+  if (DISABLED_TEMPLATE_KEYS.has(template?.template_key)) {
+    const err = new Error(`email template ${template.template_key} is disabled`);
+    err.status = 409;
+    err.code = 'EMAIL_REVIEW_REQUESTS_DISABLED';
+    throw err;
+  }
   if (test) return;
   const status = String(template?.status || 'active').toLowerCase();
   if (status === 'active') return;

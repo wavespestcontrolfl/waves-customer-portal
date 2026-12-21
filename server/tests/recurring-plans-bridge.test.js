@@ -6,7 +6,9 @@
  */
 const {
   buildRecurringPlansSeries,
+  exitDateOf,
   monthKeysEndingAt,
+  planRateOf,
 } = require('../services/recurring-plans-bridge');
 
 describe('recurring-plans-bridge pure reconstruction', () => {
@@ -58,5 +60,23 @@ describe('recurring-plans-bridge pure reconstruction', () => {
       { month: '2026-10-01', customers: 3, monthly: 219, added: 1, lost: 0, net: 89, inProgress: false },
       { month: '2026-11-01', customers: 2, monthly: 144, added: 0, lost: 1, net: -75, inProgress: true },
     ]);
+  });
+});
+
+describe('when a plan member left and what the plan was worth', () => {
+  const former = (fields) => ({ active: false, deleted_at: null, pipeline_stage: 'churned', ...fields });
+
+  test('a cancel is dated by its cancel date, else the day its stage moved, else the delete day', () => {
+    expect(exitDateOf(former({ churned_at: '2026-12-03', stage_changed_et: '2026-12-09' }))).toBe('2026-12-03');
+    expect(exitDateOf(former({ churned_at: null, stage_changed_et: '2026-12-09' }))).toBe('2026-12-09');
+    expect(exitDateOf(former({ pipeline_stage: 'new_lead', active: true, deleted_at: '2026-12-11', deleted_et: '2026-12-11' })))
+      .toBe('2026-12-11');
+    expect(exitDateOf({ active: true, deleted_at: null, pipeline_stage: 'active_customer', churned_at: '2026-01-05' })).toBeNull();
+  });
+
+  test('a cancel is worth the price saved at cancel; a live plan its own price; no price at all is 0', () => {
+    expect(planRateOf(former({ monthly_rate: '0', churn_mrr: '89.00' }))).toBe(89);
+    expect(planRateOf(former({ monthly_rate: '0', churn_mrr: null }))).toBe(0);
+    expect(planRateOf({ active: true, deleted_at: null, pipeline_stage: 'won', monthly_rate: '55.5', churn_mrr: '89' })).toBe(55.5);
   });
 });

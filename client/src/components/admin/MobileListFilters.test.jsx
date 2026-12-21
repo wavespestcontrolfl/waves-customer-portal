@@ -88,4 +88,28 @@ describe("MobileListFilters", () => {
     expect(screen.getByRole("button", { name: /Filters/ })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Clear filters" })).toBeDisabled();
   });
+
+  it("shows only the Filters button for a list with no text search", () => {
+    const onClearFilters = vi.fn();
+    render(
+      <MobileListFilters searchLabel="Time entries" activeFilterCount={2} onClearFilters={onClearFilters}>
+        <label>
+          Tech
+          <select aria-label="Tech filter" defaultValue="a">
+            <option value="a">Sample Alpha</option>
+          </select>
+        </label>
+      </MobileListFilters>,
+    );
+
+    expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    const toggle = screen.getByRole("button", { name: /Filters/ });
+    expect(toggle).toHaveTextContent("2");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(within(screen.getByRole("region", { name: "Time entries filters" })).getByLabelText("Tech filter")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    expect(onClearFilters).toHaveBeenCalledTimes(1);
+  });
 });

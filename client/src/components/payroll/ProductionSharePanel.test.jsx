@@ -64,8 +64,22 @@ describe('Production share preview', () => {
     // the words no longer say a pay run pays nothing: the preview is an estimate, and a pay run uses these numbers when it is on
     expect(await screen.findByText(/Saved\. A pay run uses these numbers/)).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/pays nothing yet|Nothing is paid|not paid/i);
-    expect(screen.getByText(/This is an estimate/)).toBeInTheDocument();
     expect(screen.getByText('Share (estimate)')).toBeInTheDocument();
+  });
+
+  // Owner 2026-12-20: buttons never drop to a second row; a row slides sideways only when it does not fit.
+  it('keeps Save and the three level presets on one swipe row', async () => {
+    const call = vi.fn(async (path) => (path.startsWith('/production-share/preview') ? answerFor(path, { settings: null, configured: false }) : {}));
+    render(<ProductionSharePanel call={call} technicians={TECHS} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open the production share preview' }));
+    fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
+    await screen.findByLabelText('Week summary');
+    const row = screen.getByRole('button', { name: 'Save numbers' }).parentElement;
+    expect(row.classList.contains('u-scroll-strip')).toBe(true);
+    expect(row.classList.contains('flex-wrap')).toBe(false);
+    expect(within(row).getAllByRole('button').map(button => button.textContent))
+      .toEqual(['Save numbers', 'Tech I (22%)', 'Tech II (23%)', 'Lead (23.5%)']);
   });
 
   it('loads Tech I Waterfall defaults and submits all 6 Waterfall fields', async () => {
@@ -76,7 +90,7 @@ describe('Production share preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     await screen.findByLabelText('Week summary');
 
-    fireEvent.click(screen.getByRole('button', { name: 'Load Tech I Waterfall defaults' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Tech I (22%)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save numbers' }));
     await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/settings', expect.objectContaining({ method: 'PUT' })));
     const put = call.mock.calls.find(([path]) => path === '/production-share/settings')[1];

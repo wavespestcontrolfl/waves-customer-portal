@@ -1,4 +1,7 @@
+// admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Button } from '../ui/Button';
+import ActionSlider from './ActionSlider';
 import { Glasses, MapPin, ShieldAlert, Video, Camera, Volume2, Briefcase } from 'lucide-react';
 import {
   checkGlassesCapability, clearGlassesLastSeen, captureGlassesPhoto, getGlassesStatus,
@@ -109,11 +112,11 @@ function LastSeenRow({ pin, onClear }) {
       </div>
       <div className="flex shrink-0 items-center gap-2">
         {pinUrl && (
-          <a href={pinUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-0.5 font-medium text-zinc-900 underline">
+          <a href={pinUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-0.5 font-medium text-[var(--waves-ocean)] underline">
             <MapPin size={13} aria-hidden /> Map
           </a>
         )}
-        <button type="button" onClick={onClear} className="text-zinc-600 underline">Clear</button>
+        <Button density="comfortable" variant="ghost" onClick={onClear} className="!px-2">Clear</Button>
       </div>
     </div>
   );
@@ -129,9 +132,9 @@ function PopoverHeader({ status, busy, onPair }) {
         <div className="truncate font-semibold text-zinc-900">{status?.deviceName || 'Meta glasses'}</div>
         <div className="text-12 text-zinc-600">{subtitle}</div>
       </div>
-      <button type="button" disabled={Boolean(busy)} onClick={onPair} className="h-9 shrink-0 rounded border border-hairline border-zinc-300 px-2.5 text-12 font-medium text-zinc-900 hover:bg-zinc-50">
+      <Button density="comfortable" variant="primary" disabled={Boolean(busy)} onClick={onPair} className="shrink-0">
         {status?.connected ? 'Reconnect' : 'Pair'}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -141,14 +144,16 @@ function TruckCaseRow({ status, busy, onToggle }) {
   const inCase = status.inTruckCase;
   return (
     <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-hairline border-zinc-200 pt-2">
-      <button
-        type="button"
+      <Button
+        variant="ghost"
+        density="comfortable"
+        aria-pressed={inCase}
         disabled={Boolean(busy)}
         onClick={() => onToggle(!inCase)}
-        className={`inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded border px-2 text-12 font-medium ${inCase ? 'border-zinc-900 bg-zinc-900 text-white' : 'border-zinc-200 bg-white text-zinc-900 hover:bg-zinc-50'}`}
+        className="flex-1 !px-2 !text-[var(--waves-ocean)] aria-pressed:!bg-[var(--waves-ice)]"
       >
-        <Briefcase size={14} aria-hidden /> {inCase ? 'In Truck Case (Muted)' : 'Mark In Truck Case'}
-      </button>
+        <Briefcase size={16} aria-hidden /> {inCase ? 'In Truck Case (Muted)' : 'Mark In Truck Case'}
+      </Button>
     </div>
   );
 }
@@ -166,31 +171,39 @@ function GlassesControlPopover({ status, busy, notice, activeStopId, canCapture,
     ['Callback Proof', Camera, captureGlassesPhoto, { kind: 'callback_proof', stopId: activeStopId }],
     [isRecording ? 'Stop Clip' : '720p POV Clip', Video, clipFn, { kind: 'pov_training', stopId: activeStopId }],
   ];
+  // Keep Stop Clip visible at the start of the phone slider during a recording.
+  if (isRecording) captureActions.unshift(captureActions.pop());
   return (
     <div
       role="dialog"
       aria-label="Waves Vision controls"
-      className="fixed left-3 right-3 top-[calc(56px+env(safe-area-inset-top))] z-50 rounded-md border border-hairline border-zinc-200 bg-white p-3 text-14 text-zinc-900 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
+      className="fixed left-3 right-3 top-[calc(56px+env(safe-area-inset-top))] z-50 max-h-[calc(100dvh-88px-env(safe-area-inset-top))] overflow-y-auto rounded-xl border border-hairline border-zinc-200 bg-white p-3 text-14 text-zinc-900 shadow-lg sm:absolute sm:left-auto sm:right-0 sm:top-full sm:mt-2 sm:w-80"
     >
       <PopoverHeader status={status} busy={busy} onPair={() => runAction('Pair', pairGlasses)} />
       {notice && <div role="status" className={`mt-2 rounded border p-2 text-12 ${noticeClass}`}>{notice.text}</div>}
-      <div className="mt-2.5 grid grid-cols-2 gap-1.5">
-        {canCapture && captureActions.map(([label, Icon, fn, meta]) => (
-          <button key={label} type="button" disabled={Boolean(busy)} onClick={() => runAction(label, fn, meta)} className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded border border-hairline border-zinc-200 bg-zinc-50 px-2 text-12 font-medium text-zinc-900 hover:bg-zinc-100">
-            <Icon size={14} aria-hidden /> {label}
-          </button>
-        ))}
-        <button
-          type="button"
-          disabled={Boolean(busy)}
-          onClick={() => runAction('Ear Test', () => speakOnGlasses('Waves Vision ready for your next stop.'))}
-          className={`inline-flex min-h-11 items-center justify-center gap-1.5 rounded border border-hairline border-zinc-200 bg-zinc-50 px-2 text-12 font-medium text-zinc-900 hover:bg-zinc-100 ${canCapture ? '' : 'col-span-2'}`}
-        >
-          <Volume2 size={14} aria-hidden /> Test Ear
-        </button>
-      </div>
+      <ActionSlider
+        key={isRecording ? 'recording' : 'ready'}
+        label="Glasses actions"
+        className="mt-2.5"
+        actions={[
+          ...(canCapture ? captureActions.map(([label, Icon, fn, meta]) => ({
+            key: label,
+            label: <><Icon size={16} aria-hidden /> {label}</>,
+            density: 'comfortable',
+            disabled: Boolean(busy),
+            onClick: () => runAction(label, fn, meta),
+          })) : []),
+          {
+            key: 'ear',
+            label: <><Volume2 size={16} aria-hidden /> Test Ear</>,
+            density: 'comfortable',
+            disabled: Boolean(busy),
+            onClick: () => runAction('Ear Test', () => speakOnGlasses('Waves Vision ready for your next stop.')),
+          },
+        ]}
+      />
       {!canCapture && (
-        <p className="mt-2 text-12 text-zinc-600">Open a stop on Today to save stop-linked glasses photos or clips.</p>
+        <p className="mt-2 text-12 text-zinc-600">To save a photo: open the visit, tap Photos, then Take with glasses.</p>
       )}
       <TruckCaseRow status={status} busy={busy} onToggle={(next) => runAction('Truck Case', () => setGlassesInCase(next))} />
       <LastSeenRow pin={status?.lastSeenPin} onClear={() => runAction('Clear Pin', clearGlassesLastSeen)} />

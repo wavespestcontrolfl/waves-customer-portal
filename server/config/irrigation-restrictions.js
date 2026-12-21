@@ -158,14 +158,36 @@ function normalizeAllowedHours(raw) {
   return Object.freeze(windows.map((w) => Object.freeze({ start: w.start, end: w.end })));
 }
 
+const UNRESTRICTED_POLICY = Object.freeze({
+  unrestricted: true,
+  maxDaysPerWeek: 7,
+  effectiveFrom: null,
+  expiresOn: null,
+  label: null,
+  source: null,
+  hoursNote: null,
+  allowedHours: null,
+  allowedHoursMalformed: false,
+  noHourRestriction: true,
+});
+
+const UNRESTRICTED_TOKENS = new Set(['none', 'off', 'unrestricted']);
+
 function parseEnvPolicy(raw) {
-  if (!raw || !String(raw).trim()) return { configured: false, policy: null };
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return { configured: false, unrestricted: false, policy: null };
+  if (UNRESTRICTED_TOKENS.has(trimmed.toLowerCase())) {
+    return { configured: true, unrestricted: true, policy: UNRESTRICTED_POLICY };
+  }
   try {
-    const parsed = JSON.parse(raw);
-    return { configured: true, policy: parsed && typeof parsed === 'object' ? parsed : null };
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.unrestricted === true) {
+      return { configured: true, unrestricted: true, policy: UNRESTRICTED_POLICY };
+    }
+    return { configured: true, unrestricted: false, policy: parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null };
   } catch (err) {
     logOnce(`[irrigation-restrictions] IRRIGATION_RESTRICTION_POLICY is not valid JSON: ${err.message}`);
-    return { configured: true, policy: null };
+    return { configured: true, unrestricted: false, policy: null };
   }
 }
 
@@ -191,33 +213,23 @@ function validPolicy(p) {
   return true;
 }
 
-/**
- * The policy in force on `now` (ET calendar date) FOR `county` — and, when
- * `horizonEnd` (YYYY-MM-DD) is given, in force through that date — or null
- * when none is configured, its coverage of the county cannot be established,
- * or it expires inside the horizon.
- */
-function currentRestrictionPolicy(now = new Date(), { env = process.env, county = null, horizonEnd } = {}) {
-  const today = etDateString(now);
-  const envPolicy = parseEnvPolicy(env.IRRIGATION_RESTRICTION_POLICY);
-  const candidate = envPolicy.configured ? envPolicy.policy : DEFAULT_POLICY;
-  if (!validPolicy(candidate)) {
-    logOnce('[irrigation-restrictions] restriction policy is malformed — weekly watering plan unavailable');
-    return null;
-  }
-  if (!coversCounty(candidate, county)) return null;
-  if (candidate.effectiveFrom && today < candidate.effectiveFrom) return null;
+function policyWithinWindow(candidate, today, horizonEnd) {
+  if (candidate.effectiveFrom && today < candidate.effectiveFrom) return false;
   // A plan speaks for a whole week: a policy that expires inside the plan
   // horizon (before the plan week's Sunday) does not cover the instruction —
   // no plan until a successor policy is configured (fail closed, logged).
   if (horizonEnd && /^\d{4}-\d{2}-\d{2}$/.test(String(horizonEnd)) && String(horizonEnd) > candidate.expiresOn) {
     logOnce(`[irrigation-restrictions] restriction policy "${candidate.label}" expires ${candidate.expiresOn}, inside the plan week ending ${horizonEnd} — set IRRIGATION_RESTRICTION_POLICY for the successor rule; weekly watering plan unavailable until then`);
-    return null;
+    return false;
   }
   if (today > candidate.expiresOn) {
     logOnce(`[irrigation-restrictions] restriction policy "${candidate.label}" expired ${candidate.expiresOn} — set IRRIGATION_RESTRICTION_POLICY; weekly watering plan unavailable until then`);
-    return null;
+    return false;
   }
+  return true;
+}
+
+function buildResolvedPolicy(candidate, county) {
   const allowedHours = normalizeAllowedHours(candidate.allowedHours);
   const allowedHoursMalformed = candidate.allowedHours != null && allowedHours === null;
   return {
@@ -235,6 +247,28 @@ function currentRestrictionPolicy(now = new Date(), { env = process.env, county 
   };
 }
 
+/**
+ * The policy in force on `now` (ET calendar date) FOR `county` — and, when
+ * `horizonEnd` (YYYY-MM-DD) is given, in force through that date — or null
+ * when none is configured, its coverage of the county cannot be established,
+ * or it expires inside the horizon. When IRRIGATION_RESTRICTION_POLICY is set
+ * to 'none'/'off'/'unrestricted' (owner 2026-12-21), returns UNRESTRICTED_POLICY
+ * for every county and date so watering guidance runs on turf science alone.
+ */
+function currentRestrictionPolicy(now = new Date(), opts = {}) {
+  const env = opts.env || process.env;
+  const county = opts.county ?? null;
+  const envPolicy = parseEnvPolicy(env.IRRIGATION_RESTRICTION_POLICY);
+  if (envPolicy.unrestricted) return { ...UNRESTRICTED_POLICY, county };
+  const candidate = envPolicy.configured ? envPolicy.policy : DEFAULT_POLICY;
+  if (!validPolicy(candidate)) {
+    logOnce('[irrigation-restrictions] restriction policy is malformed — weekly watering plan unavailable');
+    return null;
+  }
+  if (!coversCounty(candidate, county) || !policyWithinWindow(candidate, etDateString(now), opts.horizonEnd)) return null;
+  return buildResolvedPolicy(candidate, county);
+}
+
 // The one lawful watering weekday of a home under a one-day-a-week order, from the last digit of the house number at the
 // start of its street line: 0 or 1 Monday, 2 or 3 Tuesday, 4 or 5 Wednesday, 6 or 7 Thursday, 8 or 9 Friday. Returns the
 // weekday as 1..5 (Monday = 1, the etParts dayOfWeek scale), or null when the line starts with no house number.
@@ -244,6 +278,6 @@ function wateringWeekdayForAddress(addressLine1) {
   return match ? WATERING_WEEKDAY_BY_LAST_DIGIT[Number(match[1].slice(-1))] : null;
 }
 
-module.exports = { currentRestrictionPolicy, resolveRestrictionCounty, DEFAULT_POLICY, _private: { validPolicy, normalizeAllowedHours, validCoverage, parseEnvPolicy, coversCounty, CITY_COUNTY, ZIP_COUNTY, _lastLogged } };
+module.exports = { currentRestrictionPolicy, resolveRestrictionCounty, DEFAULT_POLICY, UNRESTRICTED_POLICY, _private: { validPolicy, normalizeAllowedHours, validCoverage, parseEnvPolicy, coversCounty, CITY_COUNTY, ZIP_COUNTY, _lastLogged } };
 // wateringWeekdayForAddress export, on its own line so parallel PRs never conflict.
 module.exports.wateringWeekdayForAddress = wateringWeekdayForAddress;

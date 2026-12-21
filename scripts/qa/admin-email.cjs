@@ -72,6 +72,7 @@ async function main() {
       else if (api === '/admin/communications/log') body = { messages: smsMessages, page: 1, hasMore: false };
       else if (api === '/admin/communications/agent-draft') body = { draft: null };
       else if (api === '/admin/portal-inbox/summary') body = { enabled: true, count: 0 };
+      else if (api === '/admin/voicemail/summary') body = { count: 0 };
       else if (api === '/admin/messenger/summary') body = { enabled: true, unanswered: 0 };
       else if (api === '/admin/communications/link-library') body = { receiptLinksEnabled, links: [
         { key: 'fixture-quote', name: 'Request a quote', category: 'booking', url: 'https://www.wavespestcontrol.com/quote/' },
@@ -98,7 +99,7 @@ async function main() {
     });
     return page;
   }
-  const channel = (page, name) => page.getByRole('navigation', { name: 'Communications section', exact: true }).getByRole('button', { name, exact: true });
+  const channel = (page, name) => page.getByRole('navigation', { name: 'Messages section', exact: true }).getByRole('button', { name, exact: true });
   async function scenario(name, work) { stage = name; console.log(`Checking: ${name}`); await work(); report.scenarios.push({ name, passed: true }); }
   async function shot(page, name) {
     await waitForFonts(page);

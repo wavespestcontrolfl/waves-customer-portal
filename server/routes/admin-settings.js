@@ -27,7 +27,9 @@ const {
   mergeCallRoutingConfig,
 } = require('../services/call-routing-config');
 const { STAFF_CALL_RING_KEY, getStaffRingState, updateStaffRingToggle } = require('../services/staff-call-ring');
-const { isEnabled, settingsGateFlipLive } = require('../config/feature-gates');
+const { isEnabled, settingsGateFlipLive, voiceGptLiveProductionLive } = require('../config/feature-gates');
+const { RELAY_WS_PATH } = require('../services/voice-agent/relay-protocol');
+const { isRelayAttached } = require('../services/voice-agent/relay-server');
 const {
   listGates,
   gateSetting,
@@ -37,6 +39,7 @@ const {
 } = require('../services/gate-list');
 const { ibFullAccess, requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const { decideVoiceRoute } = require('../services/voice-route-decision');
+const { classifyAgentEndpoint, isAgentEndpointReachable } = require('../services/voice-agent-endpoint');
 
 // Each pending OAuth attempt is its own row keyed by `${PREFIX}${stateNonce}`,
 // so connecting several locations in a row (or two admins/tabs at once) can't
@@ -270,7 +273,7 @@ router.post('/gates/:name/preview', adminAuthenticate, requireAdmin, gateFlipEna
       return res.status(400).json({ error: "value must be 'true' or 'false'.", code: 'invalid_value' });
     }
     const { executeOpsTool } = require('../services/intelligence-bar/ops-tools');
-    const result = await executeOpsTool('set_railway_gate', { gate_name: gate.name, value });
+    const result = await executeOpsTool('set_railway_gate', { gate_name: gate.name, value }, { allowBlackoutPreview: true });
     if (result?.configured === false) return res.status(503).json({ error: result.message, code: 'railway_not_configured' });
     if (result?.already_set) return res.json({ alreadySet: true, message: result.message });
     if (!result?.preview) return res.status(400).json({ error: result?.error || 'The change could not be prepared.', code: result?.code || null });
@@ -312,7 +315,7 @@ const GATE_FLIP_STATUS = { written: 200, outcome_unknown: 202, target_changed: 4
 
 function checkGateFlipBlackout(req, res) {
   const blackoutWindow = activeRestartBlackoutWindow();
-  if (!blackoutWindow) return { blocked: false, blackoutOverride: null };
+  if (!blackoutWindow) return { blocked: false, blackoutOverride: null, overrideReason: null };
   const overrideBlackout = req.body?.overrideBlackout === true;
   const overrideReason = typeof req.body?.overrideReason === 'string'
     ? req.body.overrideReason.trim().slice(0, 500)
@@ -323,12 +326,17 @@ function checkGateFlipBlackout(req, res) {
       code: 'blackout_window',
       blackoutWindow,
     });
-    return { blocked: true, blackoutOverride: null };
+    return { blocked: true, blackoutOverride: null, overrideReason: null };
   }
   return {
     blocked: false,
     blackoutOverride: { window: blackoutWindow.key, label: blackoutWindow.label, reason: overrideReason },
+    overrideReason,
   };
+}
+
+function settingsGateCardPins(row) {
+  return row && row.tool_name === 'set_railway_gate' && row.context === 'settings_gate_flip' ? row.params : {};
 }
 
 router.post('/gates/:name/commit', adminAuthenticate, requireAdmin, gateFlipEnabled, requireFullAccess, async (req, res, next) => {
@@ -344,20 +352,20 @@ router.post('/gates/:name/commit', adminAuthenticate, requireAdmin, gateFlipEnab
     // claim below returns this same card with its params hash re-checked, so
     // the gate name checked here is the one written.
     const row = id ? await PendingActions.getPendingRow(id, actor).catch(() => null) : null;
-    const pins = row?.tool_name === 'set_railway_gate' ? row.params : {};
+    const pins = settingsGateCardPins(row);
     if (pins._verified_railway_gate_name !== req.params.name) {
       return res.status(409).json({ error: 'This change card is no longer valid. Open the switch again for a fresh one.', code: 'stale_card' });
     }
     if (pins._verified_railway_gate_value === 'true' && req.body?.confirmName !== req.params.name) {
       return res.status(400).json({ error: 'Type the gate name exactly to turn it on.', code: 'confirm_name_mismatch' });
     }
-    const claim = await PendingActions.claimForConfirm(id, actor);
+    const claim = await PendingActions.claimForConfirm(id, actor, { requiredContext: 'settings_gate_flip' });
     if (claim.error) {
       return res.status(409).json({ error: 'This change card was already used or has expired. Open the switch again for a fresh one.', code: claim.error });
     }
     const { executeOpsTool, recordGateFlipAudit } = require('../services/intelligence-bar/ops-tools');
     const verified = Object.fromEntries(Object.entries(claim.action.params).filter(([k]) => k.startsWith('_verified_')));
-    const result = await executeOpsTool('set_railway_gate', { confirmed: true, ...verified });
+    const result = await executeOpsTool('set_railway_gate', { confirmed: true, ...verified }, { blackoutOverrideReason: blackoutCheck.overrideReason });
     await PendingActions.recordResult(id, result);
     const outcome = await recordGateFlipAudit({
       via: 'settings_page',
@@ -643,9 +651,15 @@ router.get('/call-routing/status', adminAuthenticate, requireAdmin, async (req, 
     const row = await db('system_settings').where({ key: CALL_ROUTING_CONFIG_KEY }).first();
     const config = mergeCallRoutingConfig(row?.value);
     const gateEnabled = isEnabled('voiceAiAgent');
-    const agentConfigured = !!config.agentEndpoint;
+    const handoffKind = classifyAgentEndpoint(config, {
+      relayAttached: isRelayAttached(),
+      gptLiveReady: Boolean(voiceGptLiveProductionLive?.() && process.env.OPENAI_API_KEY),
+      relayPath: RELAY_WS_PATH,
+    });
+    const agentConfigured = isAgentEndpointReachable(handoffKind);
+    const effectiveConfig = agentConfigured ? config : { ...config, agentEndpoint: '' };
     // What an inbound call would do RIGHT NOW, before staff are dialed.
-    const initial = decideVoiceRoute({ phase: 'initial', gateEnabled, config, now: new Date() });
+    const initial = decideVoiceRoute({ phase: 'initial', gateEnabled, config: effectiveConfig, now: new Date() });
 
     let effectiveMode;
     if (!gateEnabled) effectiveMode = 'disabled';
@@ -727,7 +741,11 @@ router.post('/call-routing/reset', adminAuthenticate, requireAdmin, async (req, 
   try {
     const beforeRow = await db('system_settings').where({ key: CALL_ROUTING_CONFIG_KEY }).first();
     const beforeConfig = mergeCallRoutingConfig(beforeRow?.value);
-    const afterConfig = mergeCallRoutingConfig(DEFAULT_CALL_ROUTING_CONFIG);
+    const afterConfig = mergeCallRoutingConfig({
+      ...DEFAULT_CALL_ROUTING_CONFIG,
+      ...(beforeConfig.daytimeOverflowSec !== undefined ? { daytimeOverflowSec: beforeConfig.daytimeOverflowSec } : {}),
+      ...(beforeConfig.v2StagedPickup === true ? { v2StagedPickup: true } : {}),
+    });
 
     await db('system_settings')
       .insert({

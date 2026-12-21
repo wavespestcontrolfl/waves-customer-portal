@@ -146,7 +146,7 @@ function CustomerMessageAction({ service, onMessage, adminActions, savingNote, o
       onClick={onTrigger}
       disabled={savingNote}
       className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
-      style={{ minHeight: 44, padding: '12px 16px', fontSize: 16 }}
+      style={{ minHeight: 44, padding: '14px 12px', fontSize: 15 }}
     >
       Message
     </button>
@@ -784,7 +784,7 @@ export default function MobileAppointmentDetailSheet({
             onClick={completeService}
             disabled={savingNote || projectCompletionClosed}
             className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-            style={{ padding: '14px 20px', fontSize: 16, opacity: savingNote || projectCompletionClosed ? 0.6 : 1 }}
+            style={{ padding: '14px 12px', fontSize: 15, opacity: savingNote || projectCompletionClosed ? 0.6 : 1 }}
           >
             {savingNote ? 'Saving note' : projectBackedCompletion ? projectCompletionLabel : 'Complete service'}
           </button>
@@ -796,7 +796,7 @@ export default function MobileAppointmentDetailSheet({
           onClick={handleReviewAction}
           disabled={!hasCheckoutAmount && !canCompleteService}
           className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-          style={{ padding: '14px 20px', fontSize: 16, opacity: (!hasCheckoutAmount && !canCompleteService) ? 0.55 : 1 }}
+          style={{ padding: '14px 12px', fontSize: 15, opacity: (!hasCheckoutAmount && !canCompleteService) ? 0.55 : 1 }}
         >
           {hasCheckoutAmount ? 'Review & checkout' : canCompleteService ? (projectBackedCompletion ? (linkedProject?.id ? 'Open project details' : 'Review project details') : 'Review visit details') : 'Visit complete'}
         </button>
@@ -870,7 +870,7 @@ export default function MobileAppointmentDetailSheet({
             type="button"
             onClick={() => setShowOutcome(true)}
             className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
-            style={{ padding: '13px 20px', fontSize: 16 }}
+            style={{ padding: '14px 12px', fontSize: 15 }}
           >
             Consultation outcome
           </button>
@@ -881,7 +881,7 @@ export default function MobileAppointmentDetailSheet({
             onClick={() => withSavedNote(() => onTreatmentPlan?.(serviceWithNote()))}
             disabled={savingNote}
             className={buttonStyles({ density: 'comfortable', className: 'w-full mt-3' })}
-            style={{ padding: '13px 20px', fontSize: 16 }}
+            style={{ padding: '14px 12px', fontSize: 15 }}
           >
             Treatment plan
           </button>
@@ -951,7 +951,7 @@ export default function MobileAppointmentDetailSheet({
                       onClick={sendCardRequestLink}
                       disabled={cardLinkSending}
                       className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-                      style={{ padding: '13px 20px', fontSize: 16, opacity: cardLinkSending ? 0.6 : 1 }}
+                      style={{ padding: '14px 12px', fontSize: 15, opacity: cardLinkSending ? 0.6 : 1 }}
                     >
                       {cardLinkSending ? 'Sending...' : 'Text card / Auto Pay link'}
                     </button>
@@ -1110,7 +1110,7 @@ export default function MobileAppointmentDetailSheet({
             type="button"
             onClick={() => setShowPrepaySwitch(true)}
             className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-            style={{ padding: '13px 20px', fontSize: 16, marginTop: 10 }}
+            style={{ padding: '14px 12px', fontSize: 15, marginTop: 10 }}
           >
             Switch to annual prepay
           </button>
@@ -1176,11 +1176,11 @@ export default function MobileAppointmentDetailSheet({
               >
                 Map
               </a>
-            </div><GateNavigationPanel service={service} />
+            </div><GateNavigationPanel service={service} mapShown />
           </section>
         )}
 
-        {/* Access — the stop's gate and access codes (owner ruling 2026-10-26), with Wrong code and Add gate code. */}
+        {/* Access — the stop's gate and access codes (owner ruling 2026-10-26), with Wrong code, Add gate code and Report gate issue. */}
         <ScheduleAccessSection service={service} variant="sheet" actions onChanged={onAccessChanged} />
 
         {/* Appointment note — editable only when the caller loaded the stored note (prevents blank-editor overwrites) */}
@@ -1217,7 +1217,7 @@ export default function MobileAppointmentDetailSheet({
                   onClick={() => setConfirmingCancel(true)}
                   disabled={!!actionBusy}
                   className={buttonStyles({ density: 'comfortable', variant: 'ghost', className: 'w-full' })}
-                  style={{ padding: '14px 20px', fontSize: 16 }}
+                  style={{ padding: '14px 12px', fontSize: 15 }}
                 >
                   Cancel appointment
                 </button>
@@ -1280,7 +1280,7 @@ export default function MobileAppointmentDetailSheet({
                       onClick={cancelAppointment}
                       disabled={!!actionBusy}
                       className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-                      style={{ padding: '14px 20px', fontSize: 16 }}
+                      style={{ padding: '14px 12px', fontSize: 15 }}
                     >
                       {actionBusy === 'cancel'
                         ? 'Cancelling'
@@ -1291,7 +1291,7 @@ export default function MobileAppointmentDetailSheet({
                       onClick={() => setConfirmingCancel(false)}
                       disabled={!!actionBusy}
                       className={buttonStyles({ density: 'comfortable', variant: 'ghost', className: 'w-full' })}
-                      style={{ padding: '14px 20px', fontSize: 16 }}
+                      style={{ padding: '14px 12px', fontSize: 15 }}
                     >
                       Keep appointment
                     </button>
@@ -1321,7 +1321,7 @@ export default function MobileAppointmentDetailSheet({
               onClick={() => withSavedNote(() => setShowRainOut(true))}
               disabled={!!actionBusy || savingNote}
               className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-              style={{ padding: '14px 20px', fontSize: 16 }}
+              style={{ padding: '14px 12px', fontSize: 15 }}
             >
               Quick Move Appointment
             </button>
@@ -1332,7 +1332,7 @@ export default function MobileAppointmentDetailSheet({
               onClick={() => withSavedNote(() => onBookNext?.(serviceWithNote()))}
               disabled={savingNote}
               className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
-              style={{ padding: '14px 20px', fontSize: 16 }}
+              style={{ padding: '14px 12px', fontSize: 15 }}
             >
               Book next appointment
             </button>

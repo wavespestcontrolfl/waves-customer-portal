@@ -52,13 +52,13 @@ describe('TeamTab supply store', () => {
     vi.unstubAllGlobals();
   });
 
-  it('shows the saved store on Edit and sends the typed text on Update (the server trims it)', async () => {
+  it('shows the saved store on Edit and sends the typed text on Save (the server trims it)', async () => {
     const puts = setup({ ...BASE_TECH, supply_store: 'Synthetic Supply North' });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     const input = screen.getByLabelText('Supply store');
     expect(input).toHaveValue('Synthetic Supply North');
     fireEvent.change(input, { target: { value: '  Synthetic Supply South ' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].supplyStore).toBe('  Synthetic Supply South ');
   });
@@ -67,7 +67,7 @@ describe('TeamTab supply store', () => {
     const puts = setup(BASE_TECH);
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     expect(screen.getByLabelText('Supply store')).toHaveValue('');
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).not.toHaveProperty('supplyStore'); // left alone
   });
@@ -76,7 +76,7 @@ describe('TeamTab supply store', () => {
     const puts = setup({ ...BASE_TECH, supply_store: 'Synthetic Supply North' });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Supply store'), { target: { value: '' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].supplyStore).toBe('');
   });
@@ -85,7 +85,7 @@ describe('TeamTab supply store', () => {
     const puts = setup({ ...BASE_TECH, supply_store: 'Synthetic Supply North' });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByDisplayValue('River Tech'), { target: { value: 'River T.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0].name).toBe('River T.');
     expect(puts[0]).not.toHaveProperty('supplyStore');
@@ -95,7 +95,7 @@ describe('TeamTab supply store', () => {
     const puts = setup({ ...BASE_TECH, supply_store: 'Synthetic Supply North' });
     fireEvent.click(await screen.findByRole('button', { name: 'Edit' }));
     fireEvent.change(screen.getByLabelText('Supply store'), { target: { value: 'Synthetic Supply North' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Update' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(puts).toHaveLength(1));
     expect(puts[0]).not.toHaveProperty('supplyStore');
   });

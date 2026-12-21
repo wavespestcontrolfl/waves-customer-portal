@@ -1,13 +1,15 @@
-import { Search } from 'lucide-react';
+// admin-ui-standard: v1
+import { InlineSearchInput } from '../InlineSearchInput';
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import DocumentEditor from './DocumentEditor';
 import DocumentReader from './DocumentReader';
 import OnboardingStatus from './OnboardingStatus';
 import PolicyValuesEditor from './PolicyValuesEditor';
-import { box, row, D, inputStyle, buttonStyle, primaryStyle, Field, request, reviewLabel } from './common';
+import { box, row, D, inputStyle as baseInputStyle, buttonStyle, primaryStyle, Field, request, reviewLabel } from './common';
 
 const emptyDraft = () => ({ key: '', kind: 'procedure', access: 'staff', source: { title: '', body: '## Purpose {#purpose}\nWrite the procedure here.', metadata: { owner_role: null, review_on: null, citations: [], fields: [] } } });
+const inputStyle = { ...baseInputStyle, fontSize: 16 };
 const compactBox = { ...box, padding: '14px 16px' };
 const compactFieldStyle = { display: 'grid', gap: 4, fontSize: 14, minWidth: 0 };
 
@@ -21,17 +23,17 @@ function DocumentFilters({ appearance, search, onSearch, kind, onKind, at, onAt,
   return (
     <div {...appearance('tf-card tf-card-main', { ...compactBox, display: 'grid', gap: 10 })}>
       <div {...appearance('tf-docs-filter-grid', { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 160px), 1fr))', gap: 10 })}>
-        {appearance === officeStyle ? (
-          <span className="relative block min-w-0 self-end">
-            <Search aria-hidden size={18} strokeWidth={1.8} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-tertiary" />
-            <input type="search" aria-label="Search documents" enterKeyHint="search" style={{ ...inputStyle, paddingLeft: 40, fontSize: 16 }} value={search} onChange={e => onSearch(e.target.value)} />
-          </span>
-        ) : (
-          <label style={compactFieldStyle}>
-            <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Search documents</span>
-            <input type="search" {...appearance('tf-input', inputStyle)} value={search} onChange={e => onSearch(e.target.value)} />
-          </label>
-        )}
+        <InlineSearchInput
+          {...appearance('tf-input', inputStyle)}
+          wrapStyle={{ minWidth: 0, alignSelf: 'end' }}
+          role="searchbox"
+          aria-label="Search documents"
+          inputMode="search"
+          enterKeyHint="search"
+          autoComplete="off"
+          value={search}
+          onChange={e => onSearch(e.target.value)}
+        />
         <label style={compactFieldStyle}>
           <span {...appearance('tf-docs-label', { fontWeight: 600, color: D.accent })}>Document type</span>
           <select {...appearance('tf-input', inputStyle)} value={kind} onChange={e => onKind(e.target.value)}>
@@ -116,7 +118,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
     return () => controller.abort();
   }, [profileReload]);
   useEffect(() => {
-    if (!canManage) return undefined;
+    if (!canManage) { setStarters([]); return undefined; }
     const controller = new AbortController();
     request('/starters', undefined, controller.signal).then(result => { setStarters(result.starters); setRequestError('starters', ''); }).catch(failure => { if (failure.name !== 'AbortError') setRequestError('starters', failure.message); });
     return () => controller.abort();
@@ -159,7 +161,7 @@ export default function StaffDocumentLibrary({ manage = false }) {
       <div style={{ ...row, justifyContent: 'space-between' }}><h2 {...appearance('tf-docs-title', { fontSize: 20, margin: 0, color: D.accent })}>Staff documents</h2>{canManage && <div style={row}><button style={buttonStyle} onClick={() => { setPolicyEditor(true); setEditing(null); setMessage(''); }}>Shared policy values</button><button style={primaryStyle} onClick={() => { setEditing(emptyDraft()); setPolicyEditor(false); setMessage(''); }}>New document</button></div>}</div>
       {message && <p role="status" {...appearance('tf-alert tf-signoff-ok', { padding: '10px 12px', background: D.successBg, border: `1px solid ${D.successBorder}`, color: D.successText, borderRadius: 6 })}>{message}</p>}
       {Object.entries(errors).filter(([, errText]) => errText).map(([scope, errText]) => <div key={scope} {...appearance('tf-alert tf-error tf-docs-error', { ...row, marginTop: 8, padding: '10px 12px', background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', borderRadius: 6 })}><p role="alert" style={{ margin: 0, flex: 1 }}>{errText}</p><button type="button" {...appearance('tf-button', buttonStyle)} onClick={() => { setRequestError(scope, ''); if (scope === 'profile') setProfileReload(v => v + 1); else if (scope === 'starters') setStartersReload(v => v + 1); else setReload(v => v + 1); }}>Retry</button></div>)}
-      {canManage && <Field label="Start from a reviewed draft"><select style={{ ...inputStyle, marginTop: 8 }} value="" onChange={e => { const starter = starters.find(item => item.key === e.target.value); if (starter) { setEditing(structuredClone(starter)); setPolicyEditor(false); setMessage(''); } }}><option value="">Choose a draft…</option>{starters.map(starter => <option key={starter.key} value={starter.key}>{starter.source.title}</option>)}</select></Field>}
+      {starters.length > 0 && <Field label="Start from a reviewed draft"><select style={{ ...inputStyle, marginTop: 8 }} value="" onChange={e => { const starter = starters.find(item => item.key === e.target.value); if (starter) { setEditing(structuredClone(starter)); setPolicyEditor(false); setMessage(''); } }}><option value="">Choose a draft…</option>{starters.map(starter => <option key={starter.key} value={starter.key}>{starter.source.title}</option>)}</select></Field>}
     </section>
     {editing ? <DocumentEditor key={`${editing.id || editing.key}-${editing.base_version_id || 'new'}`} initial={editing} onClose={() => setEditing(null)} onSaved={(id, version) => { select(id, version); saved('Draft revision saved.'); }} /> : policyEditor ? <PolicyValuesEditor onClose={() => setPolicyEditor(false)} onSaved={text => { setPolicyEditor(false); saved(text); }} /> : <>
       {selected ? <>

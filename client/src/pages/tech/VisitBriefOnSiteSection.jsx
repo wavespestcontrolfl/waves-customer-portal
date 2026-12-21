@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { MessageSquare, Phone } from 'lucide-react';
 import { resolveOnSiteContact } from '../../components/schedule/OnSiteContactRow';
+import { useConfirmDialog } from '../../components/ui';
 import { formatETTime } from '../../lib/timezone';
 import { TERMINAL_STATUSES } from './routeStops';
 
@@ -27,15 +28,16 @@ function collectOnSiteEntries(services, fallbackService) {
 }
 
 const CARD = {
-  bg: '#FAFAFA',
-  surface: '#FFFFFF',
-  border: '#E4E4E7',
-  borderStrong: '#D4D4D8',
-  text: '#18181B',
-  muted: '#71717A',
-  ink: '#18181B',
-  red: '#A32D2D',
-  amber: '#854D0E',
+  bg: 'var(--tfx-bg, #FAFAFA)',
+  surface: 'var(--tfx-card, #FFFFFF)',
+  border: 'var(--tfx-border, #E4E4E7)',
+  borderStrong: 'var(--tfx-border, #D4D4D8)',
+  text: 'var(--tfx-text, #18181B)',
+  muted: 'var(--tfx-muted, #71717A)',
+  ink: 'var(--tfx-accent, #18181B)',
+  onInk: 'var(--tfx-on-accent, #FFFFFF)',
+  red: 'var(--tfx-red, #A32D2D)',
+  amber: 'var(--tfx-amber, #854D0E)',
 };
 const CALL_LOCK_MS = 45000;
 const LINE_TEXT_MAX = 600;
@@ -75,10 +77,10 @@ function OnSiteTextCompose({ line, contactName, onSend, onClose, onBusyChange })
         style={{ width: '100%', boxSizing: 'border-box', padding: 8, borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: CARD.surface, color: CARD.text, fontSize: 15, resize: 'vertical' }}
       />
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6 }}>
-        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 44, padding: '8px 14px', borderRadius: 4, border: 'none', background: CARD.ink, color: '#FFFFFF', fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
+        <button type="button" onClick={send} disabled={state.busy || !body.trim()} style={{ minHeight: 44, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: 'none', background: CARD.ink, color: CARD.onInk, fontSize: 14, fontWeight: 500, cursor: 'pointer', opacity: state.busy || !body.trim() ? 0.6 : 1 }}>
           {state.busy ? 'Sending…' : 'Send'}
         </button>
-        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 44, padding: '8px 12px', borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: 'transparent', color: CARD.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>
+        <button type="button" onClick={onClose} disabled={state.busy} style={{ minHeight: 44, minWidth: 88, padding: '8px 14px', borderRadius: 4, border: `1px solid ${CARD.borderStrong}`, background: 'transparent', color: CARD.muted, fontSize: 14, cursor: 'pointer', opacity: state.busy ? 0.6 : 1 }}>
           Close
         </button>
         <span style={{ fontSize: 13, color: CARD.muted, marginLeft: 'auto' }}>{body.length}/{LINE_TEXT_MAX}</span>
@@ -117,35 +119,45 @@ function OnSiteSetTextReply({ request, visitIds, contactName, refreshKey }) {
   );
 }
 
-function OnSiteSetTexts({ line, service, visitIds, contactName, request, onBusyChange }) {
+function OnSiteSetTexts({ line, service, visitIds, contactName, request, onBusyChange, confirm }) {
   const [sends, setSends] = useState(0);
   const [state, setState] = useState({ busyKind: '', sent: '', error: '' });
+  const sendLockRef = useRef(false);
   const options = Array.isArray(line?.setTexts) ? line.setTexts : [];
   if (!options.length || TERMINAL_STATUSES.has(service.status)) return null;
   async function send(option) {
-    if (state.busyKind) return;
-    if (!window.confirm(`Text ${contactName} (on-site) "${option.label}" from ${line.line.formatted}?`)) return;
-    setState({ busyKind: option.kind, sent: '', error: '' });
-    onBusyChange?.(true);
+    if (state.busyKind || sendLockRef.current) return;
+    sendLockRef.current = true;
     try {
-      const out = await request('/tech/line/set-text', {
-        method: 'POST',
-        body: JSON.stringify({ scheduledServiceId: service.id, kind: option.kind, target: 'onsite' }),
+      const ok = await confirm(`Text ${contactName} (on-site) "${option.label}" from ${line.line.formatted}?`, {
+        title: 'Send on-site text?',
+        confirmLabel: 'Send text',
       });
-      setState({ busyKind: '', sent: out?.body || option.label, error: '' });
-      setSends((n) => n + 1);
-    } catch (err) {
-      setState({ busyKind: '', sent: '', error: String(err?.message || err).slice(0, 160) });
+      if (!ok) return;
+      setState({ busyKind: option.kind, sent: '', error: '' });
+      onBusyChange?.(true);
+      try {
+        const out = await request('/tech/line/set-text', {
+          method: 'POST',
+          body: JSON.stringify({ scheduledServiceId: service.id, kind: option.kind, target: 'onsite' }),
+        });
+        setState({ busyKind: '', sent: out?.body || option.label, error: '' });
+        setSends((n) => n + 1);
+      } catch (err) {
+        setState({ busyKind: '', sent: '', error: String(err?.message || err).slice(0, 160) });
+      } finally {
+        onBusyChange?.(false);
+      }
     } finally {
-      onBusyChange?.(false);
+      sendLockRef.current = false;
     }
   }
   return (
     <div data-testid="onsite-set-text-row" style={{ marginTop: 8 }}>
       <div style={{ fontSize: 12, color: CARD.muted, marginBottom: 4 }}>Quick access texts to on-site</div>
-      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+      <div className="u-scroll-strip" style={{ display: 'flex', gap: 6 }}>
         {options.map((o) => (
-          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={setTextBtnStyle}>
+          <button key={o.kind} type="button" onClick={() => send(o)} disabled={Boolean(state.busyKind)} style={{ ...setTextBtnStyle, flex: '0 0 160px', whiteSpace: 'nowrap' }}>
             {state.busyKind === o.kind ? 'Sending…' : o.label}
           </button>
         ))}
@@ -157,29 +169,39 @@ function OnSiteSetTexts({ line, service, visitIds, contactName, request, onBusyC
   );
 }
 
-function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, request, onEntryBusy }) {
+function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, request, onEntryBusy, confirm }) {
   const { contact, service, visitIds, serviceLabels } = entry;
   const [composeOpen, setComposeOpen] = useState(false);
   const [textBusy, setTextBusy] = useState(false);
   const [presetBusy, setPresetBusy] = useState(false);
   const [callState, setCallState] = useState({ busy: false, note: '', error: '' });
   const callLockTimer = useRef(null);
+  const callLockRef = useRef(false);
   useEffect(() => () => clearTimeout(callLockTimer.current), []);
   const busy = textBusy || presetBusy || callState.busy;
   useEffect(() => { onEntryBusy(entry.key, busy); }, [entry.key, busy, onEntryBusy]);
   useEffect(() => () => onEntryBusy(entry.key, false), [entry.key, onEntryBusy]);
 
   async function callOnSite() {
-    if (callState.busy) return;
-    if (!window.confirm(`Ring your phone, then connect you to ${contact.name} (on-site) from ${line.line.formatted}?`)) return;
-    setCallState({ busy: true, note: '', error: '' });
+    if (callState.busy || callLockRef.current) return;
+    callLockRef.current = true;
     try {
-      await request('/tech/line/call', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, target: 'onsite' }) });
-      setCallState({ busy: true, note: 'Ringing your phone — press 1 to connect.', error: '' });
-      clearTimeout(callLockTimer.current);
-      callLockTimer.current = setTimeout(() => setCallState((s) => ({ ...s, busy: false })), CALL_LOCK_MS);
-    } catch (err) {
-      setCallState({ busy: false, note: '', error: String(err?.message || err).slice(0, 160) });
+      const ok = await confirm(`Ring your phone, then connect you to ${contact.name} (on-site) from ${line.line.formatted}?`, {
+        title: 'Start bridge call?',
+        confirmLabel: 'Call now',
+      });
+      if (!ok) return;
+      setCallState({ busy: true, note: '', error: '' });
+      try {
+        await request('/tech/line/call', { method: 'POST', body: JSON.stringify({ scheduledServiceId: service.id, target: 'onsite' }) });
+        setCallState({ busy: true, note: 'Ringing your phone — press 1 to connect.', error: '' });
+        clearTimeout(callLockTimer.current);
+        callLockTimer.current = setTimeout(() => setCallState((s) => ({ ...s, busy: false })), CALL_LOCK_MS);
+      } catch (err) {
+        setCallState({ busy: false, note: '', error: String(err?.message || err).slice(0, 160) });
+      }
+    } finally {
+      callLockRef.current = false;
     }
   }
 
@@ -215,7 +237,7 @@ function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, req
               onBusyChange={setTextBusy}
             />
           )}
-          <OnSiteSetTexts line={line} service={service} visitIds={visitIds} contactName={contact.name} request={request} onBusyChange={setPresetBusy} />
+          <OnSiteSetTexts line={line} service={service} visitIds={visitIds} contactName={contact.name} request={request} onBusyChange={setPresetBusy} confirm={confirm} />
         </>
       )}
     </div>
@@ -228,6 +250,7 @@ function OnSiteContactCardItem({ entry, showServiceLabel, line, lineUnknown, req
  * /api/tech/line/* with target='onsite' when the tech holds a Waves line.
  */
 export default function VisitBriefOnSiteSection({ service, services, line, lineUnknown, request, onBusyChange }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
   const { entries, showServiceLabel } = collectOnSiteEntries(services, service);
   const busyMapRef = useRef(new Map());
   const onBusyRef = useRef(onBusyChange);
@@ -257,11 +280,13 @@ export default function VisitBriefOnSiteSection({ service, services, line, lineU
           lineUnknown={lineUnknown}
           request={request}
           onEntryBusy={handleEntryBusy}
+          confirm={confirm}
         />
       ))}
       {!lineUnknown && !line && (
         <p style={noteStyle}>Contact through the office — no tech line assigned.</p>
       )}
+      {confirmDialog}
     </div>
   );
 }

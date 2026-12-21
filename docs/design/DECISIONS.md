@@ -3692,3 +3692,44 @@ The contract also records the single mobile title (#9787), create placement (#99
 **Removed** The "Corrections" and "Verified" cells (always a dash, "arrives with verification"), the Cost cell while cost tracking is off, the "N lanes · window" summary line, and the separate "Needs attention" list on the attention filter (each card already shows its reason).
 **Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on chips, dash-with-reason for a metric that has nothing behind it (now in the sheet), and red only for attention.
 **Revisit if** the owner wants cost or verification on the card once those phases send data.
+
+## 2026-12-21 — Agents Runs and Models brought to the phone-first standard
+
+**Decision** Runs: the Window, Status and Agent dropdowns are replaced by a blank search (matches title, agent, subtitle and status word), a swipe row of status chips with the server's counts, and three window buttons. Rows read title, badge and one meta line; Review, Open and Done are yellow buttons that fill the row on a phone. Models: 14px text floor, 44px controls, the lane filter uses the same chip row, and the description line under the header is gone. Both share `StatusStrip` and `WindowPresets` with Overview.
+**Retained** Endpoints, the `?focus=` deep link, Done's version check, the picker's provider rules, and the fact that Models never writes.
+**Revisit if** staff miss filtering Runs by one agent with a single tap.
+
+## 2026-12-21 — Agents Overview opens on an areas board
+
+**Decision** With every area and every status in view, Overview opens on one table: a row per product area with Calls, Errors and Cost for the window (Lanes and Change join at desktop width), read from the existing `/admin/agents/control/areas`. A row opens that area's lane cards. Lanes that need attention are listed above the table. A blank search finds a lane by name, purpose, area or model. Inside an area, lanes that need attention come first, then active, then idle.
+**Why** The default view was a card for every lane (180 of them, most idle), which the owner called messy with all the text.
+**Retained** The `/admin/agents/control/lanes` read, URL filters, server counts on the chips, the lane card and its sheet, and red only for attention. An area, a status chip or a search word still shows lane cards.
+**Revisit if** the owner wants fleet totals above the table, or idle lanes folded away inside an area.
+
+## 2026-12-21 — Agents Models lists lanes as rows
+
+**Decision** Each product area on Models is one card of rows: the lane name, `Runs on` and `Backup`, the Change button and a details button. What the lane does, why it is locked, the other legs and the continuity note open under the row. A row badges `Verified` or `Judged`; an unchecked lane carries no badge. A blank search finds a lane by name, purpose, area or any model it runs on, and sits above the chips. The area sentence, the icons in the buttons and the see-through pending bar are gone.
+**Why** The tab was a card per lane with a sentence on each (about 53 phone screens for 180 lanes), which the owner called messy with all the text.
+**Retained** The `/admin/agents/models` read, the chips, the picker, the migration set, the pending bar and the review dialog with its warnings. The Unchecked chip, the pending bar count and the review dialog still name every unchecked lane before a change.
+**Revisit if** the owner wants the unchecked state shown on every row, or areas folded shut by default.
+
+## 2026-12-21 — Agents: the old Overview page and two retired panels are removed
+
+**Decision** Overview is the Control center for every login. It shows Loading until the hub's first read answers and Retry when that read fails. `AgentOpsPage`, `AgentQueueTab` and `DataHygienePage` are deleted with their tests. On Runs, a run with one step shows no step count.
+**Why** The old Overview drew for an instant on every load and sent a wasted read. Its switch was retired on 2026-12-01 (#9024), so no login could stay on it. The Queue and Hygiene panels were retired to the Mac terminal on 2026-12-01 and had no importer. This supersedes the 2026-09-05 note that a dark gate keeps `AgentOpsPage`.
+**Retained** The hub read, the area strip, every tab's URL, the retired-tab fallback to Overview, and the server routes behind the removed pages.
+**Revisit if** the owner wants the old task list for leads and reviews back on a screen.
+
+## 2026-12-21 — Schedule day cards: tags leave the name line
+
+**Decision** On the phone day list, En route, On site and Done lead the card, across from the arrival window. Tier, Closeout owed, Paid report not sent and Prepaid sit at the right of the rain line. On the blue next-visit card those tags are white. A visit that is under way, owes its closeout or has no technician now uses the same rounded card and top-right time as the rest of the day; before, it fell back to the square week row.
+**Why** Prepaid shared the name line and pushed the time out of its corner, so times did not line up from card to card. On the blue card the dark tag text could not be read. The owner picked this over one tag line under the name.
+**Retained** Tag words, tones and the live ring, each card's buttons, the folded finished visit, and the week list.
+**Revisit if** the owner wants the name first on a visit in progress, or the week list to match.
+
+## 2026-12-21 — Complete service sheets read at a glance
+
+**Decision** The top of every complete sheet lists what the customer reported, one pest per line with the place on the right, then their texts and emails, one line each, opened in full with a tap (`CustomerMessages`). The call button says `Call`. The Products section always shows its search; picking a product opens it on the amount. Products are one per line with the amount on the right, and a yearly Taurus limit is a highlighted `Skip Taurus` line. Suggested products are no longer struck through.
+**Why** The owner uses the sheet in the field: "look at it and know what we need to do. Not have like a paragraph of verbiage."
+**Retained** WDO, the slab pre-treat certificate and termite pretreatment keep their layout (`keepsClassicCompleteSheet`); Bora-Care takes the new one. The Taurus line warns and never blocks. The existing screening of customer messages, the fast-complete gate and `+ Other product` in the edit view are unchanged.
+**Revisit if** the messages push the visit note too far down on a phone.

@@ -93,9 +93,9 @@ describe("CommunicationsPageV2 Queue tab gating and lazy load", () => {
     mountPage("admin");
     await screen.findByText("Default SMS text");
 
-    const nav = screen.getByRole("navigation", { name: "Communications section" });
+    const nav = screen.getByRole("navigation", { name: "Messages section" });
     const labels = within(nav).getAllByRole("button").map((b) => b.textContent.trim());
-    expect(labels.slice(0, 6)).toEqual(["SMS", "Calls", "Email", "Portal", "Messenger", "Queue"]);
+    expect(labels.slice(0, 7)).toEqual(["SMS", "Calls", "Voicemail", "Email", "Portal", "Messenger", "Queue"]);
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/admin/leads/followup-queue"))).toBe(false);
 
     fireEvent.click(screen.getByRole("button", { name: /^Queue/ }));

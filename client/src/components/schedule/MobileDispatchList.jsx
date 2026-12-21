@@ -12,7 +12,7 @@
 // against America/New_York — the business is in SW Florida. No UTC.
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CalendarClock, ChevronDown, ClipboardCheck, MapPin, MessageCircle, MoreHorizontal, Navigation } from 'lucide-react';
+import { ChevronDown, MoreHorizontal } from 'lucide-react';
 import { usePhoneListPosition, PhoneListPreview } from '../../hooks/usePhoneListReturn';
 import { canMarkEnRoute, canRescheduleVisit, compactDayStop } from './visitActions';
 import { Badge, buttonStyles } from '../ui';
@@ -241,7 +241,6 @@ function MessageStopButton({ compact, service, onMessage, requireCustomerId, cla
       title="Message customer"
       aria-label={label ? `Message ${label}` : 'Message customer'}
     >
-      {compact && <MessageCircle size={16} aria-hidden />}
       <ButtonLabel>Message</ButtonLabel>
     </button>
   );
@@ -256,11 +255,10 @@ function MapStopButton({ compact, service, className, style }) {
       rel="noopener noreferrer"
       onClick={(e) => e.stopPropagation()}
       className={`${className} box-border no-underline`}
-      style={compact ? style : { ...style, minWidth: 112 }}
+      style={style}
       title="Open in Google Maps"
       aria-label={`Open ${service.address} in Google Maps`}
     >
-      {compact && <MapPin size={16} aria-hidden />}
       <ButtonLabel>Map</ButtonLabel>
     </a>
   );
@@ -291,7 +289,6 @@ function MoveStopButton({ compact, service, canAssign, onReschedule, className, 
   return (
     <button type="button" className={className} style={style}
       aria-label={`Reschedule ${service.customerName || 'visit'}`} onClick={() => onReschedule(service)}>
-      {compact && <CalendarClock size={16} aria-hidden />}
       <ButtonLabel>Move</ButtonLabel>
     </button>
   );
@@ -302,12 +299,12 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
   const [open, setOpen] = useState(false);
   const anchor = useRef(null);
   return (
-    <div className="relative flex" style={{ flex: '0 0 auto', minWidth: 84 }} ref={anchor}>
+    <div className="relative flex" style={{ flex: '0 0 auto' }} ref={anchor}>
       <button type="button" onClick={(e) => { e.stopPropagation(); setOpen(!open); }}
         className={primaryBtnClass} style={{ ...btnStyle, fontSize: 14 }}
         title={name ? `${name}, tap to reassign` : 'Assign technician'}
         aria-label={name ? `Technician: ${name}` : 'Assign technician'}>
-        <span>{name ? name.charAt(0).toUpperCase() : '+'}</span>
+        {!name && <span>+</span>}
         <ButtonLabel>{name ? 'Tech' : 'Assign'}</ButtonLabel>
       </button>
       {open && (
@@ -318,31 +315,54 @@ function StopTechButton({ service, technicians, onRefresh, primaryBtnClass, btnS
   );
 }
 
-function VisitSummary({ service, compact }) {
+// Rain at the stop, drawn at the two lines the figure already uses: an outline
+// cloud that drifts from 40% ("in the forecast"), a filled cloud with falling
+// drops from 50% ("coming"). Under 40% the figure stands alone. It sits inside
+// the figure's own span, so it takes that span's colour and its white chip on
+// the highlighted next visit.
+function RainCloud({ rain }) {
+  if (!(rain >= 40)) return null;
+  const coming = rain >= 50;
+  return (
+    <svg className={`rain-cloud ${coming ? 'rain-cloud--coming' : 'rain-cloud--forecast'}`} viewBox="0 0 26 22" width="20" height="17"
+      role="img" aria-label={coming ? 'Rain coming' : 'Rain in the forecast'}>
+      <path className="rain-cloud__body" d="M7 12a4 4 0 0 1 1-8 6 6 0 0 1 11 2 3.5 3.5 0 0 1 0 6z" />
+      {coming && [9, 13, 17].map((x) => <path key={x} className="rain-cloud__drop" d={`M${x} 15v3`} />)}
+    </svg>
+  );
+}
+
+function VisitSummary({ service, compact, tags }) {
   const label = compact ? [serviceDisplayName(service), service.technicianName].filter(Boolean).join(' · ') : serviceDisplayName(service);
   const rain = service.rainAtStop;
+  const rainLine = (!compact || Number.isFinite(rain)) && (
+    <span className="phone-visit-rain block u-nums text-ink-tertiary" style={{ fontSize: 14, marginTop: 3 }}>
+      {!compact && formatWindow(service)}
+      {/* Every stop keeps its own forecast at the window-start hour. */}
+      {Number.isFinite(rain) && (
+        <span className={rain >= 50 ? 'text-alert-fg font-bold' : rain >= 40 ? 'font-bold' : undefined}
+          title={`${rain}% chance of rain at this stop`}>
+          {`${compact ? '' : ' · '}${rain}% rain`}
+          <RainCloud rain={rain} />
+        </span>
+      )}
+    </span>
+  );
   return (
     <>
       {label && <span className="block text-ink-secondary" style={{ fontSize: 14, marginTop: 1 }}>{label}</span>}
-      {(!compact || Number.isFinite(rain)) && (
-        <span className="phone-visit-rain block u-nums text-ink-tertiary" style={{ fontSize: 14, marginTop: 3 }}>
-          {!compact && formatWindow(service)}
-          {/* Every stop keeps its own forecast at the window-start hour. */}
-          {Number.isFinite(rain) && (
-            <span className={rain >= 50 ? 'text-alert-fg font-bold' : rain >= 40 ? 'font-bold' : undefined}
-              title={`${rain}% chance of rain at this stop`}>
-              {`${compact ? '' : ' · '}${rain}% rain`}
-            </span>
-          )}
-        </span>
-      )}
+      {/* The day card's tags share the rain line, so the time keeps its corner (owner 2026-12-21). */}
+      {tags ? <span className="phone-visit-facts">{rainLine}<span className="phone-visit-tags">{tags}</span></span> : rainLine}
     </>
   );
 }
 
 function VisitHeading({ service, displayName, done, compact, inlineVisit, children }) {
+  const time = compact && !inlineVisit && <span className="phone-visit-time u-nums">{formatWindow(service)}</span>;
+  const progress = time && visitProgressTag(service, done);
   return (
     <>
+      {progress && <span className="flex items-center gap-2">{progress}{time}</span>}
       {inlineVisit && (
         <span className="phone-next-time u-nums">
           <span>Next visit</span>
@@ -353,14 +373,14 @@ function VisitHeading({ service, displayName, done, compact, inlineVisit, childr
         <span className={'phone-visit-name font-bold text-16 ' + (done ? 'text-ink-tertiary' : 'text-zinc-900')}>
           {displayName}
         </span>
-        {compact && !inlineVisit && <span className="phone-visit-time u-nums">{formatWindow(service)}</span>}
-        {children}
+        {!progress && time}
+        {!compact && children}
       </span>
     </>
   );
 }
 
-function VisitDetails({ service, compact, inlineVisit }) {
+function VisitDetails({ service, compact, inlineVisit, tags }) {
   return (
     <>
       {service.address && (
@@ -371,7 +391,7 @@ function VisitDetails({ service, compact, inlineVisit }) {
           {service.address}
         </span>
       )}
-      <VisitSummary service={service} compact={compact} />
+      <VisitSummary service={service} compact={compact} tags={tags} />
       {/* The stop's gate and access codes (owner ruling 2026-10-26), inside the button so a tap opens the stop. */}
       <ScheduleAccessLine service={service} />
       {inlineVisit?.notes.map(({ text, warn }) => (
@@ -388,11 +408,10 @@ function EnRouteStopButton({ service, compact, showEnRoute, onEnRoute, className
       type="button"
       onClick={(e) => { e.stopPropagation(); onEnRoute(service); }}
       className={compact ? `${className} phone-en-route-btn` : className}
-      style={compact ? btnStyle : { ...btnStyle, minWidth: 120 }}
+      style={btnStyle}
       title="Tech En Route"
       aria-label="Tech En Route"
     >
-      {compact && <Navigation size={16} aria-hidden />}
       <ButtonLabel>En route</ButtonLabel>
     </button>
   );
@@ -407,14 +426,13 @@ function ReviewVisitButton({ service, inlineVisit, compact, onEdit, className, b
       style={btnStyle}
       onClick={(e) => { e.stopPropagation(); onEdit(service); }}
     >
-      <ClipboardCheck size={16} aria-hidden />
       <ButtonLabel>Review visit</ButtonLabel>
     </button>
   );
 }
 
 const STOP_ACTION_BTN_CLASS = buttonStyles({
-  variant: 'primary', density: 'comfortable', className: 'flex-col shrink-0 min-h-12',
+  variant: 'primary', density: 'comfortable', className: 'stop-action-btn flex-col shrink-0 min-h-12',
 });
 
 function stopActionFlags({ service, inlineVisit, compact, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu }) {
@@ -438,7 +456,7 @@ function StopActionSlider(props) {
   const { service, inlineVisit, compact, onEdit, onReschedule, onEnRoute, onProtocol, onViewAudit, onMessage, technicians, canAssign, onOpenStopMenu, onRefresh } = props;
   const { showEnRoute, showAudit, showProtocol, canAssignTechnician, hasActions } = stopActionFlags(props);
   if (!hasActions) return null;
-  const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 auto', minWidth: 88, paddingInline: 14 };
+  const btnStyle = compact ? { height: 48 } : { height: 56, gap: 2, flex: '0 0 120px', width: 120, paddingInline: 14 };
   return (
     <div className={compact ? 'phone-stop-actions u-mobile-slider' : 'u-mobile-slider flex items-stretch gap-2 md:flex-wrap'} style={{ marginTop: 10 }}>
       <MapStopButton compact={compact} service={service} className={STOP_ACTION_BTN_CLASS} style={btnStyle} />
@@ -505,24 +523,31 @@ function prepaidBadgeTitle(service, open) {
   return open ? 'Prepaid — visit still open' : 'Prepaid';
 }
 
-function AppointmentRowBadges({ service, done, owesCompletion }) {
+// Where the visit stands right now. Null until the tech is on the way.
+function visitProgressTag(service, done) {
+  if (done) return <Badge tone="neutral" density="comfortable">Done</Badge>;
+  if (service.status === 'on_site') return <Badge tone="strong" active>On site</Badge>;
+  if (service.status === 'en_route') return <Badge tone="accent" active>En route</Badge>;
+  return null;
+}
+
+// Everything else a tag can say: tier, closeout, report and prepaid.
+function VisitFactTags({ service, done, owesCompletion }) {
   const prepaidVal = service.prepaidAmount ?? service.checkoutPrepaidCredit;
   const hasPrepaid = prepaidVal != null && Number(prepaidVal) > 0;
   return (
     <>
-      {done && <Badge tone="neutral" density="comfortable">Done</Badge>}
-      {!done && service.status === 'on_site' && <Badge tone="strong">On site</Badge>}
-      {!done && service.status === 'en_route' && <Badge tone="neutral">En route</Badge>}
       {service.tier && <Badge tone="neutral">{service.tier}</Badge>}
-      {owesCompletion?.(service) && <Badge tone="alert">Closeout owed</Badge>}
-      {paidReportNotSent(service) && <Badge tone="warn">Paid, report not sent</Badge>}
+      {owesCompletion?.(service) && <Badge tone="alert" active>Closeout owed</Badge>}
+      {paidReportNotSent(service) && <Badge tone="warn" active>Paid, report not sent</Badge>}
       {hasPrepaid && (
         done ? (
           <span
-            className="inline-flex items-center rounded-xs font-bold"
-            style={{ minHeight: 24, padding: '2px 8px', background: 'var(--waves-tint-success-bg)', color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
+            className="ui-tag inline-flex items-center gap-1.5 font-bold"
+            style={{ minHeight: 24, color: 'var(--waves-tint-success-ink)', fontSize: 14 }}
             title={prepaidBadgeTitle(service, false)}
           >
+            <span aria-hidden className="ui-tag-dot" />
             Paid
           </span>
         ) : (
@@ -535,8 +560,8 @@ function AppointmentRowBadges({ service, done, owesCompletion }) {
 
 // The tappable stop: its details, the readiness strip and the action row.
 // `heading` sits inside the tap target; `press` carries the long-press.
-function StopBody({ heading, press, padding, ...props }) {
-  const { service, inlineVisit, compact, onEdit, onProtocol } = props;
+function StopBody({ heading, tags, press, padding, ...props }) {
+  const { service, inlineVisit, dayCard, onEdit, onProtocol } = props;
   return (
     <div style={{ padding }}>
       <button
@@ -550,7 +575,7 @@ function StopBody({ heading, press, padding, ...props }) {
         style={{ WebkitTouchCallout: 'none' }}
       >
         {heading}
-        <VisitDetails service={service} compact={compact} inlineVisit={inlineVisit} />
+        <VisitDetails service={service} compact={dayCard} inlineVisit={inlineVisit} tags={tags} />
       </button>
       <DispatchReadinessStrip readiness={service.readiness} onOpen={onProtocol ? () => onProtocol(service) : null} className="mt-2" />
       <StopActionSlider {...props} />
@@ -580,7 +605,7 @@ function DoneVisitFold({ displayName, badges, press, ...props }) {
 }
 
 function AppointmentRow(props) {
-  const { service, inlineVisit, compact, owesCompletion, onOpenStopMenu } = props;
+  const { service, inlineVisit, dayCard, owesCompletion, onOpenStopMenu } = props;
   const name = String(service.customerName || '').trim();
   const customerMissing = !name;
   const needsAttention =
@@ -636,12 +661,13 @@ function AppointmentRow(props) {
       onPointerCancel: endLongPress, onPointerLeave: endLongPress, onContextMenu: (e) => e.preventDefault(),
     },
   };
-  const badges = <AppointmentRowBadges service={service} done={done} owesCompletion={owesCompletion} />;
+  const factTags = <VisitFactTags service={service} done={done} owesCompletion={owesCompletion} />;
+  const badges = <>{visitProgressTag(service, done)}{factTags}</>;
 
   return (
     <div
       data-next-visit={inlineVisit?.stop.id} data-place-id={service.id} data-place-name={displayName} data-place-detail={formatWindow(service)}
-      className={'flex items-stretch bg-white border-b border-hairline border-zinc-200' + (compact ? ' phone-day-stop' : '')}
+      className={'flex items-stretch bg-white border-b border-hairline border-zinc-200' + (dayCard && !folds ? ' phone-day-stop' : '')}
     >
       <span
         aria-hidden
@@ -649,15 +675,16 @@ function AppointmentRow(props) {
       />
       <div className="flex-1 min-w-0">
         {folds ? (
-          <DoneVisitFold {...props} press={press} displayName={displayName} badges={badges} />
+          <DoneVisitFold {...props} dayCard={false} press={press} displayName={displayName} badges={badges} />
         ) : (
           <StopBody
-            {...props} press={press} padding={compact ? '10px' : '12px 14px'}
+            {...props} press={press} padding={dayCard ? '10px' : '12px 14px'}
             heading={(
-              <VisitHeading service={service} displayName={displayName} done={done} compact={compact} inlineVisit={inlineVisit}>
+              <VisitHeading service={service} displayName={displayName} done={done} compact={dayCard} inlineVisit={inlineVisit}>
                 {badges}
               </VisitHeading>
             )}
+            tags={dayCard && factTags}
           />
         )}
       </div>
@@ -752,6 +779,7 @@ function MobileDayEntry({ entry, inlineVisit, compactDay, dateStr, statusById, r
       <DriveLine service={svc} statusById={statusById} />
       <AppointmentRow
         inlineVisit={inlineVisit?.stop === svc ? inlineVisit : null}
+        dayCard={compactDay}
         compact={compactDay && canAssign && onOpenStopMenu && compactDayStop(svc, dateStr)}
         service={svc} onEdit={onEdit} onReschedule={onReschedule} onEnRoute={onEnRoute} onProtocol={onProtocol}
         onViewAudit={onViewAudit} onMessage={onMessage} owesCompletion={owesCompletion}

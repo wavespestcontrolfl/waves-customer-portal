@@ -1,3 +1,4 @@
+// admin-ui-standard: v1
 // client/src/components/admin/CallRoutingSettingsV2.jsx
 // Communications → Call Routing tab. Controls the bilingual AI voice backstop.
 //   GET  /admin/settings/call-routing         { config, defaults, gateEnabled }
@@ -7,8 +8,9 @@
 //
 // The env gate (GATE_VOICE_AI_AGENT) is the hard master switch and is shown
 // read-only here — these toggles only tune behavior WHEN the gate is on.
+import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import { useState, useEffect } from "react";
-import { Badge, Button, Card, CardBody, Input, Switch, cn } from "../../components/ui";
+import { ActionFeedback, Badge, Button, Card, CardBody, Input, Switch } from "../../components/ui";
 import StaffCallRingCard from "./StaffCallRingCard";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
@@ -33,23 +35,23 @@ const DAYS = [
 ];
 
 const MODE_LABEL = {
-  disabled: "Disabled — every call routes normally (no AI).",
-  no_endpoint: "No agent endpoint set — calls route normally until you add one.",
+  disabled: "Off. Every call routes normally, with no AI.",
+  no_endpoint: "No agent endpoint set. Calls route normally until you add one.",
   answers_first: "AI answers first right now.",
-  backstop_on_no_answer: "AI backstops unanswered calls (humans ring first).",
-  normal_only: "AI off — backstop disabled; calls go to voicemail on no-answer.",
+  backstop_on_no_answer: "AI answers calls no one picks up. Staff ring first.",
+  normal_only: "AI off. Unanswered calls go to voicemail.",
 };
 
 export default function CallRoutingSettingsV2() {
   const [config, setConfig] = useState(null);
+  const { ask, dialog, inform } = useAdminDialogs(config);
   const [gateEnabled, setGateEnabled] = useState(false);
   const [status, setStatus] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [toast, setToast] = useState("");
 
-  const loadStatus = () =>
-    adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
+  const loadStatus = () => adminFetch("/admin/settings/call-routing/status").then(setStatus).catch(() => setStatus(null));
 
   useEffect(() => {
     adminFetch("/admin/settings/call-routing")
@@ -68,8 +70,7 @@ export default function CallRoutingSettingsV2() {
   };
 
   const setField = (key, value) => setConfig((c) => ({ ...c, [key]: value }));
-  const setSched = (field, value) =>
-    setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
+  const setSched = (field, value) => setConfig((c) => ({ ...c, answerFirstSchedule: { ...c.answerFirstSchedule, [field]: value } }));
   const toggleDay = (i) =>
     setConfig((c) => {
       const days = new Set(c.answerFirstSchedule?.openDays || []);
@@ -88,14 +89,14 @@ export default function CallRoutingSettingsV2() {
       await loadStatus();
       showToast("Call routing saved");
     } catch (e) {
-      alert("Save failed: " + e.message);
+      await inform("Save failed: " + e.message);
     } finally {
       setSaving(false);
     }
   };
 
   const reset = async () => {
-    if (!window.confirm("Reset call routing to defaults?")) return;
+    if (!(await ask("Reset call routing to defaults?", { confirmLabel: "Reset routing" }))) return;
     setSaving(true);
     try {
       const r = await adminFetch("/admin/settings/call-routing/reset", { method: "POST" });
@@ -103,51 +104,45 @@ export default function CallRoutingSettingsV2() {
       await loadStatus();
       showToast("Reset to defaults");
     } catch (e) {
-      alert("Reset failed: " + e.message);
+      await inform("Reset failed: " + e.message);
     } finally {
       setSaving(false);
     }
   };
 
-  if (loading) return <div className="space-y-4"><StaffCallRingCard /><Card><CardBody><div className="text-13 text-ink-tertiary">Loading…</div></CardBody></Card></div>;
-  if (!config) return <div className="space-y-4"><StaffCallRingCard /><Card><CardBody><div className="text-13 text-alert-fg">Couldn't load call routing settings.</div></CardBody></Card></div>;
+  if (loading) return <div className="space-y-4"><StaffCallRingCard /><Card><CardBody><div className="text-14 text-ink-tertiary">Loading…</div></CardBody></Card></div>;
+  if (!config) return <div className="space-y-4"><StaffCallRingCard /><Card><CardBody><ActionFeedback error>Couldn't load call routing settings.</ActionFeedback></CardBody></Card></div>;
 
   const sched = config.answerFirstSchedule || { enabled: false, startHourET: 18, endHourET: 8, openDays: [] };
 
   return (
     <div className="space-y-4">
-      <StaffCallRingCard onToast={showToast} />
+      {dialog}
+      <StaffCallRingCard />
       <Card id="call_routing">
       <CardBody>
-        <div className="flex justify-between items-start mb-4 gap-3 flex-wrap">
-          <div>
-            <div className="text-16 font-medium text-ink-primary">Call routing</div>
-            <div className="text-12 text-ink-tertiary mt-1">
-              Bilingual AI voice agent that answers unanswered inbound calls (Spanish auto-detected) instead of voicemail.
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button variant="secondary" size="sm" onClick={reset} disabled={saving}>Reset</Button>
+        <div className="flex justify-between items-center mb-4 gap-3 flex-wrap">
+          <div className="text-16 font-medium text-ink-primary">Call routing</div>
+          <div className="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+            <Button variant="ghost" size="sm" onClick={reset} disabled={saving}>Reset</Button>
             <Button variant="primary" size="sm" onClick={save} disabled={saving}>{saving ? "Saving…" : "Save"}</Button>
           </div>
         </div>
+        {toast && <ActionFeedback className="mb-4">{toast}</ActionFeedback>}
 
-        <div className="p-3 mb-4 bg-zinc-50 border-hairline rounded-md flex items-center justify-between gap-3 flex-wrap">
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-13 font-medium text-ink-primary">AI voice agent</span>
-              <Badge tone={gateEnabled ? "strong" : "neutral"}>{gateEnabled ? "ON" : "OFF"}</Badge>
-            </div>
-            <div className="text-12 text-ink-tertiary mt-1">
-              Master switch is env-controlled (<code>GATE_VOICE_AI_AGENT</code>). {status ? MODE_LABEL[status.effectiveMode] : ""}
-            </div>
+        <div className="p-3 mb-4 bg-zinc-50 border-hairline border-zinc-200 rounded-md">
+          <div className="flex items-center gap-2">
+            <span className="text-14 font-medium text-ink-primary">AI voice agent</span>
+            <Badge tone={gateEnabled ? "strong" : "neutral"}>{gateEnabled ? "On" : "Off"}</Badge>
           </div>
+          {status && <div className="text-14 text-ink-secondary mt-1">{MODE_LABEL[status.effectiveMode]}</div>}
         </div>
 
-        <div className="bg-white border-hairline rounded-md divide-y divide-zinc-200">
-          <Row label="Agent endpoint" hint="Phone number (+1…) or SIP URI the AI agent answers on. Required — without it, calls always route normally.">
+        <div className="bg-white border-hairline border-zinc-200 rounded-md divide-y divide-zinc-200">
+          <Row label="Agent endpoint" hint="The number or SIP address the AI answers on. Without it, calls route normally.">
             <Input
               type="text"
+              aria-label="Agent endpoint"
               value={config.agentEndpoint || ""}
               onChange={(e) => setField("agentEndpoint", e.target.value)}
               placeholder="+19415551234 or sip:agent@…"
@@ -156,35 +151,38 @@ export default function CallRoutingSettingsV2() {
           </Row>
 
           {/* Ring timeout slider */}
-          <Row label="Ring staff before AI answers" hint="How long inbound calls ring your team before the AI backstops an unanswered call.">
+          <Row label="Ring staff before AI answers">
             <div className="flex items-center gap-3">
               <input
+                aria-label="Ring staff before AI answers"
                 type="range" min={5} max={120} step={5}
                 value={config.ringTimeoutSec}
                 onChange={(e) => setField("ringTimeoutSec", Number(e.target.value))}
-                className="w-40 accent-zinc-900"
+                className="min-h-11 w-40 accent-current text-ink-primary u-focus-ring"
               />
-              <span className="text-13 text-ink-secondary tabular-nums w-14">{config.ringTimeoutSec}s</span>
+              <span className="text-14 text-ink-secondary tabular-nums w-14">{config.ringTimeoutSec}s</span>
             </div>
           </Row>
 
           {/* No-answer backstop */}
-          <Row label="Backstop unanswered calls" hint="When no one answers in time, the AI picks up instead of dumb voicemail. (Recommended.)">
+          <Row inline label="Backstop unanswered calls" hint="The AI picks up when no one answers in time, instead of voicemail.">
             <Switch aria-label="Backstop unanswered calls" checked={!!config.noAnswerBackstopEnabled} onChange={(v) => setField("noAnswerBackstopEnabled", v)} />
           </Row>
 
           {/* AI answers first */}
           <Row
+            inline
             label="AI answers first (override)"
-            hint="AI picks up immediately on EVERY call — the only mode where it fronts a call humans would take. Leave off for the safe ring-first flow."
+            hint="The AI picks up every call at once, before staff ring. Leave off to ring staff first."
           >
             <Switch aria-label="AI answers first (override)" checked={!!config.aiAnswersFirst} onChange={(v) => setField("aiAnswersFirst", v)} />
           </Row>
 
           {/* Nightly answers-first schedule */}
           <Row
+            inline
             label="Nightly answers-first schedule"
-            hint="Optionally have the AI answer first only inside an overnight window, so after-hours callers skip the ring. Off = pure ring-timeout."
+            hint="The AI answers first only inside the hours below, so after-hours callers skip the ring."
           >
             <Switch aria-label="Nightly answers-first schedule" checked={!!sched.enabled} onChange={(v) => setSched("enabled", v)} />
           </Row>
@@ -192,26 +190,23 @@ export default function CallRoutingSettingsV2() {
           {sched.enabled && (
             <div className="p-3 bg-zinc-50">
               <div className="flex items-center gap-2 flex-wrap mb-3">
-                <span className="text-12 text-ink-tertiary">From</span>
-                <Input type="number" min={0} max={23} value={sched.startHourET}
-                  onChange={(e) => setSched("startHourET", Number(e.target.value))} className="w-16" />
-                <span className="text-12 text-ink-tertiary">to</span>
-                <Input type="number" min={0} max={24} value={sched.endHourET}
-                  onChange={(e) => setSched("endHourET", Number(e.target.value))} className="w-16" />
-                <span className="text-12 text-ink-tertiary">ET (overnight wrap supported, e.g. 18 → 8)</span>
+                <span className="text-14 text-ink-tertiary">From</span>
+                <div className="w-20"><Input type="number" min={0} max={23} value={sched.startHourET} aria-label="Start hour, ET"
+                  onChange={(e) => setSched("startHourET", Number(e.target.value))} /></div>
+                <span className="text-14 text-ink-tertiary">to</span>
+                <div className="w-20"><Input type="number" min={0} max={24} value={sched.endHourET} aria-label="End hour, ET"
+                  onChange={(e) => setSched("endHourET", Number(e.target.value))} /></div>
+                <span className="text-14 text-ink-tertiary">ET</span>
               </div>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <span className="text-12 text-ink-tertiary mr-1">Days{ (sched.openDays || []).length === 0 ? " (all)" : "" }:</span>
+              <div className="grid grid-cols-4 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
+                <span className="col-span-full text-14 text-ink-tertiary mr-1">Days{ (sched.openDays || []).length === 0 ? " (all)" : "" }:</span>
                 {DAYS.map((d) => {
                   const on = (sched.openDays || []).includes(d.i);
                   return (
-                    <button key={d.i} type="button" onClick={() => toggleDay(d.i)}
-                      className={cn(
-                        "px-2 py-1 rounded-md text-12 border-hairline min-w-[34px]",
-                        on ? "bg-zinc-900 text-white" : "bg-white text-ink-secondary",
-                      )}>
+                    <Button key={d.i} aria-pressed={on} onClick={() => toggleDay(d.i)}
+                      className="min-h-11 min-w-11 px-2">
                       {d.label}
-                    </button>
+                    </Button>
                   );
                 })}
               </div>
@@ -220,51 +215,48 @@ export default function CallRoutingSettingsV2() {
 
           {/* Spanish vestibule */}
           <Row
+            inline
             label="Spanish menu (press 2)"
-            hint="Adds “Para español, oprima dos” to the greeting. Press 2 hands the call to the same AI agent in Spanish. Needs the env gate GATE_VOICE_SPANISH_MENU and a reachable relay endpoint; off = greeting unchanged."
+            hint="Adds “Para español, oprima dos” to the greeting. Press 2 hands the call to the AI agent in Spanish. Works only while the Spanish menu gate is on."
           >
             <Switch aria-label="Spanish menu (press 2)" checked={!!config.spanishMenuEnabled} onChange={(v) => setField("spanishMenuEnabled", v)} />
           </Row>
 
           {config.spanishMenuEnabled && (
-            <Row label="Spanish voice (optional)" hint="ElevenLabs voice id for Spanish sessions. Leave blank to use Twilio's default Spanish voice.">
+            <Row label="Spanish voice (optional)" hint="An ElevenLabs voice ID. Blank uses the standard Spanish voice.">
               <Input
                 type="text"
+                aria-label="Spanish voice (optional)"
                 value={config.spanishVoice || ""}
                 onChange={(e) => setField("spanishVoice", e.target.value)}
-                placeholder="blank = Twilio default es-US voice"
                 className="w-full md:w-72"
               />
             </Row>
           )}
 
           {/* Agent connect timeout */}
-          <Row label="Agent answer timeout" hint="If the AI doesn't pick up within this many seconds, the caller drops to voicemail. Keep short so a dead agent fails fast.">
+          <Row label="Agent answer timeout" hint="If the AI does not pick up in time, the call goes to voicemail.">
             <div className="flex items-center gap-2">
-              <Input type="number" min={5} max={30} value={config.agentTimeoutSec}
-                onChange={(e) => setField("agentTimeoutSec", Number(e.target.value))} className="w-16" />
-              <span className="text-13 text-ink-tertiary">s</span>
+              <div className="w-20"><Input type="number" min={5} max={30} value={config.agentTimeoutSec} aria-label="Agent answer timeout, seconds"
+                onChange={(e) => setField("agentTimeoutSec", Number(e.target.value))} /></div>
+              <span className="text-14 text-ink-tertiary">s</span>
             </div>
           </Row>
         </div>
 
-        {toast && (
-          <div className="fixed bottom-20 md:bottom-6 right-4 md:right-6 px-4 py-2.5 bg-zinc-900 text-white rounded-md text-13 font-medium shadow-lg z-[300]">
-            {toast}
-          </div>
-        )}
       </CardBody>
     </Card>
     </div>
   );
 }
 
-function Row({ label, hint, children }) {
+// A switch row keeps its switch on the right at every width; other rows stack on a phone.
+function Row({ label, hint, children, inline = false }) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-[1fr_auto] gap-2 md:gap-4 p-3 items-center">
+    <div className={`grid ${inline ? "grid-cols-[1fr_auto] gap-3" : "grid-cols-1 gap-2 md:grid-cols-[1fr_auto]"} md:gap-4 p-3 items-center`}>
       <div>
-        <div className="text-13 text-ink-primary">{label}</div>
-        {hint && <div className="text-12 text-ink-tertiary mt-0.5 leading-relaxed">{hint}</div>}
+        <div className="text-14 text-ink-primary">{label}</div>
+        {hint && <div className="text-14 text-ink-tertiary mt-0.5 leading-relaxed">{hint}</div>}
       </div>
       <div className="md:justify-self-end">{children}</div>
     </div>

@@ -81,11 +81,10 @@ async function startRun(patch) {
 }
 
 describe('Pay runs section', () => {
-  it('shows the plain copy, the finished weeks, and the Friday after as the default pay date', async () => {
+  it('shows the finished weeks and the Friday after as the default pay date', async () => {
     runs = [listItem({ status: 'finalized' }), listItem({ id: 'run-0', weekStart: '2026-10-05', payDate: '2026-10-16', status: 'voided' })];
     render(<PayrollSettings />);
     const section = await screen.findByRole('region', { name: 'Pay runs' });
-    expect(within(section).getByText('The portal works out each paycheck from the approved hours. You pay the tech and make the tax payments yourself.')).toBeInTheDocument();
     const week = within(section).getByLabelText('Week');
     expect(week).toHaveValue('2026-10-12');
     expect(Array.from(week.querySelectorAll('option'))[0].textContent).toBe('Oct 12, 2026 to Oct 18, 2026');
@@ -96,6 +95,18 @@ describe('Pay runs section', () => {
     expect(within(list).getByText('Final')).toBeInTheDocument();
     expect(within(list).getByText('Voided')).toBeInTheDocument();
     expect(within(list).getAllByText('$946.00')).toHaveLength(2);
+  });
+
+  // Phone first: up to 1100px each pay run is a card, and each value names its column.
+  it('labels each value of a pay run with its column heading, so a phone card names it', async () => {
+    runs = [listItem({ status: 'finalized' })];
+    render(<PayrollSettings />);
+    const table = within(await screen.findByRole('region', { name: 'Pay runs' })).getByRole('table', { name: 'Pay runs list' });
+    expect(table.parentElement.classList.contains('ui-records-table')).toBe(true);
+    const headings = within(table).getAllByRole('columnheader').map(heading => heading.textContent);
+    const labels = Array.from(table.querySelectorAll('tbody tr')[0].querySelectorAll('td')).map(cell => cell.getAttribute('data-label'));
+    // The last column holds the actions: no caption, so the buttons get the full width of the card.
+    expect(labels).toEqual([...headings.slice(0, -1), null]);
   });
 
   it('works out the default week and pay date from the calendar, not the clock zone', () => {
@@ -708,6 +719,28 @@ describe('Mercury paychecks', () => {
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]).toMatchObject({ path: '/admin/payroll/payments/pay-1/link-request', method: 'POST', body: { requestId: 'req-123' } });
     await screen.findByText('Linked the Mercury request for Sample Alpha.');
+  });
+
+  it('labels each figure of a paycheck with its column heading, so a phone card names the figure', async () => {
+    const view = await openFinal([['check-a', 'Sample Alpha', { payment: pay({ id: 'pay-1', state: 'unknown', canSendAgain: 'confirm' }) }]], info({ canSend: false }));
+    const table = view.getByRole('table', { name: 'Paychecks' });
+    const headings = within(table).getAllByRole('columnheader').map(heading => heading.textContent);
+    const labels = Array.from(table.querySelectorAll('tbody tr')[0].querySelectorAll('td')).map(cell => cell.getAttribute('data-label'));
+    expect(headings).toEqual(expect.arrayContaining(['Employee', 'Regular', 'Net', 'Check', 'Mercury']));
+    expect(labels).toEqual([null, ...headings.slice(1)]);
+  });
+
+  // Owner 2026-12-20: buttons never drop to a second row; a row slides sideways only when it does not fit.
+  it('keeps the three actions of an unknown outcome on one swipe row, and the Yes or Cancel pair fully visible', async () => {
+    const view = await openFinal([['check-a', 'Sample Alpha', { payment: pay({ id: 'pay-1', state: 'unknown', canSendAgain: 'confirm' }) }]], info({ canSend: false }));
+    const sendAgain = view.getByRole('button', { name: 'Send again for Sample Alpha' });
+    expect(within(sendAgain.parentElement).getAllByRole('button')).toHaveLength(3);
+    expect(sendAgain.parentElement).toHaveClass('u-scroll-strip', 'flex');
+    expect(sendAgain.parentElement).not.toHaveClass('flex-wrap');
+    fireEvent.click(sendAgain);
+    const pair = within(screen.getByRole('group', { name: 'Confirm send again for Sample Alpha' })).getByRole('button', { name: 'Yes, send again' }).parentElement;
+    expect(within(pair).getAllByRole('button')).toHaveLength(2);
+    expect(pair).not.toHaveClass('u-scroll-strip');
   });
 
   it('offers the link only for an unknown outcome', async () => {

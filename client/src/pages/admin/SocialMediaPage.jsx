@@ -78,7 +78,6 @@ function statusTone(value) {
 // Raw platform keys came off the API lowercase and were displayed through
 // textTransform: "capitalize". The shared type stack drops that, so the label
 // has to be built rather than styled.
-const PLATFORM_HEALTH_LABELS = { healthy: "Healthy", expired: "Expired", error: "Error", not_configured: "Not configured" };
 const PLATFORM_LABELS = { gbp: "GBP", facebook: "Facebook", instagram: "Instagram", linkedin: "LinkedIn", gemini: "Gemini", x: "X", tiktok: "TikTok", youtube: "YouTube" };
 function platformLabel(key, overrides = {}) {
   if (overrides[key]) return overrides[key];
@@ -187,56 +186,6 @@ function useIsMobile() {
     return () => window.removeEventListener("resize", onResize);
   }, []);
   return isMobile;
-}
-// The summary line's optional-chain fallbacks are what pushed this function over
-// the complexity limit; deriving them once keeps the component a render.
-function metaHealthSummary(health) {
-  const facebook = health?.credentials?.find((cred) => cred.platform === "facebook");
-  const instagram = health?.credentials?.find((cred) => cred.platform === "instagram");
-  if (!facebook && !instagram) return null;
-  const fbDetails = facebook?.details || {};
-  const igDetails = instagram?.details || {};
-  const quota = Number(igDetails.quotaUsage);
-  return {
-    healthy: facebook?.status === "healthy" && instagram?.status === "healthy",
-    pageName: fbDetails.pageName || "Page check",
-    linkedIg: fbDetails.linkedInstagramUsername ? `@${fbDetails.linkedInstagramUsername}` : "No linked IG",
-    igLabel: igDetails.username ? `@${igDetails.username}` : "Instagram",
-    quotaLabel: igDetails.quotaUsage != null && Number.isFinite(quota) ? `Quota used: ${igDetails.quotaUsage}` : "Quota available",
-  };
-}
-
-function MetaHealthStrip({ health, onRefresh }) {
-  const summary = metaHealthSummary(health);
-  if (!summary) return null;
-  const { healthy, pageName, linkedIg, igLabel, quotaLabel } = summary;
-  return (
-    <Card
-      className={cn(
-        "-mt-2 mb-5 flex items-center justify-between gap-3 border-l-4 flex-wrap",
-        healthy ? "border-l-zinc-900" : "border-l-zinc-400",
-      )}
-    >
-      <div>
-        <div className="text-ui-body font-medium text-zinc-900">
-          Meta Publishing Health
-        </div>
-        <div className="text-ui-body text-ink-secondary mt-1">
-          Facebook: {pageName} · Linked IG: {linkedIg}{" "}
-          · Instagram: {igLabel} · {quotaLabel}
-        </div>
-        {health?.checkedAt && (
-          <div className="text-ui-body text-ink-secondary mt-[3px]">
-            Checked{" "}
-            {new Date(health.checkedAt).toLocaleString("en-US", {
-              timeZone: "America/New_York",
-            })}
-          </div>
-        )}
-      </div>
-      <Button onClick={onRefresh}>Refresh</Button>
-    </Card>
-  );
 }
 // Extracted so the page component itself stays under the configured complexity
 // maximum: the automation banner alone carried four status branches and the
@@ -359,31 +308,28 @@ export default function SocialMediaPage() {
   const [rssItems, setRssItems] = useState([]);
   const [history, setHistory] = useState([]);
   const [toast, setToast] = useState("");
-  const [health, setHealth] = useState(null);
   const [pauseLoading, setPauseLoading] = useState(false);
   const [alert, setAlert] = useState(null);
   const [readError, setReadError] = useState("");
   const loadGen = useRef(0);
   const loadData = useCallback(async () => {
     const gen = ++loadGen.current;
-    const [s, st, h, hl, al] = await Promise.allSettled([
+    const [s, st, h, al] = await Promise.allSettled([
       adminFetch("/admin/social-media/status"),
       adminFetch("/admin/social-media/stats"),
       adminFetch("/admin/social-media/history?limit=20"),
-      adminFetch("/admin/social-media/health"),
       adminFetch("/admin/social-media/alerts"),
     ]);
     if (gen !== loadGen.current) return;
     if (s.status === "fulfilled") setStatus(s.value);
     if (st.status === "fulfilled") setStats(st.value);
     if (h.status === "fulfilled") setHistory(h.value.posts || []);
-    if (hl.status === "fulfilled") setHealth(hl.value);
     if (al.status === "fulfilled") {
       if (al.value?.active) setAlert(al.value.alert);
       else setAlert(null);
     }
     setReadError(
-      [s, st, h, hl, al].some((result) => result.status === "rejected")
+      [s, st, h, al].some((result) => result.status === "rejected")
         ? "Some social media data could not be refreshed."
         : "",
     );
@@ -467,59 +413,15 @@ export default function SocialMediaPage() {
           }
         }}
       />
-      {/* Platform health + connection status */}
-      {status && (
-        <div className="flex gap-2.5 mb-5 flex-wrap">
-          {Object.entries(status.platforms).map(([key, p]) => {
-            const cred = health?.credentials?.find(
-              (c) => c.platform === key || c.platform === `${key}_lwr`,
-            );
-            const healthStatus =
-              cred?.status || (p.configured ? "unknown" : "not_configured");
-            const disabled = !p.enabled && key !== "ai" && key !== "gemini";
-            const statusLabel = disabled ? "Disabled" : PLATFORM_HEALTH_LABELS[healthStatus] || "Unknown";
-            // Disabled wins over the credential state: an expired token on a
-            // platform nobody is publishing to is not actionable, and main
-            // overrode the credential colour to muted whenever enabled was false.
-            const statusBadgeTone = disabled ? "neutral" : statusTone(healthStatus);
-            return (
-              <Card
-                key={key}
-                className="flex-[1_1_140px] min-w-[140px] mb-0 text-center"
-              >
-                <div className="text-ui-body font-medium text-zinc-900">
-                  {platformLabel(key)}
-                </div>
-                <div className="mt-1">
-                  <Badge tone={statusBadgeTone}>{statusLabel}</Badge>
-                </div>
-                {cred?.lastError && healthStatus !== "healthy" && (
-                  <div
-                    title={cred.lastError}
-                    className="text-ui-body text-ink-secondary mt-1 overflow-hidden text-ellipsis whitespace-nowrap max-w-[140px]"
-                  >
-                    {cred.lastError}
-                  </div>
-                )}
-              </Card>
-            );
-          })}
-        </div>
-      )}
-      {status && (
-        <MetaHealthStrip
-          health={health}
-          onRefresh={async () => {
-            try {
-              const next = await adminFetch("/admin/social-media/health?force=1");
-              setHealth(next);
-              showToast("Meta health refreshed");
-            } catch (e) {
-              showToast(`Meta health refresh failed: ${e.message}`);
-            }
-          }}
-        />
-      )}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-md border border-hairline border-zinc-200 px-3.5 py-2.5 text-ui-body text-ink-secondary">
+        <span>Social platform connections and health live in Settings &gt; Integrations.</span>
+        <a
+          href="/admin/settings?tab=integrations&category=social"
+          className="font-medium text-[var(--waves-ocean)] underline"
+        >
+          Open Integrations
+        </a>
+      </div>
       {/* Stats — kept; sit below the platform connection row. */}
       {stats && (
         <div className="flex gap-2.5 mb-5 flex-wrap">

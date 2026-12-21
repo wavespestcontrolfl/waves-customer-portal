@@ -3,6 +3,7 @@ import React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@testing-library/jest-dom/vitest";
+import { AdminPortalShellContext } from "../../components/tech/fieldPortal";
 import { ProtocolPanel } from "./SchedulePage";
 
 const service = {
@@ -124,6 +125,36 @@ describe("ProtocolPanel mix previews", () => {
 });
 
 describe("ProtocolPanel independent request failures", () => {
+  it("keeps the admin theme through service sections and the full procedure dialog", async () => {
+    const procedure = {
+      name: "Fixture service", steps: ["Read the visit notes."], visitNotes: [], safety: [], conditional: [], notes: [],
+    };
+    fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
+      enabled: true, serviceId: service.id, strip: { name: "Fixture account" }, addons: [], planBlocks: [],
+      products: [{ id: "sample", name: "Fixture product", verdict: "caution", verdictLevel: "warning" }],
+      sprayCheck: { window: "not_today" }, hideTank: true,
+      protocol: { enabled: true, procedure, addons: [] },
+    } : fixture(url)));
+    render(
+      <AdminPortalShellContext.Provider value="admin-shell-v2">
+        <ProtocolPanel service={{ ...service, serviceType: "Pest Control" }} onClose={() => {}} />
+      </AdminPortalShellContext.Provider>,
+    );
+    const job = await screen.findByRole("button", { name: "Job" });
+    expect(job.closest(".admin-shell-v2")).not.toBeNull();
+    expect(job).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: /Spray check.*Warning/i })).toBeVisible();
+    const protocol = screen.getByRole("button", { name: "Protocol" });
+    fireEvent.click(protocol);
+    expect(job).not.toHaveAttribute("aria-current");
+    expect(protocol).toHaveAttribute("aria-current", "page");
+    fireEvent.click(screen.getByRole("button", { name: "Read SOP" }));
+    const sop = screen.getByRole("dialog", { name: "Service SOP" });
+    expect(sop.closest(".admin-shell-v2")).not.toBeNull();
+    fireEvent.click(within(sop).getByRole("button", { name: "Close" }));
+    expect(protocol).toBeVisible();
+  });
+
   it("renders only Job + Protocol (+ Plan on Lawn) and skips legacy tab fetches", async () => {
     fetch.mockImplementation((url) => reply(url.includes("/protocols/job-card/") ? {
       enabled: true, serviceId: service.id, serviceLine: "pest",

@@ -120,12 +120,12 @@ router.get(
 
 // Role map for this router (owner 2026-10-02: a technician login gets no
 // customer calls, and only an admin blocks or unblocks numbers):
-//   - ADMIN-ONLY: the recordings list, the per-call row (transcript), the
-//     audio proxy above, per-call intelligence, processing/synopsis (paid),
-//     the disposition tag (spam deletes the call and blocks the caller) and
-//     unblocking a number.
+//   - ADMIN-ONLY: the audio proxy above, per-call intelligence and
+//     reprocessing a call (paid). Blocking and unblocking a number live in
+//     /admin/communications/blocked-numbers (admin-only there too).
 //   - Staff-wide: commitments and reschedule proposals (the Promises tab and
-//     the technician follow-through cards), and READING the block list.
+//     the technician follow-through cards). Staff read the block list from
+//     /admin/communications/blocked-numbers.
 router.use(adminAuthenticate, requireTechOrAdmin);
 
 // GET /stats — processing dashboard stats
@@ -133,38 +133,6 @@ router.get('/stats', requireAdmin, async (req, res, next) => {
   try {
     const stats = await CallRecordingProcessor.getStats();
     res.json(stats);
-  } catch (err) { next(err); }
-});
-
-// GET /recordings — list recordings with processing status
-router.get('/recordings', requireAdmin, async (req, res, next) => {
-  try {
-    const { status } = req.query;
-    const pageNum = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limitNum = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 50));
-    const { whereNotSandboxCall } = require('../services/voice-agent/relay-protocol');
-    const baseFilter = (q) => {
-      let filtered = whereNotSandboxCall(q, 'call_log.source')
-        .whereNotNull('call_log.recording_url')
-        .where('call_log.recording_url', '!=', '');
-      if (status) filtered = filtered.where('call_log.processing_status', status);
-      return filtered;
-    };
-    const offset = (pageNum - 1) * limitNum;
-    const recordings = await baseFilter(db('call_log'))
-      .leftJoin('customers', 'call_log.customer_id', 'customers.id')
-      .select(
-        'call_log.*',
-        'customers.first_name', 'customers.last_name',
-        'customers.email as customer_email', 'customers.phone as customer_phone',
-      )
-      .orderBy('call_log.created_at', 'desc')
-      .limit(limitNum)
-      .offset(offset);
-
-    const [{ count: total }] = await baseFilter(db('call_log')).count('* as count');
-
-    res.json({ recordings, total: parseInt(total, 10) || 0, page: pageNum, limit: limitNum });
   } catch (err) { next(err); }
 });
 
@@ -365,22 +333,6 @@ router.post('/process/:callSid', requireAdmin, async (req, res, next) => {
         error: `Another pass is still working this call. If it has stalled, try again about ${quietMinutes} minutes after it goes quiet.`,
       });
     }
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /process-all — process all pending recordings
-router.post('/process-all', requireAdmin, async (req, res, next) => {
-  try {
-    const result = await CallRecordingProcessor.processAllPending();
-    res.json(result);
-  } catch (err) { next(err); }
-});
-
-// POST /synopsis/:callSid — generate or regenerate lead synopsis
-router.post('/synopsis/:callSid', requireAdmin, async (req, res, next) => {
-  try {
-    const result = await CallRecordingProcessor.generateSynopsis(req.params.callSid);
     res.json(result);
   } catch (err) { next(err); }
 });
@@ -1121,33 +1073,6 @@ router.post('/calls/:id/adopt-recording', requireAdmin, async (req, res, next) =
   } catch (err) { next(err); }
 });
 
-// GET /recording/:id — get single recording detail
-router.get('/recording/:id', requireAdmin, async (req, res, next) => {
-  try {
-    const recording = await db('call_log')
-      .where('call_log.id', req.params.id)
-      .leftJoin('customers', 'call_log.customer_id', 'customers.id')
-      .select('call_log.*', 'customers.first_name', 'customers.last_name', 'customers.email as customer_email')
-      .first();
-
-    if (!recording) return res.status(404).json({ error: 'Recording not found' });
-    res.json({ recording });
-  } catch (err) { next(err); }
-});
-
-// ═══════════════════════════════════════════════════════════════════
-// CALL DISPOSITION — Tag calls + block spam numbers
-// ═══════════════════════════════════════════════════════════════════
-
-// Disposition labels for timeline entries
-const DISPOSITION_LABELS = {
-  new_lead_booked: 'New Lead — Booked',
-  new_lead_no_booking: 'New Lead — No Booking',
-  existing_service_q: 'Service Question',
-  existing_complaint: 'Complaint',
-  spam: 'Spam / Wrong Number',
-};
-
 // Live-customer ownership of the caller number: the call's own customer link,
 // else the shared known-caller identity lookup (same mechanism + column set
 // the pre-connect voice screen uses — utils/known-caller-phone.js).
@@ -1161,149 +1086,6 @@ async function findLiveCustomerForCall(call) {
   }
   return findKnownCallerCustomer(db, call.from_phone);
 }
-
-// PUT /calls/:id/disposition — tag a call
-const CALL_SID_RE = /^CA[0-9a-f]{32}$/i;
-function maskLast4(phone) {
-  const digits = String(phone || '').replace(/\D/g, '');
-  return digits.length >= 4 ? `***${digits.slice(-4)}` : '***';
-}
-router.put('/calls/:id/disposition', requireAdmin, async (req, res, next) => {
-  try {
-    const { disposition } = req.body;
-    if (!disposition || !Object.prototype.hasOwnProperty.call(DISPOSITION_LABELS, disposition)) {
-      return res.status(400).json({ error: `disposition must be one of: ${Object.keys(DISPOSITION_LABELS).join(', ')}` });
-    }
-
-    // Auto-add disposition column if missing
-    const cols = await db('call_log').columnInfo();
-    if (!cols.disposition) {
-      await db.schema.alterTable('call_log', t => t.string('disposition', 50)).catch(() => {});
-    }
-
-    // Validate ID format before querying Postgres so a malformed id never
-    // triggers a 22P02 UUID cast 500.
-    const rawId = String(req.params.id || '');
-    const isCallSid = CALL_SID_RE.test(rawId);
-    if (!isCallSid && !UUID_RE.test(rawId)) {
-      return res.status(400).json({ error: 'Invalid call id' });
-    }
-    const call = isCallSid
-      ? await db('call_log').where({ twilio_call_sid: rawId }).first()
-      : await db('call_log').where({ id: rawId }).first();
-    if (!call) return res.status(404).json({ error: 'Call not found' });
-
-    if (disposition === 'spam') {
-      // SPAM: hard-block the number + soft-mark call as spam (never hard-delete,
-      // which would erase #8592 call metrics and orphan call_live_utterances).
-      // Schema is owned by migration 20260418000006 (PR 1):
-      //   number / block_type / blocked_by(uuid FK technicians) / reason
-      //
-      // Guard: a number that belongs to a LIVE customer can never be tagged
-      // spam from here. A hard_block silently kills every future inbound call
-      // and text from a paying customer, and the operator has no way to see
-      // that from the call row. Refuse with 409 so the UI can explain.
-      // Only INBOUND rows carry the caller in from_phone; on an outbound row
-      // from_phone is OUR Twilio number. `direction` is nullable/unconstrained,
-      // so fail closed: anything other than an explicit 'inbound' is refused
-      // rather than risk hard-blocking a Waves number.
-      if (String(call.direction || '').toLowerCase() !== 'inbound') {
-        return res.status(409).json({
-          error: 'Spam can only be tagged on inbound calls.',
-          code: 'NOT_INBOUND_CALL',
-        });
-      }
-      const owner = await findLiveCustomerForCall(call);
-      if (owner) {
-        return res.status(409).json({
-          error: 'This number belongs to an existing customer and cannot be tagged spam. Archive or edit the customer record instead.',
-          code: 'CUSTOMER_NUMBER',
-          customer_id: owner.id,
-          customer_name: [owner.first_name, owner.last_name].filter(Boolean).join(' ') || null,
-        });
-      }
-      if (call.from_phone) {
-        await require('../middleware/spam-block').upsertHardBlockNumber({
-          number: call.from_phone,
-          blockType: 'hard_block',
-          blockedBy: req.technicianId || null,
-          reason: 'Tagged spam from call disposition',
-        });
-        logger.info(`[calls] Blocked spam number ending ${maskLast4(call.from_phone)} (call ${call.id})`);
-      }
-      // Soft-mark the call row as spam rather than hard-deleting it so #8592
-      // call-health metrics stay accurate and call_live_utterances are never
-      // orphaned. Revoke processing_token and bump processing_generation so any
-      // in-flight recording worker or queued webhook timer cannot overwrite the
-      // manual spam verdict. sms_log rows are deliberately KEPT as the A2P trail.
-      await db('call_log').where({ id: call.id }).update({
-        disposition: 'spam',
-        processing_status: 'spam',
-        invalid_reason: 'spam',
-        processing_token: null,
-        processing_generation: db.raw('COALESCE(processing_generation, 0) + 1'),
-        updated_at: new Date(),
-      });
-      res.json({ success: true, disposition, blocked: Boolean(call.from_phone) });
-    } else {
-      // NON-SPAM: save disposition + attach to customer timeline
-      await db('call_log').where({ id: call.id }).update({ disposition, updated_at: new Date() });
-
-      // Attach to customer timeline if customer_id exists
-      if (call.customer_id) {
-        const label = DISPOSITION_LABELS[disposition];
-        const duration = call.duration_seconds ? `${Math.floor(call.duration_seconds / 60)}m ${call.duration_seconds % 60}s` : '';
-        const interactionType = String(call.direction || '').toLowerCase() === 'outbound' ? 'outbound_call' : 'inbound_call';
-        await db('customer_interactions').insert({
-          customer_id: call.customer_id,
-          interaction_type: interactionType,
-          subject: `Call tagged: ${label}${duration ? ` (${duration})` : ''}`,
-          body: call.transcription || null,
-          metadata: JSON.stringify({
-            disposition,
-            callSid: call.twilio_call_sid,
-            recordingSid: call.recording_sid || null,
-            phone: call.from_phone,
-            duration: call.duration_seconds,
-            recordingAvailable: Boolean(call.recording_url),
-          }),
-        }).catch(() => {});
-        logger.info(`[calls] Tagged call ${call.id} as "${label}" → customer ${call.customer_id} timeline`);
-      }
-
-      res.json({ success: true, disposition });
-    }
-  } catch (err) { next(err); }
-});
-
-// GET /blocked — list blocked numbers (UI expects { phone, reason, blocked_at }
-// — alias from new schema for back-compat until the inbox UI redesign in PR 4).
-router.get('/blocked', async (req, res, next) => {
-  try {
-    const rows = await db('blocked_numbers').orderBy('blocked_at', 'desc');
-    // A technician learns that a number is blocked, not why: the reason an
-    // admin typed is office-only.
-    const reasonVisible = req.techRole === 'admin';
-    res.json({
-      numbers: rows.map(r => ({
-        id: r.id,
-        phone: r.number,
-        block_type: r.block_type,
-        ...(reasonVisible ? { reason: r.reason } : {}),
-        blocked_at: r.blocked_at,
-        auto_blocked: r.auto_blocked,
-      })),
-    });
-  } catch (err) { next(err); }
-});
-
-// DELETE /blocked/:phone — unblock a number
-router.delete('/blocked/:phone', requireAdmin, async (req, res, next) => {
-  try {
-    await db('blocked_numbers').where({ number: req.params.phone }).del();
-    res.json({ success: true });
-  } catch (err) { next(err); }
-});
 
 // GET /voicemail-desk — ranked voicemail desk (lead/customer/vendor/spam + hourly ET breakdown)
 router.get('/voicemail-desk', adminAuthenticate, requireAdmin, async (req, res, next) => {

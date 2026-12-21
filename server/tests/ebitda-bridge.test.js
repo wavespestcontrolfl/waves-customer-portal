@@ -1,4 +1,26 @@
-const { buildEbitdaBridge } = require('../services/ebitda-bridge');
+const { buildEbitdaBridge, countEnteredOverhead, hasAllOverheadEntered } = require('../services/ebitda-bridge');
+
+describe('overhead entry helpers', () => {
+  const ALL_SIX = {
+    overhead_entered_at: '2026-12-21T00:00:00Z',
+    ovh_office_payroll: '0.00',
+    ovh_rent: '0.00',
+    ovh_insurance: '450.00',
+    ovh_software: '0.00',
+    ovh_vehicle_fixed: '900.00',
+    ovh_other_ga: '0.00',
+  };
+
+  test('requires all 6 non-null ovh_* fields and a timestamp; real zeros count as entered', () => {
+    expect(countEnteredOverhead(ALL_SIX)).toBe(6);
+    expect(hasAllOverheadEntered(ALL_SIX)).toBe(true);
+    expect(hasAllOverheadEntered({ ...ALL_SIX, ovh_other_ga: null })).toBe(false);
+    expect(countEnteredOverhead({ ...ALL_SIX, ovh_other_ga: null })).toBe(5);
+    expect(hasAllOverheadEntered({ overhead_entered_at: '2026-12-21T00:00:00Z', ovh_office_payroll: '1200' })).toBe(false);
+    expect(hasAllOverheadEntered({ ...ALL_SIX, overhead_entered_at: null })).toBe(false);
+    expect(hasAllOverheadEntered(null)).toBe(false);
+  });
+});
 
 describe('buildEbitdaBridge', () => {
   const FULL = {

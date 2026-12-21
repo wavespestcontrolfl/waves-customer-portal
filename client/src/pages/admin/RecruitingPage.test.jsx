@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -209,7 +209,7 @@ describe('RecruitingPage — stage change dialog', () => {
     expect(await screen.findByText('Text sent · Email sent')).toBeInTheDocument();
   });
 
-  it('shows a secondary Resend link button next to a booked interview time, wired to the resend flow', async () => {
+  it('shows a Resend link button next to a booked interview time, wired to the resend flow', async () => {
     const fetchMock = vi.fn((url, options = {}) => {
       const method = options.method || 'GET';
       if (url.includes('/admin/careers?status=')) {
@@ -251,8 +251,8 @@ describe('RecruitingPage — stage change dialog', () => {
 
     // The booked time itself still renders...
     await screen.findByText(/Phone call/);
-    // ...next to a secondary Resend link button (not the primary Send/Resend
-    // link CTA, which only shows when there's no booking yet).
+    // ...next to a Resend link button (not the Send/Resend link call to
+    // action, which only shows when there's no booking yet).
     const resendButton = await screen.findByRole('button', { name: 'Resend link' });
     fireEvent.click(resendButton);
 
@@ -333,7 +333,7 @@ describe('RecruitingPage — stale stage decision (audit R1)', () => {
     expect(await screen.findByText(/now 'rejected', not 'new'/)).toBeInTheDocument();
     expect(screen.queryByText(/Text sent/)).not.toBeInTheDocument();
     // the detail under the dialog now shows the newer stage and why
-    expect(screen.getByText('rejected')).toBeInTheDocument();
+    expect(within(screen.getByRole('dialog', { name: /Jordan Lee/ })).getByText('Rejected')).toBeInTheDocument();
     expect(screen.getByText('No license')).toBeInTheDocument();
     // this dialog was opened on the old stage: Confirm could only 409 again
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled();

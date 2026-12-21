@@ -25,6 +25,11 @@ describe('PR 3 merge & undo table coverage', () => {
     }
   });
 
+  test('monthly plan price history stays on the retired account: never repointed, so never folded or dropped', () => {
+    expect(dedupe.REPOINT_EXCLUDED_TABLES.has('customer_plan_snapshots')).toBe(true);
+    expect(dedupe._test.UNIQUE_COLLISION_HANDLERS.customer_plan_snapshots).toBeUndefined();
+  });
+
   test('REPOINT_PK_COLUMNS maps non-id PK tables (customer_refresh_tokens, estimate_roof_points)', () => {
     expect(dedupe._test.REPOINT_PK_COLUMNS).toMatchObject({
       customer_refresh_tokens: 'jti',

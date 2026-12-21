@@ -65,10 +65,10 @@ export default function DashboardPageV2() {
   );
   const {
     data, kpis, compare, salesCapture, funnel, aging, mrrTrend, cohort, capAlloc,
-    callsBySource, leadsBySource, channelMix, leadFunnel, channelRoi, serviceLines, mix,
+    callsBySource, leadsBySource, channelMix, leadFunnel, serviceLines, mix,
     revenueByCity, reviewTrend, today, billing, alerts, kpiHistory, ebitda, officeCost, crossSell, opsMetrics,
     mrrBridge, recurringPlansBridge, revenueOverview, churnReasons, staleVisits, buyerView,
-    opsScoreboard, weeklyBi, organicTraffic, reportEngagement, cashForecast,
+    opsScoreboard, weeklyBi, reportEngagement, cashForecast,
   } = values;
   const kpiTargets = useMemo(() => Object.fromEntries(
     (values.kpiTargets?.targets || []).map((row) => [row.metric, row]),
@@ -150,9 +150,9 @@ export default function DashboardPageV2() {
 
       {/* Alerts stay the first dashboard content, even with AI charts pinned. */}
       {sectionVisible("today") && (
-        <TodaySection alerts={alerts?.alerts ?? null} alertsStale={!!errors.alerts}
-          alertFailures={alerts?.failures} alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
-          buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi}
+        <TodaySection alerts={alerts?.alerts ?? null} alertFailures={alerts?.failures}
+          alertsLoading={pending.alerts && !alerts} today={today} staleVisits={staleVisits}
+          buyerView={buyerView} opsScoreboard={opsScoreboard} weeklyBi={weeklyBi} recurringPlansBridge={recurringPlansBridge} capAlloc={capAlloc} opsMetrics={opsMetrics}
           errors={errors} pending={pending} onRetry={retryFeed} {...kpiStripProps} />
       )}
 
@@ -167,7 +167,6 @@ export default function DashboardPageV2() {
           </Suspense>
         </div>
       )}
-
 
       {hasMetricErrors && !rateLimited && (
         <ActionFeedback error onRetry={retryFeed} className="mb-4">
@@ -186,13 +185,11 @@ export default function DashboardPageV2() {
           salesCapture={salesCapture}
           funnel={funnel}
           revenueByCity={revenueByCity}
-          organicTraffic={organicTraffic}
           capAlloc={capAlloc}
           callsBySource={callsBySource}
           leadsBySource={leadsBySource}
           channelMix={channelMix}
           leadFunnel={leadFunnel}
-          channelRoi={channelRoi}
           attributionLoading={attributionLoading}
           attributionError={attributionError}
           serviceLines={serviceLines}
@@ -226,7 +223,6 @@ export default function DashboardPageV2() {
           cohort={cohort}
           reviewTrend={reviewTrend}
           reportEngagement={reportEngagement}
-          isMobile={isMobile}
           {...kpiStripProps}
         />
       )}
@@ -240,7 +236,6 @@ export default function DashboardPageV2() {
           buyerView={buyerView}
           cashForecast={cashForecast}
           cashForecastForbidden={isForbiddenError(errors.cashForecast)}
-          isMobile={isMobile}
           {...kpiStripProps}
         />
       )}

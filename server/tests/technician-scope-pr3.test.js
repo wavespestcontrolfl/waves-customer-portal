@@ -1,7 +1,7 @@
 // Technician allow-list additions, owner ruling 2026-10-03 (client-matching PR):
 //  - GET  /communications/sender            (composer's server-chosen line)
 //  - GET  /discounts/stacking               (discount-picker feature flag)
-//  - POST /inventory/waveguard-forecast/:id/restock-request  (job-card "Order more")
+//  - POST /inventory/waveguard-forecast/:id/restock-request  (visit card "Add to order list")
 // Exact paths and methods only: neighbours stay denied.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));

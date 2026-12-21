@@ -12,6 +12,7 @@ const pushNotifications = require('./push-notifications');
 const { techRewardsScoreboardLive } = require('../config/feature-gates');
 const { getScoreboardV2 } = require('./tech-scorecard-v2-scoreboard');
 const { applyAssignable } = require('./technician-eligibility');
+const { whereStopUnderWay } = require('./tech-field-activity');
 const { etDateString, etParts } = require('../utils/datetime-et');
 const { STAFF_TIME_ZONE } = require('../utils/staff-time-work-date');
 
@@ -29,14 +30,12 @@ function evaluatePushEligibility({ gateEnabled, clockedIn, driving, todayPushCou
 }
 
 function buildThursdayPaceRecap(scoreboard = {}) {
-  const { weeklyPace: pace = {}, salesLadder: ladder = {} } = scoreboard.leanV3 || {};
+  const { weeklyPace: pace = {} } = scoreboard.leanV3 || {};
   const monthly = scoreboard.monthly || {};
   const barLabel = pace.barType === 'weekly' ? 'weekly pace bar' : '4-shift pace bar';
   const pacePart = pace.configured ? (pace.aboveBar ? `Above your ${barLabel}` : `${pace.pacePct || 0}% of your ${barLabel}`) : 'Route pace active';
-  const effectivePct = `${(Number(ladder.effectiveRateBps || 1000) / 100).toFixed(0)}%`;
-  const ladderPart = ladder.gateEnabled ? `${ladder.effectivePlans90d} active 90d plans (${effectivePct} current rate)` : `${effectivePct} current origination rate`;
   const scorePart = monthly.complete ? `Monthly score ${monthly.score}/100.` : 'Monthly score building.';
-  return { type: 'scoreboard_thu_recap', title: 'Thursday route pace recap', body: `${pacePart}. ${ladderPart}. ${scorePart}`, url: SCOREBOARD_URL };
+  return { type: 'scoreboard_thu_recap', title: 'Thursday route pace recap', body: `${pacePart}. ${scorePart}`, url: SCOREBOARD_URL };
 }
 
 function buildFridayPayRecap(scoreboard) {
@@ -48,10 +47,10 @@ function buildFridayPayRecap(scoreboard) {
   return { type: 'scoreboard_fri_recap', title: 'Friday Paid-to-the-Cent recap', body, url: SCOREBOARD_URL };
 }
 
-async function readTechPushState(trx, technicianId, today) {
+async function readTechPushState(trx, technicianId, today, now = new Date()) {
   const shift = await trx('time_entries').where({ technician_id: technicianId, entry_type: 'shift', status: 'active' }).first('id');
-  // Check any active en_route visit regardless of scheduled_date (prior-date overdue trips count as driving too).
-  const driving = await trx('scheduled_services').where({ technician_id: technicianId, status: 'en_route' }).first('id');
+  // Any trip under way counts, whatever its scheduled date (an overdue trip is still driving). A trip never closed does not.
+  const driving = await trx('scheduled_services').where({ technician_id: technicianId, status: 'en_route' }).modify(whereStopUnderWay, now).first('id');
   const sentCount = await trx('tech_notifications').where({ technician_id: technicianId }).where('type', 'like', `${SCOREBOARD_NOTIFICATION_PREFIX}%`)
     .whereRaw(`(created_at AT TIME ZONE '${STAFF_TIME_ZONE}')::date = ?::date`, [today]).count({ n: '*' }).first();
   return { clockedIn: Boolean(shift), driving: Boolean(driving), todayPushCount: Number(sentCount?.n) || 0 };
@@ -64,7 +63,7 @@ async function sendScoreboardPushIfAllowed(technicianId, notice, { dedupeKey, no
   const key = dedupeKey || `${notice.type}:${technicianId}:${today}`;
   const claimed = await conn.transaction(async (trx) => {
     await trx.raw("SELECT pg_advisory_xact_lock(hashtext('scoreboard_push:' || ?))", [String(technicianId).toLowerCase()]);
-    const check = evaluatePushEligibility({ gateEnabled: enabled, ...(await readTechPushState(trx, technicianId, today)) });
+    const check = evaluatePushEligibility({ gateEnabled: enabled, ...(await readTechPushState(trx, technicianId, today, now)) });
     if (!check.allowed) return { sent: false, reason: check.reason };
     const inserted = await trx('tech_notifications').insert({
       technician_id: technicianId, type: notice.type, message: `${notice.title}: ${notice.body}`,
@@ -108,6 +107,6 @@ async function dispatchWeeklyRecapsIfDue({ now = new Date(), conn = db } = {}) {
 }
 
 module.exports = {
-  MAX_SCOREBOARD_PUSHES_PER_DAY, evaluatePushEligibility, buildThursdayPaceRecap, buildFridayPayRecap,
+  MAX_SCOREBOARD_PUSHES_PER_DAY, readTechPushState, evaluatePushEligibility, buildThursdayPaceRecap, buildFridayPayRecap,
   weeklyRecapKindForTime, sendScoreboardPushIfAllowed, dispatchWeeklyRecaps, dispatchWeeklyRecapsIfDue,
 };

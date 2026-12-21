@@ -25,7 +25,7 @@ describe('GlassesStatusPill', () => {
     fireEvent.click(screen.getByRole('button', { name: /Waves Vision glasses controls/i }));
     expect(screen.queryByRole('button', { name: /Damage Shield/i })).toBeNull();
     expect(screen.queryByRole('button', { name: /Mark In Truck Case/i })).toBeNull();
-    expect(screen.getByText(/Open a stop on Today/i)).toBeTruthy();
+    expect(screen.getByText('To save a photo: open the visit, tap Photos, then Take with glasses.')).toBeTruthy();
   });
 
   test('persists captures via onCaptureReady, flips 720p POV Clip to Stop Clip on start, and toggles truck-case when supported', async () => {
@@ -77,7 +77,8 @@ describe('GlassesStatusPill', () => {
     fireEvent.click(screen.getByRole('button', { name: /720p POV Clip/i }));
     await waitFor(() => expect(screen.getByRole('button', { name: /Stop Clip/i })).toBeTruthy());
 
-    fireEvent.click(screen.getByRole('button', { name: /Mark In Truck Case/i }));
+    expect(screen.getByRole('group', { name: 'Glasses actions' }).querySelector('button').textContent).toContain('Stop Clip');
+    fireEvent.click(screen.getByRole('button', { name: /Mark In Truck Case/i, pressed: false }));
     expect(posted.some((m) => m.type === 'glassesSetInCase' && m.inCase === true)).toBe(true);
   });
 });
