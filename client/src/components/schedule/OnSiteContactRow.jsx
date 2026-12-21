@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Button, buttonStyles } from '../ui/Button';
 import CallBridgeLink from '../admin/CallBridgeLink';
 import CustomerSmsPanel from '../admin/customer360/CustomerSmsPanel';
 
@@ -20,7 +21,7 @@ export function buildOnSiteMessageTarget(isAdminRole, svc, contact) {
 
 /**
  * Shared admin-facing On-Site Contact block for JobDrawer, MobileAppointmentDetailSheet,
- * and ScheduleCustomerSidebar. Monochrome V2 styling; red alert text ONLY for opt-out.
+ * and ScheduleCustomerSidebar. Reserve alert text for the opt-out notice.
  */
 export default function OnSiteContactRow({ contact, visitId, onMessage, className = '' }) {
   if (!contact || !contact.name) return null;
@@ -31,20 +32,20 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
   return (
     <div
       data-testid="onsite-contact-row"
-      className={`rounded-sm border border-hairline border-solid border-zinc-200 bg-zinc-50 p-3 ${className}`.trim()}
+      className={`rounded-md border border-hairline border-solid border-[color:var(--border-default)] bg-[var(--surface-primary)] p-3 ${className}`.trim()}
     >
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <span className="text-11 uppercase tracking-label font-medium text-ink-tertiary">
+      <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+        <span className="text-14 font-medium text-ink-secondary">
           On-site contact
         </span>
         {contact.roleLabel && (
-          <span className="text-12 px-2 py-0.5 rounded-sm border border-hairline border-solid border-zinc-300 bg-white text-ink-secondary">
+          <span className="text-14 px-2 py-0.5 rounded-md bg-[var(--waves-ice)] text-[color:var(--waves-ocean)] break-words">
             {contact.roleLabel}
           </span>
         )}
       </div>
 
-      <div className="text-15 font-medium text-zinc-900 break-words">
+      <div className="text-16 font-medium text-ink-primary break-words">
         {contact.name}
       </div>
       {displayPhone && (
@@ -54,7 +55,7 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
       )}
 
       {optedOut && (
-        <div role="status" className="text-13 font-medium text-alert-fg mt-1.5">
+        <div role="status" className="text-14 font-medium text-alert-fg mt-1.5">
           Opted out of texts — call only
         </div>
       )}
@@ -66,19 +67,19 @@ export default function OnSiteContactRow({ contact, visitId, onMessage, classNam
             customerName={contact.name}
             onSiteVisitId={visitId}
             styledButton
-            className="flex-1 min-h-[40px] px-3 py-2 rounded-sm bg-white border border-hairline border-solid border-zinc-300 text-14 font-medium text-zinc-900 hover:bg-zinc-100 u-focus-ring"
+            className={buttonStyles({ density: 'touch', className: 'flex-1 !min-h-12' })}
           >
             Call
           </CallBridgeLink>
           {typeof onMessage === 'function' && (
-            <button
-              type="button"
+            <Button
+              density="touch"
               disabled={optedOut}
               onClick={() => onMessage(contact)}
-              className="flex-1 min-h-[40px] px-3 py-2 rounded-sm bg-zinc-900 text-white text-14 font-medium hover:bg-zinc-800 disabled:opacity-40 disabled:cursor-not-allowed u-focus-ring"
+              className="flex-1 !min-h-12"
             >
               Text
-            </button>
+            </Button>
           )}
         </div>
       )}

@@ -10,8 +10,7 @@
 // visit, and one-time visits; owner 2026-11-26) and hides only booster-month
 // rows (isRecurring=false with a recurringParentId).
 //
-// Monochrome, inline styles only, so either form's style system can host it;
-// each form passes its own row container props and helper-text color.
+// Each form supplies its own row container props and helper-text color.
 
 // The value the box opens with (and the form echoes back as ...Was).
 export function autoDispatchLockSeed(service) {
@@ -62,7 +61,7 @@ export default function AutoDispatchLockBox({
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
         disabled={disabled}
-        style={{ width: boxSize, height: boxSize, marginTop: 2, accentColor: '#18181B' }}
+        style={{ width: boxSize, height: boxSize, marginTop: 2, accentColor: 'var(--waves-ocean, #065a8c)' }}
       />
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontSize: 14, fontWeight: 500 }}>Keep auto-dispatch off this visit</div>
