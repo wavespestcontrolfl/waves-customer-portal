@@ -117,7 +117,7 @@ const rowsOf = (result) => (result && result.rows) || [];
  * and every self-booked website quote-wizard estimate credited to a W-2 print slot (first
  * non-cancelled booked visit by weekEnd) that has none.
  */
-function salesRateTermsSql(date) {
+function salesRateTermsSql(date, unverifiedNonRecurringSql = "e.accepted_service_mode = 'one_time'") {
   // Exclude recurring 2-half milestone plans & unverified 2027+ recurring sales; 2027+ non-recurring fallback is 500 bps.
   return `
       LEFT JOIN commission_plan_events p ON p.estimate_id = e.id
@@ -138,7 +138,7 @@ function salesRateTermsSql(date) {
                           (p.service_category IN ('pest', 'mosquito') OR (p.service_category = 'lawn' AND p.locked_rate_bps <= 1300))))))
                THEN p.locked_rate_bps END
         WHEN ${date} >= ?::date THEN
-          CASE WHEN (p.id IS NOT NULL AND NOT p.is_recurring) OR (p.id IS NULL AND e.accepted_service_mode = 'one_time')
+          CASE WHEN (p.id IS NOT NULL AND NOT p.is_recurring) OR (p.id IS NULL AND ${unverifiedNonRecurringSql})
                THEN CASE WHEN coalesce(p.locked_rate_bps, 500) = 500 THEN 500 END END
         WHEN coalesce(p.locked_rate_bps, 1000) = 1000 THEN 1000
       END AS bps) rate`;
@@ -190,12 +190,15 @@ async function addSales(trx, weekEnd) {
       FROM estimates e
       JOIN technicians t ON t.id = e.sold_by_technician_id
       JOIN LATERAL (
-        SELECT (MIN(ss.created_at) AT TIME ZONE ?)::date AS booked_on
+        SELECT (MIN(ss.created_at) AT TIME ZONE ?)::date AS booked_on,
+               BOOL_OR(COALESCE(ss.is_recurring, FALSE)
+                 OR (NULLIF(TRIM(COALESCE(ss.recurring_pattern, '')), '') IS NOT NULL
+                     AND LOWER(TRIM(ss.recurring_pattern)) NOT IN ('one_time', 'once'))) AS has_recurring_visit
           FROM scheduled_services ss
          WHERE ss.source_estimate_id = e.id
            AND ss.status <> 'cancelled'
       ) d ON d.booked_on IS NOT NULL
-      ${terms('d.booked_on')}
+      ${terms('d.booked_on', "(NOT d.has_recurring_visit AND e.accepted_service_mode IS DISTINCT FROM 'recurring')")}
      WHERE rate.bps IS NOT NULL AND e.id = ANY(?::uuid[])
        AND e.accepted_at IS NULL
        AND e.source = 'quote_wizard'

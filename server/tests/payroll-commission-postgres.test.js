@@ -473,11 +473,18 @@ postgres('payroll commission ledger', () => {
         const unverifiedRecurring = await estimate(cust, tech, { accepted_at: '2027-07-15T15:00:00Z', accepted_service_mode: 'recurring' });
         const unverifiedUnknown = await estimate(cust, tech, { accepted_at: '2027-07-15T15:00:00Z', accepted_service_mode: null });
         const oneTimeEst = await estimate(cust, tech, { accepted_at: '2027-07-15T15:00:00Z', accepted_service_mode: 'one_time' });
+        const wizardRecurringEst = await estimate(cust, tech, {
+          accepted_at: null, status: 'draft', source: 'quote_wizard', accepted_service_mode: null,
+        });
+        await visit(cust, wizardRecurringEst, {
+          scheduled_date: '2027-07-16', is_recurring: true, recurring_pattern: 'quarterly', created_at: new Date('2027-07-15T15:00:00Z'),
+        });
         const inv = await mintedInvoice(cust, oneTimeEst, { subtotal: '200.00', total: '200.00' });
         await payment(cust, inv, '2027-07-16', '200.00');
         await syncCommissionLines(trx, { weekEnd: '2027-07-18' });
         expect(await trx('commission_sales').where({ estimate_id: unverifiedRecurring }).first()).toBeUndefined();
         expect(await trx('commission_sales').where({ estimate_id: unverifiedUnknown }).first()).toBeUndefined();
+        expect(await trx('commission_sales').where({ estimate_id: wizardRecurringEst }).first()).toBeUndefined();
         const fallbackSale = await trx('commission_sales').where({ estimate_id: oneTimeEst }).first();
         expect(fallbackSale.rate_bps).toBe(500);
 
