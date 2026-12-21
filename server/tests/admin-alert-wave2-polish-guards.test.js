@@ -34,6 +34,8 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('123 NW 42 Street, Sarasota, FL 34234')).toBe('[address], Sarasota, FL 34234');
       expect(redact('Please quote 123 Old 41 Rd, Sarasota, FL')).toBe('Please quote [address], Sarasota, FL');
       expect(redact('123 Old 41 South Blvd, Venice, FL 34285')).toBe('[address], Venice, FL 34285');
+      expect(redact('*123 Example St*')).toBe('*[address]*');
+      expect(redact('123 Via Santa Maria Dr Unit 3, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
       expect(redact('123-125 Main Street, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
       expect(redact('123 Main St. Apt 4B, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
       expect(redact('123 Main St Apt. 4B, Sarasota, FL 34240')).toBe('[address], Sarasota, FL 34240');
@@ -73,6 +75,7 @@ describe('Wave 2 admin alert guards', () => {
       expect(redact('2 dogs outside at 123 Example Loop')).toBe('2 dogs outside at [address]');
       expect(redact('2 dogs at 123 North Loop')).toBe('2 dogs at [address]');
       expect(redact('2 dogs please do not spray at 123 Example Loop')).toBe('2 dogs please do not spray at [address]');
+      expect(redact('2 dogs do not enter through the alley')).toBe('2 dogs do not enter through the alley');
       expect(redact('123 Main St do not place bait')).toBe('[address] do not place bait');
       expect(redact('123 Main St Do Not Place Bait')).toBe('[address] Do Not Place Bait');
       expect(redact('123 Via Roma do not place bait')).toBe('[address] do not place bait');
@@ -145,6 +148,34 @@ describe('Wave 2 admin alert guards', () => {
         expect(spy).not.toHaveBeenCalled();
       } finally {
         spy.mockRestore();
+      }
+    });
+
+    test('returns false for non-owner senders when preference suppression skips all channels so Activity fallback stays active', async () => {
+      process.env.ADAM_PHONE = '+19415550142';
+      const triggers = require('../services/notification-triggers');
+      const spy = jest.spyOn(triggers, 'triggerNotification').mockResolvedValue({ suppressed: true });
+      const nameSpy = jest.spyOn(require('../services/admin-alert-names'), 'nameOnFileForPhone').mockResolvedValue(null);
+      try {
+        const handled = await delivery.ringUnknownOfficeText({
+          From: '+19415550199',
+          To: '+19415550100',
+          MessageSid: 'SM-non-owner-suppressed',
+          message: 'Need a pest quote',
+          customer: null,
+          staffSender: false,
+          smsReaction: false,
+          courtesyOnly: false,
+          isAiNumber: false,
+          skipHouseholdLink: true,
+          displayNameOverride: 'Test Lead',
+          numberConfig: { type: 'location', label: 'Parrish (Pest)' },
+        });
+        expect(handled).toBe(false);
+        expect(spy).toHaveBeenCalled();
+      } finally {
+        spy.mockRestore();
+        nameSpy.mockRestore();
       }
     });
   });

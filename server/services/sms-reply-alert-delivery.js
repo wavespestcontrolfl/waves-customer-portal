@@ -327,7 +327,7 @@ async function ringUnknownOfficeText(args) {
     const arrivedAtMs = await receivedAtMs(MessageSid);
     const source = await resolveUnknownOfficeSource(From, rest.To, officeLineWords(rest.numberConfig), arrivedAtMs);
     const stats = await ringTrackingLineTextBell({ From, toPhone: rest.To, MessageSid, source, message, arrivedAtMs, displayNameOverride, skipHouseholdLink });
-    return isBellDelivered(stats) || Boolean(stats && !stats.error && stats.suppressed);
+    return isBellDelivered(stats);
   } catch (err) {
     logger.warn('[twilio-webhook] unknown office text ring failed', { code: err?.code || err?.name || 'error' });
     return false;

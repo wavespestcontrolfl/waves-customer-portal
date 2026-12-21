@@ -64,12 +64,14 @@ const DIR_TOKEN = '(?:North|South|East|West|N|S|E|W|NE|NW|SE|SW)';
 // Supports single or hyphenated house numbers ("123 Main St", "123-125 Main St")
 // while refusing clock times ("8:00 AM"), phone tails ("(941) 555 0199 Via Text",
 // "941 555-0199 Via Text", "(941) 555-0199 Via Text"), and already-masked tokens.
-const HOUSE_NUM_BOUNDARY = '\\b(?<![*\\d])(?<!\\d[:.-])(?<!(?:\\(\\d{3}\\)|\\b\\d{3})[\\s.-]+\\d{3}[\\s.-]+)(?!(?<=\\(\\d{3}\\)\\s*)\\d{3}-\\d{4}\\b)(?!(?<=\\b\\d{3}[\\s.-]+)\\d{3}-\\d{4}\\b)\\d{1,6}(?:-\\d{1,6})?(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))';
+const HOUSE_NUM_BOUNDARY = '\\b(?<!\\*\\*\\*)(?<!\\d)(?<!\\d[:.-])(?<!(?:\\(\\d{3}\\)|\\b\\d{3})[\\s.-]+\\d{3}[\\s.-]+)(?!(?<=\\(\\d{3}\\)\\s*)\\d{3}-\\d{4}\\b)(?!(?<=\\b\\d{3}[\\s.-]+)\\d{3}-\\d{4}\\b)\\d{1,6}(?:-\\d{1,6})?(?!\\s*(?:a\\.?m\\b|p\\.?m\\b))';
 const COMPOUND_EXT_TOKEN = `(?:${DIR_TOKEN}|(?!(?:Do|Not|No|Please|Cancel|Call|Text|Email|Leave|Keep|Use|Stop|Skip)\\b)[A-Z][A-Za-z'.-]+)`;
 // Subsequent street tokens allow highway/route numbers ("123 Old 41 Rd",
-// "123 Old 41 South Blvd") while refusing preposition+house-number bridges
-// ("2 dogs at 123 North Loop") and later house-number+street starts ("2 dogs outside at 123 Example Loop").
-const STREET_NEXT_TOKEN = `(?!(?:at|near|by|on|in|for|to|from)\\s+\\d)(?!\\d{1,6}\\s+(?!(?:${STREET_SUFFIXES}|${DIR_TOKEN})\\b)[A-Za-z])[A-Za-z0-9'.-]+`;
+// "123 Old 41 South Blvd") while refusing prose/prohibition phrases
+// ("2 dogs do not enter through the alley"), preposition+house-number bridges
+// ("2 dogs at 123 North Loop"), and later house-number+street starts ("2 dogs outside at 123 Example Loop").
+const PROSE_STOP_WORDS = 'do|not|please|cancel|enter|through|spray|leave|keep|stop|skip|behind|around|under|about|there|their|they|have|will|would|could|should';
+const STREET_NEXT_TOKEN = `(?!(?:${PROSE_STOP_WORDS})\\b)(?!(?:at|near|by|on|in|for|to|from)\\s+\\d)(?!\\d{1,6}\\s+(?!(?:${STREET_SUFFIXES}|${DIR_TOKEN})\\b)[A-Za-z])[A-Za-z0-9'.-]+`;
 // Case-sensitive compound street matcher (runs after prefix streets, before the
 // lazy case-insensitive fallback) captures multi-suffix names like
 // "123 Oak Ridge Village Blvd Unit 2" while rejecting lowercase or prohibition
@@ -118,10 +120,10 @@ function redactSensitiveText(value) {
   if (value === null || value === undefined) return value;
   return String(value)
     .replace(EMAIL_RE, (match) => maskEmail(match))
-    .replace(SPANISH_PREFIX_STREET_RE, '[address]')
-    .replace(VIA_PREFIX_STREET_RE, '[address]')
     .replace(COMPOUND_STREET_ADDRESS_RE, '[address]')
     .replace(STREET_ADDRESS_RE, '[address]')
+    .replace(SPANISH_PREFIX_STREET_RE, '[address]')
+    .replace(VIA_PREFIX_STREET_RE, '[address]')
     .replace(URL_ENCODED_PHONE_RE, (match, digits) => maskPhone(digits))
     .replace(PHONE_CANDIDATE_RE, redactPhoneCandidate);
 }
