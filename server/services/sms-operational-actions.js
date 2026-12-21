@@ -1125,9 +1125,15 @@ async function lockLiveCommitment(trx, row, message) {
   return live && smsCommitmentsEnabled() && live.status === 'open' && live.human_state == null ? { source, live, customer } : null;
 }
 
+// Check EVERY open admin alert that foldCustomerAlerts could select (by
+// customerId, dedupeKey, or commitmentId) for another owner's open promise.
+// Caller must hold lockCustomerAlert(trx, customerId) first to match NotificationService lock order.
 async function hasMixedOwnerOpenAlert(trx, commitmentId, customerId) {
+  const key = smsCustomerAlertKey(customerId);
   const openAlerts = await trx('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
-    .whereRaw(CUSTOMER_ALERT_LISTS_SQL, [[commitmentId], [commitmentId]]).forUpdate().select('id', 'metadata');
+    .whereRaw(`(metadata->>'customerId' = ? OR metadata->>'dedupeKey' = ? OR ${CUSTOMER_ALERT_LISTS_SQL})`,
+      [customerId, key, [commitmentId], [commitmentId]])
+    .forUpdate().select('id', 'metadata');
   const listedIds = [...new Set(openAlerts.flatMap((a) => listedOn(alertMeta(a))))];
   if (!listedIds.length) return false;
   const openListed = await alertPromises(trx, { ids: listedIds });
@@ -1138,8 +1144,8 @@ async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
   const precheck = await evaluateObsoleteCommitment(conn, {
     row, customerId: message.customer_id, direction: message.direction, now,
   });
-  if (!precheck) return false;
-  let dismissed = false;
+  if (!precheck) return null;
+  let result = null;
   await conn.transaction(async (trx) => {
     const locked = await lockLiveCommitment(trx, row, message);
     if (!locked) return;
@@ -1147,13 +1153,15 @@ async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
       row: locked.live, customer: locked.customer, direction: locked.source.direction, now, lockRows: true,
     });
     if (!confirmed) return;
-    // Skip automatic dismissal if an open alert listing this commitment also
-    // carries another customer's open promise (e.g. after a merge undo).
-    if (await hasMixedOwnerOpenAlert(trx, row.id, locked.source.customer_id)) return;
-    // Fold once while the commitment is still status='open' (so a former
-    // owner's alert is adopted and surviving promises from both alerts stay in
-    // `folded.known`), then dismiss and pass `folded` into closeSmsCommitmentAlerts.
+    // Acquire the customer alert advisory lock BEFORE reading/locking notification
+    // rows so lock order matches NotificationService and never deadlocks.
     await lockCustomerAlert(trx, locked.source.customer_id);
+    // Defer this refresh when any open alert this fold could touch still carries
+    // another customer's open promise (e.g. after a merge undo).
+    if (await hasMixedOwnerOpenAlert(trx, row.id, locked.source.customer_id)) {
+      result = 'deferred';
+      return;
+    }
     const folded = await foldCustomerAlerts(trx, { customerId: locked.source.customer_id, ids: [row.id] });
     const proof = buildObsoleteFulfillment(confirmed, now);
     await trx('call_commitments').where({ id: row.id }).update({
@@ -1171,9 +1179,9 @@ async function dismissObsoleteSmsCommitment(conn, { row, message, now }) {
         keepExisting: true,
         conn: trx,
       }));
-    dismissed = true;
+    result = 'dismissed';
   });
-  return dismissed;
+  return result;
 }
 
 // The explanation behind the bell, kept in `detail` (the why carries the customer's
@@ -1918,8 +1926,12 @@ async function prepareSmsCommitmentForRefresh(conn, row, now) {
   // The SMS foreign key follows merges and merge undo. Embedded context
   // is only a snapshot; never let its former owner strand the obligation.
   const current = { ...row, sms_context: { ...row.sms_context, customer_id: message.customer_id } };
-  if (await dismissObsoleteSmsCommitment(conn, { row: current, message, now })) {
+  const obsolete = await dismissObsoleteSmsCommitment(conn, { row: current, message, now });
+  if (obsolete === 'dismissed') {
     return { early: { outcome: 'dismissed_obsolete', verdict: { verdict: 'dismissed' }, closed: false, dismissed: true } };
+  }
+  if (obsolete === 'deferred') {
+    return { early: { outcome: 'deferred' } };
   }
   return { message, current };
 }
