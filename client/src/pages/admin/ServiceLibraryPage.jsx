@@ -34,9 +34,18 @@ import SaveActions from "./service-library/SaveActions";
 import useRecords from "./service-library/useRecords";
 import { filterAndRankServices } from "@service-search";
 
-const LawnProtocolCommandCenterPage = lazyPanel(
-  () => import("./LawnProtocolCommandCenterPage"),
-);
+const TREATMENT_SCREENS = {
+  mixing: lazyPanel(() => import("./ProtocolReferenceTabV2")),
+  "mix-safety": lazyPanel(() => import("./MixSafetySection")),
+  "truck-cards": lazyPanel(() => import("./TruckCardsSection")),
+};
+const TABS = [
+  { key: "catalog", label: "Catalog" },
+  { key: "mixing", label: "Mixing" },
+  { key: "mix-safety", label: "Mix safety" },
+  { key: "truck-cards", label: "Truck cards" },
+  { key: "discounts", label: "Discounts" },
+];
 const API = import.meta.env.VITE_API_URL || "/api";
 
 async function aFetch(path, opts = {}) {
@@ -581,8 +590,14 @@ function ServiceForm({ svc, version, saving, setSaving, onSave, onRefresh, onLoa
   );
 }
 
-function normalizeTab(value) {
-  return ["discounts", "protocols"].includes(value) ? value : "catalog";
+// Old links read ?tab=protocols&protocolTab=<screen>. A screen that is gone opens Mixing.
+function tabFromUrl(params) {
+  const tab = params.get("tab");
+  if (tab === "protocols") {
+    const screen = params.get("protocolTab");
+    return Object.hasOwn(TREATMENT_SCREENS, screen) ? screen : "mixing";
+  }
+  return TABS.some((item) => item.key === tab) ? tab : "catalog";
 }
 
 function ownValue(record, key) {
@@ -1040,7 +1055,14 @@ function CompactCategoryChips({ counts, selectedView, onChange }) {
 }
 
 function ServiceSecondaryPanes({ isMobile, tab, catalogReset, onBackToCatalog, onSecondaryNav }) {
-  if (tab === "protocols") return null;
+  const TreatmentScreen = ownValue(TREATMENT_SCREENS, tab);
+  if (TreatmentScreen) {
+    return (
+      <Suspense fallback={<ActionFeedback>Loading…</ActionFeedback>}>
+        <TreatmentScreen />
+      </Suspense>
+    );
+  }
   if (isMobile) {
     return (
       <MobileServiceLibrary
@@ -1068,41 +1090,29 @@ export default function ServiceLibraryPage() {
   const [toast, setToast] = useState("");
   const toastTimer = useRef(null);
   const [searchParams, setSearchParams] = useSearchParams();
-  const [tab, setTabState] = useState(() =>
-    normalizeTab(searchParams.get("tab")),
-  );
+  const tab = tabFromUrl(searchParams);
   const [isTablet, setIsTablet] = useState(
     () => typeof window !== "undefined" && window.innerWidth < 1280,
   );
 
-  useRenderedTabBeacon(
-    "/admin/service-library",
-    tab === "protocols" ? null : tab,
-    [searchParams],
-  );
+  useRenderedTabBeacon("/admin/service-library", tab, [searchParams]);
 
   useEffect(() => {
     const onResize = () => setIsTablet(window.innerWidth < 1280);
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   }, []);
-  useEffect(() => {
-    setTabState(normalizeTab(searchParams.get("tab")));
-  }, [searchParams]);
   useEffect(() => () => clearTimeout(toastTimer.current), []);
 
   const setTab = useCallback(
     (nextTab) => {
-      const normalized = normalizeTab(nextTab);
-      setTabState(normalized);
       const next = new URLSearchParams(searchParams);
-      if (normalized === "catalog") {
+      next.delete("protocolTab");
+      if (nextTab === "catalog") {
         next.delete("tab");
-        next.delete("protocolTab");
         setCatalogReset((count) => count + 1);
       } else {
-        next.set("tab", normalized);
-        if (normalized !== "protocols") next.delete("protocolTab");
+        next.set("tab", nextTab);
       }
       setSearchParams(next, { replace: true });
     },
@@ -1152,11 +1162,6 @@ export default function ServiceLibraryPage() {
   const foundAndOpen = [...new Set([...found, selectedSvc])].filter(Boolean);
   const {
     actions: secondaryActions,
-    sections: secondarySections = [],
-    activeKey: secondaryActiveKey,
-    onChange: onSecondaryChange,
-    ariaLabel: secondaryAriaLabel,
-    navGridClassName: secondaryNavGridClassName,
   } = secondary ?? {};
   const handleCreate = async (data) => {
     const created = await aFetch("/admin/services", {
@@ -1185,12 +1190,6 @@ export default function ServiceLibraryPage() {
     showToast("Archived");
   };
 
-  const tabs = [
-    { key: "catalog", label: "Catalog" },
-    { key: "protocols", label: "Treatments" },
-    { key: "discounts", label: "Discounts" },
-  ];
-
   const selectView = (value) => {
     setSelectedView(value);
     setSelectedId(null);
@@ -1214,17 +1213,11 @@ export default function ServiceLibraryPage() {
         variant="workspace"
         title="Services"
         icon={Library}
-        sections={tabs}
+        sections={TABS}
         activeKey={tab}
         onSectionChange={setTab}
         ariaLabel="Services section"
-        navGridClassName="grid-cols-3"
         actions={secondaryActions}
-        secondarySections={secondarySections}
-        secondaryActiveKey={secondaryActiveKey}
-        onSecondaryChange={onSecondaryChange}
-        secondaryAriaLabel={secondaryAriaLabel}
-        secondaryNavGridClassName={secondaryNavGridClassName}
         action={headerAction}
       />
 
@@ -1421,23 +1414,6 @@ export default function ServiceLibraryPage() {
           </Card>
         )}
         </fieldset>
-      )}
-
-      {tab === "protocols" && (
-        <Suspense
-          fallback={
-            <Card>
-              <CardBody className="py-10 text-center text-ink-secondary">
-                Loading protocol workspace…
-              </CardBody>
-            </Card>
-          }
-        >
-          <LawnProtocolCommandCenterPage
-            embedded
-            onSecondaryNav={setSecondary}
-          />
-        </Suspense>
       )}
     </UiSurface>
   );

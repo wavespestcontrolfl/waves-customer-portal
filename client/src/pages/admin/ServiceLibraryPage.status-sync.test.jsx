@@ -9,7 +9,6 @@ vi.mock("../../hooks/useIsMobile", () => ({ default: () => false }));
 vi.mock("../../components/admin/MobileServiceLibrary", () => ({
   default: () => <div>Mobile services workspace</div>,
 }));
-vi.mock("./LawnProtocolCommandCenterPage", () => ({ default: () => <div /> }));
 
 import ServiceLibraryPage from "./ServiceLibraryPage";
 
