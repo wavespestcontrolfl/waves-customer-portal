@@ -502,8 +502,7 @@ export default function PayrollSettings() {
       <Table aria-label="W-2 employees" layout="records">
         <THead><TR>
           <TH>Employee</TH><TH>Pay rate</TH><TH>Pay method</TH><TH>Current W-4</TH><TH>SIMPLE IRA</TH>
-          {showAllowance && <TH>Paid time off hours per year</TH>}
-          {showAllowance && <TH>Minimum paid hours a week</TH>}
+          {showAllowance && <><TH>Paid time off hours per year</TH><TH>Minimum paid hours a week</TH></>}
           {showCoverage && <TH>Federal overtime law covers</TH>}
           {showFamily && <TH>Family employee</TH>}
           {showMercury && <TH>Mercury recipient id</TH>}
