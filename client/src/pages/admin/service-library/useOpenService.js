@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { confirmLeaveIfGuarded } from "../../../lib/navigation-guard";
 
@@ -43,9 +43,9 @@ export default function useOpenService() {
     else go(openId, { replace: true });
   }, [linked]);
   // The server can answer after its service was left. That answer must not close or replace what
-  // is open now.
+  // is open now. The mark moves as the record is drawn, so a tap at once is no late answer.
   const openNow = useRef(openId);
-  useEffect(() => {
+  useLayoutEffect(() => {
     openNow.current = openId;
     return () => {
       openNow.current = null;

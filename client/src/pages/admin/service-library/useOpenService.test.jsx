@@ -74,6 +74,29 @@ it("ignores an answer that arrives after the whole screen was left", () => {
   expect(address()).toBe("/admin/service-library?service=ant");
 });
 
+// A tap can land as soon as a record is drawn, before React runs its later effects. A slow test
+// machine pressed Back in that moment and the press was dropped. A layout effect runs then too.
+function BackAtOnce() {
+  now = useOpenService();
+  const { openId, close } = now;
+  React.useLayoutEffect(() => {
+    if (openId === "ant") close();
+  }, [openId]);
+  return null;
+}
+
+it("takes Back the moment a service is drawn: a prompt tap is no late answer", () => {
+  render(
+    <MemoryRouter initialEntries={["/admin/service-library"]}>
+      <BackAtOnce />
+      <Address />
+    </MemoryRouter>,
+  );
+  act(() => now.open("ant"));
+  expect(address()).toBe("/admin/service-library");
+  expect(now.openId).toBeNull();
+});
+
 it("keeps a service with unsaved edits open when Back is answered Cancel, and puts the address back", () => {
   render(<App entry="/admin/service-library?source=settings&service=ant" />);
   const { asked, answer } = unsavedEdits(false);
