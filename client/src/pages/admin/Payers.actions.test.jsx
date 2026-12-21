@@ -22,6 +22,7 @@ const STATEMENTS = {
   finalized: { id: 70, status: "finalized", total: 380, invoice_count: 1, payer_snapshot: frozen },
   sent: { id: 71, status: "sent", total: 1000, invoice_count: 2, payer_snapshot: frozen },
   paid: { id: 66, status: "paid", total: 620, invoice_count: 2, paid_at: "2026-10-20T15:00:00Z", payer_snapshot: frozen },
+  processing: { id: 72, status: "processing", total: 900, invoice_count: 2, payer_snapshot: frozen },
 };
 const posts = (fetch) => fetch.mock.calls.filter(([, options]) => options?.method === "POST")
   .map(([url, options]) => [url, JSON.parse(options.body)]);
@@ -101,10 +102,22 @@ describe("statement sends ask first and name the real recipient", () => {
     stubSheet({ statement: STATEMENTS.sent, sequence: () => sequence, post: failSend });
     await openStatement(STATEMENTS.sent);
     fireEvent.click(await screen.findByRole("button", { name: "Send reminder now" }));
-    fireEvent.click((await confirmDialog()).getByRole("button", { name: "Send reminder" }));
+    // Someone may pause the chain after this sheet loaded, so the ask always says what a send does.
+    const first = await confirmDialog();
+    expect(first.getByText(/If reminders are paused, this turns them back on\./)).toBeInTheDocument();
+    fireEvent.click(first.getByRole("button", { name: "Send reminder" }));
     expect(await screen.findByText(/Reminders:\s*paused/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Send reminder now" }));
     expect((await confirmDialog()).getByText(/This turns reminders back on\./)).toBeInTheDocument();
+  });
+
+  it("keeps Pause and Stop while a payment is processing, without Send reminder now", async () => {
+    // A failed payment puts the statement back to sent, and its reminders resume.
+    stubSheet({ statement: STATEMENTS.processing });
+    await openStatement(STATEMENTS.processing);
+    expect(await screen.findByRole("button", { name: "Pause" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Send reminder now" })).not.toBeInTheDocument();
   });
 
   it("asks before Close only and before Stop, and sends the optional stop reason", async () => {

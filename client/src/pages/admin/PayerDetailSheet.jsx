@@ -80,7 +80,10 @@ const STATUS_LABEL = {
 };
 
 const OUTSTANDING = new Set(["finalized", "sent", "viewed", "processing"]);
-const DUNNABLE = new Set(["sent", "viewed"]);
+// Reminder controls by statement status; true means a reminder can go out now.
+// A processing payment holds the chain and a failed one resumes it, so Pause
+// and Stop stay available then.
+const REMINDER_SEND = new Map([["sent", true], ["viewed", true], ["processing", false]]);
 
 const parseCurrencyInput = (value) => {
   const input = String(value ?? "").trim();
@@ -430,10 +433,9 @@ function StatementDetail({ payerId, statement, recipient, onChanged, onPendingCh
       const r = await adminFetch(path, { method: "POST", body: body || {} });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
-        // A refusal can still change state. "Close & send" finalizes the statement
-        // before a blocked send 422s (the response carries the frozen statement):
-        // refresh the sheet, so the row shows `finalized` with the forced "Send to
-        // AP" retry. A failed reminder pauses the chain: reread this statement.
+        // A refusal can still change state: "Close & send" closes before a blocked send
+        // 422s (refresh the sheet, so the row shows `finalized` with the forced "Send
+        // to AP" retry), and a failed reminder pauses the chain (reread this statement).
         const reason = plainActionError(d?.error);
         setNotice({ tone: "err", text: d?.statement ? `Statement closed, but not sent. ${reason}` : reason });
         await (d?.statement ? reloadAfterAction() : loadDetail());
@@ -511,9 +513,7 @@ function StatementDetail({ payerId, statement, recipient, onChanged, onPendingCh
           <span className="text-ui-caption text-ink-secondary">Settled {statement.paid_at ? `on ${dateInET(statement.paid_at)}` : ""}.</span>
         )}
       </div>
-      {emailAction && !recipient && (
-        <p className="text-ui-caption text-alert-fg mt-2">This payer has no AP email. Add one to email this statement.</p>
-      )}
+      {emailAction && !recipient && <p className="text-ui-caption text-alert-fg mt-2">This payer has no AP email. Add one to email this statement.</p>}
 
       {reconcileOpen && canReconcile && (
         <ReconcileForm
@@ -528,9 +528,10 @@ function StatementDetail({ payerId, statement, recipient, onChanged, onPendingCh
       )}
 
       {sequenceError && <ActionFeedback error onRetry={loadDetail} className="mt-3">{sequenceError}</ActionFeedback>}
-      {DUNNABLE.has(status) && (
+      {REMINDER_SEND.has(status) && (
         <DunningControls
           base={base}
+          canSend={REMINDER_SEND.get(status)}
           named={named}
           recipient={recipient}
           ask={ask}
@@ -596,14 +597,14 @@ function reminderStatusText(sequence, statusLoading, statusUnavailable) {
   return st === "completed" ? "complete" : "not started";
 }
 
-function DunningControls({ base, named, recipient, ask, sequence, statusLoading = false, statusUnavailable = false, busy, act }) {
+function DunningControls({ base, canSend, named, recipient, ask, sequence, statusLoading = false, statusUnavailable = false, busy, act }) {
   const statusPending = statusLoading || statusUnavailable;
   const st = statusPending ? null : (sequence?.status || null);
   const actionsDisabled = !!busy || statusLoading;
   const ended = st === "stopped" || st === "completed";
   async function sendNow() {
-    const resumes = st === "paused" ? " This turns reminders back on."
-      : statusUnavailable ? " If reminders are paused, this turns them back on." : "";
+    // The chain can be paused after this sheet loaded; a send turns it back on.
+    const resumes = st === "paused" ? " This turns reminders back on." : " If reminders are paused, this turns them back on.";
     if (await ask(`Email the next reminder for ${named} to ${recipient} now?${resumes}`, { confirmLabel: "Send reminder" })) {
       await act("Reminder sent", `${base}/followups/send-now`, {});
     }
@@ -620,7 +621,7 @@ function DunningControls({ base, named, recipient, ask, sequence, statusLoading 
         </span>
       </div>
       <div className="u-scroll-strip flex min-w-0 gap-2 [&>*]:shrink-0">
-        {recipient && !ended && (
+        {canSend && recipient && !ended && (
           <Button size="sm" variant="primary" loading={busy === "Reminder sent"} disabled={actionsDisabled} onClick={sendNow}>
             Send reminder now
           </Button>
