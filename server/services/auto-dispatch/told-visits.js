@@ -152,12 +152,18 @@ function resolveVisitEntry(stop, id, eventsByVisit, latest, now, keep, candidate
   return promise || null;
 }
 
+function keepPredicateFor(sameDateOnly, dropOffDateSeriesTombstones, visitDate) {
+  if (sameDateOnly) return (promise) => onVisitDate(promise, visitDate);
+  if (!dropOffDateSeriesTombstones || !visitDate) return null;
+  return (promise) => !(promise?.source === 'series_move' && promise.start_at == null) || onVisitDate(promise, visitDate);
+}
+
 async function resolvePromises(conn, ids, now, options = {}) {
   // Its own reads on one snapshot too (readSnapshot); it re-enters itself ONCE on the snapshot's transaction (onSnapshot).
   if (!options.onSnapshot && opensSnapshot(conn)) {
     return conn.transaction((trx) => resolvePromises(trx, ids, now, { ...options, onSnapshot: true }), SNAPSHOT);
   }
-  const { sameDateOnly = false, membersOut = null, firstOut = null, candidatesOut = null, latestByVisitOut = null } = options;
+  const { sameDateOnly = false, dropOffDateSeriesTombstones = false, membersOut = null, firstOut = null, candidatesOut = null, latestByVisitOut = null } = options;
   const detector = require('../no-show-detector');
   const wanted = ids.map(String);
   const { stopOf, memberIds, dateOf, rowOf } = await loadStopMembers(conn, wanted);
@@ -183,8 +189,10 @@ async function resolvePromises(conn, ids, now, options = {}) {
     if (expected && dateOf.get(String(id)) !== expected) {
       return [id, { visit_id: id, start_at: null, communicated_at: null, date_mismatch: true }];
     }
-    const visitDate = sameDateOnly ? expected || dateOf.get(String(id)) || null : null;
-    const keep = sameDateOnly ? (promise) => onVisitDate(promise, visitDate) : null;
+    const visitDate = sameDateOnly
+      ? expected || dateOf.get(String(id)) || null
+      : (dropOffDateSeriesTombstones ? dateOf.get(String(id)) || null : null);
+    const keep = keepPredicateFor(sameDateOnly, dropOffDateSeriesTombstones, visitDate);
     if (firstOut && visitDate) {
       const first = earliestToldOnDate(judged.flatMap((m) => eventsByVisit.get(String(m.id)) || []), visitDate, now);
       if (first) firstOut.set(id, first);
