@@ -488,7 +488,7 @@ async function main() {
         "Product usage": "New service type",
         Limits: "No products with use to suggest limits for.",
         Facts: "No products match this status.",
-        Lawn: "Lawn Outline Content Library",
+        Lawn: "No lawn content yet.",
       };
       for (const [leaf, key] of [...sections.slice(1), ...bookmarks]) {
         await openInventoryView(page, server.baseUrl, strip, current, leaf, key);

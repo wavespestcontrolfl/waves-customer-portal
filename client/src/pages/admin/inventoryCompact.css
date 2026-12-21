@@ -10,12 +10,9 @@
 
 
 .inv-compact .inv-search-sticky { position: sticky; top: 0; z-index: 15; padding-top: 4px; margin-bottom: 8px; background: var(--surface-page); }
-.inv-compact .inv-search-field { position: relative; display: flex; align-items: center; width: 100%; }
-.inv-compact .inv-search-icon { position: absolute; left: 12px; color: var(--text-tertiary); pointer-events: none; }
-.inv-compact .inv-search-input { width: 100%; min-height: 44px; padding-left: 38px; padding-right: 44px; border-radius: 10px; background: var(--surface-primary); font-size: 16px; }
-.inv-compact .inv-search-input::-webkit-search-cancel-button { display: none; }
-.inv-compact .inv-search-input::-webkit-search-cancel-button { display: none; } /* The 44px clear button below replaces it. */
-.inv-compact .inv-search-clear { position: absolute; right: 2px; min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 14px; }
+.inv-compact .inv-search-sticky input { padding-right: 44px; }
+.inv-compact .inv-search-sticky input::-webkit-search-cancel-button { display: none; } /* The 44px clear button below replaces it. */
+.inv-compact .inv-search-clear { position: absolute; top: 0; right: 2px; min-width: 44px; min-height: 44px; padding: 0 10px; font-size: 14px; }
 .inv-compact .inv-product-form { padding: 16px; scroll-margin-top: 170px; outline: none; }
 .inv-compact .inv-tabs-row { display: flex; flex-wrap: nowrap; align-items: center; gap: 14px; margin-top: 2px; border-bottom: 1px solid var(--border-default); }
 .inv-compact .inv-tab-btn { appearance: none; flex: 0 0 auto; display: inline-flex; align-items: center; gap: 5px; min-height: 44px; padding: 0 2px; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; background: transparent; color: var(--text-secondary); font-size: 14px; font-weight: 500; white-space: nowrap; cursor: pointer; }
